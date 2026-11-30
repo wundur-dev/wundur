@@ -13,11 +13,12 @@ use wundur_voxel::Model;
 use wundur_voxel::edit::apply;
 
 pub const TIME_LIMIT: Duration = Duration::from_secs(20);
-/// Most ops (shape calls) one run may make.
-pub const MAX_CALLS: usize = 50_000;
+/// Most ops (shape calls) one run may make. Reads (`get`, `exposed`) don't count.
+pub const MAX_CALLS: usize = 200_000;
 const MAX_LOG: usize = 60;
 
-/// The functions scripts see, defined over the engine's three: `__op`, `__get`, `__colour`.
+/// The functions scripts see, defined over the engine's own: `__op`, `__get`, `__exposed`,
+/// `__colour`, `__log`.
 /// A module of its own, so an error's stack tells its lines from the script's.
 const PRELUDE: &str = r#"
 const call = (o) => {
@@ -51,6 +52,17 @@ g.colour = (name, color, o) => {
 };
 g.color = g.colour;
 g.get = (x, y, z, part) => globalThis.__get(Math.floor(x), Math.floor(y), Math.floor(z), part ?? "");
+// Open faces of a voxel (nothing in any part beyond them), as FACES bits; 0 when empty.
+g.FACES = Object.freeze({ px: 1, nx: 2, py: 4, ny: 8, pz: 16, nz: 32, top: 4, bottom: 8, front: 16, back: 32, sides: 51, any: 63 });
+g.exposed = (x, y, z, part) => globalThis.__exposed(Math.floor(x), Math.floor(y), Math.floor(z), part ?? "");
+// Many voxels in one call: [[x, y, z], ...].
+const many = (kind, color, at, o) => (at && at.length ? call({ ...opts(o), op: kind, shape: "voxels", color, at }) : 0);
+g.setMany = (color, at, o) => many("add", color, at, o);
+g.paintMany = (color, at, o) => many("paint", color, at, o);
+// A colour pass: paints over the whole model, one per rule, in order. A voxel a rule has
+// recoloured no longer matches a later rule's where.color, so rules on base colours read
+// first match wins.
+g.shade = (rules, o) => (Array.isArray(rules) ? rules : [rules]).reduce((n, r) => n + call({ shape: "all", ...opts(o), ...r, op: "paint" }), 0);
 g.log = (...a) => globalThis.__log(a.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(" "));
 // Seeded, so a script gives the same model every run (params.seed changes it).
 let s = (globalThis.params && Number(globalThis.params.seed)) || 1;
@@ -67,7 +79,7 @@ g.pick = (list) => list[Math.floor(g.rand() * list.length)];
 /// Names a param may not take (they'd hide the API).
 const RESERVED: &[&str] = &[
     "op", "add", "subtract", "cut", "paint", "box", "sphere", "ellipsoid", "cylinder", "cone", "torus", "lathe", "extrude", "line", "voxel", "part", "point",
-    "colour", "color", "get", "log", "rand", "randInt", "pick", "params", "W", "H", "D", "VOXEL",
+    "colour", "color", "get", "exposed", "setMany", "paintMany", "shade", "FACES", "log", "rand", "randInt", "pick", "params", "W", "H", "D", "VOXEL",
 ];
 
 /// What a run did.
@@ -171,6 +183,17 @@ fn run_inner(shared: &Rc<RefCell<Model>>, ran: &Rc<RefCell<Ran>>, source: &str, 
                 let m = m.borrow();
                 let p = if part.is_empty() { Some(0) } else { m.part_index(&part) };
                 p.map(|p| m.get(p, x, y, z) as i32).unwrap_or(0)
+            })
+            .map_err(err)?,
+        )
+        .map_err(err)?;
+        let m = shared.clone();
+        g.set(
+            "__exposed",
+            Function::new(ctx.clone(), move |x: i32, y: i32, z: i32, part: String| -> i32 {
+                let m = m.borrow();
+                let p = if part.is_empty() { Some(0) } else { m.part_index(&part) };
+                p.map(|p| wundur_voxel::paint::open_faces(&m, p, x, y, z) as i32).unwrap_or(0)
             })
             .map_err(err)?,
         )
@@ -294,5 +317,33 @@ mod tests {
         let (c, _) = run(model(), script, &params(json!({ "seed": 8 }))).unwrap();
         assert_eq!(a, b);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn colour_passes_take_few_calls() {
+        let script = r#"
+            colour('stone', '#888888');
+            box('stone', [4, 0, 4], [27, 15, 27]);
+            if (exposed(10, 15, 10) !== FACES.top) throw new Error('top: ' + exposed(10, 15, 10));
+            if ((exposed(4, 5, 10) & FACES.nx) === 0) throw new Error('side');
+            if (exposed(10, 5, 10) !== 0) throw new Error('inside');
+            shade([
+              { where: { color: 'stone', exposed: 'top' }, lighten: 0.15 },
+              { where: { color: 'stone', exposed: 'side', y: [0, 2] }, darken: 0.3 },
+              { where: { color: 'stone', exposed: 'side', chance: 0.2 }, darken: 0.1, seed: 4 },
+            ]);
+            const cracks = [];
+            for (let x = 4; x <= 27; x += 3) cracks.push([x, 8, 27]);
+            paintMany('#222222', cracks);
+        "#;
+        let (m, ran) = run(model(), script, &params(json!({}))).unwrap();
+        assert_eq!(ran.calls, 5, "a box, three rules, one batch");
+        let names: Vec<&str> = m.palette.iter().map(|p| p.name.as_str()).collect();
+        assert!(names.contains(&"stone-l15") && names.contains(&"stone-d30") && names.contains(&"stone-d10"), "{names:?}");
+        let top = m.palette.iter().position(|p| p.name == "stone-l15").unwrap() as u8 + 1;
+        assert_eq!(m.get(0, 10, 15, 10), top);
+        assert_eq!(m.get(0, 10, 5, 10), 1, "inside stays the base colour");
+        let crack = m.palette.iter().position(|p| p.color == [0x22, 0x22, 0x22, 255]).unwrap() as u8 + 1;
+        assert_eq!(m.get(0, 7, 8, 27), crack);
     }
 }

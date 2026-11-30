@@ -28,7 +28,7 @@ fn main() {
     let edits = t.elapsed();
     let mode = if args.get(3).map(String::as_str) == Some("palette") { wundur_voxel::Mode::Palette } else { wundur_voxel::Mode::Sheets };
     let t = std::time::Instant::now();
-    let x = wundur_voxel::glb::export(&m, mode, 1).expect("export");
+    let x = wundur_voxel::glb::export(&m, mode, 1, wundur_voxel::Seams::Closed).expect("export");
     std::fs::write(out, &x.bytes).expect("write");
     println!("{}", wundur_voxel::edit::summary(&m));
     println!("{} voxels changed in {:?}; export {:?}: {} triangles, {} quads, atlas {}x{}, {} KB", done.changed, edits, t.elapsed(), x.triangles, x.quads, x.atlas.0, x.atlas.1, x.bytes.len() / 1024);

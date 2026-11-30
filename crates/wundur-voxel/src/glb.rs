@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::model::Model;
-use crate::sheets::{Baked, Mode, Prim, bake, to_metres};
+use crate::sheets::{Baked, Mode, Prim, Seams, bake, to_metres};
 
 /// What an export wrote, for the agent.
 #[derive(Debug)]
@@ -13,6 +13,8 @@ pub struct Exported {
     pub bytes: Vec<u8>,
     pub triangles: usize,
     pub quads: usize,
+    /// Triangles added to close seams (see [`Seams`]).
+    pub seam_triangles: usize,
     pub atlas: (u32, u32),
     pub notes: Vec<String>,
 }
@@ -77,11 +79,11 @@ fn png(img: &image::RgbaImage) -> Vec<u8> {
 }
 
 /// Bake and write `m` as GLB bytes.
-pub fn export(m: &Model, mode: Mode, texel: u32) -> Result<Exported, String> {
+pub fn export(m: &Model, mode: Mode, texel: u32, seams: Seams) -> Result<Exported, String> {
     if m.is_empty() {
         return Err("the model has no voxels yet".into());
     }
-    let baked = bake(m, mode, texel)?;
+    let baked = bake(m, mode, texel, seams)?;
     write(m, &baked, mode)
 }
 
@@ -212,7 +214,7 @@ fn write(m: &Model, baked: &Baked, mode: Mode) -> Result<Exported, String> {
     out.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
     out.extend_from_slice(b"BIN\0");
     out.extend_from_slice(&bin.data);
-    Ok(Exported { bytes: out, triangles, quads: baked.quads, atlas: (baked.base.width(), baked.base.height()), notes })
+    Ok(Exported { bytes: out, triangles, quads: baked.quads, seam_triangles: baked.seam_triangles, atlas: (baked.base.width(), baked.base.height()), notes })
 }
 
 #[cfg(test)]
@@ -236,7 +238,7 @@ mod tests {
         )
         .unwrap();
         m.palette[2].kind = crate::model::Kind::Emissive { strength: 1.0 };
-        let out = export(&m, Mode::Sheets, 1).unwrap();
+        let out = export(&m, Mode::Sheets, 1, Seams::Closed).unwrap();
         let dir = std::env::temp_dir().join(format!("wundur-voxel-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("lamp.glb");

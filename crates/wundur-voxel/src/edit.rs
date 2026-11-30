@@ -3,9 +3,12 @@
 //!
 //! Shapes are tested at each voxel's centre (`x + 0.5`, ...), in voxel units.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
-use crate::model::{MAX_PARTS, MAX_POINTS, Model, Part, Point, num, triple_f32, valid_name};
+use crate::model::{MAX_PARTS, MAX_POINTS, MAX_SIDE, Model, Part, Point, num, triple_f32, valid_name};
+use crate::paint::{Rule, Where};
 
 /// Most ops in one call.
 pub const MAX_OPS: usize = 500;
@@ -87,8 +90,13 @@ fn bounds2(pts: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
 }
 
 fn solid(op: &Value) -> Result<Solid, String> {
-    let shape = op.get("shape").and_then(Value::as_str).unwrap_or("box");
+    let shape = shape_name(op);
     Ok(match shape {
+        "all" => {
+            // The whole box (the fill clips it).
+            let (lo, hi) = ([0.0; 3], [MAX_SIDE as f32; 3]);
+            Solid { lo, hi, test: Box::new(|_| true) }
+        }
         "box" => {
             let (a, b) = (need3(op, "from")?, need3(op, "to")?);
             // Corners inclusive, whole voxels.
@@ -256,7 +264,7 @@ fn solid(op: &Value) -> Result<Solid, String> {
             let set: std::collections::HashSet<[i32; 3]> = cells.into_iter().collect();
             Solid { lo, hi, test: Box::new(move |p| set.contains(&[p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32])) }
         }
-        other => return Err(format!("unknown shape \"{other}\": box, sphere, ellipsoid, cylinder, cone, torus, lathe, extrude, line or voxels")),
+        other => return Err(format!("unknown shape \"{other}\": box, sphere, ellipsoid, cylinder, cone, torus, lathe, extrude, line, voxels or all")),
     })
 }
 
@@ -347,11 +355,20 @@ fn apply_one(model: &mut Model, op: &Value) -> Result<(String, usize), String> {
                 _ => Mode::Paint,
             };
             let part = part_of(model, op)?;
-            let colour = if mode == Mode::Subtract { 0 } else { model.colour(op.get("color").unwrap_or(&Value::Null))? };
+            let seed = op.get("seed").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let rule = match mode {
+                Mode::Subtract => Rule::One(0),
+                _ => match Rule::parse(model, op)? {
+                    Some(r) if r.is_shade() && mode == Mode::Add => return Err("lighten, darken and tint change colours that are there: use them with paint".into()),
+                    Some(r) => r,
+                    None => return Err("needs a color (or colors, noise, and for paint lighten, darken or tint)".into()),
+                },
+            };
+            let filter = Where::parse(model, op.get("where"), seed)?;
             let s = solid(op)?;
             let hollow = op.get("hollow").and_then(|v| v.as_u64().or_else(|| v.as_bool().map(u64::from))).unwrap_or(0).min(64) as i32;
-            let n = fill(model, part, &s, mode, colour, hollow, &mirrors(op)?)?;
-            Ok((format!("{} {}: {n} voxels", kind, op.get("shape").and_then(Value::as_str).unwrap_or("box")), n))
+            let n = fill(model, part, &s, mode, &rule, filter.as_ref(), seed, hollow, &mirrors(op)?)?;
+            Ok((format!("{} {}: {n} voxels", kind, shape_name(op)), n))
         }
         "copy" => {
             // A box of voxels to another place, turned in quarter turns about y.
@@ -493,7 +510,19 @@ fn apply_one(model: &mut Model, op: &Value) -> Result<(String, usize), String> {
     }
 }
 
-fn fill(model: &mut Model, part: usize, s: &Solid, mode: Mode, colour: u8, hollow: i32, mirrors: &[[bool; 3]]) -> Result<usize, String> {
+/// The shape an op names: `box` unless it says, or `all` (the whole box) for a paint with
+/// no corners, or a subtract with a `where` and no corners.
+fn shape_name(op: &Value) -> &str {
+    let kind = op.get("op").and_then(Value::as_str);
+    match op.get("shape").and_then(Value::as_str) {
+        Some(s) => s,
+        None if op.get("from").is_none() && (kind == Some("paint") || (kind == Some("subtract") && op.get("where").is_some())) => "all",
+        None => "box",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill(model: &mut Model, part: usize, s: &Solid, mode: Mode, rule: &Rule, filter: Option<&Where>, seed: u32, hollow: i32, mirrors: &[[bool; 3]]) -> Result<usize, String> {
     let size = model.size.map(|v| v as i32);
     let lo: Vec<i32> = (0..3).map(|i| (s.lo[i].floor() as i32).max(0)).collect();
     let hi: Vec<i32> = (0..3).map(|i| (s.hi[i].ceil() as i32).min(size[i])).collect();
@@ -516,22 +545,33 @@ fn fill(model: &mut Model, part: usize, s: &Solid, mode: Mode, colour: u8, hollo
             }
         }
     }
-    let mut n = 0;
+    // Every place written, mirrors included, chosen on the model as it was before the op.
+    let mut places = Vec::with_capacity(cells.len() * mirrors.len());
+    let mut seen = std::collections::HashSet::new();
     for m in mirrors {
         for c in &cells {
-            let p: Vec<i32> = (0..3).map(|i| if m[i] { size[i] - 1 - c[i] } else { c[i] }).collect();
-            let i = model.index(p[0], p[1], p[2]);
-            let v = &mut model.parts[part].voxels[i];
-            let next = match mode {
-                Mode::Add => colour,
-                Mode::Subtract => 0,
-                Mode::Paint if *v != 0 => colour,
-                Mode::Paint => continue,
-            };
-            if *v != next {
-                *v = next;
-                n += 1;
+            let p = [0, 1, 2].map(|i| if m[i] { size[i] - 1 - c[i] } else { c[i] });
+            if !seen.insert(p) {
+                continue;
             }
+            if mode == Mode::Paint && model.get(part, p[0], p[1], p[2]) == 0 {
+                continue;
+            }
+            if filter.is_some_and(|w| !w.matches(model, part, p[0], p[1], p[2])) {
+                continue;
+            }
+            places.push(p);
+        }
+    }
+    let mut shades = HashMap::new();
+    let mut n = 0;
+    for p in places {
+        let i = model.index(p[0], p[1], p[2]);
+        let cur = model.parts[part].voxels[i];
+        let next = rule.pick(model, &mut shades, cur, p, seed)?;
+        if cur != next {
+            model.parts[part].voxels[i] = next;
+            n += 1;
         }
     }
     Ok(n)

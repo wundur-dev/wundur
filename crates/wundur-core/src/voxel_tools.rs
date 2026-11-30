@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 use wundur_voxel::edit::{apply, summary};
 use wundur_voxel::model::{Kind, Material, color_hex, parse_color, valid_name};
-use wundur_voxel::{Mode, Model};
+use wundur_voxel::{Mode, Model, Seams};
 
 /// One model file changes at a time.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -456,7 +456,7 @@ fn view(cwd: &Path, args: &Value) -> VoxelReply {
         Ok(m) => m,
         Err(e) => return fail(e),
     };
-    let out = match wundur_voxel::glb::export(&m, Mode::Sheets, 1) {
+    let out = match wundur_voxel::glb::export(&m, Mode::Sheets, 1, Seams::Closed) {
         Ok(o) => o,
         Err(e) => return fail(e),
     };
@@ -493,12 +493,17 @@ fn export(cwd: &Path, args: &Value) -> VoxelReply {
         Err(e) => return fail(e),
     };
     let texel = args.get("texel").and_then(Value::as_u64).unwrap_or(1).clamp(1, 8) as u32;
+    let seams = match args.get("seams").and_then(Value::as_str).unwrap_or("closed") {
+        "closed" => Seams::Closed,
+        "open" => Seams::Open,
+        other => return fail(format!("seams is closed or open, not {other}")),
+    };
     let out_path = match args.get("out").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
         Some(o) if o.to_lowercase().ends_with(".glb") => resolve(cwd, o),
         Some(o) => return fail(format!("out {o} must end in .glb")),
         None => path.with_file_name(format!("{}.glb", stem(&path))),
     };
-    let out = match wundur_voxel::glb::export(&m, mode, texel) {
+    let out = match wundur_voxel::glb::export(&m, mode, texel, seams) {
         Ok(o) => o,
         Err(e) => return fail(e),
     };
@@ -524,6 +529,14 @@ fn export(cwd: &Path, args: &Value) -> VoxelReply {
         m.points.len(),
         if m.points.len() == 1 { "" } else { "s" },
     );
+    if out.seam_triangles > 0 {
+        text.push_str(&format!(
+            "\n{} of the triangles close seams where a big quad meets smaller ones (without them, hairline cracks can show); seams: \"open\" leaves them out.",
+            out.seam_triangles
+        ));
+    } else if seams == Seams::Open {
+        text.push_str("\nSeams open: 2 triangles a quad; where a big quad meets smaller ones a hairline crack can show, worst close up and at grazing angles.");
+    }
     for n in &out.notes {
         text.push_str(&format!("\nNote: {n}"));
     }
