@@ -125,6 +125,19 @@ pub fn tool_call(session: Entity<AgentSession>, call: Call, cx: &mut App) {
         "present_card" => crate::agent_cards::present_card(session.clone(), &args, cx),
         // Answered when the person picks (or at once, when it doesn't wait).
         "ask_to_choose" => return crate::agent_cards::ask_to_choose(session, &args, call.reply, cx),
+        // Voxel models: built, drawn and exported off the UI thread.
+        "voxel_new" | "voxel_edit" | "voxel_palette" | "voxel_view" | "voxel_export" => {
+            let cwd = session.read(cx).cwd().to_path_buf();
+            let reply = call.reply;
+            std::thread::spawn(move || {
+                let done = wundur_core::voxel_tools::run(&cwd, &tool, &args);
+                let images = crate::tool_runs::images_as_content(done.image.as_slice());
+                if let Some(reply) = reply {
+                    reply.send(&json!({ "text": done.text, "error": done.failed, "images": images }).to_string());
+                }
+            });
+            return;
+        }
         // Drawn off the UI thread; answered when the picture is made.
         "look_at_model" => {
             let cwd = session.read(cx).cwd().to_path_buf();

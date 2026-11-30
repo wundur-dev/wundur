@@ -356,12 +356,13 @@ fn uv_for(scene: &Scene, tri: [u32; 3], b: Vec3, r: &TexRef) -> Vec2 {
 /// couldn't be read.
 fn tex(model: &Model, r: &TexRef, uv: Vec2, lod: f32) -> Vec4 {
     let Some(t) = r.image.and_then(|i| model.images.get(i)).and_then(Option::as_ref) else { return MISSING };
-    sample(t, r.wrap, uv, lod)
+    sample(t, r, uv, lod)
 }
 
-fn sample(t: &Texture, wrap: [u32; 2], uv: Vec2, lod: f32) -> Vec4 {
+fn sample(t: &Texture, r: &TexRef, uv: Vec2, lod: f32) -> Vec4 {
+    let wrap = r.wrap;
     let (w0, h0, _) = &t.levels[0];
-    let level = (lod + 0.5 * ((*w0 as f32) * (*h0 as f32)).log2()).round().clamp(0.0, (t.levels.len() - 1) as f32) as usize;
+    let level = if r.mipmaps { (lod + 0.5 * ((*w0 as f32) * (*h0 as f32)).log2()).round().clamp(0.0, (t.levels.len() - 1) as f32) as usize } else { 0 };
     let (w, h, px) = &t.levels[level];
     let (w, h) = (*w as i64, *h as i64);
     let fx = wrap_coord(uv.x, wrap[0]) * w as f32 - 0.5;
@@ -375,6 +376,10 @@ fn sample(t: &Texture, wrap: [u32; 2], uv: Vec2, lod: f32) -> Vec4 {
         Vec4::new(px[i] as f32, px[i + 1] as f32, px[i + 2] as f32, px[i + 3] as f32) / 255.0
     };
     let (x0, y0) = (x0 as i64, y0 as i64);
+    if r.nearest {
+        // The texel the point falls in.
+        return fetch(x0 + (tx >= 0.5) as i64, y0 + (ty >= 0.5) as i64);
+    }
     let top = fetch(x0, y0).lerp(fetch(x0 + 1, y0), tx);
     let bot = fetch(x0, y0 + 1).lerp(fetch(x0 + 1, y0 + 1), tx);
     top.lerp(bot, ty)

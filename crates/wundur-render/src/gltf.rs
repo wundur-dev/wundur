@@ -74,6 +74,11 @@ pub struct TexRef {
     pub image: Option<usize>,
     pub tex_coord: usize,
     pub wrap: [u32; 2],
+    /// The sampler asks for nearest magnification (pixel art, voxel atlases): texels stay
+    /// crisp squares instead of being blended.
+    pub nearest: bool,
+    /// The sampler's minification uses mipmaps (or doesn't say, so viewers make them).
+    pub mipmaps: bool,
     /// KHR_texture_transform: offset, rotation, scale.
     pub transform: Option<(Vec2, f32, Vec2)>,
     /// Normal map scale or occlusion strength.
@@ -376,11 +381,15 @@ pub fn load(path: &Path) -> Result<Model, String> {
         }
         let sampler = t["sampler"].as_u64().and_then(|s| samplers.get(s as usize));
         let wrap = |k: &str| sampler.and_then(|s| s[k].as_u64()).unwrap_or(10497) as u32;
+        let mag = sampler.and_then(|s| s["magFilter"].as_u64());
+        let min = sampler.and_then(|s| s["minFilter"].as_u64());
+        // 9728 NEAREST, 9729 LINEAR: no mipmaps; the 998x filters use them.
+        let (nearest, mipmaps) = (mag == Some(9728), !matches!(min, Some(9728 | 9729)));
         let tr = &info["extensions"]["KHR_texture_transform"];
         let transform = tr.is_object().then(|| (vec2(&tr["offset"], Vec2::ZERO), tr["rotation"].as_f64().unwrap_or(0.0) as f32, vec2(&tr["scale"], Vec2::ONE)));
         let tex_coord = tr["texCoord"].as_u64().or(info["texCoord"].as_u64()).unwrap_or(0) as usize;
         let amount = info["scale"].as_f64().or(info["strength"].as_f64()).unwrap_or(1.0) as f32;
-        Some(TexRef { image: source.filter(|s| images.get(*s).is_some_and(Option::is_some)), tex_coord, wrap: [wrap("wrapS"), wrap("wrapT")], transform, amount })
+        Some(TexRef { image: source.filter(|s| images.get(*s).is_some_and(Option::is_some)), tex_coord, wrap: [wrap("wrapS"), wrap("wrapT")], nearest, mipmaps, transform, amount })
     };
 
     let mut materials = Vec::new();
