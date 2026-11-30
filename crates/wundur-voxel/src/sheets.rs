@@ -396,8 +396,16 @@ fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): 
                 push(a as f32, b as f32);
             }
             prim.indices.extend_from_slice(&[first, first + 1, first + 2, first, first + 2, first + 3]);
+        } else if let Some(tris) = clip_ears(&outline) {
+            // Cut from the corners: n - 2 triangles for n outline points, no extra vertex.
+            for &(a, b) in &outline {
+                push(a as f32, b as f32);
+            }
+            for t in tris {
+                prim.indices.extend_from_slice(&[first + t[0] as u32, first + t[1] as u32, first + t[2] as u32]);
+            }
         } else {
-            // A fan from the middle, so the extra edge points never make thin slivers.
+            // A fan from the middle (never needed for a rectangle, kept as a safe fallback).
             let (ca, cb) = ((q.u0 + q.u1) as f32 / 2.0, (q.v0 + q.v1) as f32 / 2.0);
             push(ca, cb);
             for &(a, b) in &outline {
@@ -412,10 +420,68 @@ fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): 
     out
 }
 
+/// Triangulate a convex outline whose points may lie along its edges (a rectangle with extra
+/// edge points): `n - 2` triangles, none of them flat, in the outline's own turning order.
+/// `None` when it can't (it always can for a rectangle).
+fn clip_ears(pts: &[(i32, i32)]) -> Option<Vec<[usize; 3]>> {
+    let cross = |a: usize, b: usize, c: usize| -> i64 {
+        let (pa, pb, pc) = (pts[a], pts[b], pts[c]);
+        (pb.0 - pa.0) as i64 * (pc.1 - pb.1) as i64 - (pb.1 - pa.1) as i64 * (pc.0 - pb.0) as i64
+    };
+    let mut ring: Vec<usize> = (0..pts.len()).collect();
+    let mut out = Vec::with_capacity(pts.len().saturating_sub(2));
+    let strict = |ring: &[usize], k: usize| -> bool {
+        let n = ring.len();
+        cross(ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n]) != 0
+    };
+    while ring.len() > 3 {
+        let n = ring.len();
+        let count = (0..n).filter(|&k| strict(&ring, k)).count();
+        let mut picked = None;
+        for k in 0..n {
+            if !strict(&ring, k) {
+                continue;
+            }
+            // What the two neighbours become once k is gone; the rest must keep a shape.
+            let (p, nx) = ((k + n - 1) % n, (k + 1) % n);
+            let mut rest = ring.clone();
+            rest.remove(k);
+            let m = rest.len();
+            let (rp, rn) = (if p > k { p - 1 } else { p }, if nx > k { nx - 1 } else { nx });
+            let after = count - 1 - strict(&ring, p) as usize - strict(&ring, nx) as usize + strict(&rest, rp % m) as usize + strict(&rest, rn % m) as usize;
+            if after >= 3 {
+                picked = Some(k);
+                break;
+            }
+        }
+        let k = picked?;
+        out.push([ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n]]);
+        ring.remove(k);
+    }
+    if cross(ring[0], ring[1], ring[2]) == 0 {
+        return None;
+    }
+    out.push([ring[0], ring[1], ring[2]]);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::edit::apply;
+
+    #[test]
+    fn ears_give_n_minus_two_triangles() {
+        // A rectangle with one point on its bottom edge: 3 triangles, not a 5-triangle fan.
+        let t = clip_ears(&[(0, 0), (2, 0), (4, 0), (4, 3), (0, 3)]).unwrap();
+        assert_eq!(t.len(), 3);
+        // Points on every edge.
+        let pts = [(0, 0), (1, 0), (3, 0), (4, 0), (4, 1), (4, 3), (2, 3), (0, 3), (0, 2)];
+        let t = clip_ears(&pts).unwrap();
+        assert_eq!(t.len(), pts.len() - 2);
+        let area: i64 = t.iter().map(|&[a, b, c]| ((pts[b].0 - pts[a].0) as i64 * (pts[c].1 - pts[a].1) as i64 - (pts[b].1 - pts[a].1) as i64 * (pts[c].0 - pts[a].0) as i64)).sum();
+        assert_eq!(area, 2 * 12, "the triangles cover the rectangle exactly, all one way round");
+    }
     use serde_json::json;
 
     fn tris(b: &Baked) -> usize {
@@ -475,7 +541,7 @@ mod tests {
         // The slab's long side faces get the corners of... nothing; but the top pieces share
         // edges with each other at different lengths, so some quads are fans.
         let p = &b.parts[0].solid;
-        assert!(p.indices.len() / 3 > 2 * b.quads, "some quads became fans");
+        assert!(p.indices.len() / 3 > 2 * b.quads, "some quads got edge points");
         // Every triangle has area (no slivers).
         for t in p.indices.chunks(3) {
             let [a, b2, c] = [p.positions[t[0] as usize], p.positions[t[1] as usize], p.positions[t[2] as usize]];

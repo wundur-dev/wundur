@@ -126,7 +126,7 @@ pub fn tool_call(session: Entity<AgentSession>, call: Call, cx: &mut App) {
         // Answered when the person picks (or at once, when it doesn't wait).
         "ask_to_choose" => return crate::agent_cards::ask_to_choose(session, &args, call.reply, cx),
         // Voxel models: built, drawn and exported off the UI thread.
-        "voxel_new" | "voxel_edit" | "voxel_palette" | "voxel_view" | "voxel_export" => {
+        "voxel_new" | "voxel_edit" | "voxel_script" | "voxel_palette" | "voxel_view" | "voxel_export" => {
             let cwd = session.read(cx).cwd().to_path_buf();
             let reply = call.reply;
             std::thread::spawn(move || {

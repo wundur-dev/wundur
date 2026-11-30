@@ -59,6 +59,11 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
   palette index above the palette's length is an error.
 - **`points`:** up to 64 named positions, in voxels, absolute in the box. A point with a `part`
   moves with that part.
+- **`source`** (optional): `{ "script": "voxel/hq.js", "params": { "levels": 3 } }` when
+  `voxel_script` built the model from a script file. The script plus its params are the
+  model's real source and the voxels are their output: `voxel_script` with `rebuild: true`
+  (and other params) builds it again from empty. A model edited by hand after that still
+  carries its `source`; rebuilding replaces those edits.
 
 ## The GLB export
 
@@ -80,6 +85,15 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
   - The **palette** mode merges only faces of one colour, onto a one-row palette texture.
   - Glowing voxels add an emissive texture. Where a quad's edge meets the corners of smaller
     quads, those corners are added to the edge, so no cracks open.
+
+## Scripts
+
+`voxel_script` runs JavaScript (QuickJS, sandboxed: no files or network, 20 seconds, 64 MB)
+against a model. The shapes are functions that apply at once, so `get(x, y, z)` sees what the
+script has built so far. Params become globals, and `W`, `H`, `D` and `VOXEL` give the box. See
+the tool's description for the full list. An error names the script line and leaves the model
+as it was. `rand()` is seeded (`params.seed`), so a script and its params always give the same
+model.
 
 ## Building cheap models
 
