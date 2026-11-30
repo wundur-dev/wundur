@@ -75,6 +75,9 @@ pub struct Model {
     pub palette: Vec<Material>,
     pub parts: Vec<Part>,
     pub points: BTreeMap<String, Point>,
+    /// What builds it, when a script does: `{ "script": path, "params": {...} }`. The file
+    /// keeps it so the model can be rebuilt (with other params) from its script.
+    pub source: Option<Value>,
 }
 
 /// A colour as `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -113,7 +116,7 @@ impl Model {
         if size.iter().map(|&s| s as u64).product::<u64>() > MAX_VOXELS {
             return Err(format!("the box holds at most {MAX_VOXELS} voxels"));
         }
-        let mut m = Model { name: name.to_string(), voxel_size, size, palette: Vec::new(), parts: Vec::new(), points: BTreeMap::new() };
+        let mut m = Model { name: name.to_string(), voxel_size, size, palette: Vec::new(), parts: Vec::new(), points: BTreeMap::new(), source: None };
         m.parts.push(Part { name: "body".into(), parent: None, pivot: m.floor_centre(), voxels: vec![0; m.len()] });
         Ok(m)
     }
@@ -280,7 +283,7 @@ impl Model {
             .iter()
             .map(|(k, p)| (k.clone(), json!({ "at": p.at.map(round3), "part": p.part.map(|i| self.parts[i].name.clone()) })))
             .collect();
-        json!({
+        let mut v = json!({
             "format": FORMAT,
             "version": VERSION,
             "name": self.name,
@@ -289,7 +292,11 @@ impl Model {
             "palette": palette,
             "parts": parts,
             "points": points,
-        })
+        });
+        if let Some(src) = &self.source {
+            v["source"] = src.clone();
+        }
+        v
     }
 
     pub fn from_json(v: &Value) -> Result<Model, String> {
@@ -345,6 +352,7 @@ impl Model {
                 m.points.insert(k.clone(), Point { at, part });
             }
         }
+        m.source = v.get("source").filter(|s| s.is_object()).cloned();
         Ok(m)
     }
 
@@ -466,6 +474,7 @@ mod tests {
         let i = m.index(1, 2, 3);
         m.parts[0].voxels[i] = c;
         m.points.insert("top".into(), Point { at: [4.0, 4.0, 3.0], part: Some(0) });
+        m.source = Some(json!({ "script": "hq.js", "params": { "W": 80 } }));
         let back = Model::from_json(&m.to_json()).unwrap();
         assert_eq!(back, m);
     }

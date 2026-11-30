@@ -1,5 +1,5 @@
-//! The agent's voxel tools: `voxel_new`, `voxel_edit`, `voxel_palette`, `voxel_view` and
-//! `voxel_export`, over models saved as `<name>.vox.json` in the project (see `wundur-voxel`).
+//! The agent's voxel tools: `voxel_new`, `voxel_edit`, `voxel_script`, `voxel_palette`,
+//! `voxel_view` and `voxel_export`, over models saved as `<name>.vox.json` in the project (see `wundur-voxel`).
 //! Each call loads the file, changes it and saves it; the file before each change is kept in
 //! `.wundur/voxels/history/` so `voxel_edit` can undo.
 
@@ -68,6 +68,7 @@ pub fn run(cwd: &Path, tool: &str, args: &Value) -> VoxelReply {
         "voxel_palette" => palette(cwd, args),
         "voxel_view" => view(cwd, args),
         "voxel_export" => export(cwd, args),
+        "voxel_script" => script(cwd, args),
         _ => fail(format!("no voxel tool {tool}")),
     }
 }
@@ -214,7 +215,7 @@ fn edit(cwd: &Path, args: &Value) -> VoxelReply {
     VoxelReply { text: format!("{}\n{}", lines.join("\n"), summary(&m)), ..Default::default() }
 }
 
-fn set_palette(m: &mut Model, entries: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn set_palette(m: &mut Model, entries: &Value) -> Result<Vec<String>, String> {
     let list = entries.as_array().ok_or("palette is a list of { name, color, kind?, strength?, roughness? }")?;
     let mut said = Vec::new();
     for e in list {
@@ -301,6 +302,141 @@ fn palette(cwd: &Path, args: &Value) -> VoxelReply {
         return fail(e);
     }
     VoxelReply { text: format!("{}\n{}", said.join("; "), summary(&m)), ..Default::default() }
+}
+
+fn script(cwd: &Path, args: &Value) -> VoxelReply {
+    let given = args.get("model").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    if !given.ends_with(".vox.json") {
+        return fail("voxel_script needs model: a .vox.json path (made if it doesn't exist yet, with size)");
+    }
+    let path = resolve(cwd, given);
+    let existing = if path.is_file() {
+        match Model::load(&path) {
+            Ok(m) => Some(m),
+            Err(e) => return fail(e),
+        }
+    } else {
+        None
+    };
+    let rebuild = args.get("rebuild").and_then(Value::as_bool).unwrap_or(false);
+    let stored = existing.as_ref().and_then(|m| m.source.clone());
+
+    // The script: given inline (and saved to script_file when one is named), read from
+    // script_file, or, rebuilding, the file the model was built from.
+    let inline = args.get("script").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let file = args
+        .get("script_file")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if rebuild || inline.is_none() { stored.as_ref().and_then(|s| s["script"].as_str().map(str::to_string)) } else { None });
+    let source = match (inline, &file) {
+        (Some(src), Some(f)) => {
+            let fp = resolve(cwd, f);
+            if let Some(d) = fp.parent()
+                && let Err(e) = std::fs::create_dir_all(d)
+            {
+                return fail(e.to_string());
+            }
+            if let Err(e) = std::fs::write(&fp, src) {
+                return fail(format!("couldn't save the script to {f}: {e}"));
+            }
+            src.to_string()
+        }
+        (Some(src), None) => src.to_string(),
+        (None, Some(f)) => match std::fs::read_to_string(resolve(cwd, f)) {
+            Ok(s) => s,
+            Err(e) => return fail(format!("couldn't read the script {f}: {e}")),
+        },
+        (None, None) => return fail("voxel_script needs a script (or script_file, or rebuild: true on a model built from a script file)"),
+    };
+
+    // Params: what the model was built with (same script file), then what this call gives.
+    let mut params = serde_json::Map::new();
+    if let (Some(src), Some(f)) = (&stored, &file)
+        && src["script"].as_str() == Some(f.as_str())
+        && let Some(p) = src["params"].as_object()
+    {
+        params.extend(p.clone());
+    }
+    match args.get("params") {
+        Some(Value::Object(p)) => params.extend(p.clone()),
+        Some(Value::Null) | None => {}
+        Some(_) => return fail("params is an object of names and values, e.g. { \"W\": 80, \"levels\": 3 }"),
+    }
+
+    // The model to run on: empty (a generator: the same script and params always give the
+    // same model) or as it stands (a pass over it, like a colour pass).
+    let fresh = args.get("fresh").and_then(Value::as_bool).unwrap_or(file.is_some() || existing.is_none());
+    let size = match args.get("size").and_then(Value::as_array) {
+        Some(a) => {
+            let v: Vec<u32> = a.iter().filter_map(Value::as_u64).map(|n| n.min(100_000) as u32).collect();
+            if v.len() != 3 {
+                return fail("size is [x, y, z] in voxels");
+            }
+            Some([v[0], v[1], v[2]])
+        }
+        None => None,
+    };
+    let start = match (&existing, fresh) {
+        (Some(m), false) => {
+            if size.is_some_and(|s| s != m.size) {
+                return fail("size only applies to a fresh model; use voxel_edit resize to change this one's box");
+            }
+            m.clone()
+        }
+        (old, _) => {
+            let Some(size) = size.or(old.as_ref().map(|m| m.size)) else {
+                return fail("a new model needs size: [x, y, z] in voxels");
+            };
+            let voxel_size = args.get("voxel_size").and_then(Value::as_f64).map(|v| v as f32).or(old.as_ref().map(|m| m.voxel_size)).unwrap_or(0.0625);
+            let name = args.get("name").and_then(Value::as_str).map(str::to_string).or(old.as_ref().map(|m| m.name.clone())).unwrap_or_else(|| stem(&path));
+            let mut m = match Model::new(&name, voxel_size, size) {
+                Ok(m) => m,
+                Err(e) => return fail(e),
+            };
+            // Colours stay (by name and number), so a rebuild keeps what refers to them.
+            if let Some(old) = old {
+                m.palette = old.palette.clone();
+            }
+            m
+        }
+    };
+    let t = std::time::Instant::now();
+    let (mut m, ran) = match crate::voxel_script::run(start, &source, &params) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("The script failed, {e}. Nothing was changed.")),
+    };
+    let took = t.elapsed();
+    m.source = match &file {
+        Some(f) => Some(json!({ "script": f, "params": params })),
+        None if fresh => None,
+        None => m.source,
+    };
+    if path.is_file() {
+        remember(cwd, &path);
+    }
+    if let Err(e) = m.save(&path) {
+        return fail(e);
+    }
+    let mut text = format!(
+        "Ran the script{} in {} ms: {} shape calls, {} voxels changed{}.",
+        file.as_ref().map(|f| format!(" {f}")).unwrap_or_default(),
+        took.as_millis(),
+        ran.calls,
+        ran.changed,
+        if fresh { ", from an empty model" } else { "" }
+    );
+    if !params.is_empty() {
+        text.push_str(&format!(" Params: {}.", Value::Object(params)));
+    }
+    for line in &ran.log {
+        text.push_str(&format!("\nlog: {line}"));
+    }
+    text.push('\n');
+    text.push_str(&summary(&m));
+    VoxelReply { text, ..Default::default() }
 }
 
 fn mode_of(args: &Value) -> Result<Mode, String> {
@@ -428,6 +564,31 @@ mod tests {
         assert!(!r.failed, "{}", r.text);
         assert!(r.text.contains("12 triangles"), "{}", r.text);
         assert!(cwd.join("small-crate.glb").is_file());
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn scripts_build_variants_from_params_and_rebuild() {
+        let cwd = temp();
+        let script = "colour('stone', '#888888');\nfor (let k = 0; k < levels; k++) box('stone', [k, k*2, k], [W-1-k, k*2+1, D-1-k]);";
+        let r = run(&cwd, "voxel_script", &json!({ "model": "hq.vox.json", "size": [16, 16, 16], "script": script, "script_file": "voxel/hq.js", "params": { "levels": 3 } }));
+        assert!(!r.failed, "{}", r.text);
+        assert!(cwd.join("voxel/hq.js").is_file(), "the script is kept in its file");
+        let three = Model::load(&cwd.join("hq.vox.json")).unwrap();
+        assert_eq!(three.source.as_ref().unwrap()["params"]["levels"], 3);
+        // The same script with other params: a variant, from empty.
+        let r = run(&cwd, "voxel_script", &json!({ "model": "hq.vox.json", "rebuild": true, "params": { "levels": 1 } }));
+        assert!(!r.failed, "{}", r.text);
+        let one = Model::load(&cwd.join("hq.vox.json")).unwrap();
+        assert!(one.counts()[0] < three.counts()[0]);
+        // A failing script changes nothing and says the line.
+        let r = run(&cwd, "voxel_script", &json!({ "model": "hq.vox.json", "script": "box('stone', [0,0,0], [1,1,1]);\nnope();" }));
+        assert!(r.failed && r.text.contains("line 2"), "{}", r.text);
+        assert_eq!(Model::load(&cwd.join("hq.vox.json")).unwrap(), one);
+        // An inline pass on the model as it stands keeps what's there.
+        let r = run(&cwd, "voxel_script", &json!({ "model": "hq.vox.json", "script": "colour('dark', '#333333'); paint('box', { from: [0,0,0], to: [W-1,0,D-1], color: 'dark' });" }));
+        assert!(!r.failed, "{}", r.text);
+        assert_eq!(Model::load(&cwd.join("hq.vox.json")).unwrap().counts(), one.counts());
         let _ = std::fs::remove_dir_all(&cwd);
     }
 
