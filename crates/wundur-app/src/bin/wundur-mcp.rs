@@ -81,6 +81,7 @@ Its tools:\n\
 - ask_for_review: ask another agent for a read-only second opinion on work in this folder.\n\
 - list_sessions, send_message: reach the person's other open sessions (other agents, other folders); the person sees every message and may have to allow it.\n\
 - look_at_model: look at 3D models (GLB/glTF) yourself, from fixed angles, several side by side, with their facts and warnings; check every model you make or change with it. show_model: open one in the person's model viewer.\n\
+- voxel_new, voxel_edit, voxel_view, voxel_export: build a game asset from voxels with shape ops (props, kits, weapons, towers), look at it as you go, and write it as a low-poly GLB.\n\
 - pack_sprites: cut the sprites out of a sheet (one you made, with a plain or transparent background) and pack them into a game-ready sheet with its JSON; it opens for the person. show_sprite_sheet: open an existing sheet.\n\
 - The person's tool packs (make_image, edit_image, model_from_*, rig_model, music, sound_effect, voice_line and others) make game assets and more: search for them when a task needs one.\n\
 - ask_to_choose: when the person should pick between pictures or models you made (variants, an edit and its original), or confirm one, show them with this rather than describing them or asking in text. Ask when it is a matter of their taste or you are unsure; skip it when they said to just go ahead.\n\
@@ -202,6 +203,80 @@ fn tools() -> Value {
                 "properties": {
                     "model": { "type": "string", "description": "The model: a path in the project, absolute, or ~/..." },
                     "animation": { "type": "string", "description": "An animation to play as it opens (part of its name, e.g. walk)." },
+                },
+                "required": ["model"],
+            },
+        },
+        {
+            "name": "voxel_new",
+            "description": "Start a voxel model: a box of voxels (default 1/16 m each) saved as <name>.vox.json in the project, for game assets voxels suit (props, crates, barrels, weapons, building pieces, towers, trees, stylised scenery; not organic characters or anything thinner than about two voxels). Build it with voxel_edit, look at it with voxel_view, write the GLB with voxel_export. Coordinates are whole voxels from the box's lowest corner: x right, y up, z towards the front (the GLB's +Z front). Size the box to the asset with a little room; it can be resized later. Free and local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "The asset's name, e.g. \"Wooden crate\"." },
+                    "path": { "type": "string", "description": "Where to save it: a .vox.json path in the project, or a folder (the asset folder the game uses). Default: <name>.vox.json in the project folder." },
+                    "voxel_size": { "type": "number", "description": "Metres per voxel (default 0.0625, 1/16 m; 0.125 or 0.25 for chunkier assets). Keep one size across a kit." },
+                    "size": { "type": "array", "items": { "type": "integer" }, "description": "The box in voxels [x, y, z], each up to 256 (default [32, 32, 32])." },
+                    "palette": { "type": "array", "items": { "type": "object" }, "description": "Starting colours: [{ name, color: \"#rrggbb\", kind?: solid|emissive|glass, strength?, roughness? }]. Glass takes #rrggbbaa for its see-through amount." },
+                    "replace": { "type": "boolean", "description": "Start over when the file already exists." },
+                },
+                "required": ["name"],
+            },
+        },
+        {
+            "name": "voxel_edit",
+            "description": "Change a voxel model with a list of ops, run in order as one step (if any op fails, nothing changes). Op: { op: add|subtract|paint, shape, color (palette name, number, or a hex colour, added to the palette), part?, hollow? (wall thickness in voxels), mirror? (\"x\", \"z\", \"xz\": also done mirrored across the box's middle) } plus the shape's own fields, all in voxels: box { from, to } (corners inclusive); sphere { center, radius }; ellipsoid { center, radii: [x,y,z] }; cylinder { base, height, radius, radius_top?, axis?: x|y|z (default y) }; cone { base, height, radius, radius_top? (default 0) }; torus { center, radius, tube, axis? }; lathe { base, axis?, profile: [[radius, height], ...] } (a profile spun round the axis: vases, posts, barrels, domes); extrude { axis, polygon: [[a, b], ...], from, to } (polygon axes: for y they're x and z, for z x and y, for x z and y); line { from, to, radius? } (beams, pipes, ropes); voxels { at: [[x,y,z], ...] }. paint recolours filled voxels only. Other ops: copy { from, to, at, turn? (quarter turns about y), part?, to_part? }; move { by, part? }; replace { from: colour, color, part? }; clear { part? }; part { name, parent?, pivot? } (a separately moving piece: a lid, a door, a turret; ops then take part: name); point { name, at, part? } (a named spot like muzzle or door_hinge, exported as an empty node; at: null removes it). Also resize: { size, shift? } and undo: true (the last step back). Answers with the model's summary: palette, each part's voxel count and extent. Look at the result with voxel_view.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The .vox.json path." },
+                    "ops": { "type": "array", "items": { "type": "object" }, "description": "The ops, in order (up to 500)." },
+                    "resize": { "type": "object", "description": "{ size: [x, y, z], shift?: [x, y, z] }: a new box; shift moves every voxel first (to make room below or behind)." },
+                    "undo": { "type": "boolean", "description": "Undo the last change instead (each voxel_edit or voxel_palette call is one step)." },
+                },
+                "required": ["model"],
+            },
+        },
+        {
+            "name": "voxel_palette",
+            "description": "See or change a voxel model's palette: set adds or changes colours by name ({ name, color, kind?: solid|emissive|glass, strength?, roughness? }); from_image takes the main colours of a picture (concept art from make_image, say) so a model or a whole kit keeps to its colours. With neither, it answers with the model's summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The .vox.json path." },
+                    "set": { "type": "array", "items": { "type": "object" }, "description": "Colours to add or change, by name." },
+                    "from_image": { "type": "string", "description": "A picture to take colours from (its plain background is skipped)." },
+                    "count": { "type": "integer", "description": "How many colours to take from the picture (2 to 32, default 12)." },
+                    "prefix": { "type": "string", "description": "Name for the picture's colours, numbered (default c: c1, c2...)." },
+                },
+                "required": ["model"],
+            },
+        },
+        {
+            "name": "voxel_view",
+            "description": "Look at a voxel model as it stands: draws it from fixed angles (like look_at_model, default front, left side, back, three-quarter) and gives its summary. Use it after each few edits to check proportions, symmetry and gaps before going on. Free and quick.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The .vox.json path." },
+                    "views": { "type": "string", "description": "Camera angles, comma-separated: front, back, left, right, three-quarter, back-three-quarter, top, bottom." },
+                    "focus": { "type": "string", "description": "A close-up on a region of the box (front top, bottom, left front bottom) or x,y,z fractions of it." },
+                    "zoom": { "type": "number", "description": "How much closer a close-up is (default 3)." },
+                    "size": { "type": "integer", "description": "Pixels per view." },
+                },
+                "required": ["model"],
+            },
+        },
+        {
+            "name": "voxel_export",
+            "description": "Write a voxel model as a GLB for a game: block sheets by default, where each flat surface is one large quad with its voxels' colours in a texture (nearest filtering), so a painted crate is 12 triangles; one node per part at its pivot, points as empty nodes, front +Z, 1 unit = 1 m, standing on y = 0. mode palette instead merges only same-coloured faces onto a one-row palette texture (more triangles, a tiny texture). Check the result with look_at_model, and show_model it to the person.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "model": { "type": "string", "description": "The .vox.json path." },
+                    "out": { "type": "string", "description": "The GLB path (default: beside the model, <name>.glb)." },
+                    "mode": { "type": "string", "enum": ["sheets", "palette"], "description": "sheets (default) or palette." },
+                    "texel": { "type": "integer", "description": "sheets: texture pixels per voxel side (1 to 8, default 1)." },
                 },
                 "required": ["model"],
             },

@@ -71,6 +71,7 @@ pub mod snapshots;
 pub mod update;
 pub mod spelling;
 pub mod handoff;
+pub mod voxel_tools;
 pub mod parent;
 pub mod summary;
 pub mod symbols;
