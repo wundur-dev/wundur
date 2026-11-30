@@ -26,7 +26,7 @@ fn main() {
         return;
     };
     let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
@@ -49,13 +49,22 @@ fn main() {
                 // Wundur's own, then the person's (from the window; none when it is not there).
                 let mut all = tools().as_array().cloned().unwrap_or_default();
                 let theirs = ask(socket, token, &json!({ "list": true }));
-                all.extend(theirs.and_then(|v| v.get("tools").and_then(Value::as_array).cloned()).unwrap_or_default());
+                let theirs = theirs.and_then(|v| v.get("tools").and_then(Value::as_array).cloned()).unwrap_or_default();
+                remember_limits(&theirs);
+                all.extend(theirs);
                 Ok(json!({ "tools": all }))
             }
             "tools/call" => {
-                let tool = params.get("name").and_then(Value::as_str).unwrap_or_default();
+                // Each call on its own thread, answered when it ends: one call waiting (on an
+                // Allow card, a model job, the person's choice) never holds up the others.
+                let tool = params.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
                 let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-                Ok(call(socket, token, tool, &arguments))
+                let (socket, token, out) = (socket.clone(), token.clone(), out.clone());
+                std::thread::spawn(move || {
+                    let result = call(&socket, &token, &tool, &arguments);
+                    write(&out, &json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+                });
+                continue;
             }
             _ => Err(json!({ "code": -32601, "message": format!("unknown method {method}") })),
         };
@@ -63,10 +72,43 @@ fn main() {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
         };
-        if writeln!(out, "{answer}").and_then(|_| out.flush()).is_err() {
+        if !write(&out, &answer) {
             break;
         }
     }
+}
+
+/// One message to the agent, a whole line at a time (calls answer from several threads).
+fn write(out: &std::sync::Mutex<std::io::Stdout>, msg: &Value) -> bool {
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    writeln!(out, "{msg}").and_then(|_| out.flush()).is_ok()
+}
+
+/// The longest a call waits for the window before giving up with a clear error: longer than
+/// any tool's own limit (an Allow card is withdrawn after 10 minutes, a model job stops after
+/// 10), so it only fires when something went wrong.
+const CALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(25 * 60);
+/// What a tool of the person's may add on top of its own timeout: the Allow card's 10
+/// minutes and some slack.
+const ASK_AND_SLACK: u64 = 15 * 60;
+
+/// The person's tools' own timeouts (from the window's tool list), by name.
+static LIMITS: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
+fn remember_limits(tools: &[Value]) {
+    let mut limits = LIMITS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = limits.get_or_insert_with(Default::default);
+    for t in tools {
+        if let (Some(name), Some(secs)) = (t["name"].as_str(), t["_meta"]["wundur/timeoutSecs"].as_u64()) {
+            map.insert(name.to_string(), secs);
+        }
+    }
+}
+
+/// How long to wait for `tool`: [`CALL_LIMIT`], or longer for a tool whose own timeout is.
+fn limit_for(tool: &str) -> std::time::Duration {
+    let own = LIMITS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(tool).copied());
+    CALL_LIMIT.max(std::time::Duration::from_secs(own.unwrap_or(0).saturating_add(ASK_AND_SLACK)))
 }
 
 /// What every agent is told about these tools at the start of its session (Claude Code keeps
@@ -225,7 +267,7 @@ fn tools() -> Value {
         },
         {
             "name": "voxel_edit",
-            "description": "Change a voxel model with a list of ops, run in order as one step (if any op fails, nothing changes). Op: { op: add|subtract|paint, shape, color (palette name, number, or a hex colour, added to the palette), part?, hollow? (wall thickness in voxels), mirror? (\"x\", \"z\", \"xz\": also done mirrored across the box's middle) } plus the shape's own fields, all in voxels: box { from, to } (corners inclusive); sphere { center, radius }; ellipsoid { center, radii: [x,y,z] }; cylinder { base, height, radius, radius_top?, axis?: x|y|z (default y) }; cone { base, height, radius, radius_top? (default 0) }; torus { center, radius, tube, axis? }; lathe { base, axis?, profile: [[radius, height], ...] } (a profile spun round the axis: vases, posts, barrels, domes); extrude { axis, polygon: [[a, b], ...], from, to } (polygon axes: for y they're x and z, for z x and y, for x z and y); line { from, to, radius? } (beams, pipes, ropes); voxels { at: [[x,y,z], ...] }. paint recolours filled voxels only. Other ops: copy { from, to, at, turn? (quarter turns about y), part?, to_part? }; move { by, part? }; replace { from: colour, color, part? }; clear { part? }; part { name, parent?, pivot? } (a separately moving piece: a lid, a door, a turret; ops then take part: name); point { name, at, part? } (a named spot like muzzle or door_hinge, exported as an empty node; at: null removes it). Also resize: { size, shift? } and undo: true (the last step back). Answers with the model's summary: palette, each part's voxel count and extent. Look at the result with voxel_view.",
+            "description": "Change a voxel model with a list of ops, run in order as one step (if any op fails, nothing changes). Op: { op: add|subtract|paint, shape, color (palette name, number, or a hex colour, added to the palette), part?, hollow? (wall thickness in voxels), mirror? (\"x\", \"z\", \"xz\": also done mirrored across the box's middle) } plus the shape's own fields, all in voxels: box { from, to } (corners inclusive); sphere { center, radius }; ellipsoid { center, radii: [x,y,z] }; cylinder { base, height, radius, radius_top?, axis?: x|y|z (default y) }; cone { base, height, radius, radius_top? (default 0) }; torus { center, radius, tube, axis? }; lathe { base, axis?, profile: [[radius, height], ...] } (a profile spun round the axis: vases, posts, barrels, domes); extrude { axis, polygon: [[a, b], ...], from, to } (polygon axes: for y they're x and z, for z x and y, for x z and y); line { from, to, radius? } (beams, pipes, ropes); voxels { at: [[x,y,z], ...] }. paint recolours filled voxels only. Other ops: copy { from, to, at, turn? (quarter turns about y), part?, to_part? }; move { by, part? }; replace { from: colour, color, part? }; clear { part? }; part { name, parent?, pivot? } (a separately moving piece: a lid, a door, a turret; ops then take part: name); point { name, at, part? } (a named spot like muzzle or door_hinge, exported as an empty node; at: null removes it). Also resize: { size, shift? } and undo: true (the last step back). Answers with the model's summary: palette, each part's voxel count and extent. Look at the result with voxel_view. Keep it cheap: in the GLB colour is free and shape costs faces, so sculpt the silhouette and paint the detail (planks, bricks, panel lines, bracing); diagonal staircases and open lattices cost the most.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -373,7 +415,20 @@ fn ask(socket: &str, token: &str, payload: &Value) -> Option<Value> {
 /// One tool call, answered by the window (`{"text", "error", "images": [{"data", "mimeType"}]}`),
 /// as MCP's result.
 fn call(socket: &str, token: &str, tool: &str, arguments: &Value) -> Value {
-    match ask(socket, token, &json!({ "tool": tool, "arguments": arguments })) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (s, t, payload) = (socket.to_string(), token.to_string(), json!({ "tool": tool, "arguments": arguments }));
+    std::thread::spawn(move || {
+        let _ = tx.send(ask(&s, &t, &payload));
+    });
+    let limit = limit_for(tool);
+    let answered = match rx.recv_timeout(limit) {
+        Ok(a) => a,
+        Err(_) => {
+            let text = format!("Wundur didn't answer {tool} within {} minutes. Something went wrong on Wundur's side; the call was given up (check whether it made anything before trying again).", limit.as_secs() / 60);
+            return json!({ "content": [{ "type": "text", "text": text }], "isError": true });
+        }
+    };
+    match answered {
         Some(v) => {
             let text = v.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
             let mut content = vec![json!({ "type": "text", "text": text })];
@@ -383,5 +438,18 @@ fn call(socket: &str, token: &str, tool: &str, arguments: &Value) -> Value {
             json!({ "content": content, "isError": v.get("error").and_then(Value::as_bool).unwrap_or(false) })
         }
         None => json!({ "content": [{ "type": "text", "text": "Wundur is not answering (its window may have closed)." }], "isError": true }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_tool_of_the_persons_gets_longer_than_the_default() {
+        remember_limits(&[json!({ "name": "render_film", "_meta": { "wundur/timeoutSecs": 3600 } }), json!({ "name": "quick", "_meta": { "wundur/timeoutSecs": 5 } })]);
+        assert_eq!(limit_for("render_film"), std::time::Duration::from_secs(3600 + ASK_AND_SLACK));
+        assert_eq!(limit_for("quick"), CALL_LIMIT);
+        assert_eq!(limit_for("look_at_model"), CALL_LIMIT);
     }
 }

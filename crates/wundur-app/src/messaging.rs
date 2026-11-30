@@ -75,7 +75,7 @@ pub enum Decision {
 }
 
 /// The sessions in the window, from the window's shell.
-fn peers(cx: &App) -> Vec<Peer> {
+pub(crate) fn peers(cx: &App) -> Vec<Peer> {
     let shell = cx.try_global::<crate::control::ControlTargets>().and_then(|t| t.workspace.as_ref().map(|(_, s)| s.clone()));
     shell.and_then(|s| s.upgrade()).map(|s| s.read(cx).directory(cx)).unwrap_or_default()
 }

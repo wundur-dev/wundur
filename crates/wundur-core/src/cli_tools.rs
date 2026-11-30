@@ -146,6 +146,8 @@ pub fn describe(tool: &Tool) -> Value {
         "name": tool.name,
         "description": tool.description,
         "inputSchema": { "type": "object", "properties": props, "required": required },
+        // How long a run may take, so the tool server waits that long for it (and no longer).
+        "_meta": { "wundur/timeoutSecs": tool.timeout().as_secs() },
     })
 }
 
