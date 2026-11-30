@@ -21,6 +21,13 @@ use crate::agent_session::AgentSession;
 use crate::hooks::Reply;
 use crate::messaging::Decision;
 
+/// An Allow card unanswered this long goes to the person's inbox too (it may be in a session
+/// they aren't looking at).
+const ASK_NOTICE: std::time::Duration = std::time::Duration::from_secs(30);
+/// An Allow card unanswered this long is withdrawn, and the agent is told so: a call never
+/// waits on a card nobody sees.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Output kept, at most (a tool printing more is cut there).
 const MAX_OUTPUT: usize = 100_000;
 /// Images sent back, at most, and their size each.
@@ -142,9 +149,44 @@ pub fn call(session: Entity<AgentSession>, name: &str, args: Value, reply: Optio
         let id = runs.next;
         runs.pending.insert(id, Pending { session: session.downgrade(), tool: tool.clone(), job, reply });
         session.update(cx, |s, cx| s.note_tool_run(id, &tool.name, &shown, SendState::Asking, cx));
+        watch_ask(id, session.clone(), tool.name.clone(), cx);
         return;
     }
     start(&session, tool, job, reply, cx);
+}
+
+/// While run `id` waits for the person: a notice in their inbox after [`ASK_NOTICE`], and the
+/// card withdrawn after [`ASK_LIMIT`], with the agent told why.
+fn watch_ask(id: u64, session: Entity<AgentSession>, tool: String, cx: &mut App) {
+    let weak = session.downgrade();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(ASK_NOTICE).await;
+        let waiting = cx.update(|cx| cx.try_global::<Runs>().is_some_and(|r| r.pending.contains_key(&id)));
+        if !waiting {
+            return;
+        }
+        cx.update(|cx| {
+            let Some(session) = weak.upgrade() else { return };
+            if let Some(peer) = crate::messaging::peers(cx).into_iter().find(|p| p.session == session) {
+                let body = format!("Its agent wants to run {tool} and is waiting for Allow or Deny on the card in that session's chat.");
+                crate::inbox::add(peer.number, peer.name.clone(), format!("{tool} waits for your OK"), body, crate::inbox::Kind::NeedsYou, Vec::new(), cx);
+            }
+        });
+        cx.background_executor().timer(ASK_LIMIT.saturating_sub(ASK_NOTICE)).await;
+        cx.update(|cx| {
+            let Some(p) = cx.default_global::<Runs>().pending.remove(&id) else { return };
+            let minutes = ASK_LIMIT.as_secs() / 60;
+            if let Some(session) = p.session.upgrade() {
+                session.update(cx, |s, cx| s.set_tool_run(id, SendState::Failed(format!("not answered within {minutes} minutes")), cx));
+            }
+            let text = format!(
+                "Not run: the person didn't answer the Allow card for {} within {minutes} minutes, so it was withdrawn (nothing was spent). Ask them in the chat whether to run it, then call it again.",
+                p.tool.name
+            );
+            answer(p.reply, text, true, Vec::new());
+        });
+    })
+    .detach();
 }
 
 /// The person's answer to run `id`.
