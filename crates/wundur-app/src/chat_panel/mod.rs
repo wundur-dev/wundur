@@ -521,6 +521,11 @@ impl ChatPanel {
         } else if new_len < old_len {
             self.list.splice(new_len.max(from)..old_len, 0);
         }
+        // The list holds a row for every row, whatever was missed before: short of them, the
+        // newest never show and each new one brings an old one into view instead.
+        if self.list.item_count() != new_len {
+            self.list.reset(new_len);
+        }
         self.list_len = new_len;
         self.rows = new;
         self.synced_items = items;
@@ -551,37 +556,49 @@ impl ChatPanel {
                 if crate::perf::enabled() {
                     eprintln!("wundur: earlier part ({} items) read in {:.0} ms", items.len(), started.elapsed().as_secs_f64() * 1000.0);
                 }
-                let at = p.session.read(cx).chat.items.iter().position(|i| matches!(i, Item::Earlier { from: f, .. } if *f == from));
-                let Some(ix) = at else { return };
-                let n = items.len();
-                let rev = p.session.update(cx, |s, _| {
-                    s.chat.items.splice(ix..ix + 1, items);
-                    s.attach_summaries();
-                    s.chat.revision += 1;
-                    s.chat.revision
-                });
-                let top = p.list.logical_scroll_top();
-                // Its row, and the rows of what replaced it (the items after it moved down: the
-                // pieces kept by index are made again).
-                let at = p.rows.iter().position(|r| r.item == ix).unwrap_or(ix);
-                p.pieces.clear();
-                let (rows, items) = p.make_rows(cx);
-                let added = rows.iter().filter(|r| r.item >= ix && r.item < ix + n).count();
-                p.list.splice(at..at + 1, added);
-                p.list_len = rows.len();
-                p.rows = rows;
-                p.synced_items = items;
-                // Reached by scrolling up: carry on from its newest item. Jumped to the very top:
-                // stay at its start.
-                if top.item_ix == at && at > 0 && added > 0 {
-                    p.list.scroll_to(ListOffset { item_ix: at + added - 1, offset_in_item: px(0.) });
-                }
-                p.last_revision = rev;
-                p.earlier_read_in(from, ix, cx);
-                cx.notify();
+                p.put_earlier(from, items, cx);
             });
         })
         .detach();
+    }
+
+    /// Put an earlier part's items in place of its placeholder, and tell the list.
+    fn put_earlier(&mut self, from: u64, items: Vec<Item>, cx: &mut Context<Self>) {
+        // What came while the part was read (a turn going on) is told to the list first, so
+        // what changes below is only the part's.
+        self.sync_rows(cx);
+        let at = self.session.read(cx).chat.items.iter().position(|i| matches!(i, Item::Earlier { from: f, .. } if *f == from));
+        let Some(ix) = at else { return };
+        let n = items.len();
+        let rev = self.session.update(cx, |s, _| {
+            s.chat.items.splice(ix..ix + 1, items);
+            s.attach_summaries();
+            s.chat.revision += 1;
+            s.chat.revision
+        });
+        let top = self.list.logical_scroll_top();
+        // Its row, and the rows of what replaced it (the items after it moved down: the
+        // pieces kept by index are made again).
+        let at = self.rows.iter().position(|r| r.item == ix).unwrap_or(ix);
+        let old_len = self.rows.len();
+        self.pieces.clear();
+        let (rows, items) = self.make_rows(cx);
+        let part = rows.iter().filter(|r| r.item >= ix && r.item < ix + n).count();
+        // Every row that is new goes in at the part's place: the part's, and the summaries and
+        // cards put back with it (anywhere in the chat). Counted as the part's alone, the list
+        // was left short of the rows and never showed the newest.
+        self.list.splice(at..at + 1, (rows.len() + 1).saturating_sub(old_len));
+        self.list_len = rows.len();
+        self.rows = rows;
+        self.synced_items = items;
+        // Reached by scrolling up: carry on from its newest item. Jumped to the very top:
+        // stay at its start.
+        if top.item_ix == at && at > 0 && part > 0 {
+            self.list.scroll_to(ListOffset { item_ix: at + part - 1, offset_in_item: px(0.) });
+        }
+        self.last_revision = rev;
+        self.earlier_read_in(from, ix, cx);
+        cx.notify();
     }
 
     /// The whole conversation (or the watched subagent's) on the clipboard as Markdown. Parts
@@ -1295,4 +1312,56 @@ fn write_items(
         })
         .detach();
     }))
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::{AgentSession, ChatPanel, Item};
+    use gpui_kit::{AppContext, TestAppContext};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn said(text: &str) -> Item {
+        Item::Assistant { text: text.into(), streaming: false }
+    }
+
+    /// An earlier part read in while the turn went on (the restored, long session): the list
+    /// holds a row for every row after, so the newest show.
+    #[gpui_kit::test]
+    fn an_earlier_part_read_in_leaves_the_list_a_row_for_every_row(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            cx.set_global(crate::AppSettings(std::rc::Rc::new(std::cell::RefCell::new(wundur_core::settings::Settings::load(None)))));
+            cx.set_global(crate::backends::Backends(crate::backends::registry()));
+        });
+        let mut panel = None;
+        cx.update(|cx| {
+            let backend = crate::backends::backend(None, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                let session = cx.new(|_| AgentSession::new(Arc::new(wundur_core::host::LocalHost), backend, PathBuf::from("/")));
+                session.update(cx, |s, _| {
+                    s.chat.items = vec![Item::Earlier { from: 0, to: 10, messages: 2 }, Item::User("now".into()), said("Working on it.")];
+                });
+                let p = cx.new(|cx| ChatPanel::new(session, window, cx));
+                panel = Some(p.clone());
+                p
+            })
+            .unwrap();
+        });
+        let panel = panel.unwrap();
+        cx.update(|cx| {
+            panel.update(cx, |p, cx| {
+                p.sync_rows(cx);
+                assert_eq!(p.list.item_count(), 3);
+                // The turn goes on while the part is read.
+                p.session.update(cx, |s, _| {
+                    s.chat.items.push(said("Done."));
+                    s.chat.items.push(Item::User("and then?".into()));
+                });
+                p.put_earlier(0, vec![Item::User("before".into()), said("Earlier reply.")], cx);
+                assert_eq!(p.rows.len(), 6);
+                assert_eq!(p.list.item_count(), p.rows.len(), "the list is short of the rows: the newest don't show");
+            });
+        });
+    }
 }
