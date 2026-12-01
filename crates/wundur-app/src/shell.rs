@@ -3124,6 +3124,21 @@ impl Shell {
         cx.notify();
     }
 
+    /// An existing folder as a project: the system's folder picker, then the folder is kept as a
+    /// project (named after it) and the browser opens there to start its first session.
+    fn open_folder_as_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(folder) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |s, window, cx| {
+                add_project(folder.clone(), cx);
+                s.open_browser(Arc::new(LocalHost), folder, None, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// The Play link sheet for the shown session's folder: its web build and its one link.
     fn open_play_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ws) = self.active_workspace() else { return };
@@ -3358,12 +3373,15 @@ impl Shell {
             .ghost()
             .tooltip("More")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
+                let (w1, w2, w3, w4, w5) = (weak.clone(), weak.clone(), weak.clone(), weak.clone(), weak.clone());
                 menu.item(PopupMenuItem::new("Go to Session…").icon(Icon::new(IconName::Search)).action(Box::new(crate::actions::SwitchSession)).on_click(move |_, window, cx| {
                     let _ = w1.update(cx, |s, cx| s.open_switcher(window, cx));
                 }))
                 .item(PopupMenuItem::new("New Project…").icon(Icon::new(gpui_kit::assets::IconName::FolderPlus)).on_click(move |_, window, cx| {
                     let _ = w2.update(cx, |s, cx| s.new_project(window, cx));
+                }))
+                .item(PopupMenuItem::new("Open Folder as Project…").icon(Icon::new(IconName::FolderOpen)).action(Box::new(crate::actions::OpenProject)).on_click(move |_, window, cx| {
+                    let _ = w5.update(cx, |s, cx| s.open_folder_as_project(window, cx));
                 }))
                 .separator()
                 .item(PopupMenuItem::new(if tools { "Hide Panels" } else { "Show Panels" }).action(Box::new(crate::actions::ToggleSidebar)).on_click(move |_, _, cx| {
@@ -4156,6 +4174,14 @@ impl Shell {
                             .tooltip("New project: a folder, its sessions grouped under it")
                             .on_click(cx.listener(|s, _, window, cx| s.new_project(window, cx))),
                     )
+                    .child(
+                        Button::new("project-open")
+                            .icon(IconName::FolderOpen)
+                            .xsmall()
+                            .ghost()
+                            .tooltip("Open an existing folder as a project (Cmd+Shift+O)")
+                            .on_click(cx.listener(|s, _, window, cx| s.open_folder_as_project(window, cx))),
+                    )
                     .child(self.list_menu(cx)),
             )
             .child(
@@ -4610,6 +4636,7 @@ impl Render for Shell {
                     b.update(cx, |b, cx| b.choose_folder(w, cx));
                 }
             }))
+            .on_action(cx.listener(|s, _: &OpenProject, w, cx| s.open_folder_as_project(w, cx)))
             .on_action(cx.listener(|s, _: &RenameFolder, w, cx| {
                 if let Some(ws) = s.active_workspace() {
                     let (host, root) = {

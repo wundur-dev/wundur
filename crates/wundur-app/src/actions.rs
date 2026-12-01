@@ -9,6 +9,7 @@ actions!(
         ShowSettings,
         Quit,
         OpenFolder,
+        OpenProject,
         Save,
         CloseTab,
         ToggleSidebar,
@@ -68,6 +69,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
+        KeyBinding::new("cmd-shift-o", OpenProject, None),
         KeyBinding::new("cmd-s", Save, None),
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -135,6 +137,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
         ]),
         Menu::new("File").items([
             MenuItem::action("Open Folder...", OpenFolder),
+            MenuItem::action("Open Folder as Project…", OpenProject),
             MenuItem::action("Save", Save),
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::action("Rename Tab", RenameTab),
