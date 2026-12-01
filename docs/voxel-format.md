@@ -48,7 +48,8 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
   1 (matte). Names are 1 to 48 of `a-z 0-9 _ -`.
 - **`parts`:** 1 to 32. Names follow the same rule and are unique. A `parent` must be listed
   before its child. `pivot` is in voxels (fractions allowed), **absolute in the box**, not
-  relative to the parent.
+  relative to the parent. A new model's first part is **`body`**, pivot at the floor middle;
+  ops and script calls without a `part` go to the first part.
 - **`voxels`:** every part covers the **whole box**. The data is base64 of run-length pairs:
   - a run length, as an unsigned LEB128 varint (7 bits a byte, low bits first, top bit set
     when more bytes follow);
@@ -58,7 +59,8 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
   cross row and layer ends. The runs must add up to exactly `size_x * size_y * size_z`. A
   palette index above the palette's length is an error.
 - **`points`:** up to 64 named positions, in voxels, absolute in the box. A point with a `part`
-  moves with that part.
+  moves with that part. A point may lie **outside the box** (a muzzle tip, an attach point
+  beyond the model); only voxels must be inside.
 - **`source`** (optional): `{ "script": "voxel/hq.js", "params": { "levels": 3 } }` when
   `voxel_script` built the model from a script file. The script plus its params are the
   model's real source and the voxels are their output: `voxel_script` with `rebuild: true`
@@ -83,8 +85,15 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
     (`texel` makes it more), with a pixel of padding round each patch. The sampler asks for
     nearest filtering and clamping.
   - The **palette** mode merges only faces of one colour, onto a one-row palette texture.
-  - Glowing voxels add an emissive texture. Where a quad's edge meets the corners of smaller
-    quads, those corners are added to the edge, so no cracks open.
+  - Glowing voxels add an emissive texture.
+- **Seams.** Where a big quad's edge meets the corners of smaller quads (a T-junction), those
+  corners are added to the edge, so no hairline cracks open; the big quad then takes more
+  than two triangles. On a detailed model this is about a quarter of the triangles (a
+  5-level tower: 1,047 quads, 2,832 triangles, 738 of them closing seams); `voxel_export`
+  reports the number. `seams: "open"` leaves them out: exactly 2 triangles a quad (2,094 on
+  that tower), with a risk of cracks along those edges, most visible close up and at grazing
+  angles. Fine for small props seen from a game camera; keep them closed for anything big
+  or seen close.
 
 ## Scripts
 
@@ -93,7 +102,44 @@ against a model. The shapes are functions that apply at once, so `get(x, y, z)` 
 script has built so far. Params become globals, and `W`, `H`, `D` and `VOXEL` give the box. See
 the tool's description for the full list. An error names the script line and leaves the model
 as it was. `rand()` is seeded (`params.seed`), so a script and its params always give the same
-model.
+model. A run may make 200,000 shape calls; reads (`get`, `exposed`) don't count.
+
+## Colour passes
+
+A colour pass is a few ops, not a call per voxel. `paint` (and `add`) take a **`where`**
+that narrows them to voxels matching all of:
+
+| Key | Matches |
+|---|---|
+| `color` | the voxel's colour (a name, or a list) |
+| `exposed` | an open face (nothing of any part beyond it): `top`, `bottom`, `side`, `front`, `back`, `+x`…`-z`, `any`, or a list |
+| `buried` | `true`: no open face; `false`: at least one |
+| `x`, `y`, `z` | a coordinate, or `[from, to]` (`null` for open-ended) |
+| `under` | an open side with something within `n` voxels above (under ledges, eaves) |
+| `chance` | a seeded share, 0 to 1 |
+| `pattern` | `{ courses, block?, stagger? }`: mortar lines, every `courses`-th row and every `block`-th voxel along a face |
+
+`where` is tested on the model as it was before the op. The colour can be one `color`;
+`colors` (a seeded pick each voxel); `noise: { colors, scale }` (patches about `scale` voxels
+across); or for paint `lighten`/`darken` (0 to 1) or `tint: { color, amount }`, a shade of
+each voxel's own colour. Shades join the palette named after their colour (`stone-d20`) and
+are reused. `seed` changes picks, noise and chance. With no `from`, `paint` covers the whole
+box (`shape: "all"`).
+
+```js
+shade([
+  { where: { color: 'stone', exposed: 'top' }, lighten: 0.12 },
+  { where: { color: 'stone', exposed: 'side', y: [0, 3] }, darken: 0.3 },
+  { where: { color: 'stone', exposed: 'side', pattern: { courses: 6, block: 8, stagger: true } }, darken: 0.12 },
+]);
+```
+
+In a script, `shade(rules)` runs one paint per rule in order. A voxel a rule recoloured no
+longer matches a later rule's `where.color`, so rules on base colours read first match wins.
+`exposed(x, y, z, part?)` gives a voxel's open faces as `FACES` bits (`px 1, nx 2, py 4, ny 8,
+pz 16, nz 32`; `top`, `bottom`, `front`, `back`, `sides`, `any`). `setMany(color, [[x, y, z],
+...])` and `paintMany` write many voxels in one call. On the 56×88×56 tower above, an 11-op
+pass that resets the stone and shades it again takes about 0.1 s.
 
 ## Building cheap models
 

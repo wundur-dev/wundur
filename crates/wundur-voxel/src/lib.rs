@@ -6,8 +6,9 @@
 pub mod edit;
 pub mod glb;
 pub mod model;
+pub mod paint;
 pub mod palette;
 pub mod sheets;
 
 pub use model::{Kind, Material, Model};
-pub use sheets::Mode;
+pub use sheets::{Mode, Seams};

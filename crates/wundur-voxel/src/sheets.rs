@@ -20,6 +20,17 @@ pub enum Mode {
     Palette,
 }
 
+/// What to do where a quad's edge meets the corners of smaller quads (a T-junction).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Seams {
+    /// Add those corners to its edge, so no hairline cracks can show (one more triangle each).
+    #[default]
+    Closed,
+    /// Leave them: two triangles a quad, but some engines show hairline cracks or sparkles
+    /// along those edges, mostly at a distance.
+    Open,
+}
+
 /// Largest atlas side, in pixels.
 pub const MAX_ATLAS: u32 = 8192;
 const PAD: u32 = 1;
@@ -51,6 +62,8 @@ pub struct Baked {
     /// The roughness of every colour, when it doesn't vary.
     pub roughness_all: f32,
     pub quads: usize,
+    /// Triangles added to close seams (0 with [`Seams::Open`]).
+    pub seam_triangles: usize,
 }
 
 /// One rectangle of faces before it is placed in the atlas.
@@ -117,7 +130,7 @@ fn quads(m: &Model, part: usize, mode: Mode) -> Vec<Quad> {
                     }
                 }
                 let plane = k + positive as i32;
-                for (a0, b0, w, h) in rectangles(&mut key, su, sv) {
+                for (a0, b0, w, h) in best_rectangles(&key, su, sv) {
                     let glass = is_glass(m, col[b0 * su + a0]);
                     let colours = match mode {
                         Mode::Palette => vec![col[b0 * su + a0]],
@@ -135,6 +148,20 @@ fn quads(m: &Model, part: usize, mode: Mode) -> Vec<Quad> {
         }
     }
     out
+}
+
+/// [`rectangles`] scanning along rows and along columns; whichever needs fewer.
+fn best_rectangles(key: &[u16], w: usize, h: usize) -> Vec<(usize, usize, usize, usize)> {
+    let mut rows = key.to_vec();
+    let by_rows = rectangles(&mut rows, w, h);
+    let mut cols = vec![0u16; w * h];
+    for b in 0..h {
+        for a in 0..w {
+            cols[a * h + b] = key[b * w + a];
+        }
+    }
+    let by_cols = rectangles(&mut cols, h, w);
+    if by_cols.len() < by_rows.len() { by_cols.into_iter().map(|(b, a, rh, rw)| (a, b, rw, rh)).collect() } else { by_rows }
 }
 
 /// Cover the non-zero cells of `key` (`w × h`, row by row) with rectangles of one key each:
@@ -211,7 +238,7 @@ fn pack(sizes: &[(u32, u32)]) -> Result<Packed, String> {
 }
 
 /// Bake every part of `m`. `texel` is pixels per voxel side in sheets mode (1 to 8).
-pub fn bake(m: &Model, mode: Mode, texel: u32) -> Result<Baked, String> {
+pub fn bake(m: &Model, mode: Mode, texel: u32, seams: Seams) -> Result<Baked, String> {
     let t = texel.clamp(1, 8);
     let mut per_part: Vec<Vec<Quad>> = (0..m.parts.len()).map(|p| quads(m, p, mode)).collect();
     let palette_w = (m.palette.len().max(1) as u32).next_power_of_two();
@@ -298,9 +325,10 @@ pub fn bake(m: &Model, mode: Mode, texel: u32) -> Result<Baked, String> {
     let mut count = 0;
     for (pi, qs) in per_part.iter().enumerate() {
         count += qs.len();
-        parts.push(mesh_part(m, pi, qs, mode, t, (aw, ah)));
+        parts.push(mesh_part(m, pi, qs, mode, t, (aw, ah), seams));
     }
-    Ok(Baked { parts, base, emissive, roughness, roughness_all, quads: count })
+    let tris: usize = parts.iter().map(|p| (p.solid.indices.len() + p.glass.indices.len()) / 3).sum();
+    Ok(Baked { parts, base, emissive, roughness, roughness_all, quads: count, seam_triangles: tris.saturating_sub(2 * count) })
 }
 
 /// Metres of a voxel-space point, relative to a part's pivot: the box is centred on x and
@@ -316,7 +344,7 @@ pub fn world_metres(m: &Model, p: [f32; 3]) -> [f32; 3] {
     to_metres(m, p, m.floor_centre())
 }
 
-fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): (u32, u32)) -> PartMesh {
+fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): (u32, u32), seams: Seams) -> PartMesh {
     // Every corner of every quad, by the line it lies on: (axis of the line, the other two
     // coordinates) -> positions along it.
     let mut lines: HashMap<(usize, i32, i32), Vec<i32>> = HashMap::new();
@@ -331,7 +359,10 @@ fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): 
     for q in qs {
         for (a, b) in [(q.u0, q.v0), (q.u1, q.v0), (q.u1, q.v1), (q.u0, q.v1)] {
             let p = corner(q, a, b);
-            for axis in 0..3 {
+            // Only along the quad's own edges (its two axes): a corner only touching a line at
+            // a point shares no edge with what lies along it, so no crack can open there.
+            let (qu, qv) = across(q.axis);
+            for axis in [qu, qv] {
                 let (x, y) = across(axis);
                 lines.entry((axis, p[x], p[y])).or_default().push(p[axis]);
             }
@@ -351,6 +382,9 @@ fn mesh_part(m: &Model, part: usize, qs: &[Quad], mode: Mode, t: u32, (aw, ah): 
         for i in 0..4 {
             let (a, b) = (ring[i], ring[(i + 1) % 4]);
             outline.push(a);
+            if seams == Seams::Open {
+                continue;
+            }
             let (pa, pb) = (corner(q, a.0, a.1), corner(q, b.0, b.1));
             let along = if a.0 != b.0 { u } else { v };
             let (x, y) = across(along);
@@ -479,7 +513,7 @@ mod tests {
         let pts = [(0, 0), (1, 0), (3, 0), (4, 0), (4, 1), (4, 3), (2, 3), (0, 3), (0, 2)];
         let t = clip_ears(&pts).unwrap();
         assert_eq!(t.len(), pts.len() - 2);
-        let area: i64 = t.iter().map(|&[a, b, c]| ((pts[b].0 - pts[a].0) as i64 * (pts[c].1 - pts[a].1) as i64 - (pts[b].1 - pts[a].1) as i64 * (pts[c].0 - pts[a].0) as i64)).sum();
+        let area: i64 = t.iter().map(|&[a, b, c]| (pts[b].0 - pts[a].0) as i64 * (pts[c].1 - pts[a].1) as i64 - (pts[b].1 - pts[a].1) as i64 * (pts[c].0 - pts[a].0) as i64).sum();
         assert_eq!(area, 2 * 12, "the triangles cover the rectangle exactly, all one way round");
     }
     use serde_json::json;
@@ -500,9 +534,9 @@ mod tests {
             ],
         )
         .unwrap();
-        let sheets = bake(&m, Mode::Sheets, 1).unwrap();
+        let sheets = bake(&m, Mode::Sheets, 1, Seams::Closed).unwrap();
         assert_eq!(tris(&sheets), 12, "colour doesn't split sheets");
-        let palette = bake(&m, Mode::Palette, 1).unwrap();
+        let palette = bake(&m, Mode::Palette, 1, Seams::Closed).unwrap();
         assert!(tris(&palette) > 12, "palette mode splits by colour");
     }
 
@@ -517,7 +551,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let b = bake(&m, Mode::Sheets, 1).unwrap();
+        let b = bake(&m, Mode::Sheets, 1, Seams::Closed).unwrap();
         // Solid 2×1×1 bar: 6 faces, the +x end against glass still shows. Glass cube: its
         // -x face touches the solid and is hidden, so 5.
         assert_eq!(b.parts[0].solid.indices.len() / 6, 6);
@@ -537,7 +571,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let b = bake(&m, Mode::Sheets, 1).unwrap();
+        let b = bake(&m, Mode::Sheets, 1, Seams::Closed).unwrap();
         // The slab's long side faces get the corners of... nothing; but the top pieces share
         // edges with each other at different lengths, so some quads are fans.
         let p = &b.parts[0].solid;
@@ -556,7 +590,7 @@ mod tests {
     fn winding_faces_outward() {
         let mut m = Model::new("w", 1.0, [1, 1, 1]).unwrap();
         apply(&mut m, &[json!({ "op": "add", "shape": "box", "from": [0, 0, 0], "to": [0, 0, 0], "color": "#ffffff" })]).unwrap();
-        let b = bake(&m, Mode::Sheets, 1).unwrap();
+        let b = bake(&m, Mode::Sheets, 1, Seams::Closed).unwrap();
         let p = &b.parts[0].solid;
         for (t, n) in p.indices.chunks(3).map(|t| (t, p.normals[t[0] as usize])) {
             let [a, b2, c] = [p.positions[t[0] as usize], p.positions[t[1] as usize], p.positions[t[2] as usize]];
