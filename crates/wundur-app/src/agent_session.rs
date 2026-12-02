@@ -424,12 +424,6 @@ impl AgentSession {
         cx.notify();
     }
 
-    /// Cost when it is billed per use (or the setting says always), else how full the context
-    /// is. `None` before there is anything to show.
-    pub fn spend(&self, cx: &App) -> Option<Spend> {
-        self.spend_as(shows_cost(self.per_use, cx))
-    }
-
     /// What it used, as cost (`cost`) or as how full its context is.
     pub fn spend_as(&self, cost: bool) -> Option<Spend> {
         if cost {

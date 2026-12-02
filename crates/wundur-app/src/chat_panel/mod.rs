@@ -839,56 +839,13 @@ impl ChatPanel {
 
     fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, hover) = (theme.muted_foreground, theme.secondary_hover);
+        let muted = theme.muted_foreground;
         let session = self.session.read(cx);
         let permission_prompts = session.backend.capabilities().permission_prompts;
         let chat = &session.chat;
         // The agent's own status word, unless the working line by Send already says it.
         let status = chat.status.clone().filter(|_| self.working_label(cx).is_none());
-        // Cost when billed per use (or the setting says so), else how full the context is.
-        let setting = cx.global::<crate::AppSettings>().0.borrow().cost_display.clone();
-        let current = session.spend(cx);
-        let showing_context = matches!(current, Some(Spend::Context { .. }));
-        let (spend, spend_tip) = match current {
-            Some(Spend::Cost { total, turn, estimated }) => {
-                // "~": worked out from token counts and published prices.
-                let est = if estimated { "~" } else { "" };
-                let turn = turn.map(|c| format!("turn {est}${c:.4} · ")).unwrap_or_default();
-                let tokens = chat.last_turn_tokens.map(|(i, o)| format!(" · {}k in / {o} out", i / 1000)).unwrap_or_default();
-                (
-                    Some(format!("{turn}total {est}${total:.4}{tokens}")),
-                    if estimated { "Estimated from token counts and published per-token prices" } else { "As the agent reported it" },
-                )
-            }
-            // How much of the model's context the conversation fills: "180k of 1M context".
-            Some(Spend::Context { tokens, window, fill, .. }) => (
-                Some(format!("{} of {} context", short_tokens(tokens), short_tokens(window))),
-                match fill {
-                    Fill::Room => "The conversation as of the last request, against the model's context window",
-                    Fill::Filling => "The conversation as of the last request, against the model's context window: filling up",
-                    Fill::Nearly => "The conversation as of the last request, against the model's context window: the agent compacts it soon",
-                },
-            ),
-            None => (None, ""),
-        };
-        // Amber, then red, on the way to where the agent compacts by itself.
-        let used = session.context_use();
-        let fill = used.map(|u| u.fill()).unwrap_or(Fill::Room);
-        let spend_color = match fill {
-            Fill::Filling if showing_context => theme.warning,
-            Fill::Nearly if showing_context => theme.danger,
-            _ => muted,
-        };
         let compact = session.backend.compact_command().is_some();
-        let offer_compact = compact && fill != Fill::Room;
-        let spend_tip = format!(
-            "{spend_tip}. Cost shows: {}. Click to change.",
-            match setting.as_str() {
-                "always" => "always",
-                "never" => "never (context instead)",
-                _ => "auto (only when billed per use)",
-            }
-        );
         let weak = cx.entity().downgrade();
         let weak_session = self.session.downgrade();
         // Where its agent may write, for the menu: kept to the folder (and the folders allowed
@@ -920,59 +877,6 @@ impl ChatPanel {
             .children(self.render_effort_control(cx).map(|e| div().flex_none().child(e)))
             .children(permission_prompts.then(|| div().flex_none().child(self.render_mode_button(cx))))
             .child(div().flex_1().min_w_0().truncate().children(status))
-            .when_some(spend, |d, spend| {
-                d.child(
-                    div()
-                        .id("spend")
-                        .flex_none()
-                        .px_1()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .hover(|d| d.bg(hover))
-                        .text_color(spend_color)
-                        .child(spend)
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(spend_tip.clone()).build(w, cx))
-                        .on_click(|_, window, cx| {
-                            // Auto, then always, then never.
-                            let settings = cx.global::<crate::AppSettings>().0.clone();
-                            let next = match settings.borrow().cost_display.as_str() {
-                                "always" => "never",
-                                "never" => "auto",
-                                _ => "always",
-                            };
-                            settings.borrow_mut().cost_display = next.into();
-                            let _ = settings.borrow().save();
-                            window.refresh();
-                        }),
-                )
-            })
-            // Once the context fills up, compacting is a click away (agents that can be asked).
-            .when(offer_compact, |d| {
-                let session = self.session.downgrade();
-                d.child(
-                    div()
-                        .id("compact")
-                        .flex_none()
-                        .px_2()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(spend_color)
-                        .text_color(spend_color)
-                        .text_size(px(12.))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(hover))
-                        .child("Compact")
-                        .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(
-                                "Summarise the conversation so far to free up context (sends /compact; waits for the turn to end)",
-                            )
-                            .build(w, cx)
-                        })
-                        .on_click(move |_, _, cx| {
-                            let _ = session.update(cx, |s, cx| s.compact(cx));
-                        }),
-                )
-            })
             // Create: the ways to make something in this chat (it lands here as a card).
             .child({
                 let weak = cx.entity().downgrade();
@@ -1181,6 +1085,41 @@ impl Render for ChatPanel {
             })
             .relative()
     }
+}
+
+/// What the status bar says of a session's spend, and its tooltip: the cost (this turn's, the
+/// total, the tokens) or how full the context is, with what the setting (`cost_display`) is.
+pub(crate) fn spend_text(spend: &Spend, tokens: Option<(u64, u64)>, setting: &str) -> (String, String) {
+    let (text, tip) = match *spend {
+        Spend::Cost { total, turn, estimated } => {
+            // "~": worked out from token counts and published prices.
+            let est = if estimated { "~" } else { "" };
+            let turn = turn.map(|c| format!("turn {est}${c:.4} · ")).unwrap_or_default();
+            let tokens = tokens.map(|(i, o)| format!(" · {}k in / {o} out", i / 1000)).unwrap_or_default();
+            (
+                format!("{turn}total {est}${total:.4}{tokens}"),
+                if estimated { "Estimated from token counts and published per-token prices" } else { "As the agent reported it" },
+            )
+        }
+        // How much of the model's context the conversation fills: "180k of 1M context".
+        Spend::Context { tokens, window, fill, .. } => (
+            format!("{} of {} context", short_tokens(tokens), short_tokens(window)),
+            match fill {
+                Fill::Room => "The conversation as of the last request, against the model's context window",
+                Fill::Filling => "The conversation as of the last request, against the model's context window: filling up",
+                Fill::Nearly => "The conversation as of the last request, against the model's context window: the agent compacts it soon",
+            },
+        ),
+    };
+    let tip = format!(
+        "{tip}. Cost shows: {}. Click to change.",
+        match setting {
+            "always" => "always",
+            "never" => "never (context instead)",
+            _ => "auto (only when billed per use)",
+        }
+    );
+    (text, tip)
 }
 
 /// A token count as said briefly: 950, 18k, 1.2M, 1M.

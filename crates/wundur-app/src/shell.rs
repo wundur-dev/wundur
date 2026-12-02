@@ -50,6 +50,8 @@ const PROJECT_PLUS: f32 = 20.;
 /// Under this width of the left column the Files header drops its "Files" heading so the
 /// folder keeps its room.
 const FILES_HEADER_NARROW: f32 = 250.;
+/// The status bar along the window's foot.
+const STATUS_BAR_HEIGHT: f32 = 22.;
 /// The toolbar along the window's left edge (Projects, Inbox, Settings).
 const TOOLBAR_WIDTH: f32 = 52.;
 /// The inbox's list, over the content beside the toolbar.
@@ -101,6 +103,10 @@ struct Row {
     per_use: Option<bool>,
     cost: Option<Spend>,
     context: Option<Spend>,
+    /// The last turn's tokens in and out, for the cost's line.
+    tokens: Option<(u64, u64)>,
+    /// Its agent can be asked to compact the conversation.
+    compact: bool,
     short_id: Option<String>,
 }
 
@@ -249,6 +255,8 @@ impl Row {
             per_use: s.per_use,
             cost: s.spend_as(true),
             context: s.spend_as(false),
+            tokens: chat.last_turn_tokens,
+            compact: s.backend.compact_command().is_some(),
             short_id: chat.session_id.clone(),
         }
     }
@@ -447,6 +455,8 @@ impl Shell {
                 // Looking at the window again, or away; a notification setting changed.
                 cx.observe_window_activation(window, |s, window, cx| {
                     s.attend(window, cx);
+                    // Toasts that came while the window was in the back show now.
+                    crate::toast::window_active(window, cx);
                     s.see_summary(window, cx);
                     // Back from the browser (signing in, the billing portal, an approval email):
                     // the account anew, so a change shows without a restart.
@@ -457,6 +467,12 @@ impl Shell {
                 cx.observe_global_in::<AppSettings>(window, |s, window, cx| s.attend(window, cx)),
             ],
         };
+        // Background jobs (a play link's upload): the status bar follows them; a toast says
+        // when one ends.
+        if let Some(jobs) = crate::jobs::jobs(cx) {
+            this._attention.push(cx.observe(&jobs, |_, _, cx| cx.notify()));
+            this._attention.push(cx.subscribe_in(&jobs, window, |s, _, ev: &crate::jobs::JobEvent, window, cx| s.job_ended(ev, window, cx)));
+        }
         let (saved, shown) = {
             let settings = cx.global::<AppSettings>().0.borrow();
             // Settings: not reopening them starts afresh.
@@ -2044,6 +2060,28 @@ impl Shell {
                     None => "no session".into(),
                 }
             }
+            "jobs-look" => {
+                // Tests: the status bar with sample jobs (an upload under way, one failed), and
+                // a toast as one ends (`done`, `failed`, `ready`), without the network.
+                let root = self.active_workspace().map(|w| w.read(cx).root().to_path_buf()).unwrap_or_default();
+                let name = folder_name(&root);
+                let ev = match arg {
+                    "done" => Some(crate::jobs::JobEvent::Published {
+                        root: root.clone(),
+                        name: name.clone(),
+                        updated: true,
+                        view: Box::new(wundur_core::play_link::ShareView { url: "https://gummy-dash-k7x2m9ab.wundur.games".into(), ..Default::default() }),
+                    }),
+                    "failed" => Some(crate::jobs::JobEvent::Failed { root: root.clone(), name: name.clone(), message: "The connection dropped while uploading. Try again.".into() }),
+                    "ready" => Some(crate::jobs::JobEvent::Ready { root: root.clone(), name: name.clone() }),
+                    _ => None,
+                };
+                match ev {
+                    Some(ev) => self.job_ended(&ev, window, cx),
+                    None => crate::jobs::look(root, name, cx),
+                }
+                "ok".into()
+            }
             "project-add" => {
                 // Tests: make a folder a project.
                 add_project(PathBuf::from(arg), cx);
@@ -3149,6 +3187,15 @@ impl Shell {
         if host.is_remote() {
             return;
         }
+        self.open_play_link_at(root, window, cx);
+    }
+
+    /// The Play link sheet for the project in `root` (from the status bar or a toast, for a
+    /// project that may not be the one shown).
+    fn open_play_link_at(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.play_link.as_ref().is_some_and(|(p, _)| p.read(cx).root() == root) {
+            return;
+        }
         // The project's name (a task's worktree is inside its project's folder): the first
         // link's title.
         let name = cx
@@ -3171,6 +3218,32 @@ impl Shell {
         });
         self.play_link = Some((sheet, sub));
         cx.notify();
+    }
+
+    /// A background job ended (or waits on the person): a toast says so, unless its sheet is
+    /// open in front of them. A click on it opens the sheet. Done fades; failed and waiting
+    /// stay until closed.
+    fn job_ended(&mut self, ev: &crate::jobs::JobEvent, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::jobs::JobEvent;
+        use gpui_kit::component::notification::Notification;
+        let (root, note) = match ev {
+            JobEvent::Published { root, name, updated, view } => {
+                let title = if *updated { format!("{name}: upload finished, the link is updated") } else { format!("{name}: upload finished, the link is live") };
+                (root, Notification::success(view.url.clone()).title(title))
+            }
+            JobEvent::Failed { root, name, message } => (root, Notification::error(message.clone()).title(format!("{name}: upload failed")).autohide(false)),
+            JobEvent::Ready { root, name } => (root, Notification::info("Have a look before it goes up.").title(format!("{name} is built")).autohide(false)),
+        };
+        if window.is_window_active() && self.play_link.as_ref().is_some_and(|(p, _)| p.read(cx).root() == root.as_path()) {
+            return;
+        }
+        let weak = cx.entity().downgrade();
+        let root = root.clone();
+        let key = ElementId::Name(root.to_string_lossy().to_string().into());
+        let note = note.id1::<JobToast>(key).on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |s, cx| s.open_play_link_at(root.clone(), window, cx));
+        });
+        crate::toast::show(note, window, cx);
     }
 
     /// Ask what to call the project made of `root` (its folder's name to start with).
@@ -3487,6 +3560,136 @@ impl Shell {
 
     /// The toolbar along the window's left edge: Projects (shows or hides the list), Inbox (the
     /// agents' notices, with how many are unread), and Settings at the bottom.
+    /// The status bar along the window's foot, thin as VS Code's: on the left the shown
+    /// session's folder and branch, then the background jobs (a play link's upload, with its
+    /// progress); on the right the session's cost or context, as its chat's header had it.
+    fn render_status_bar(&self, has_session: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, hover, red, accent, border, warning, danger) =
+            (theme.muted_foreground, theme.secondary_hover, theme.red, theme.accent_foreground, theme.border, theme.warning, theme.danger);
+        let row = has_session.then(|| self.tabs.get(self.active).map(|t| &t.row)).flatten();
+        let item = |id: ElementId| div().id(id).h_full().px_1p5().flex().flex_none().items_center().gap_1().rounded_sm().hover(|d| d.bg(hover));
+        let tip = |text: String| move |w: &mut Window, cx: &mut App| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(w, cx);
+        let mut left: Vec<AnyElement> = Vec::new();
+        if let Some(row) = row {
+            let kind = if row.worktree { "Task worktree" } else { "Folder" };
+            let tooltip = match &row.branch {
+                Some(b) => format!("{kind} {} on branch {b}", row.folder),
+                None => format!("{kind} {}", row.folder),
+            };
+            left.push(
+                item("status-place".into())
+                    .min_w_0()
+                    .child(Icon::new(gpui_kit::assets::IconName::GitBranch).xsmall().text_color(muted).flex_none())
+                    .child(div().min_w_0().truncate().child(row.place.clone()))
+                    .tooltip(tip(tooltip))
+                    .into_any_element(),
+            );
+        }
+        if let Some(jobs) = crate::jobs::jobs(cx) {
+            for (ix, u) in jobs.read(cx).uploads.iter().enumerate() {
+                let (text, frac) = u.label();
+                let failed = matches!(u.stage, crate::jobs::Stage::Failed { .. });
+                let ready = matches!(u.stage, crate::jobs::Stage::Ready(_));
+                let root = u.root.clone();
+                let hint = if failed {
+                    "Upload failed: click to see why"
+                } else if ready {
+                    "Built: click to look it over and upload"
+                } else {
+                    "Play link upload: click to open its sheet"
+                };
+                left.push(
+                    item(("status-job", ix).into())
+                        .cursor_pointer()
+                        .text_color(if failed { red } else if ready { accent } else { muted })
+                        .child(if failed {
+                            Icon::new(IconName::TriangleAlert).xsmall().text_color(red)
+                        } else {
+                            Icon::new(gpui_kit::assets::IconName::Share2).xsmall().text_color(muted)
+                        })
+                        .child(text)
+                        .children(frac.map(|f| {
+                            div().w(px(60.)).h(px(3.)).rounded_full().bg(border).child(div().h_full().rounded_full().bg(accent).w(relative(f.clamp(0., 1.))))
+                        }))
+                        .tooltip(tip(hint.to_string()))
+                        .on_click(cx.listener(move |s, _, window, cx| s.open_play_link_at(root.clone(), window, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+        let mut right: Vec<AnyElement> = Vec::new();
+        if let Some(row) = row {
+            let setting = cx.global::<AppSettings>().0.borrow().cost_display.clone();
+            let fill = match row.context {
+                Some(Spend::Context { fill, .. }) => fill,
+                _ => Fill::Room,
+            };
+            if let Some(spend) = row.spend(cx) {
+                let showing_context = matches!(spend, Spend::Context { .. });
+                // Amber, then red, on the way to where the agent compacts by itself.
+                let color = match fill {
+                    Fill::Filling if showing_context => warning,
+                    Fill::Nearly if showing_context => danger,
+                    _ => muted,
+                };
+                let (text, tooltip) = crate::chat_panel::spend_text(spend, row.tokens, &setting);
+                right.push(
+                    item("status-spend".into())
+                        .cursor_pointer()
+                        .text_color(color)
+                        .child(text)
+                        .tooltip(tip(tooltip))
+                        .on_click(|_, window, cx| {
+                            // Auto, then always, then never.
+                            let settings = cx.global::<AppSettings>().0.clone();
+                            let next = match settings.borrow().cost_display.as_str() {
+                                "always" => "never",
+                                "never" => "auto",
+                                _ => "always",
+                            };
+                            settings.borrow_mut().cost_display = next.into();
+                            let _ = settings.borrow().save();
+                            window.refresh();
+                        })
+                        .into_any_element(),
+                );
+            }
+            // Once the context fills up, compacting is a click away (agents that can be asked).
+            if row.compact && fill != Fill::Room {
+                let color = if fill == Fill::Nearly { danger } else { warning };
+                right.push(
+                    item("status-compact".into())
+                        .cursor_pointer()
+                        .text_color(color)
+                        .child("Compact")
+                        .tooltip(tip("Summarise the conversation so far to free up context (sends /compact; waits for the turn to end)".into()))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Some(ws) = s.active_workspace() {
+                                let session = ws.read(cx).session.clone();
+                                session.update(cx, |s, cx| s.compact(cx));
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        div()
+            .h(px(STATUS_BAR_HEIGHT))
+            .flex_none()
+            // The toolbar's grey: the bar reads as part of the window's frame.
+            .bg(theme.sidebar)
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(11.))
+            .text_color(muted)
+            .child(div().flex_1().min_w_0().h_full().flex().items_center().gap_1().overflow_hidden().children(left))
+            .child(div().flex_none().h_full().flex().items_center().gap_1().children(right))
+            .into_any_element()
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, fg, hover, sel, accent, bg) = (theme.muted_foreground, theme.foreground, theme.secondary_hover, theme.secondary, theme.ring, theme.sidebar);
@@ -4561,6 +4764,7 @@ impl Render for Shell {
         let full = self.settings.is_some() || self.library.is_some() || self.browser.is_some();
         let list = (!self.tabs.is_empty() && !self.folded && !full).then(|| self.render_list(cx));
         let toolbar = self.render_toolbar(cx);
+        let status_bar = self.render_status_bar(has_session, cx);
         let inbox = self.inbox_open.then(|| self.render_inbox(cx));
         let tasks = self.tasks_open.then(|| self.render_tasks(cx));
         let list_shown = list.is_some();
@@ -4677,17 +4881,34 @@ impl Render for Shell {
                         d.cursor_col_resize().on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_list_resize(cx)))
                     })
                     .child(toolbar)
-                    .children(list)
+                    // Beside the toolbar (which runs to the window's foot): the list and the
+                    // work, the status bar under them.
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .relative()
-                            .child(main)
-                            // With the list hidden, the work area is rounded at its top left
-                            // beside the toolbar; beside the list, the list's corner is.
-                            .when(!list_shown, |d| d.child(crate::dock_skin::corner_cap(true, true, bg))),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .children(list)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .relative()
+                                            .child(main)
+                                            // With the list hidden, the work area is rounded at its top left
+                                            // beside the toolbar; beside the list, the list's corner is.
+                                            .when(!list_shown, |d| d.child(crate::dock_skin::corner_cap(true, true, bg))),
+                                    ),
+                            )
+                            .child(status_bar),
                     )
                     .children(inbox)
                     .children(tasks),
@@ -4706,6 +4927,9 @@ impl Render for Shell {
 
 /// A session closed for a folder rename, to open again: where, with what, and its id.
 type Reopen = (Arc<dyn Host>, PathBuf, Arc<dyn Backend>, Option<String>);
+
+/// The toast of a project's background job (a later one takes its place).
+struct JobToast;
 
 /// A group of the session list: a project (by its index), or none (Other), and its sessions.
 type Group = (Option<usize>, Vec<usize>);
