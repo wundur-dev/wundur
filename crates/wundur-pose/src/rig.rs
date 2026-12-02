@@ -320,7 +320,9 @@ impl Figure {
                 side = axis.any_orthonormal_vector();
             }
             let scale = rest(pm, n).2;
-            let at = model.graft(pm, n, Some(root));
+            // A root of its own: a stance places it in the model's frame, so it mustn't
+            // inherit the figure's root (a voxel figure's root sits at the hips).
+            let at = model.graft(pm, n, None);
             rigs.push(PropRig { name: name.to_string(), node: at, points, bounds, axis, side: side.normalize(), scale });
         }
         let parents = model.parents();
@@ -711,6 +713,54 @@ mod tests {
         let q = Quat::from_array(aim.props["rifle"].turn);
         assert!((q * f.props[0].axis).z > 0.99, "aiming forward");
         assert!(presets[0].hands.is_empty(), "slung: hands free");
+    }
+
+    #[test]
+    fn a_root_above_the_floor_moves_nothing() {
+        // As Wundur's voxel export writes a figure: the root part's pivot at the hips, its
+        // children measured from there. The stances must land where they do on the trooper.
+        let (_, rifle) = trooper();
+        let fig = glb(
+            serde_json::json!([
+                { "name": "body", "translation": [0, 0.43, 0], "children": [1, 2, 4, 6, 8] },
+                { "name": "head", "translation": [0, 0.27, 0] },
+                { "name": "arm-l", "translation": [-0.2, 0.25, 0], "children": [3] },
+                { "name": "forearm-l", "translation": [0, -0.16, 0] },
+                { "name": "leg-l", "translation": [-0.08, 0.0, 0], "children": [5] },
+                { "name": "shin-l", "translation": [0, -0.18, 0] },
+                { "name": "arm-r", "translation": [0.2, 0.25, 0], "children": [7] },
+                { "name": "forearm-r", "translation": [0, -0.16, 0] },
+                { "name": "leg-r", "translation": [0.08, 0.0, 0], "children": [9] },
+                { "name": "shin-r", "translation": [0, -0.18, 0] }
+            ]),
+            &[
+                (0, [-0.15, 0.0, -0.09], [0.15, 0.27, 0.12]),
+                (1, [-0.11, 0.0, -0.1], [0.11, 0.3, 0.12]),
+                (2, [-0.04, -0.16, -0.05], [0.04, 0.02, 0.05]),
+                (3, [-0.03, -0.22, -0.03], [0.03, 0.0, 0.03]),
+                (4, [-0.05, -0.18, -0.05], [0.05, 0.0, 0.05]),
+                (5, [-0.05, -0.25, -0.05], [0.05, 0.0, 0.1]),
+                (6, [-0.04, -0.16, -0.05], [0.04, 0.02, 0.05]),
+                (7, [-0.03, -0.22, -0.03], [0.03, 0.0, 0.03]),
+                (8, [-0.05, -0.18, -0.05], [0.05, 0.0, 0.05]),
+                (9, [-0.05, -0.25, -0.05], [0.05, 0.0, 0.1]),
+            ],
+        );
+        let raised = Figure::build(fig, [("rifle", &rifle, None)].into_iter()).unwrap();
+        let flat = figure();
+        let mut doc = PoseDoc::new("t.glb");
+        flat.default_holds(&mut doc, 0);
+        for (a, b) in flat.presets(&doc, 0).iter().zip(raised.presets(&doc, 0).iter()) {
+            let (pa, pb) = (flat.pose(&doc, a), raised.pose(&doc, b));
+            let (wa, wb) = (pa.world[flat.props[0].node].w_axis.truncate(), pb.world[raised.props[0].node].w_axis.truncate());
+            assert!(wa.distance(wb) < 0.02, "the rifle in {}: {wa:?} on the trooper, {wb:?} raised", a.name);
+            for st in &pb.limbs {
+                if let Some(t) = st.target {
+                    assert!(st.reached && st.hand.distance(t) < 1e-3, "hands on the holds in {}", a.name);
+                    assert!(t.y < 1.0, "below the top of a 1 m figure in {}: {t:?}", a.name);
+                }
+            }
+        }
     }
 
     #[test]

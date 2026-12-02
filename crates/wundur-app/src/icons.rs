@@ -58,6 +58,12 @@ icon_assets!(
         Mic,
         Toolbox,
         Redo,
+        // The pose editor's toolbar.
+        PackagePlus,
+        Camera,
+        Undo2,
+        Redo2,
+        Save,
         // Send page to chat, in the web panel.
         MessageSquareShare,
         // The kinds on the new game asset form, and its reference drop area.

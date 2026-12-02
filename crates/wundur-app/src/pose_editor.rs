@@ -22,7 +22,7 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_pose::doc::{r3, r4};
@@ -817,15 +817,22 @@ impl PoseEditor {
 
     // ------------------------------------------------------------------ the view
 
-    fn top(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div().flex().gap_1().p_1().rounded_lg().bg(hsla(0., 0., 0., 0.35));
+    /// The bar across the top: stances, then what you can add or copy, how to look at him,
+    /// and undo, redo and save. Icons, each with a tooltip saying what it does.
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        use gpui_kit::assets::IconName as I;
+        let border = cx.theme().border;
+        let sep = || div().w(px(1.)).h(px(16.)).mx_1().bg(border);
+        let mut stances = div().flex().items_center().gap_0p5();
         for (i, s) in self.doc.stances.iter().enumerate() {
-            tabs = tabs.child(
+            let says = RULES.iter().find(|r| r.0 == s.name).map(|r| format!("{}: {}", s.label, r.1)).unwrap_or_else(|| s.label.clone());
+            stances = stances.child(
                 Button::new(("pe-stance", i))
-                    .small()
+                    .ghost()
+                    .xsmall()
                     .label(s.label.clone())
-                    .when(i == self.stance, |b| b.primary())
-                    .when(i != self.stance, |b| b.ghost())
+                    .selected(i == self.stance)
+                    .tooltip(says)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.stance = i;
                         v.note = None;
@@ -835,32 +842,60 @@ impl PoseEditor {
         }
         let me = cx.entity().downgrade();
         let others: Vec<(usize, String)> = self.doc.stances.iter().enumerate().filter(|(i, _)| *i != self.stance).map(|(i, s)| (i, s.label.clone())).collect();
-        let copy = Button::new("pe-copy").ghost().xsmall().label("Copy hands from…").dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+        let can_copy = !others.is_empty();
+        let copy = Button::new("pe-copy").ghost().xsmall().icon(I::Copy).dropdown_caret(true).tooltip("Copy the hands and elbows from another stance into this one").disabled(!can_copy).dropdown_menu(move |mut menu, _, _| {
             for (i, label) in &others {
                 let (me, i) = (me.clone(), *i);
-                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
+                menu = menu.item(PopupMenuItem::new(format!("From {label}")).on_click(move |_, _, cx| {
                     let _ = me.update(cx, |v, cx| v.copy_hands(i, cx));
                 }));
             }
             menu
         });
+        let add = Button::new("pe-add").ghost().xsmall().icon(I::PackagePlus).tooltip("Add a prop: pick a model (a rifle, a club, a shield) to put in his hands").on_click(cx.listener(|v, _, window, cx| v.pick_prop(window, cx)));
+        let me = cx.entity().downgrade();
+        let look = Button::new("pe-look").ghost().xsmall().icon(I::Camera).dropdown_caret(true).tooltip("Look at him from the front, a side, the back or three-quarter").dropdown_menu(move |mut menu, _, _| {
+            for (name, yaw, pitch) in [("Front", 0.0, 8.0), ("Left side", 90.0, 8.0), ("Right side", 270.0, 8.0), ("Back", 180.0, 8.0), ("Three-quarter", 35.0, 20.0)] {
+                let me = me.clone();
+                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                    let _ = me.update(cx, |v, cx| v.view(yaw, pitch, cx));
+                }));
+            }
+            menu
+        });
+        let reset = Button::new("pe-reset").ghost().xsmall().icon(I::RotateCcw).tooltip("Back to the starting view").on_click(cx.listener(|v, _, _, cx| {
+            v.orbit = None;
+            v.redraw(cx);
+        }));
         let dirty = self.dirty();
         let file = div()
             .flex()
-            .gap_1()
-            .child(Button::new("pe-undo").ghost().small().label("↶ Undo").tooltip("Cmd+Z").disabled(self.undo.is_empty()).on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
-            .child(Button::new("pe-redo").ghost().small().label("↷ Redo").tooltip("Shift+Cmd+Z").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, _, cx| v.redo(cx))))
-            .child(Button::new("pe-save").small().label(if dirty { "Save changes" } else { "Saved" }).when(dirty, |b| b.primary()).when(!dirty, |b| b.ghost()).on_click(cx.listener(|v, _, _, cx| v.save(cx))));
+            .items_center()
+            .gap_0p5()
+            .child(Button::new("pe-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty()).on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
+            .child(Button::new("pe-redo").ghost().xsmall().icon(I::Redo2).tooltip("Redo (Shift+Cmd+Z)").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, _, cx| v.redo(cx))))
+            .child(
+                Button::new("pe-save")
+                    .ghost()
+                    .xsmall()
+                    .icon(I::Save)
+                    .selected(dirty)
+                    .tooltip(if dirty { "Save the pose file (Cmd+S): there are changes" } else { "Saved: nothing to save" })
+                    .on_click(cx.listener(|v, _, _, cx| v.save(cx))),
+            );
         div()
-            .absolute()
-            .top(px(8.))
-            .left(px(8.))
-            .right(px(8.))
+            .flex_none()
+            .min_h(px(34.))
+            .px_2()
+            .py_0p5()
             .flex()
-            .items_start()
+            .flex_wrap()
+            .items_center()
             .justify_between()
-            .gap_2()
-            .child(div().flex().flex_col().gap_1().child(tabs).when(self.doc.stances.len() > 1, |d| d.child(div().child(copy))))
+            .gap_x_2()
+            .border_b_1()
+            .border_color(border)
+            .child(div().flex().flex_wrap().items_center().gap_0p5().child(stances).when(!self.doc.stances.is_empty(), |d| d.child(sep())).child(add).child(copy).child(sep()).child(look).child(reset))
             .child(file)
     }
 
@@ -871,10 +906,7 @@ impl PoseEditor {
         let base = div().flex().flex_col().gap_1().p_3().rounded_lg().bg(hsla(0., 0., 0., 0.62)).text_color(rgb(WHITE)).min_w(px(320.)).max_w(px(520.));
         let Ok(f) = &self.figure else { return base };
         if f.props.is_empty() {
-            return base
-                .child(title("Add a prop".into(), GREEN))
-                .child(tip("Pick another model (a rifle, a club, a shield) to put in his hands. Its grip and support points become where the hands hold it."))
-                .child(row().child(Button::new("pe-add").small().primary().label("Add a prop…").on_click(cx.listener(|v, _, window, cx| v.pick_prop(window, cx)))));
+            return base.min_w(px(0.)).py_2().child(tip("No prop yet. Add one with the box-and-plus button in the toolbar."));
         }
         let Some(sel) = self.selected else {
             return base
@@ -1213,15 +1245,10 @@ impl Render for PoseEditor {
             return root.child(div().flex_1().flex().items_center().justify_center().p_4().text_sm().child(format!("Couldn't open {}: {e}", self.path.display())));
         }
         let stage = self.stage(cx);
-        let views = div().absolute().left(px(8.)).bottom(px(8.)).flex().gap_1().children(
-            [("Front", 0.0, 8.0), ("Side", 90.0, 8.0), ("Back", 180.0, 8.0), ("Three-quarter", 35.0, 20.0)].into_iter().enumerate().map(|(i, (name, yaw, pitch))| {
-                Button::new(("pe-view", i)).xsmall().ghost().label(name).on_click(cx.listener(move |v, _, _, cx| v.view(yaw, pitch, cx)))
-            }),
-        );
         let note = self.note.clone().map(|n| div().absolute().bottom(px(8.)).right(px(8.)).max_w(px(360.)).px_2().py_1().rounded_md().bg(hsla(0., 0., 0., 0.55)).text_xs().text_color(rgb(WHITE)).child(n));
         let card = div().absolute().bottom(px(14.)).left_0().right_0().flex().justify_center().child(self.card(cx));
-        let top = self.top(cx);
-        root.child(stage.child(top).child(card).child(views).children(note))
+        let bar = self.toolbar(cx);
+        root.child(bar).child(stage.child(card).children(note))
     }
 }
 
