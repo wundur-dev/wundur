@@ -1,0 +1,264 @@
+// The GPU renderer's shaders (gpu.rs): the CPU renderer's shading (raster.rs `shade`,
+// `background`, the floor shadow) on the GPU. Keep the two in step.
+
+struct Frame {
+  view_proj: mat4x4<f32>,
+  inv_view_proj: mat4x4<f32>,
+  eye: vec4<f32>,
+  light: array<vec4<f32>, 3>,
+  key: vec4<f32>,
+  floor: vec4<f32>,   // x floor y, y floor on, z dark, w viewport height
+  shadow: vec4<f32>,  // origin xy, cell, cells a side
+};
+
+struct Slot {
+  info: vec4<f32>,  // present, uv set, amount, has transform
+  xform: vec4<f32>, // offset xy, scale zw
+  rot: vec4<f32>,
+};
+
+struct Mat {
+  base: vec4<f32>,
+  emissive: vec4<f32>, // w: unlit
+  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff
+  slots: array<Slot, 5>,
+};
+
+@group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var shadow_tex: texture_2d<f32>;
+
+@group(1) @binding(0) var<uniform> M: Mat;
+@group(1) @binding(1) var base_t: texture_2d<f32>;
+@group(1) @binding(2) var base_s: sampler;
+@group(1) @binding(3) var mr_t: texture_2d<f32>;
+@group(1) @binding(4) var mr_s: sampler;
+@group(1) @binding(5) var nrm_t: texture_2d<f32>;
+@group(1) @binding(6) var nrm_s: sampler;
+@group(1) @binding(7) var occ_t: texture_2d<f32>;
+@group(1) @binding(8) var occ_s: sampler;
+@group(1) @binding(9) var emi_t: texture_2d<f32>;
+@group(1) @binding(10) var emi_s: sampler;
+
+override FLAT: f32 = 0.0;
+
+const PI: f32 = 3.14159265;
+const SKY: vec3<f32> = vec3<f32>(0.62, 0.66, 0.72);
+const GROUND: vec3<f32> = vec3<f32>(0.26, 0.24, 0.22);
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+  return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(x: vec3<f32>) -> vec3<f32> {
+  let c = clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+fn aces(v: vec3<f32>) -> vec3<f32> {
+  let x = v * 0.9;
+  return (x * (x * 2.51 + 0.03)) / (x * (x * 2.43 + 0.59) + 0.14);
+}
+
+fn background(t: f32) -> vec3<f32> {
+  if (F.floor.z > 0.5) {
+    return mix(vec3<f32>(0.19, 0.20, 0.22), vec3<f32>(0.09, 0.095, 0.105), t);
+  }
+  return mix(vec3<f32>(0.80, 0.81, 0.83), vec3<f32>(0.60, 0.61, 0.63), t);
+}
+
+// ---------------------------------------------------------------- backdrop and floor
+
+struct BackOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_backdrop(@builtin(vertex_index) i: u32) -> BackOut {
+  let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+  var o: BackOut;
+  o.pos = vec4<f32>(p, 0.0, 1.0);
+  o.ndc = p;
+  return o;
+}
+
+fn shadow_cell(x: i32, y: i32) -> f32 {
+  let n = i32(F.shadow.w);
+  if (x < 0 || y < 0 || x >= n || y >= n) {
+    return 0.0;
+  }
+  return textureLoad(shadow_tex, vec2<i32>(x, y), 0).r;
+}
+
+fn shadow_at(x: f32, z: f32) -> f32 {
+  let g = (vec2<f32>(x, z) - F.shadow.xy) / F.shadow.z - vec2<f32>(0.5);
+  let c = floor(g);
+  let t = g - c;
+  let i = vec2<i32>(c);
+  let top = mix(shadow_cell(i.x, i.y), shadow_cell(i.x + 1, i.y), t.x);
+  let bot = mix(shadow_cell(i.x, i.y + 1), shadow_cell(i.x + 1, i.y + 1), t.x);
+  return mix(top, bot, t.y);
+}
+
+@fragment
+fn fs_backdrop(in: BackOut) -> @location(0) vec4<f32> {
+  let bg = background(in.pos.y / F.floor.w);
+  if (F.floor.y < 0.5) {
+    return vec4<f32>(bg, 1.0);
+  }
+  let far = F.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+  let dir = normalize(far.xyz / far.w - F.eye.xyz);
+  let t = (F.floor.x - F.eye.y) / dir.y;
+  if (dir.y < 0.0 && t > 0.0) {
+    let hit = F.eye.xyz + dir * t;
+    return vec4<f32>(bg * (1.0 - 0.55 * shadow_at(hit.x, hit.z)), 1.0);
+  }
+  return vec4<f32>(bg, 1.0);
+}
+
+// ---------------------------------------------------------------- the model
+
+struct VIn {
+  @location(0) pos: vec3<f32>,
+  @location(1) nrm: vec3<f32>,
+  @location(2) uv0: vec2<f32>,
+  @location(3) uv1: vec2<f32>,
+  @location(4) col: vec4<f32>,
+};
+
+struct VOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) pos: vec3<f32>,
+  @location(1) nrm: vec3<f32>,
+  @location(2) uv0: vec2<f32>,
+  @location(3) uv1: vec2<f32>,
+  @location(4) col: vec4<f32>,
+};
+
+@vertex
+fn vs_model(v: VIn) -> VOut {
+  var o: VOut;
+  o.clip = F.view_proj * vec4<f32>(v.pos, 1.0);
+  o.pos = v.pos;
+  o.nrm = v.nrm;
+  o.uv0 = v.uv0;
+  o.uv1 = v.uv1;
+  o.col = v.col;
+  return o;
+}
+
+fn uv_for(s: Slot, in: VOut) -> vec2<f32> {
+  var uv = select(in.uv0, in.uv1, s.info.y > 0.5);
+  if (s.info.w > 0.5) {
+    let sc = uv * s.xform.zw;
+    let sn = sin(s.rot.x);
+    let cs = cos(s.rot.x);
+    uv = vec2<f32>(cs * sc.x + sn * sc.y, -sn * sc.x + cs * sc.y) + s.xform.xy;
+  }
+  return uv;
+}
+
+fn env(dir: vec3<f32>, rough: f32, key: vec3<f32>) -> vec3<f32> {
+  let base = mix(GROUND, SKY, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+  let sharp = 2.0 + pow(1.0 - rough, 2.0) * 300.0;
+  let soft_box = pow(max(dot(dir, key), 0.0), sharp) * (0.3 + 3.0 * (1.0 - rough));
+  return base + vec3<f32>(soft_box);
+}
+
+@fragment
+fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+  // Base colour in linear light.
+  var base = M.base * in.col;
+  // Sampled before anything that branches, so the derivatives are good.
+  let bt = textureSample(base_t, base_s, uv_for(M.slots[0], in));
+  let mrt = textureSample(mr_t, mr_s, uv_for(M.slots[1], in));
+  let nt = textureSample(nrm_t, nrm_s, uv_for(M.slots[2], in));
+  let ot = textureSample(occ_t, occ_s, uv_for(M.slots[3], in));
+  let et = textureSample(emi_t, emi_s, uv_for(M.slots[4], in));
+  let dpx = dpdx(in.pos);
+  let dpy = dpdy(in.pos);
+  let uvn = uv_for(M.slots[2], in);
+  let dux = dpdx(uvn);
+  let duy = dpdy(uvn);
+  if (M.slots[0].info.x > 0.5) {
+    base = base * vec4<f32>(srgb_to_linear(bt.rgb), bt.a);
+  }
+  if (M.pbr.z > 0.0 && base.a < M.pbr.z) {
+    discard;
+  }
+  if (M.emissive.w > 0.5) {
+    return vec4<f32>(linear_to_srgb(base.rgb), 1.0);
+  }
+  let v = normalize(F.eye.xyz - in.pos);
+  var geo = normalize(cross(dpx, dpy));
+  if (dot(geo, v) < 0.0) {
+    geo = -geo;
+  }
+  var n: vec3<f32>;
+  if (FLAT > 0.5) {
+    n = geo;
+  } else {
+    n = normalize(in.nrm);
+    if (!front) {
+      n = -n;
+    }
+  }
+  if (M.slots[2].info.x > 0.5) {
+    // Tangents from the screen-space change of position and texture coordinates.
+    let det = dux.x * duy.y - dux.y * duy.x;
+    if (abs(det) > 1e-12) {
+      let t0 = (dpx * duy.y - dpy * dux.y) / det;
+      let b0 = (dpy * dux.x - dpx * duy.x) / det;
+      let t = normalize(t0 - n * dot(t0, n));
+      let b = normalize(b0 - n * dot(b0, n));
+      let amount = M.slots[2].info.z;
+      let ts = vec3<f32>((nt.x * 2.0 - 1.0) * amount, (nt.y * 2.0 - 1.0) * amount, nt.z * 2.0 - 1.0);
+      n = normalize(mat3x3<f32>(t, -b, n) * ts);
+    }
+  }
+  var metal = M.pbr.x;
+  var rough = M.pbr.y;
+  if (M.slots[1].info.x > 0.5) {
+    rough = rough * mrt.g;
+    metal = metal * mrt.b;
+  }
+  rough = clamp(rough, 0.04, 1.0);
+  metal = clamp(metal, 0.0, 1.0);
+  var ao = 1.0;
+  if (M.slots[3].info.x > 0.5) {
+    ao = 1.0 + M.slots[3].info.z * (ot.r - 1.0);
+  }
+  let albedo = base.rgb;
+  let ndv = max(dot(n, v), 1e-3);
+  let f0 = mix(vec3<f32>(0.04), albedo, metal);
+  let diffuse = albedo * (1.0 - metal);
+  let a = rough * rough;
+  let k = pow(rough + 1.0, 2.0) / 8.0;
+  var c = vec3<f32>(0.0);
+  for (var i = 0; i < 3; i = i + 1) {
+    let ld = F.light[i].xyz;
+    let li = F.light[i].w;
+    let ndl = dot(n, ld);
+    if (ndl <= 0.0) {
+      continue;
+    }
+    let hv = normalize(ld + v);
+    let ndh = max(dot(n, hv), 0.0);
+    let vdh = max(dot(v, hv), 0.0);
+    let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdh, 5.0);
+    let d = a * a / (PI * pow(ndh * ndh * (a * a - 1.0) + 1.0, 2.0));
+    let g = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
+    let spec = f * (d * g / (4.0 * ndl * ndv + 1e-4));
+    c = c + (diffuse * (vec3<f32>(1.0) - f) + spec * PI) * ndl * li;
+  }
+  let fr = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+  let refl = reflect(-v, n);
+  let ambient = mix(GROUND, SKY, n.y * 0.5 + 0.5) * 0.75;
+  c = c + (diffuse * ambient * (vec3<f32>(1.0) - fr) + fr * env(refl, rough, F.key.xyz)) * ao;
+  var emissive = M.emissive.rgb;
+  if (M.slots[4].info.x > 0.5) {
+    emissive = emissive * srgb_to_linear(et.rgb);
+  }
+  c = c + emissive;
+  return vec4<f32>(linear_to_srgb(aces(c)), 1.0);
+}

@@ -17,14 +17,14 @@ pub struct Camera {
 }
 
 pub(crate) struct Basis {
-    eye: Vec3,
-    right: Vec3,
-    up: Vec3,
-    fwd: Vec3,
+    pub(crate) eye: Vec3,
+    pub(crate) right: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) fwd: Vec3,
 }
 
 impl Camera {
-    fn basis(&self) -> Basis {
+    pub(crate) fn basis(&self) -> Basis {
         let fwd = (self.target - self.eye).normalize();
         let right = fwd.cross(self.up).normalize();
         Basis { eye: self.eye, right, up: right.cross(fwd), fwd }
@@ -211,17 +211,17 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
 }
 
 /// A soft shadow on the floor: how much of the model is just above each spot, blurred.
-struct Shadow {
-    origin: Vec2,
-    cell: f32,
-    n: usize,
-    v: Vec<f32>,
+pub(crate) struct Shadow {
+    pub(crate) origin: Vec2,
+    pub(crate) cell: f32,
+    pub(crate) n: usize,
+    pub(crate) v: Vec<f32>,
 }
 
 impl Shadow {
     const N: usize = 160;
 
-    fn new(scene: &Scene) -> Shadow {
+    pub(crate) fn new(scene: &Scene) -> Shadow {
         let size = scene.max - scene.min;
         let biggest = size.max_element().max(1e-6);
         let half = size.x.max(size.z) * 0.5 + biggest * 0.4;
@@ -416,14 +416,14 @@ fn base_color(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec
     c
 }
 
-struct Lights {
+pub(crate) struct Lights {
     /// Direction to the light, and its strength.
-    dirs: [(Vec3, f32); 3],
-    key: Vec3,
+    pub(crate) dirs: [(Vec3, f32); 3],
+    pub(crate) key: Vec3,
 }
 
 impl Lights {
-    fn new(b: &Basis) -> Lights {
+    pub(crate) fn new(b: &Basis) -> Lights {
         let to_cam = -b.fwd;
         let key = (b.right * -0.45 + b.up * 0.75 + to_cam * 0.6).normalize();
         let fill = (b.right * 0.75 + b.up * 0.1 + to_cam * 0.55).normalize();

@@ -34,47 +34,71 @@ The prototype is specific to the trooper in four ways, and each one has to becom
 The two pieces of maths carry over unchanged: two-bone reach with a pole (`reach`), and the
 two-point fit with a "magazine down" hint (`fitTwo`, `bestGuess`).
 
-## How it's built: the main decision
+## How it's built
 
-**Recommendation: the editor is a page in Wundur's web view (WKWebView, already used by the web
-panel), drawn with three.js bundled into the app. Rust does the files.**
+**Decided 2026-12-02: native first.** The owner chose a native editor over a web-view page.
+That needs a GPU renderer in gpui first; the model view gains from it too.
 
-- **Why the web view.** The prototype already is this, and the owner judged it usable. Its
-  handles (TransformControls with the extra handles removed), picking, orbiting and undo carry
-  over almost line for line. Phase 1 is then weeks of work, not months.
-- **Why not native.** Wundur's own model view draws on the CPU (`wundur-render`). That's fine
-  for turning a model, but it isn't built for dragging handles at full frame rate, and gpui has
-  no 3D or picking layer. A native editor would first need a GPU renderer in gpui, which is
-  worth doing one day but is a project of its own.
-- **The cost.** The editor tab is two technologies: gpui round it, a page inside. gpui menus
-  can't draw over the page. The page owns its keys while focused; the web panel already handles
-  Cmd+Z / Shift+Cmd+Z this way.
-- **Offline.** three.js (MIT) and the few add-ons used (OrbitControls, TransformControls,
-  GLTFLoader) are vendored into the app and served from a custom protocol. Nothing is fetched
-  from the network.
+### Getting GPU frames into gpui
+
+- gpui's `surface()` element only takes YUV 4:2:0 video buffers (its Metal renderer asserts
+  that format). Converting to 4:2:0 would smear colour across voxel edges and the thin lines of
+  the handles, so zero-copy into a gpui element is out.
+- A Metal layer laid over the window, the way the web view is, would bring back the web view's
+  limit: gpui menus and tooltips can't draw over it.
+- **Chosen: render offscreen with wgpu (Metal on macOS, DX12 or Vulkan on Windows), read the
+  frame back, and show it as an image** the way the model view shows CPU frames now. On Apple
+  silicon the read-back is a copy within shared memory, about 4 MB a frame at 1200×900.
+  wgpu 30 is already in the lock file (gpui's other backend uses it), so no new large
+  dependency.
+- It goes in behind the model view's existing `FrameRenderer` trait as `GpuRenderer`, so the
+  model view switches to it too (full-size frames while turning, not the smaller stretched
+  ones). The CPU renderer stays for `look_at_model` and as the fallback when there is no GPU.
 
 ### The parts
 
-1. **`pose-core.js`**: rigs, stances, reach, fit, best guess, easing between keys, and baking.
-   It uses its own small vector maths (no three.js), so the same file runs in two places:
-   - in the editor page;
-   - in QuickJS (already in wundur-core for `voxel_script`) for the agent's tools.
+1. **`wundur-render` GpuRenderer**: the same `Scene` and `Look` as the CPU renderer (so the
+   editor matches what the agent sees), and node transforms per frame for posing. Also overlay
+   drawing: outline boxes, arrows, rings and balls, depth-tested or drawn on top.
+2. **`wundur-pose`** (a new crate, no UI):
+   - rigs found from a node hierarchy;
+   - stances and moves;
+   - two-bone reach;
+   - fit to hands and best guess;
+   - easing between keys;
+   - the clip baker;
+   - the `.pose.json` reader and writer;
+   - writing the final GLB with animation channels. GLB writing stays next to the voxel
+     export, so atlas, materials and points come through exactly as `voxel_export` writes them.
 
-   The agent and the person then pose with the same code, and an agent-made "Draw" opens in the
-   editor for the person to tweak. This follows the agreed asset-tools direction: agent tools
-   first, and the person refines.
-2. **The editor page**: the prototype's interaction, generalised (see the UI section below).
-3. **Rust (wundur-core)** reads and writes the files:
-   - opens a `.vox.json` (exported through `wundur-voxel`) or a GLB;
-   - saves the pose source;
-   - writes the final GLB: the model's nodes, the props under their attach points, and the
-     baked clips as glTF animation channels.
-
-   GLB writing stays in Rust next to the voxel export. That way the nearest-filtered atlas,
-   materials and points come through exactly as `voxel_export` writes them, not re-encoded by a
-   JS exporter.
+   It's Rust, so the editor and the agent's tools share it directly.
+3. **The editor tab** (`wundur-app`):
+   - the 3D view from GpuRenderer;
+   - picking by casting rays against the part boxes and handles on the CPU (cheap at these
+     sizes);
+   - handles that drag along an axis or round a ring;
+   - gpui cards, the step bar and the timeline. These are ordinary gpui, so menus and tooltips
+     work over everything.
 4. **Agent tools** (phase 2): `pose_open`, `pose_stance`, `pose_move`, `pose_export`, in the
-   same style as the voxel tools.
+   same style as the voxel tools. This follows the agreed asset-tools direction: agent tools
+   first, and the person refines.
+
+### Order
+
+- **Phase 0 (new): the GPU renderer.** GpuRenderer behind `FrameRenderer`, the model view on it,
+  a frame-time check, and the CPU fallback.
+
+  Done on this branch. One GPU device is shared by every tab, with 4× multisampling. Measured
+  at 1200×900, including the read-back:
+
+  | Model | GPU | CPU |
+  |---|---|---|
+  | The trooper (712 triangles) | 1.2 ms | 11 ms |
+  | A textured PBR raptor (18,814 triangles) | 2.1 ms | 15 ms |
+
+  The two renderers' pictures match (`examples/gpu_compare.rs`, and a test that compares them
+  pixel by pixel). The overlay handles come with phase 1, where they're used.
+- **Phase 1:** wundur-pose and the editor tab on top of it.
 
 ## The files
 
@@ -117,6 +141,7 @@ panel), drawn with three.js bundled into the app. Rust does the files.**
 ## Where I'd push back
 
 1. **"Hang a different weapon on the same point and the clips still work" is only half true.**
+   (Agreed 2026-12-02: socket at the grip.)
    - A clip moves the prop's node. If a game swaps in a shorter gun, the main hand is still
      right, provided the new gun's grip sits where the old one's did, but the support hand
      lands where the old gun's handguard was.
@@ -156,7 +181,7 @@ The fixes:
 
 - `docs/voxel-format.md` gets a "Reading points" section: use the node's world transform, never
   its own translation alone. It will include a three.js and a Godot line.
-- The editor and pose-core always place props by world transform.
+- The editor and wundur-pose always place props by world transform.
 - Each point node gets `extras.part` naming its part, so a reader can see what it's measured
   from.
 
@@ -194,10 +219,12 @@ turret. Nothing in the code is humanoid-only except the presets.
 
 ## Phases
 
+0. **GPU renderer.** GpuRenderer behind `FrameRenderer`; the model view uses it; overlay lines and
+   handles; frame time measured.
 1. **Pose a stance.** The tab, Model and Pose steps, the trooper and rifle, stances, fit, best
    guess, undo and redo, save `.pose.json`. Also the attach-point doc fix.
 2. **Moves and export.** Keys, the timeline, the clip baker, the GLB with clips, and the
-   pose-core agent tools. Checked in a stock three.js page and in Blender.
+   agent tools. Checked in a stock three.js page and in Blender.
 3. **Any model.** Rig detection from the hierarchy, a zombie with a club, a tower with a turret,
    and a parts-kit skinned figure as the stretch case.
 4. **Light voxel touch-ups** (later).
