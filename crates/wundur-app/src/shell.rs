@@ -3677,6 +3677,8 @@ impl Shell {
         div()
             .h(px(STATUS_BAR_HEIGHT))
             .flex_none()
+            // The toolbar's grey: the bar reads as part of the window's frame.
+            .bg(theme.sidebar)
             .px(px(6.))
             .flex()
             .items_center()
@@ -4879,22 +4881,38 @@ impl Render for Shell {
                         d.cursor_col_resize().on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_list_resize(cx)))
                     })
                     .child(toolbar)
-                    .children(list)
+                    // Beside the toolbar (which runs to the window's foot): the list and the
+                    // work, the status bar under them.
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .relative()
-                            .child(main)
-                            // With the list hidden, the work area is rounded at its top left
-                            // beside the toolbar; beside the list, the list's corner is.
-                            .when(!list_shown, |d| d.child(crate::dock_skin::corner_cap(true, true, bg))),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .children(list)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .relative()
+                                            .child(main)
+                                            // With the list hidden, the work area is rounded at its top left
+                                            // beside the toolbar; beside the list, the list's corner is.
+                                            .when(!list_shown, |d| d.child(crate::dock_skin::corner_cap(true, true, bg))),
+                                    ),
+                            )
+                            .child(status_bar),
                     )
                     .children(inbox)
                     .children(tasks),
             )
-            .child(status_bar)
             .children(folder_rename)
             .children(access_request)
             .children(project_form)
