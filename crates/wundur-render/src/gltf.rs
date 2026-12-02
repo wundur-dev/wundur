@@ -22,6 +22,7 @@ pub struct Model {
     pub facts: Facts,
 }
 
+#[derive(Clone)]
 pub struct Node {
     pub name: String,
     pub children: Vec<usize>,
@@ -31,6 +32,8 @@ pub struct Node {
     pub matrix: Option<Mat4>,
     pub mesh: Option<usize>,
     pub skin: Option<usize>,
+    /// A named spot, not a piece: `extras.point` (Wundur's voxel export marks its points so).
+    pub point: bool,
 }
 
 impl Node {
@@ -39,10 +42,12 @@ impl Node {
     }
 }
 
+#[derive(Clone)]
 pub struct Mesh {
     pub prims: Vec<Prim>,
 }
 
+#[derive(Clone)]
 pub struct Prim {
     pub positions: Vec<Vec3>,
     pub normals: Option<Vec<Vec3>>,
@@ -56,6 +61,7 @@ pub struct Prim {
     pub material: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Skin {
     pub joints: Vec<usize>,
     pub inverse_bind: Vec<Mat4>,
@@ -123,6 +129,7 @@ impl Default for Material {
 }
 
 /// An image as RGBA8, with its mip levels (level 0 first).
+#[derive(Clone)]
 pub struct Texture {
     pub levels: Vec<(u32, u32, Vec<u8>)>,
 }
@@ -188,6 +195,7 @@ pub enum Interp {
     Cubic,
 }
 
+#[derive(Clone)]
 pub struct Channel {
     pub node: usize,
     pub path: Path3,
@@ -197,6 +205,7 @@ pub struct Channel {
     pub values: Vec<f32>,
 }
 
+#[derive(Clone)]
 pub struct Animation {
     pub name: String,
     pub duration: f32,
@@ -250,6 +259,77 @@ const SUPPORTED: &[&str] = &[
 ];
 
 /// Read the model at `path` (a .glb or .gltf).
+impl Model {
+    /// Copy the node `root` of `other` and everything under it into this model, under `parent`
+    /// (a root when `None`), with the meshes, skins, materials and textures it needs. Its new
+    /// index.
+    pub fn graft(&mut self, other: &Model, root: usize, parent: Option<usize>) -> usize {
+        let (mesh0, skin0, mat0, img0) = (self.meshes.len(), self.skins.len(), self.materials.len(), self.images.len());
+        self.images.extend(other.images.iter().cloned());
+        for m in &other.materials {
+            let mut m = m.clone();
+            for r in [&mut m.base_tex, &mut m.mr_tex, &mut m.normal_tex, &mut m.occlusion_tex, &mut m.emissive_tex].into_iter().flatten() {
+                r.image = r.image.map(|i| i + img0);
+            }
+            self.materials.push(m);
+        }
+        for mesh in &other.meshes {
+            let mut mesh = mesh.clone();
+            for p in &mut mesh.prims {
+                p.material = p.material.map(|m| m + mat0);
+            }
+            self.meshes.push(mesh);
+        }
+        // The subtree, in order, and where each of its nodes lands.
+        let mut order = Vec::new();
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            if i >= other.nodes.len() || order.contains(&i) {
+                continue;
+            }
+            order.push(i);
+            stack.extend(other.nodes[i].children.iter().rev());
+        }
+        let base = self.nodes.len();
+        let at = |i: usize| order.iter().position(|&o| o == i).map(|k| base + k);
+        for &i in &order {
+            let mut n = other.nodes[i].clone();
+            n.children = n.children.iter().filter_map(|&c| at(c)).collect();
+            n.mesh = n.mesh.map(|m| m + mesh0);
+            n.skin = n.skin.map(|k| k + skin0);
+            self.nodes.push(n);
+        }
+        for sk in &other.skins {
+            let mut sk = sk.clone();
+            sk.joints = sk.joints.iter().map(|&j| at(j).unwrap_or(base)).collect();
+            self.skins.push(sk);
+        }
+        match parent {
+            Some(p) => self.nodes[p].children.push(base),
+            None => self.roots.push(base),
+        }
+        base
+    }
+
+    /// The first node called `name`.
+    pub fn node(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.name == name)
+    }
+
+    /// Each node's parent.
+    pub fn parents(&self) -> Vec<Option<usize>> {
+        let mut p = vec![None; self.nodes.len()];
+        for (i, n) in self.nodes.iter().enumerate() {
+            for &c in &n.children {
+                if c < p.len() {
+                    p[c] = Some(i);
+                }
+            }
+        }
+        p
+    }
+}
+
 pub fn load(path: &Path) -> Result<Model, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("couldn't read it: {e}"))?;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -499,6 +579,7 @@ pub fn load(path: &Path) -> Result<Model, String> {
             }),
             mesh: n["mesh"].as_u64().map(|m| m as usize).filter(|m| *m < meshes.len()),
             skin: n["skin"].as_u64().map(|s| s as usize),
+            point: n["extras"]["point"].as_bool().unwrap_or(false),
         })
         .collect();
     let scene = doc["scene"].as_u64().unwrap_or(0) as usize;

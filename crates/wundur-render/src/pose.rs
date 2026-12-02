@@ -55,8 +55,17 @@ impl Scene {
     }
 }
 
+/// A node's translation, rotation and scale.
+pub type Trs = (Vec3, Quat, Vec3);
+
 /// `model` in its rest pose, or at `time` seconds into animation `anim`.
 pub fn pose(model: &Model, anim: Option<(usize, f32)>) -> Scene {
+    pose_with(model, anim, &[])
+}
+
+/// The same, with some nodes placed by hand: `set[i]`, when given, replaces node `i`'s own
+/// translation, rotation and scale (and any animation of it).
+pub fn pose_with(model: &Model, anim: Option<(usize, f32)>, set: &[Option<Trs>]) -> Scene {
     let n = model.nodes.len();
     let mut trs: Vec<(Vec3, Quat, Vec3)> = model.nodes.iter().map(|nd| (nd.translation, nd.rotation, nd.scale)).collect();
     let mut animated = vec![false; n];
@@ -72,6 +81,12 @@ pub fn pose(model: &Model, anim: Option<(usize, f32)>) -> Scene {
                 Path3::Rotation => slot.1 = Quat::from_xyzw(v[0], v[1], v[2], v[3]).normalize(),
             }
             animated[ch.node] = true;
+        }
+    }
+    for (i, t) in set.iter().enumerate().take(n) {
+        if let Some(t) = t {
+            trs[i] = *t;
+            animated[i] = true;
         }
     }
     let local = |i: usize| -> Mat4 {

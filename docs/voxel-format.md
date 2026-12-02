@@ -78,6 +78,12 @@ reader and writer are `crates/wundur-voxel/src/model.rs`; the export is `sheets.
 - **Each point is an empty node** with `extras: { "point": true }`. It's a child of its part's
   node, placed relative to that pivot, or a root node relative to the floor middle when it has
   no part.
+- **Reading points.** A point node's translation is **not** where it is in the model: it's
+  measured from its part's pivot, and the part may itself sit under other parts. Take the point
+  node's world transform (multiply up through its parents), or add its translation to its
+  parent part's world position. Reading the raw translation as a position in the model puts an
+  attach point in the wrong place by exactly the part's pivot offset (a rifle's grip ends up at
+  the figure's feet). The pose editor reads them this way.
 - **Surfaces:** one material for solid and glowing voxels. Glass gets a second material, with
   `alphaMode: BLEND` and double-sided, only when the model has glass.
   - The **sheets** mode (default) covers each flat surface with as few quads as it can,
