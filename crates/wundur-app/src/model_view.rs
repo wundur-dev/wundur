@@ -45,6 +45,8 @@ pub fn is_model(path: &Path) -> bool {
 pub enum ModelEvent {
     Activated,
     Closed,
+    /// Open this pose file (made beside the model by the Pose button).
+    OpenPose(PathBuf),
 }
 
 impl EventEmitter<ModelEvent> for ModelView {}
@@ -647,6 +649,15 @@ impl ModelView {
             .child(Button::new("mv-floor").ghost().xsmall().label("Floor").selected(look.floor).on_click(cx.listener(move |v, _, _, cx| v.set_look(Look { floor: !look.floor, ..look }, cx))))
             .child(Button::new("mv-dark").ghost().xsmall().label("Dark").selected(look.dark).on_click(cx.listener(move |v, _, _, cx| v.set_look(Look { dark: !look.dark, ..look }, cx))))
             .child(Button::new("mv-reset").ghost().xsmall().icon(gpui_kit::assets::IconName::RotateCcw).tooltip("Reset view (or double-click)").on_click(cx.listener(|v, _, _, cx| v.reset(cx))))
+            .child(Button::new("mv-pose").ghost().xsmall().label("Pose").tooltip("Put props in its hands and pose it (opens its .pose.json, made beside it)").on_click(cx.listener(|v, _, _, cx| {
+                match crate::pose_editor::pose_file_for(&v.path) {
+                    Ok(p) => cx.emit(ModelEvent::OpenPose(p)),
+                    Err(e) => {
+                        v.note = Some(format!("Couldn't make a pose file: {e}"));
+                        cx.notify();
+                    }
+                }
+            })))
             .child(Button::new("mv-mixamo").ghost().xsmall().label("Mixamo").tooltip("Send to Mixamo: export it (OBJ and textures, zipped), open mixamo.com and show the file to drop in").on_click(cx.listener(|v, _, _, cx| v.send_to_mixamo(cx))))
             .child(Button::new("mv-save").ghost().xsmall().icon(gpui_kit::assets::IconName::Download).tooltip("Save as PNG").on_click(cx.listener(|v, _, _, cx| v.save_png(cx))));
         bar.child(anim).child(view)

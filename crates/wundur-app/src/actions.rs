@@ -11,6 +11,8 @@ actions!(
         OpenFolder,
         OpenProject,
         Save,
+        PoseUndo,
+        PoseRedo,
         CloseTab,
         ToggleSidebar,
         FocusRight,
@@ -116,6 +118,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-a", PageSelectAll, Some("WebPanel")),
         KeyBinding::new("cmd-z", PageUndo, Some("WebPanel")),
         KeyBinding::new("cmd-shift-z", PageRedo, Some("WebPanel")),
+        KeyBinding::new("cmd-z", PoseUndo, Some("PoseEditor")),
+        KeyBinding::new("cmd-shift-z", PoseRedo, Some("PoseEditor")),
     ]);
 }
 

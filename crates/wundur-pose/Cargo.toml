@@ -1,0 +1,17 @@
+[package]
+name = "wundur-pose"
+description = "Posing jointed models with props: limbs found from the node hierarchy, two-bone reach, fitting a prop to the hands, stances, and the .pose.json file. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+wundur-render = { workspace = true }
+
+[dev-dependencies]
+wundur-render = { workspace = true, features = ["gpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
