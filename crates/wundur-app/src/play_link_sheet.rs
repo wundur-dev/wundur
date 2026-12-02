@@ -4,7 +4,6 @@
 //! until a click here. See [`wundur_core::play_link`].
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -15,6 +14,8 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, IconName, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_core::play_link::{self as pl, Build, Candidate, PlayLink, ShareRecord, ShareView, Step};
+
+use crate::jobs::{JobEvent, Stage};
 
 /// The sheet asks to be closed.
 pub struct CloseSheet;
@@ -43,6 +44,8 @@ pub struct PlayLinkSheet {
     _poll: Option<Task<()>>,
     /// The session's folder (where the build runs and `project.json` is).
     root: PathBuf,
+    /// The project's name, for the status bar and the toasts.
+    name: String,
     /// Where the link is kept (the main checkout), once known.
     record_root: Option<PathBuf>,
     setting: PlayLink,
@@ -85,6 +88,23 @@ impl PlayLinkSheet {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let mut subs = vec![sub];
+        // The upload goes on in the background: the sheet shows it while open.
+        if let Some(jobs) = crate::jobs::jobs(cx) {
+            subs.push(cx.observe(&jobs, |s, _, cx| s.sync_job(cx)));
+            subs.push(cx.subscribe(&jobs, |s, _, ev: &JobEvent, cx| {
+                if let JobEvent::Published { root, view, .. } = ev
+                    && *root == s.root
+                {
+                    if let Some(r) = &s.record_root {
+                        s.record = pl::record(r);
+                    }
+                    s.missing = false;
+                    s.view = Some((**view).clone());
+                    cx.notify();
+                }
+            }));
+        }
         let mut sheet = Self {
             focus,
             refreshed_at: None,
@@ -94,6 +114,7 @@ impl PlayLinkSheet {
             stats_error: None,
             _poll: None,
             root,
+            name: name.clone(),
             record_root: None,
             setting: PlayLink::default(),
             note: None,
@@ -112,9 +133,10 @@ impl PlayLinkSheet {
             confirm_off: false,
             busy_other: None,
             copied: false,
-            _subs: vec![sub],
+            _subs: subs,
         };
         sheet.load(window, cx);
+        sheet.sync_job(cx);
         // The numbers move while friends play: read them again now and then, while the sheet
         // is open (the task ends with it).
         sheet._poll = Some(cx.spawn(async move |this, cx| {
@@ -138,6 +160,11 @@ impl PlayLinkSheet {
             }
         }));
         sheet
+    }
+
+    /// The project's folder the sheet is for.
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
     }
 
     /// Read the setting (or detect one) and the link, off the UI thread; then ask the API how
@@ -366,8 +393,9 @@ impl PlayLinkSheet {
         .detach();
     }
 
-    /// Share or Update link: build (if there's a command), list the build, then upload (the
-    /// first time, or with warnings, after a second click).
+    /// Share or Update link: the build and upload go to the background (see [`crate::jobs`]).
+    /// An update closes the sheet at once, its progress in the status bar; a new link (or a
+    /// build with warnings) comes back here to confirm first.
     pub fn share(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.phase, Phase::Idle) {
             return;
@@ -378,107 +406,80 @@ impl PlayLinkSheet {
             cx.notify();
             return;
         };
+        let Some(req) = self.request(folder, cx) else { return };
         self.error = None;
         self.error_gone = false;
         self.confirm_off = false;
-        let build = self.setting.build.clone();
-        self.phase = if build.is_empty() { Phase::Sending(Step::Asking) } else { Phase::Building };
-        cx.notify();
-        let root = self.root.clone();
-        let task = cx.background_spawn(async move {
-            if !build.is_empty() {
-                pl::run_build(&root, &build)?;
-            }
-            pl::scan(&folder)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                match result {
-                    Err(e) => {
-                        s.phase = Phase::Idle;
-                        s.error = Some(e);
-                    }
-                    Ok(b) if s.record.is_none() || !b.warnings.is_empty() => s.phase = Phase::Confirm(b),
-                    Ok(b) => s.send(b, cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let updating = req.existing.is_some();
+        if !crate::jobs::share(req, cx) {
+            self.error = Some("This project's link is already being updated.".into());
+            cx.notify();
+            return;
+        }
+        if updating {
+            cx.emit(CloseSheet);
+        } else {
+            self.sync_job(cx);
+        }
     }
 
-    /// Upload `build` and publish it, with progress.
-    fn send(&mut self, build: Build, cx: &mut Context<Self>) {
-        let Some(record_root) = self.record_root.clone() else { return };
-        let existing = self.record.as_ref().map(|r| r.id.clone());
+    /// What the background job needs to build and send this project's link.
+    fn request(&self, folder: PathBuf, cx: &App) -> Option<crate::jobs::Request> {
+        let record_root = self.record_root.clone()?;
         let title = self.title_input.read(cx).value().trim().to_string();
         let title = if title.is_empty() { "My game".to_string() } else { title.chars().take(60).collect() };
-        let threads = self.setting.threads;
-        self.phase = Phase::Sending(Step::Asking);
-        cx.notify();
-        let step = Arc::new(Mutex::new(Step::Asking));
-        let seen = step.clone();
-        let task = cx.background_spawn(async move {
-            let made = |r: ShareRecord| {
-                let _ = pl::save_record(&record_root, &r);
-            };
-            let progress = move |s: Step| {
-                if let Ok(mut now) = step.lock() {
-                    *now = s;
-                }
-            };
-            pl::publish(existing.as_deref(), &title, &build, threads, &progress, &made).map_err(|e| (e.to_string(), pl::is_gone(e.code())))
-        });
-        // Show the progress while it goes.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(150)).await;
-                let now = seen.lock().map(|s| s.clone()).unwrap_or(Step::Asking);
-                let going = this
-                    .update(cx, |s, cx| {
-                        if let Phase::Sending(_) = s.phase {
-                            s.phase = Phase::Sending(now);
-                            cx.notify();
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !going {
-                    break;
+        Some(crate::jobs::Request {
+            root: self.root.clone(),
+            record_root,
+            name: self.name.clone(),
+            existing: self.record.clone(),
+            build: self.setting.build.clone(),
+            folder,
+            title,
+            threads: self.setting.threads,
+        })
+    }
+
+    /// Upload `build` and publish it, in the background: the sheet closes, the status bar shows
+    /// the progress, and a toast says when it's done.
+    fn send(&mut self, build: Build, cx: &mut Context<Self>) {
+        let Some(req) = self.request(build.folder.clone(), cx) else { return };
+        if crate::jobs::send(req, build, cx) {
+            cx.emit(CloseSheet);
+        } else {
+            self.error = Some("This project's link is already being updated.".into());
+            cx.notify();
+        }
+    }
+
+    /// Show this project's background upload as it is: building or sending; a build waiting
+    /// for a look (taken into the confirm step); an upload that failed (its error shows here).
+    fn sync_job(&mut self, cx: &mut Context<Self>) {
+        let Some(jobs) = crate::jobs::jobs(cx) else { return };
+        let stage = jobs.read(cx).upload(&self.root).map(|u| u.stage.clone());
+        let root = self.root.clone();
+        match stage {
+            Some(Stage::Building) => self.phase = Phase::Building,
+            Some(Stage::Sending(step)) => self.phase = Phase::Sending(step),
+            Some(Stage::Ready(_)) => {
+                if let Some(b) = jobs.update(cx, |j, cx| j.take_ready(&root, cx)) {
+                    self.phase = Phase::Confirm(b);
                 }
             }
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                s.phase = Phase::Idle;
-                // A new link was kept as soon as it was made.
-                if s.record.is_none() {
-                    s.record = s.record_root.as_ref().and_then(|r| pl::record(r));
+            Some(Stage::Failed { .. }) => {
+                if let Some((message, gone)) = jobs.update(cx, |j, cx| j.take_failed(&root, cx)) {
+                    self.phase = Phase::Idle;
+                    self.error = Some(message);
+                    self.error_gone = gone;
                 }
-                match result {
-                    Ok(view) => {
-                        if let (Some(root), Some(r)) = (s.record_root.clone(), s.record.as_mut()) {
-                            r.url = view.url.clone();
-                            r.title = view.title.clone();
-                            let _ = pl::save_record(&root, r);
-                        }
-                        s.missing = false;
-                        s.view = Some(view);
-                    }
-                    Err((message, gone)) => {
-                        s.error = Some(message);
-                        s.error_gone = gone;
-                    }
+            }
+            None => {
+                if matches!(self.phase, Phase::Building | Phase::Sending(_)) {
+                    self.phase = Phase::Idle;
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            }
+        }
+        cx.notify();
     }
 
     fn extend(&mut self, cx: &mut Context<Self>) {
@@ -872,7 +873,7 @@ impl PlayLinkSheet {
         let (fg, muted, border, accent, yellow) = (theme.foreground, theme.muted_foreground, theme.border, theme.accent_foreground, theme.yellow);
         match &self.phase {
             Phase::Idle => None,
-            Phase::Building => Some(div().text_xs().text_color(muted).child(format!("Building: {}", self.setting.build)).into_any_element()),
+            Phase::Building => Some(div().text_xs().text_color(muted).child(format!("Building: {}. You can close this: it goes on in the background.", self.setting.build)).into_any_element()),
             Phase::Sending(step) => {
                 let (text, frac) = match step {
                     Step::Asking => ("Getting ready…".to_string(), 0.),
@@ -887,7 +888,7 @@ impl PlayLinkSheet {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_xs().text_color(muted).child(text))
+                        .child(div().text_xs().text_color(muted).child(format!("{text} · You can close this; the status bar shows it.")))
                         .child(div().h(px(4.)).w_full().rounded_full().bg(border).child(div().h_full().rounded_full().bg(accent).w(relative(frac.clamp(0., 1.)))))
                         .into_any_element(),
                 )
@@ -992,7 +993,7 @@ impl Render for PlayLinkSheet {
             .bg(gpui_kit::black().opacity(0.25))
             .occlude()
             .capture_key_down(cx.listener(|s, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && !s.working() {
+                if ev.keystroke.key == "escape" && s.busy_other.is_none() {
                     if s.show_stats {
                         s.show_stats = false;
                         cx.notify();
@@ -1054,7 +1055,7 @@ impl Render for PlayLinkSheet {
                                     cx.notify();
                                 })))
                             })
-                            .when(!confirming, |d| d.child(Button::new("play-done").small().ghost().label("Close").disabled(busy).on_click(cx.listener(|_, _, _, cx| cx.emit(CloseSheet)))))
+                            .when(!confirming, |d| d.child(Button::new("play-done").small().ghost().label("Close").disabled(self.busy_other.is_some()).on_click(cx.listener(|_, _, _, cx| cx.emit(CloseSheet)))))
                             .when(!self.show_stats, |d| d.child(
                                 Button::new("play-share")
                                     .small()
@@ -1131,7 +1132,7 @@ fn count(n: u64, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     let b = bytes as f64;
     if b >= 1_000_000. {
         format!("{:.1} MB", b / 1_000_000.)

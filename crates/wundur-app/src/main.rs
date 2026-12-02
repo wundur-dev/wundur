@@ -27,6 +27,8 @@ mod play_link_sheet;
 mod play_link_stats;
 mod project_wizard;
 mod inbox;
+mod jobs;
+mod toast;
 mod tasks;
 mod tasks_web;
 mod updater;
@@ -375,6 +377,7 @@ fn main() {
             cx.on_action(|_: &AppearanceLight, cx| theme::set_appearance("light", cx));
             cx.on_action(|_: &AppearanceDark, cx| theme::set_appearance("dark", cx));
             control::start(cx);
+            jobs::init(cx);
             hooks::init(cx);
             tasks_web::init(cx);
             app_icon::set();
