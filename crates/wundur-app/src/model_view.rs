@@ -2,9 +2,9 @@
 //! animations with the camera following, a floor with its shadow, light or dark.
 //!
 //! Frames are drawn on a thread of their own by a [`FrameRenderer`] from `wundur-render`;
-//! [`renderer`] picks which, so the CPU one used now can be swapped (for a GPU one) without
-//! this view changing. While something moves, frames are drawn smaller and stretched; once it
-//! settles, one is drawn at full size.
+//! [`renderer`] picks which: the GPU ([`GpuRenderer`]), or the CPU on a machine without a
+//! usable GPU. On the CPU, while something moves, frames are drawn smaller and stretched; once
+//! it settles, one is drawn at full size.
 //!
 //! Memory: a model is read only once its tab is first shown, its textures are kept at most
 //! [`TEXTURE_MAX`] on a side (the view never draws them bigger), and a tab hidden for
@@ -26,12 +26,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::Model;
-use wundur_render::view::{CpuRenderer, FrameRenderer, FrameSpec, Orbit};
+use wundur_render::gpu::GpuRenderer;
+use wundur_render::view::{FrameRenderer, FrameSpec, Orbit};
 use wundur_render::Look;
 
-/// The renderer model tabs draw with. Swap it here.
+/// The renderer model tabs draw with: the GPU, or the CPU on a machine without a usable one.
 pub fn renderer() -> Box<dyn FrameRenderer> {
-    Box::new(CpuRenderer)
+    let mut r = GpuRenderer::default();
+    r.start();
+    Box::new(r)
 }
 
 /// Whether `path` is a model this view shows.
@@ -370,7 +373,8 @@ impl ModelView {
         }
         self.seq += 1;
         let retina = self.scale >= 1.5;
-        let shrink = if !moving {
+        // The GPU draws a full frame in a few milliseconds; only the CPU needs smaller ones.
+        let shrink = if !moving || self.renderer_name == "GPU" {
             1.0
         } else if retina {
             0.5

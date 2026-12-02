@@ -17,3 +17,10 @@ meshopt = "0.7"
 glam = "0.30"
 # Exports for other tools (Mixamo takes a ZIP of an OBJ, its MTL and textures).
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# The GPU renderer (feature gpu): wgpu (Metal, DX12, Vulkan), already in the tree through gpui.
+wgpu = { version = "30", optional = true, default-features = false, features = ["std", "parking_lot", "metal", "dx12", "vulkan", "wgsl"] }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true, features = ["derive"] }
+
+[features]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]

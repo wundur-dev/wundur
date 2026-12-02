@@ -10,6 +10,8 @@
 pub mod export;
 mod font;
 pub mod gltf;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod pose;
 mod raster;
 pub mod view;
