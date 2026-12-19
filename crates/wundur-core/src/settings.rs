@@ -243,6 +243,24 @@ pub fn project_of<'a>(projects: &'a [Project], folder: &std::path::Path) -> Opti
     projects.iter().filter(|p| p.holds(folder)).max_by_key(|p| p.root.components().count())
 }
 
+/// How the model viewer draws a model: its shading and light (by `wundur_render` id: `Shading`
+/// and `Rig`), whether the light stays put as the camera turns, the backdrop and the floor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewerLook {
+    pub shading: String,
+    pub light: String,
+    pub fixed_light: bool,
+    pub dark: bool,
+    pub floor: bool,
+}
+
+impl Default for ViewerLook {
+    fn default() -> Self {
+        ViewerLook { shading: "material".into(), light: "studio".into(), fixed_light: false, dark: false, floor: true }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -296,6 +314,8 @@ pub struct Settings {
     pub continue_on_start: Vec<String>,
     /// Turn summaries by a language model server (off until set up).
     pub summaries: crate::summary::Config,
+    /// The model viewer's look as last chosen: new model tabs open with it.
+    pub model_viewer: ViewerLook,
     /// The Wundur account ([`crate::account`]): the API's address, this machine's key id.
     pub account: crate::account::Config,
     /// Parent mode ([`crate::parent`]): off until a parent sets it up.

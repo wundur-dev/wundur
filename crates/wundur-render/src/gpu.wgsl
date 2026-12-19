@@ -6,7 +6,11 @@ struct Frame {
   inv_view_proj: mat4x4<f32>,
   eye: vec4<f32>,
   light: array<vec4<f32>, 3>,
+  light_col: array<vec4<f32>, 3>,
   key: vec4<f32>,
+  sky: vec4<f32>,     // w ambient
+  ground: vec4<f32>,  // w environment
+  key_col: vec4<f32>, // w shading: 0 material, 1 toon, 2 unlit, 3 clay
   floor: vec4<f32>,   // x floor y, y floor on, z dark, w viewport height
   shadow: vec4<f32>,  // origin xy, cell, cells a side
 };
@@ -42,8 +46,11 @@ struct Mat {
 override FLAT: f32 = 0.0;
 
 const PI: f32 = 3.14159265;
-const SKY: vec3<f32> = vec3<f32>(0.62, 0.66, 0.72);
-const GROUND: vec3<f32> = vec3<f32>(0.26, 0.24, 0.22);
+const CLAY: vec3<f32> = vec3<f32>(0.11, 0.11, 0.11);
+
+fn around(n: vec3<f32>) -> vec3<f32> {
+  return mix(F.ground.rgb, F.sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+}
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -158,11 +165,34 @@ fn uv_for(s: Slot, in: VOut) -> vec2<f32> {
   return uv;
 }
 
-fn env(dir: vec3<f32>, rough: f32, key: vec3<f32>) -> vec3<f32> {
-  let base = mix(GROUND, SKY, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+fn env(dir: vec3<f32>, rough: f32) -> vec3<f32> {
+  let base = around(dir);
   let sharp = 2.0 + pow(1.0 - rough, 2.0) * 300.0;
-  let soft_box = pow(max(dot(dir, key), 0.0), sharp) * (0.3 + 3.0 * (1.0 - rough));
-  return base + vec3<f32>(soft_box);
+  let soft_box = pow(max(dot(dir, F.key.xyz), 0.0), sharp) * (0.3 + 3.0 * (1.0 - rough));
+  return (base + F.key_col.rgb * soft_box) * F.ground.w;
+}
+
+// Cel shading (raster.rs `toon`).
+fn toon(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ndv: f32, rough: f32, metal: f32, ao: f32) -> vec3<f32> {
+  let diffuse = albedo * (1.0 - 0.5 * metal);
+  var c = diffuse * around(n) * (F.sky.w * 0.6) * ao;
+  let gloss = 1.0 - rough;
+  for (var i = 0; i < 3; i = i + 1) {
+    let ld = F.light[i].xyz;
+    let li = F.light_col[i].rgb;
+    let ndl = dot(n, ld);
+    let lit = smoothstep(0.18, 0.22, ndl) * 0.5 + smoothstep(0.62, 0.66, ndl) * 0.25;
+    c = c + diffuse * li * lit;
+    if (i == 0 && gloss > 0.35) {
+      let ndh = dot(n, normalize(ld + v));
+      c = c + li * smoothstep(0.985 - 0.02 * gloss, 0.99 - 0.02 * gloss, ndh) * 0.35 * gloss;
+    }
+  }
+  c = c + F.key_col.rgb * diffuse * smoothstep(0.7, 0.74, 1.0 - ndv) * 0.3;
+  if (FLAT < 0.5) {
+    c = c * (1.0 - 0.85 * smoothstep(0.8, 0.84, 1.0 - ndv));
+  }
+  return c;
 }
 
 @fragment
@@ -186,7 +216,20 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
   if (M.pbr.z > 0.0 && base.a < M.pbr.z) {
     discard;
   }
-  if (M.emissive.w > 0.5) {
+  let shading = F.key_col.w;
+  let clay = shading > 2.5;
+  var emissive = M.emissive.rgb;
+  if (M.slots[4].info.x > 0.5) {
+    emissive = emissive * srgb_to_linear(et.rgb);
+  }
+  if (clay) {
+    base = vec4<f32>(CLAY, 1.0);
+    emissive = vec3<f32>(0.0);
+  }
+  if (shading > 1.5 && !clay) {
+    return vec4<f32>(linear_to_srgb(base.rgb + emissive), 1.0);
+  }
+  if (M.emissive.w > 0.5 && !clay) {
     return vec4<f32>(linear_to_srgb(base.rgb), 1.0);
   }
   let v = normalize(F.eye.xyz - in.pos);
@@ -222,6 +265,10 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     rough = rough * mrt.g;
     metal = metal * mrt.b;
   }
+  if (clay) {
+    metal = 0.0;
+    rough = 0.65;
+  }
   rough = clamp(rough, 0.04, 1.0);
   metal = clamp(metal, 0.0, 1.0);
   var ao = 1.0;
@@ -230,6 +277,9 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
   }
   let albedo = base.rgb;
   let ndv = max(dot(n, v), 1e-3);
+  if (shading > 0.5 && shading < 1.5) {
+    return vec4<f32>(linear_to_srgb(toon(albedo, n, v, ndv, rough, metal, ao) + emissive), 1.0);
+  }
   let f0 = mix(vec3<f32>(0.04), albedo, metal);
   let diffuse = albedo * (1.0 - metal);
   let a = rough * rough;
@@ -237,7 +287,7 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
   var c = vec3<f32>(0.0);
   for (var i = 0; i < 3; i = i + 1) {
     let ld = F.light[i].xyz;
-    let li = F.light[i].w;
+    let li = F.light_col[i].rgb;
     let ndl = dot(n, ld);
     if (ndl <= 0.0) {
       continue;
@@ -253,12 +303,8 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
   }
   let fr = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
   let refl = reflect(-v, n);
-  let ambient = mix(GROUND, SKY, n.y * 0.5 + 0.5) * 0.75;
-  c = c + (diffuse * ambient * (vec3<f32>(1.0) - fr) + fr * env(refl, rough, F.key.xyz)) * ao;
-  var emissive = M.emissive.rgb;
-  if (M.slots[4].info.x > 0.5) {
-    emissive = emissive * srgb_to_linear(et.rgb);
-  }
+  let ambient = around(n) * F.sky.w;
+  c = c + (diffuse * ambient * (vec3<f32>(1.0) - fr) + fr * env(refl, rough)) * ao;
   c = c + emissive;
   return vec4<f32>(linear_to_srgb(aces(c)), 1.0);
 }

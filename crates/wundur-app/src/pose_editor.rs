@@ -289,7 +289,7 @@ impl PoseEditor {
             o
         });
         let cam = orbit.camera();
-        let mut img = self.renderer.render(&fig.model, &scene, &cam, &FrameSpec { width: w, height: h, look: Look { dark: false, floor: true }, best: false });
+        let mut img = self.renderer.render(&fig.model, &scene, &cam, &FrameSpec { width: w, height: h, look: Look { dark: false, floor: true, ..Default::default() }, best: false });
         for p in img.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }

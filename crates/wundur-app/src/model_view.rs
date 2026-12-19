@@ -28,7 +28,7 @@ use wundur_render::glam::Vec3;
 use wundur_render::gltf::Model;
 use wundur_render::gpu::GpuRenderer;
 use wundur_render::view::{FrameRenderer, FrameSpec, Orbit};
-use wundur_render::Look;
+use wundur_render::{Look, Rig, Shading};
 
 /// The renderer model tabs draw with: the GPU, or the CPU on a machine without a usable one.
 pub fn renderer() -> Box<dyn FrameRenderer> {
@@ -165,7 +165,7 @@ impl ModelView {
             playing: false,
             speed: 1.0,
             follow: true,
-            look: Look { dark: false, floor: true },
+            look: last_look(cx),
             frame: None,
             size: (0, 0),
             scale: 1.0,
@@ -492,8 +492,10 @@ impl ModelView {
         true
     }
 
+    /// Draw with `look`, and remember it for the next model tab.
     fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
         self.look = look;
+        remember_look(look, cx);
         self.request(false, cx);
         cx.notify();
     }
@@ -646,6 +648,7 @@ impl ModelView {
             .flex_none()
             .items_center()
             .gap_1()
+            .child(look_menu(look, cx.entity().downgrade()))
             .child(Button::new("mv-floor").ghost().xsmall().label("Floor").selected(look.floor).on_click(cx.listener(move |v, _, _, cx| v.set_look(Look { floor: !look.floor, ..look }, cx))))
             .child(Button::new("mv-dark").ghost().xsmall().label("Dark").selected(look.dark).on_click(cx.listener(move |v, _, _, cx| v.set_look(Look { dark: !look.dark, ..look }, cx))))
             .child(Button::new("mv-reset").ghost().xsmall().icon(gpui_kit::assets::IconName::RotateCcw).tooltip("Reset view (or double-click)").on_click(cx.listener(|v, _, _, cx| v.reset(cx))))
@@ -739,7 +742,8 @@ impl ModelView {
 
     /// Tests and scripting (the control channel's `viewer …`): `clip <name>|rest`, `play`,
     /// `pause`, `time <seconds>`, `turn <dx> <dy>`, `zoom <steps>`, `dark`, `floor`, `follow`,
-    /// `reset`, `state`.
+    /// `shading <material|toon|unlit|clay>`, `light <studio|daylight|sunset|night>`, `fixed`
+    /// (the light stays put or turns with the camera), `reset`, `state`.
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let nums: Vec<f32> = arg.split_whitespace().filter_map(|n| n.parse().ok()).collect();
@@ -774,6 +778,15 @@ impl ModelView {
                 self.request(true, cx);
             }
             "dark" => self.set_look(Look { dark: !self.look.dark, ..self.look }, cx),
+            "shading" => match Shading::from_id(arg) {
+                Some(shading) => self.set_look(Look { shading, ..self.look }, cx),
+                None => return format!("no shading \"{arg}\" (material, toon, unlit, clay)"),
+            },
+            "light" => match Rig::from_id(arg) {
+                Some(light) => self.set_look(Look { light, ..self.look }, cx),
+                None => return format!("no light \"{arg}\" (studio, daylight, sunset, night)"),
+            },
+            "fixed" => self.set_look(Look { fixed_light: !self.look.fixed_light, ..self.look }, cx),
             "floor" => self.set_look(Look { floor: !self.look.floor, ..self.look }, cx),
             "follow" => {
                 self.follow = !self.follow;
@@ -786,7 +799,7 @@ impl ModelView {
         }
         cx.notify();
         format!(
-            "clip={:?} time={:.2} playing={} yaw={:.0} pitch={:.0} dist={:.2} size={:?} frame_ms={:.1}",
+            "clip={:?} time={:.2} playing={} yaw={:.0} pitch={:.0} dist={:.2} size={:?} frame_ms={:.1} shading={} light={} fixed={}",
             self.clip.and_then(|c| self.ready().and_then(|l| l.clips.get(c)).map(|c| c.0.clone())),
             self.time,
             self.playing,
@@ -794,7 +807,10 @@ impl ModelView {
             self.orbit.pitch,
             self.orbit.distance,
             self.size,
-            self.frame_ms
+            self.frame_ms,
+            self.look.shading.id(),
+            self.look.light.id(),
+            self.look.fixed_light
         )
     }
 
@@ -803,6 +819,50 @@ impl ModelView {
             cx.notify();
         }
     }
+}
+
+/// The look last chosen in any model tab (the default before there was one).
+fn last_look(cx: &App) -> Look {
+    let saved = cx.try_global::<crate::AppSettings>().map(|s| s.0.borrow().model_viewer.clone()).unwrap_or_default();
+    Look {
+        dark: saved.dark,
+        floor: saved.floor,
+        shading: Shading::from_id(&saved.shading).unwrap_or_default(),
+        light: Rig::from_id(&saved.light).unwrap_or_default(),
+        fixed_light: saved.fixed_light,
+    }
+}
+
+fn remember_look(look: Look, cx: &App) {
+    let Some(settings) = cx.try_global::<crate::AppSettings>().map(|s| s.0.clone()) else { return };
+    let saved = wundur_core::settings::ViewerLook { shading: look.shading.id().into(), light: look.light.id().into(), fixed_light: look.fixed_light, dark: look.dark, floor: look.floor };
+    if settings.borrow().model_viewer != saved {
+        settings.borrow_mut().model_viewer = saved;
+        let _ = settings.borrow().save();
+    }
+}
+
+/// The shading and light menu: overrides what the model's materials ask for, to see it closer
+/// to how a game will draw it.
+fn look_menu(look: Look, me: WeakEntity<ModelView>) -> impl IntoElement {
+    let label = if look.shading == Shading::Material { look.light.label().to_string() } else { format!("{} · {}", look.shading.label(), look.light.label()) };
+    Button::new("mv-look").ghost().xsmall().label(label).dropdown_caret(true).tooltip("Shading and light").dropdown_menu(move |mut menu, _, _| {
+        let pick = |me: &WeakEntity<ModelView>, to: Look| {
+            let me = me.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |v, cx| v.set_look(to, cx));
+            }
+        };
+        menu = menu.item(PopupMenuItem::new("Shading").disabled(true));
+        for shading in Shading::ALL {
+            menu = menu.item(PopupMenuItem::new(shading.label()).checked(look.shading == shading).on_click(pick(&me, Look { shading, ..look })));
+        }
+        menu = menu.separator().item(PopupMenuItem::new("Light").disabled(true));
+        for light in Rig::ALL {
+            menu = menu.item(PopupMenuItem::new(light.label()).checked(look.light == light).on_click(pick(&me, Look { light, ..look })));
+        }
+        menu.separator().item(PopupMenuItem::new("Light stays put as the view turns").checked(look.fixed_light).on_click(pick(&me, Look { fixed_light: !look.fixed_light, ..look })))
+    })
 }
 
 fn trim(x: f32) -> String {
@@ -1039,6 +1099,43 @@ mod tests {
         cx.update_window(handle, |_, window, cx| window.click(("sheet-tab", a.entity_id().as_u64() as usize), cx)).unwrap();
         frame(cx);
         cx.wait_for(handle, Duration::from_secs(5), |_, cx| a.read(cx).state_name() == "ready").await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A look chosen in one tab is saved, and the next model tab opens with it.
+    #[gpui_kit::test]
+    async fn a_new_model_tab_opens_with_the_look_last_chosen(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-model-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.json");
+        let settings = std::rc::Rc::new(std::cell::RefCell::new(wundur_core::settings::Settings::load(Some(settings_path.clone()))));
+        cx.update(|cx| cx.set_global(crate::AppSettings(settings.clone())));
+        let path = triangle(&dir, "t.gltf");
+        let mut views = Vec::new();
+        cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let a = cx.new(|cx| ModelView::new(path.clone(), window, cx));
+                views.push(a.clone());
+                a.update(cx, |v, cx| {
+                    assert_eq!(v.look, wundur_render::Look { floor: true, ..Default::default() }, "the default before anything was chosen");
+                    for cmd in ["shading toon", "light night", "fixed", "dark"] {
+                        let out = v.command(cmd, window, cx);
+                        assert!(!out.starts_with("no ") && !out.starts_with("unknown"), "{cmd}: {out}");
+                    }
+                    assert!(v.command("light moon", window, cx).starts_with("no light"));
+                });
+                let b = cx.new(|cx| ModelView::new(path.clone(), window, cx));
+                views.push(b);
+                let (area, _) = WundurSkin::dock_area("test", None, window, cx);
+                cx.new(|_| Root(area))
+            })
+            .unwrap();
+        });
+        let want = wundur_render::Look { dark: true, floor: true, shading: wundur_render::Shading::Toon, light: wundur_render::Rig::Night, fixed_light: true };
+        assert_eq!(cx.update(|cx| views[1].read(cx).look), want);
+        let saved = wundur_core::settings::Settings::load(Some(settings_path)).model_viewer;
+        assert_eq!((saved.shading.as_str(), saved.light.as_str(), saved.fixed_light, saved.dark), ("toon", "night", true, true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

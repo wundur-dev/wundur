@@ -17,7 +17,7 @@ mod raster;
 pub mod view;
 
 pub use glam;
-pub use raster::{Camera, Look};
+pub use raster::{Camera, Look, Rig, Shading};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

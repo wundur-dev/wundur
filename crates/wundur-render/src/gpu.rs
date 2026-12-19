@@ -78,8 +78,17 @@ struct FrameU {
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
+    /// Direction to each light.
     light: [[f32; 4]; 3],
+    /// Each light's colour times its strength.
+    light_col: [[f32; 4]; 3],
     key: [f32; 4],
+    /// Sky colour, w: ambient.
+    sky: [f32; 4],
+    /// Ground colour, w: environment.
+    ground: [f32; 4],
+    /// Key light colour, w: shading (0 material, 1 toon, 2 unlit, 3 clay).
+    key_col: [f32; 4],
     /// x: floor y, y: floor on, z: dark, w: viewport height.
     floor: [f32; 4],
     /// x, y: shadow origin; z: cell; w: cells a side.
@@ -423,7 +432,8 @@ impl Gpu {
         let proj = Mat4::perspective_rh(cam.fov, aspect, near, far);
         let vp = proj * view;
         let b = cam.basis();
-        let lights = Lights::new(&b);
+        let lights = Lights::new(&b, &spec.look);
+        let (light, light_col, sky, ground, key_col) = lights.uniforms();
         let floor_on = spec.look.floor && b.eye.y > scene.min.y + 1e-4;
         let shadow = if floor_on { Some(Shadow::new(scene)) } else { None };
         let (shadow_px, shadow_n) = match &shadow {
@@ -434,8 +444,12 @@ impl Gpu {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             eye: b.eye.extend(1.0).to_array(),
-            light: lights.dirs.map(|(d, s)| d.extend(s).to_array()),
+            light,
+            light_col,
             key: lights.key.extend(0.0).to_array(),
+            sky,
+            ground,
+            key_col,
             floor: [scene.min.y, if floor_on { 1.0 } else { 0.0 }, if spec.look.dark { 1.0 } else { 0.0 }, h as f32],
             shadow: match &shadow {
                 Some(s) => [s.origin.x, s.origin.y, s.cell, s.n as f32],
@@ -561,23 +575,28 @@ mod tests {
         let model = crate::gltf::load(&path).unwrap();
         let scene = crate::pose::pose(&model, None);
         let orbit = crate::view::Orbit::fit(&scene, 35.0, 12.0, 1.5);
-        let spec = FrameSpec { width: 150, height: 100, look: crate::Look { dark: false, floor: true }, best: false };
         let mut g = GpuRenderer::default();
         if !g.start() {
             eprintln!("no GPU here: skipped");
             return;
         }
-        let a = g.render(&model, &scene, &orbit.camera(), &spec);
-        let b = CpuRenderer.render(&model, &scene, &orbit.camera(), &spec);
-        assert_eq!(a.dimensions(), (150, 100));
-        // Pixel by pixel within a little (edges are smoothed differently).
-        let mut far = 0;
-        for (pa, pb) in a.pixels().zip(b.pixels()) {
-            let d = (0..3).map(|c| (pa[c] as i32 - pb[c] as i32).abs()).max().unwrap();
-            if d > 24 {
-                far += 1;
+        // Every shading with the studio light, and every light with the material shading.
+        let mut looks: Vec<crate::Look> = crate::Shading::ALL.into_iter().map(|shading| crate::Look { floor: true, shading, ..Default::default() }).collect();
+        looks.extend(crate::Rig::ALL.into_iter().map(|light| crate::Look { floor: true, light, fixed_light: true, ..Default::default() }));
+        for look in looks {
+            let spec = FrameSpec { width: 150, height: 100, look, best: false };
+            let a = g.render(&model, &scene, &orbit.camera(), &spec);
+            let b = CpuRenderer.render(&model, &scene, &orbit.camera(), &spec);
+            assert_eq!(a.dimensions(), (150, 100));
+            // Pixel by pixel within a little (edges are smoothed differently).
+            let mut far = 0;
+            for (pa, pb) in a.pixels().zip(b.pixels()) {
+                let d = (0..3).map(|c| (pa[c] as i32 - pb[c] as i32).abs()).max().unwrap();
+                if d > 24 {
+                    far += 1;
+                }
             }
+            assert!(far < 150 * 100 / 20, "{look:?}: {far} pixels differ much");
         }
-        assert!(far < 150 * 100 / 20, "{far} pixels differ much");
     }
 }
