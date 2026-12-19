@@ -10,7 +10,8 @@ export default async function (args, kx) {
     try { why = res.json().message || why; } catch (_) {}
     return kx.fail(`Tripo said ${res.status} ${doing}: ${why}`);
   };
-  const model = kx.setting("model_version") || "v3.1-20260211";
+  // The model: as the agent asked, else as Settings say.
+  const model = args.model || kx.setting("model_version") || "v3.1-20260211";
   let start, body, what;
   // Upload a project image: its file token.
   const upload = (path) => {

@@ -1072,7 +1072,8 @@ mod tests {
                 (404, json, b"{}".to_vec())
             }
         });
-        let out = run_game_tool("model_from_image", json!({ "image": "knight.png", "faces": 5000 }), &[("tripo_url", format!("http://127.0.0.1:{port}/v3")), ("poll_ms", "1".into())], &cwd);
+        let settings = [("tripo_url", format!("http://127.0.0.1:{port}/v3")), ("poll_ms", "1".into()), ("model_version", "P1-20260311".into())];
+        let out = run_game_tool("model_from_image", json!({ "image": "knight.png", "faces": 5000, "model": "v3.5-20261108" }), &settings, &cwd);
         assert!(!out.failed, "{}", out.text);
         assert_eq!(out.files, [cwd.join("assets/generated/knight.glb")]);
         assert_eq!(std::fs::read(&out.files[0]).unwrap(), b"glTF knight");
@@ -1081,7 +1082,21 @@ mod tests {
         assert!(requests[0].contains("name=\"file\"; filename=\"knight.png\""), "{}", requests[0]);
         assert!(requests[1].contains("\"input\":\"tok-1\"") && requests[1].contains("\"face_limit\":5000"), "{}", requests[1]);
         assert!(!requests[1].contains("texture_version"), "{}", requests[1]);
+        assert!(requests[1].contains(r#""model":"v3.5-20261108""#), "the agent's model wins over Settings: {}", requests[1]);
         assert!(requests[1].contains("authorization: Bearer key-of-TRIPO_API_KEY"), "{}", requests[1]);
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn a_tripo_model_is_the_one_in_settings_when_the_agent_names_none() {
+        let cwd = scratch("tripo-settings");
+        let (port, seen) = stand_in(1, |_, _, _| (400, "application/json", br#"{"code":1004,"message":"stop here"}"#.to_vec()));
+        let settings = [("tripo_url", format!("http://127.0.0.1:{port}/v3")), ("model_version", "P2-20260801".into())];
+        let out = run_game_tool("model_from_text", json!({ "prompt": "a crate" }), &settings, &cwd);
+        assert!(out.failed && out.text.contains("stop here"), "Tripo's own words reach the agent: {}", out.text);
+        let request = &seen.join().unwrap()[0];
+        assert!(request.starts_with("POST /v3/generation/text-to-model "), "{request}");
+        assert!(request.contains(r#""model":"P2-20260801""#), "{request}");
         let _ = std::fs::remove_dir_all(&cwd);
     }
 

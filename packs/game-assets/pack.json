@@ -1,7 +1,7 @@
 {
   "id": "wundur/game-assets",
   "name": "Game assets",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Images, sound, music, voices and 3D models for games, with your own keys.",
   "homepage": "https://github.com/wundur-dev/wundur",
   "services": [
@@ -174,9 +174,18 @@
       "label": "Model",
       "choices": [
         "v3.1-20260211",
+        "v3.5-20261108",
         "P1-20260311",
-        "P2-20260801"
+        "P2-20260801",
+        "v3.0-20250812"
       ],
+      "labels": {
+        "v3.1-20260211": "H3.1 · detailed, the usual pick (about 30¢)",
+        "v3.5-20261108": "H3.5 · Tripo's newest and finest, in preview (about 40¢)",
+        "P1-20260311": "P1 · low-poly, up to 20,000 faces (about 50¢)",
+        "P2-20260801": "P2 · clean quads, up to 25,000 (about $1.10)",
+        "v3.0-20250812": "H3.0 · the older model"
+      },
       "default": "v3.1-20260211",
       "service": "models",
       "advanced": true,
@@ -463,6 +472,18 @@
           "description": "PBR materials."
         },
         {
+          "name": "model",
+          "kind": "choice",
+          "choices": [
+            "v3.1-20260211",
+            "v3.5-20261108",
+            "P1-20260311",
+            "P2-20260801",
+            "v3.0-20250812"
+          ],
+          "description": "Tripo's model. Left out: the one in Settings (usually what you want). v3.1 (H3.1): detailed, about 30¢. v3.5 (H3.5): Tripo's newest and finest, in preview, about 40¢. P1: low-poly, up to 20,000 faces, about 50¢. P2: clean quad topology, up to 25,000 quads, about $1.10. v3.0: older. Prices are Tripo's, from images with standard textures (v3.1 and P1 cost 10¢ less from text). Choose a P model only when the person asks for low-poly or quads, or the game needs it."
+        },
+        {
           "name": "name",
           "kind": "text",
           "description": "File name to save as, without extension."
@@ -505,6 +526,18 @@
           "name": "pbr",
           "kind": "flag",
           "description": "PBR materials."
+        },
+        {
+          "name": "model",
+          "kind": "choice",
+          "choices": [
+            "v3.1-20260211",
+            "v3.5-20261108",
+            "P1-20260311",
+            "P2-20260801",
+            "v3.0-20250812"
+          ],
+          "description": "Tripo's model. Left out: the one in Settings (usually what you want). v3.1 (H3.1): detailed, about 30¢. v3.5 (H3.5): Tripo's newest and finest, in preview, about 40¢. P1: low-poly, up to 20,000 faces, about 50¢. P2: clean quad topology, up to 25,000 quads, about $1.10. v3.0: older. Prices are Tripo's, from images with standard textures (v3.1 and P1 cost 10¢ less from text). Choose a P model only when the person asks for low-poly or quads, or the game needs it."
         },
         {
           "name": "name",
@@ -559,6 +592,18 @@
             "detailed"
           ],
           "description": "Texture detail. Default standard."
+        },
+        {
+          "name": "model",
+          "kind": "choice",
+          "choices": [
+            "v3.1-20260211",
+            "v3.5-20261108",
+            "P1-20260311",
+            "P2-20260801",
+            "v3.0-20250812"
+          ],
+          "description": "Tripo's model. Left out: the one in Settings (usually what you want). v3.1 (H3.1): detailed, about 30¢. v3.5 (H3.5): Tripo's newest and finest, in preview, about 40¢. P1: low-poly, up to 20,000 faces, about 50¢. P2: clean quad topology, up to 25,000 quads, about $1.10. v3.0: older. Prices are Tripo's, from images with standard textures (v3.1 and P1 cost 10¢ less from text). Choose a P model only when the person asks for low-poly or quads, or the game needs it."
         },
         {
           "name": "name",
