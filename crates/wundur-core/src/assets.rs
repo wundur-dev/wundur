@@ -307,10 +307,16 @@ fn make_model(dir: &Path, asset: &mut Asset, n: usize, pack: &crate::packs::Pack
     Ok(attempt)
 }
 
-/// The estimated price of a Tripo model, in cents: about 30¢, a dollar for its P models (the
-/// owner's measured figures).
+/// The estimated price of a Tripo model from views, in cents, with standard textures: about 30¢
+/// for H3.1 (the owner's measured figure), else Tripo's prices (December 2026).
 pub fn model_cents(version: &str) -> f32 {
-    if version.starts_with('P') { 100.0 } else { 30.0 }
+    match version.split('-').next().unwrap_or("") {
+        "v3.5" => 40.0,
+        "P1" => 50.0,
+        "P2" => 110.0,
+        v if v.starts_with('P') => 110.0,
+        _ => 30.0,
+    }
 }
 
 impl Asset {
@@ -446,7 +452,7 @@ mod tests {
         assert!(make(&project, &mut a, &Make::Model, &pack, &grant).unwrap_err().contains("side or the back"));
         a.approve_model("model.glb");
         assert_eq!((a.stage, a.model.as_deref()), (Stage::Rig, Some("model.glb")));
-        assert_eq!((model_cents("v3.1-20260211"), model_cents("P1-20260311")), (30.0, 100.0));
+        assert_eq!([model_cents("v3.1-20260211"), model_cents("v3.5-20261108"), model_cents("P1-20260311"), model_cents("P2-20260801"), model_cents("")], [30.0, 40.0, 50.0, 110.0, 30.0]);
     }
 
     #[test]
