@@ -20,7 +20,7 @@ fn main() {
         let pose = t.elapsed();
         let cam = Orbit::fit(&scene, 40.0, 15.0, 1.6).camera();
         let mut r = CpuRenderer;
-        let look = wundur_render::Look { dark: false, floor: true };
+        let look = wundur_render::Look { dark: false, floor: true, ..Default::default() };
         let mut line = format!("{} ({} tris): load {:?}, pose {:?}", path.rsplit('/').next().unwrap(), scene.tris.len(), load, pose);
         for (w, h, best) in [(800, 500, false), (1600, 1000, false), (1600, 1000, true)] {
             let _ = r.render(&model, &scene, &cam, &FrameSpec { width: w, height: h, look, best });

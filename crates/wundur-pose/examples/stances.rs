@@ -35,7 +35,7 @@ fn main() {
         let scene = wundur_render::pose::pose_with(&f.model, None, &posed.set);
         for (vi, yaw) in [0.0f32, 35.0].iter().enumerate() {
             let cam = Orbit::fit(&scene, *yaw, 8.0, w as f32 / h as f32).camera();
-            let img = r.render(&f.model, &scene, &cam, &FrameSpec { width: w, height: h, look: wundur_render::Look { dark: false, floor: true }, best: true });
+            let img = r.render(&f.model, &scene, &cam, &FrameSpec { width: w, height: h, look: wundur_render::Look { dark: false, floor: true, ..Default::default() }, best: true });
             image::imageops::overlay(&mut sheet, &img, (vi as u32 * w) as i64, (si as u32 * h) as i64);
         }
     }

@@ -62,13 +62,113 @@ static DEFAULT_MATERIAL: Material = Material {
 /// What a texture that couldn't be read shows: unmistakable.
 const MISSING: Vec4 = Vec4::new(1.0, 0.0, 1.0, 1.0);
 
-/// How a picture looks around the model.
+/// How a picture looks around the model, and how the model is lit and shaded.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Look {
     /// A dark backdrop instead of the light grey one.
     pub dark: bool,
     /// A floor under the model with its soft shadow.
     pub floor: bool,
+    /// How surfaces are shaded: as their materials say, or overridden.
+    pub shading: Shading,
+    /// The light around the model.
+    pub light: Rig,
+    /// The light stays put in the world as the camera turns (as a game's sun does), instead
+    /// of turning with the camera so every side is lit alike.
+    pub fixed_light: bool,
+}
+
+/// How surfaces are shaded. Everything but [`Shading::Material`] overrides what the model's
+/// materials ask for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Shading {
+    /// Physically based, as the materials say (metal, roughness, normal and occlusion maps).
+    #[default]
+    Material,
+    /// Cel shading: light in hard bands, a crisp highlight and rim, colours kept saturated.
+    Toon,
+    /// Colour and texture only, no light (as an unlit game shader draws it).
+    Unlit,
+    /// Every surface the same matte grey: the shape alone.
+    Clay,
+}
+
+impl Shading {
+    pub const ALL: [Shading; 4] = [Shading::Material, Shading::Toon, Shading::Unlit, Shading::Clay];
+
+    /// Its name in settings and commands.
+    pub fn id(self) -> &'static str {
+        match self {
+            Shading::Material => "material",
+            Shading::Toon => "toon",
+            Shading::Unlit => "unlit",
+            Shading::Clay => "clay",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Shading::Material => "As authored",
+            Shading::Toon => "Toon",
+            Shading::Unlit => "Unlit",
+            Shading::Clay => "Clay",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Shading> {
+        Shading::ALL.into_iter().find(|s| s.id().eq_ignore_ascii_case(id.trim()))
+    }
+
+    #[cfg(feature = "gpu")]
+    fn code(self) -> f32 {
+        match self {
+            Shading::Material => 0.0,
+            Shading::Toon => 1.0,
+            Shading::Unlit => 2.0,
+            Shading::Clay => 3.0,
+        }
+    }
+}
+
+/// A light setup: three lights (key, fill, rim) and the sky and ground around them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Rig {
+    /// Soft and even, white light: the neutral look for checking a model.
+    #[default]
+    Studio,
+    /// A warm high sun and a blue sky.
+    Daylight,
+    /// A low orange sun, a purple sky and a strong warm rim.
+    Sunset,
+    /// Dim blue moonlight with a bright rim: a dark scene.
+    Night,
+}
+
+impl Rig {
+    pub const ALL: [Rig; 4] = [Rig::Studio, Rig::Daylight, Rig::Sunset, Rig::Night];
+
+    /// Its name in settings and commands.
+    pub fn id(self) -> &'static str {
+        match self {
+            Rig::Studio => "studio",
+            Rig::Daylight => "daylight",
+            Rig::Sunset => "sunset",
+            Rig::Night => "night",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Rig::Studio => "Studio",
+            Rig::Daylight => "Daylight",
+            Rig::Sunset => "Sunset",
+            Rig::Night => "Night",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Rig> {
+        Rig::ALL.into_iter().find(|r| r.id().eq_ignore_ascii_case(id.trim()))
+    }
 }
 
 /// `scene` (of `model`) from `cam`, `w`×`h` pixels, as display colours (0..1), background in.
@@ -113,7 +213,7 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
         }
     }
 
-    let lights = Lights::new(&b);
+    let lights = Lights::new(&b, look);
     // The floor: at the model's feet, seen only from above it.
     let floor = (look.floor && b.eye.y > scene.min.y + 1e-4).then(|| Shadow::new(scene));
     let mut out = vec![Vec3::ZERO; w * h];
@@ -417,29 +517,92 @@ fn base_color(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec
 }
 
 pub(crate) struct Lights {
-    /// Direction to the light, and its strength.
-    pub(crate) dirs: [(Vec3, f32); 3],
+    /// Direction to the light, and its colour times its strength.
+    pub(crate) dirs: [(Vec3, Vec3); 3],
+    /// Direction to the key light, and its colour (for the soft box reflections show).
     pub(crate) key: Vec3,
+    pub(crate) key_col: Vec3,
+    pub(crate) sky: Vec3,
+    pub(crate) ground: Vec3,
+    /// How much of the sky and ground lights a surface (ambient), and how much a shiny one
+    /// reflects.
+    pub(crate) ambient: f32,
+    pub(crate) env: f32,
+    pub(crate) shading: Shading,
 }
 
+/// [`Lights::uniforms`]: directions, colours, sky, ground, key colour.
+#[cfg(feature = "gpu")]
+pub(crate) type LightUniforms = ([[f32; 4]; 3], [[f32; 4]; 3], [f32; 4], [f32; 4], [f32; 4]);
+
+/// A light in a rig: where it is (right, up, toward the camera, in the view it is placed
+/// from), its colour and strength.
+struct Lamp([f32; 3], Vec3, f32);
+
 impl Lights {
-    pub(crate) fn new(b: &Basis) -> Lights {
-        let to_cam = -b.fwd;
-        let key = (b.right * -0.45 + b.up * 0.75 + to_cam * 0.6).normalize();
-        let fill = (b.right * 0.75 + b.up * 0.1 + to_cam * 0.55).normalize();
-        let rim = (b.right * 0.2 + b.up * 0.55 - to_cam * 0.8).normalize();
-        Lights { dirs: [(key, 2.1), (fill, 0.55), (rim, 0.9)], key }
+    pub(crate) fn new(b: &Basis, look: &Look) -> Lights {
+        // Placed around the camera, or around the model's front when the light stays put.
+        let (right, up, to_cam) = if look.fixed_light { (Vec3::X, Vec3::Y, Vec3::Z) } else { (b.right, b.up, -b.fwd) };
+        let white = Vec3::ONE;
+        let (lamps, sky, ground, ambient, env) = match look.light {
+            Rig::Studio => ([Lamp([-0.45, 0.75, 0.6], white, 2.1), Lamp([0.75, 0.1, 0.55], white, 0.55), Lamp([0.2, 0.55, -0.8], white, 0.9)], SKY, GROUND, 0.75, 1.0),
+            Rig::Daylight => (
+                [Lamp([-0.6, 0.8, 0.25], Vec3::new(1.0, 0.9, 0.74), 3.2), Lamp([0.7, 0.2, 0.5], Vec3::new(0.55, 0.7, 1.0), 0.2), Lamp([0.3, 0.5, -0.8], Vec3::new(1.0, 0.95, 0.85), 0.4)],
+                Vec3::new(0.42, 0.58, 0.95),
+                Vec3::new(0.3, 0.25, 0.18),
+                0.55,
+                1.0,
+            ),
+            Rig::Sunset => (
+                [Lamp([-0.85, 0.22, 0.35], Vec3::new(1.0, 0.58, 0.32), 2.6), Lamp([0.7, 0.3, 0.5], Vec3::new(0.48, 0.5, 0.9), 0.4), Lamp([0.5, 0.3, -0.8], Vec3::new(1.0, 0.62, 0.36), 1.4)],
+                Vec3::new(0.5, 0.44, 0.62),
+                Vec3::new(0.26, 0.18, 0.15),
+                0.5,
+                0.8,
+            ),
+            Rig::Night => (
+                [Lamp([-0.3, 0.8, 0.45], Vec3::new(0.62, 0.72, 1.0), 0.9), Lamp([0.7, 0.1, 0.5], Vec3::new(0.4, 0.45, 0.7), 0.12), Lamp([0.25, 0.5, -0.8], Vec3::new(0.55, 0.7, 1.0), 1.6)],
+                Vec3::new(0.12, 0.15, 0.26),
+                Vec3::new(0.05, 0.05, 0.07),
+                0.5,
+                0.5,
+            ),
+        };
+        let place = |c: [f32; 3]| (right * c[0] + up * c[1] + to_cam * c[2]).normalize();
+        let dirs = [0, 1, 2].map(|i| (place(lamps[i].0), lamps[i].1 * lamps[i].2));
+        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading }
+    }
+
+    /// The sky and ground's light from direction `n`.
+    fn around(&self, n: Vec3) -> Vec3 {
+        self.ground.lerp(self.sky, (n.y * 0.5 + 0.5).clamp(0.0, 1.0))
+    }
+
+    /// The frame uniforms' form (WGSL `Frame`): the lights, then sky (w ambient), ground (w
+    /// environment), key colour (w shading code).
+    #[cfg(feature = "gpu")]
+    pub(crate) fn uniforms(&self) -> LightUniforms {
+        (
+            self.dirs.map(|(d, _)| d.extend(0.0).to_array()),
+            self.dirs.map(|(_, c)| c.extend(0.0).to_array()),
+            self.sky.extend(self.ambient).to_array(),
+            self.ground.extend(self.env).to_array(),
+            self.key_col.extend(self.shading.code()).to_array(),
+        )
     }
 }
 
 const SKY: Vec3 = Vec3::new(0.62, 0.66, 0.72);
 const GROUND: Vec3 = Vec3::new(0.26, 0.24, 0.22);
 
-fn env(dir: Vec3, rough: f32, key: Vec3) -> Vec3 {
-    let base = GROUND.lerp(SKY, (dir.y * 0.5 + 0.5).clamp(0.0, 1.0));
+/// Clay's grey, in linear light.
+const CLAY: Vec3 = Vec3::new(0.11, 0.11, 0.11);
+
+fn env(dir: Vec3, rough: f32, l: &Lights) -> Vec3 {
+    let base = l.around(dir);
     let sharp = 2.0 + (1.0 - rough).powi(2) * 300.0;
-    let soft_box = dir.dot(key).max(0.0).powf(sharp) * (0.3 + 3.0 * (1.0 - rough));
-    base + Vec3::splat(soft_box)
+    let soft_box = dir.dot(l.key).max(0.0).powf(sharp) * (0.3 + 3.0 * (1.0 - rough));
+    (base + l.key_col * soft_box) * l.env
 }
 
 fn background(t: f32, dark: bool) -> Vec3 {
@@ -454,8 +617,20 @@ fn background(t: f32, dark: bool) -> Vec3 {
 fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, cam: &Basis, l: &Lights) -> Vec3 {
     let tri = scene.tris[rt.orig as usize];
     let p = interp(&scene.pos, tri, b);
-    let base = base_color(model, scene, m, rt, b);
-    if m.unlit {
+    let clay = l.shading == Shading::Clay;
+    let base = if clay { CLAY.extend(1.0) } else { base_color(model, scene, m, rt, b) };
+    let emissive = || {
+        let mut e = m.emissive;
+        if let Some(r) = &m.emissive_tex {
+            let s = tex(model, r, uv_for(scene, tri, b, r), rt.lod);
+            e *= Vec3::new(srgb_to_linear(s.x), srgb_to_linear(s.y), srgb_to_linear(s.z));
+        }
+        e
+    };
+    if l.shading == Shading::Unlit {
+        return (base.truncate() + emissive()).map(linear_to_srgb);
+    }
+    if m.unlit && !clay {
         return base.truncate().map(linear_to_srgb);
     }
     let [p0, p1, p2] = tri.map(|i| scene.pos[i as usize]);
@@ -486,6 +661,9 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
         rough *= s.y;
         metal *= s.z;
     }
+    if clay {
+        (metal, rough) = (0.0, 0.65);
+    }
     let rough = rough.clamp(0.04, 1.0);
     let metal = metal.clamp(0.0, 1.0);
     let ao = match &m.occlusion_tex {
@@ -495,6 +673,10 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     let albedo = base.truncate();
     let v = (cam.eye - p).normalize_or(-cam.fwd);
     let ndv = n.dot(v).max(1e-3);
+    if l.shading == Shading::Toon {
+        let smooth = !scene.tri_flat[rt.orig as usize];
+        return (toon(albedo, n, v, ndv, rough, metal, ao, smooth, l) + emissive()).map(linear_to_srgb);
+    }
     let f0 = Vec3::splat(0.04).lerp(albedo, metal);
     let diffuse = albedo * (1.0 - metal);
     let a = rough * rough;
@@ -516,15 +698,41 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     }
     let fr = f0 + (Vec3::splat(1.0 - rough).max(f0) - f0) * (1.0 - ndv).powi(5);
     let refl = (-v).reflect(n);
-    let ambient = GROUND.lerp(SKY, n.y * 0.5 + 0.5) * 0.75;
-    c += (diffuse * ambient * (Vec3::ONE - fr) + fr * env(refl, rough, l.key)) * ao;
-    let mut emissive = m.emissive;
-    if let Some(r) = &m.emissive_tex {
-        let s = tex(model, r, uv_for(scene, tri, b, r), rt.lod);
-        emissive *= Vec3::new(srgb_to_linear(s.x), srgb_to_linear(s.y), srgb_to_linear(s.z));
+    let ambient = l.around(n) * l.ambient;
+    c += (diffuse * ambient * (Vec3::ONE - fr) + fr * env(refl, rough, l)) * ao;
+    if !clay {
+        c += emissive();
     }
-    c += emissive;
     aces(c).map(linear_to_srgb)
+}
+
+/// Cel shading in linear light: each light in hard steps (shadow, half lit, lit), a flat sky
+/// and ground light, a crisp highlight on smoother surfaces, a rim of light, and on smooth
+/// surfaces an ink line where they turn away. No tone curve, so colours stay as saturated as
+/// they are painted.
+#[allow(clippy::too_many_arguments)]
+fn toon(albedo: Vec3, n: Vec3, v: Vec3, ndv: f32, rough: f32, metal: f32, ao: f32, smooth: bool, l: &Lights) -> Vec3 {
+    let step = |e0: f32, e1: f32, x: f32| {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let diffuse = albedo * (1.0 - 0.5 * metal);
+    let mut c = diffuse * l.around(n) * (l.ambient * 0.6) * ao;
+    let gloss = 1.0 - rough;
+    for (i, &(ld, li)) in l.dirs.iter().enumerate() {
+        let ndl = n.dot(ld);
+        let lit = step(0.18, 0.22, ndl) * 0.5 + step(0.62, 0.66, ndl) * 0.25;
+        c += diffuse * li * lit;
+        if i == 0 && gloss > 0.35 {
+            let ndh = n.dot((ld + v).normalize());
+            c += li * step(0.985 - 0.02 * gloss, 0.99 - 0.02 * gloss, ndh) * 0.35 * gloss;
+        }
+    }
+    c += l.key_col * diffuse * step(0.7, 0.74, 1.0 - ndv) * 0.3;
+    if smooth {
+        c *= 1.0 - 0.85 * step(0.8, 0.84, 1.0 - ndv);
+    }
+    c
 }
 
 fn aces(x: Vec3) -> Vec3 {

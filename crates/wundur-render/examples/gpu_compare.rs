@@ -11,7 +11,7 @@ fn main() {
     let scene = wundur_render::pose::pose(&model, None);
     let (w, h) = (1200, 900);
     let cam = Orbit::fit(&scene, 35.0, 12.0, w as f32 / h as f32).camera();
-    let spec = FrameSpec { width: w, height: h, look: wundur_render::Look { dark: false, floor: true }, best: false };
+    let spec = FrameSpec { width: w, height: h, look: wundur_render::Look { dark: false, floor: true, ..Default::default() }, best: false };
     let mut gpu = wundur_render::gpu::GpuRenderer::default();
     println!("renderer: {}", if gpu.start() { "GPU" } else { "no GPU (CPU fallback)" });
     let t = std::time::Instant::now();

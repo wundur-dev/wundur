@@ -8,6 +8,8 @@ use image::RgbaImage;
 use crate::gltf::Model;
 use crate::pose::Scene;
 use crate::raster::{self, Camera, Look};
+#[cfg(test)]
+use crate::raster::{Rig, Shading};
 
 /// The size and look of a frame to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,7 +131,7 @@ mod tests {
     fn the_cpu_renderer_draws_a_frame_of_the_size_asked_with_the_model_in_the_middle() {
         let (model, scene) = cube_scene();
         let orbit = Orbit::fit(&scene, 35.0, 12.0, 1.5);
-        let img = CpuRenderer.render(&model, &scene, &orbit.camera(), &FrameSpec { width: 150, height: 100, look: Look { dark: true, floor: true }, best: false });
+        let img = CpuRenderer.render(&model, &scene, &orbit.camera(), &FrameSpec { width: 150, height: 100, look: Look { dark: true, floor: true, ..Default::default() }, best: false });
         assert_eq!(img.dimensions(), (150, 100));
         let mid = img.get_pixel(75, 50).0;
         assert!(mid[0] > mid[1] + 60, "red cube in the middle: {mid:?}");
@@ -137,6 +139,43 @@ mod tests {
         assert!(corner[0] < 80 && corner[2] < 80, "dark backdrop: {corner:?}");
         let best = CpuRenderer.render(&model, &scene, &orbit.camera(), &FrameSpec { width: 150, height: 100, look: Look::default(), best: true });
         assert_eq!(best.dimensions(), (150, 100));
+    }
+
+    #[test]
+    fn shadings_and_lights_change_the_picture_and_studio_is_the_default() {
+        let (model, scene) = cube_scene();
+        let cam = Orbit::fit(&scene, 35.0, 12.0, 1.5).camera();
+        let draw = |look: Look| CpuRenderer.render(&model, &scene, &cam, &FrameSpec { width: 60, height: 40, look, best: false });
+        let mid = |look: Look| draw(look).get_pixel(30, 20).0;
+        let studio = draw(Look::default());
+        // Unlit: the cube's own red, untouched by light (0.8 linear is about 231 in sRGB).
+        let unlit = mid(Look { shading: Shading::Unlit, ..Default::default() });
+        assert!(unlit[0].abs_diff(231) <= 2 && unlit[1] < 100, "{unlit:?}");
+        // Clay: grey whatever the material.
+        let clay = mid(Look { shading: Shading::Clay, ..Default::default() });
+        assert!(clay[0].abs_diff(clay[1]) <= 2 && clay[1].abs_diff(clay[2]) <= 2, "{clay:?}");
+        // Every other look draws something different from the studio.
+        for look in [Look { shading: Shading::Toon, ..Default::default() }, Look { light: Rig::Night, ..Default::default() }, Look { light: Rig::Sunset, ..Default::default() }, Look { light: Rig::Daylight, ..Default::default() }] {
+            assert_ne!(draw(look), studio, "{look:?}");
+        }
+        // Night is darker than the studio.
+        let lum = |p: [u8; 4]| p[0] as u32 + p[1] as u32 + p[2] as u32;
+        assert!(lum(mid(Look { light: Rig::Night, ..Default::default() })) < lum(studio.get_pixel(30, 20).0));
+        // A light that stays put lights the far side differently once the camera goes round.
+        let back = Orbit::fit(&scene, 200.0, 12.0, 1.5).camera();
+        let at = |fixed_light: bool| CpuRenderer.render(&model, &scene, &back, &FrameSpec { width: 60, height: 40, look: Look { fixed_light, ..Default::default() }, best: false });
+        assert_ne!(at(true), at(false));
+    }
+
+    #[test]
+    fn shading_and_light_names_go_both_ways() {
+        for s in Shading::ALL {
+            assert_eq!(Shading::from_id(s.id()), Some(s));
+        }
+        for r in Rig::ALL {
+            assert_eq!(Rig::from_id(r.id()), Some(r));
+        }
+        assert_eq!(Rig::from_id("moon"), None);
     }
 
     #[test]
