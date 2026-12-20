@@ -1266,6 +1266,7 @@ mod tests {
                     "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.12, 0.4),
                     "top" => (top * 0.35, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
+                    "outer" => (top * 0.35, top * 0.95, 1.0),
                     "whole" => (-0.01, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),
                     s => panic!("slot {s}"),

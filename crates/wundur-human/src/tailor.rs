@@ -23,6 +23,17 @@ pub(crate) struct Figure {
     points: Vec<Point>,
     /// How many of those are skin.
     skin: usize,
+    /// What is worn, by triangles: the corners, and for each what holds it and how much it is
+    /// an arm's.
+    worn: Vec<[Held; 3]>,
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    at: Vec3,
+    bones: [u16; 4],
+    weights: Vec4,
+    arm: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +85,7 @@ impl Figure {
     pub(crate) fn new(at: &[Vec3], out: Vec<Vec3>) -> Figure {
         let body = Body::get();
         let skin = &body.parts[0];
-        let mut f = Figure { at: at.to_vec(), out, joints: body.joints.iter().map(|j| j.head.iter().map(|v| at[*v]).sum::<Vec3>() / j.head.len() as f32).collect(), points: vec![], skin: 0 };
+        let mut f = Figure { at: at.to_vec(), out, joints: body.joints.iter().map(|j| j.head.iter().map(|v| at[*v]).sum::<Vec3>() / j.head.len() as f32).collect(), points: vec![], skin: 0, worn: vec![] };
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
             let t = t.map(|i| body.verts[i as usize] as usize);
             f.cover(t.map(|v| at[v]), t.map(|v| parts()[v]));
@@ -100,6 +111,7 @@ impl Figure {
         for t in tris {
             let t = t.map(|v| v as usize);
             self.cover(t.map(|v| at[v]), t.map(|v| part[v]));
+            self.worn.push(t.map(|v| Held { at: at[v], bones: bones[v], weights: weights[v], arm: part[v][0] }));
         }
     }
 
@@ -249,6 +261,8 @@ pub(crate) struct Garment {
     off: Vec<f32>,
     /// Below this it hangs round both legs, and only what is outside them holds it off.
     round: f32,
+    /// How high the arms' pits are, in a top or a jacket.
+    pub(crate) pit: f32,
     /// Round the neck's opening, from the middle of the front over the left shoulder: at each
     /// place of it, those from there down the cloth.
     open: Vec<Vec<usize>>,
@@ -256,6 +270,9 @@ pub(crate) struct Garment {
     ends: Vec<Vec<Vec<usize>>>,
     /// What is sewn on it (collar, cuffs): its places, and how many triangles were there before.
     sewn_on: std::ops::Range<usize>,
+    /// Corners drawn smaller on the picture than they are, to have room there: the first and
+    /// past the last of each lot, and how high they may be.
+    small: Vec<(std::ops::Range<usize>, f32)>,
     plain: usize,
     /// What sewn-on places lie on, and go with: three places of the cloth and their shares.
     stuck: Vec<(usize, [(usize, f32); 3])>,
@@ -787,7 +804,7 @@ impl Garment {
             let root = self.at[line[0]];
             let way = (root - middle).with_y(0.0).normalize_or(Vec3::Z);
             let w = smooth(0.2, 1.0, back);
-            let (long, bulge, high) = (mix(0.028, 0.18, w.powf(1.3)), mix(0.01, 0.042, w), mix(0.01, 0.048, smooth(0.0, 0.65, back)));
+            let (long, bulge, high) = (mix(0.028, 0.18, w.powf(1.3)), mix(0.012, 0.042, w), mix(0.008, 0.036, smooth(0.0, 1.0, back)));
             let on = |far: f32, off: f32| { let (p, n) = self.down(line, far, out); p + n * off };
             let off = |p: Vec3| p + under.push_close(p, 0.005, CLOSE).unwrap_or_default();
             let stand = |far: f32, up: f32| off(root + way * far + Vec3::Y * up);
@@ -795,12 +812,13 @@ impl Garment {
                 on(long, 0.001),
                 on(long * 0.88, bulge * 0.7),
                 on(long * 0.55, bulge),
-                on(long * 0.22, bulge * 0.95) + Vec3::Y * high * 0.35,
-                stand(bulge + 0.01, high),
-                stand(bulge * 0.6 + 0.006, high * 0.85),
-                stand(bulge * 0.4 + 0.004, high * 0.3),
-                stand(0.004, high * 0.75),
-                stand(-0.003, high * 0.4),
+                on(long * 0.22, bulge * 0.98),
+                stand(bulge * 0.95 + 0.004, high * 0.62),
+                stand(bulge * 0.62 + 0.004, high),
+                // Its opening, at the back.
+                stand(bulge * 0.4 + 0.004, high * mix(0.8, 0.25, w)),
+                stand(0.004, high * mix(0.5, 0.72, w)),
+                stand(-0.002, high * 0.25),
                 self.down(line, 0.005, out).0 - way * 0.003,
             ];
             rows.iter_mut().zip(line).for_each(|(r, p)| r.push(p));
@@ -814,7 +832,9 @@ impl Garment {
             let columns: Vec<Vec<usize>> = half.map(|k| at.iter().map(|r| r[k]).collect()).collect();
             let n = columns.len() / 2;
             let way = out[open[if from.x < 0.5 { n } else { last - n }][0]];
+            let first = self.verts.len();
             self.face(columns, (n, 1), way, from);
+            self.small.push((first..self.verts.len(), 0.265));
         }
         self.held[held..].fill(0);
     }
@@ -884,11 +904,13 @@ impl Garment {
 
     /// Which of the body's positions are well under it.
     pub(crate) fn covers(&self, body: &[Vec3], out: &[Vec3]) -> Vec<usize> {
-        self.covers_of(body, out, parts(), 0.008)
+        self.covers_of(body, out, parts(), |_, _| 0.008, false)
     }
 
-    /// The same of anything, each with what it is part of, `deep` under from where it may be left out.
-    pub(crate) fn covers_of(&self, body: &[Vec3], out: &[Vec3], part: &[[f32; 4]], deep: f32) -> Vec<usize> {
+    /// The same of anything, each with what it is part of, `deep` (by its place and how much
+    /// it is an arm's) in from an edge before it may be left out. `inside`: it is known to be in
+    /// it, so far from an edge there is nothing to ask.
+    pub(crate) fn covers_of(&self, body: &[Vec3], out: &[Vec3], part: &[[f32; 4]], deep: impl Fn(Vec3, f32) -> f32, inside: bool) -> Vec<usize> {
         const CELL: f32 = 0.13;
         let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
         let n = self.normals();
@@ -915,9 +937,20 @@ impl Garment {
                     }
                 }
                 // The looser it is, the further in one sees past its edge.
-                best.1.is_some_and(|i| self.edge[i] > deep + best.0.sqrt() && ((p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
+                best.1.is_some_and(|i| self.edge[i] > deep(p, k[0]) + best.0.sqrt() && (inside && self.edge[i] > 0.12 || (p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
             })
             .collect()
+    }
+
+    /// Draw what has no room on the picture a little smaller.
+    fn shrink(&mut self) {
+        for (of, most) in std::mem::take(&mut self.small) {
+            let of = &mut self.verts[of];
+            let (low, high) = of.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), v| (l.min(v.1), h.max(v.1)));
+            let k = (most / (high.y - low.y)).min(1.0);
+            let from = Vec2::new((low.x + high.x) / 2.0, HOOD);
+            of.iter_mut().for_each(|v| v.1 = from + (v.1 - Vec2::new(from.x, low.y)) * k);
+        }
     }
 
     /// Lay each sheet flat on the picture as its pattern would be cut: every triangle as near as
@@ -981,8 +1014,55 @@ impl Garment {
         self.edge = far;
     }
 
+    /// A sleeve that lies on another goes with it as it moves, and where it hangs off it less
+    /// so; and its front as well, where one sees what is under it. Nearer the shoulder it bends
+    /// better with the body.
+    fn hang_on(&self, f: &Figure, held: &mut [Vec<f32>]) {
+        const FAR: f32 = 0.04;
+        let shoulder = f.joint("LeftArm").x.abs().max(f.joint("RightArm").x.abs());
+        // The middle of each triangle and how far its corners are from it.
+        let balls: Vec<(Vec3, f32)> = f.worn.iter().map(|t| { let m = (t[0].at + t[1].at + t[2].at) / 3.0; (m, t.iter().map(|c| c.at.distance(m)).fold(0.0, f32::max)) }).collect();
+        let one = |i: usize, held: &mut Vec<f32>| {
+            let p = self.at[i];
+            let (side, past) = match self.part[i] {
+                Part::Arm(side) => (Some(side), smooth(0.03, 0.08, p.x * side - shoulder)),
+                _ if p.z > 0.0 => (None, (1.0 - smooth(0.1, 0.17, p.x.abs())) * (1.0 - smooth(0.03, 0.11, p.y - self.pit))),
+                _ => return,
+            };
+            if past == 0.0 {
+                return;
+            }
+            let mut best: Option<(&[Held; 3], Vec3)> = None;
+            let mut far = FAR;
+            for (t, (m, r)) in f.worn.iter().zip(&balls) {
+                let arm = (t[0].arm + t[1].arm + t[2].arm) / 3.0;
+                if side.map_or(arm > 0.5, |side| arm < 0.5 || m.x * side < 0.0) || m.distance_squared(p) > (far + r).powi(2) {
+                    continue;
+                }
+                let w = nearest(t.map(|c| c.at), p);
+                let d = (t[0].at * w.x + t[1].at * w.y + t[2].at * w.z).distance(p);
+                if d < far {
+                    (best, far) = (Some((t, w)), d);
+                }
+            }
+            let Some((t, w)) = best else { return };
+            let much = past * (1.0 - smooth(0.014, FAR, far));
+            held.iter_mut().for_each(|x| *x *= 1.0 - much);
+            for (c, k) in t.iter().zip(w.to_array()) {
+                c.bones.iter().zip(c.weights.to_array()).for_each(|(b, x)| held[*b as usize] += x * k * much);
+            }
+        };
+        let each = held.len().div_ceil(8).max(1);
+        std::thread::scope(|s| {
+            for (n, some) in held.chunks_mut(each).enumerate() {
+                let one = &one;
+                s.spawn(move || some.iter_mut().enumerate().for_each(|(i, h)| one(n * each + i, h)));
+            }
+        });
+    }
+
     /// Hold each place by the bones of the skin nearest to it, evenly from one to the next.
-    fn hang(&mut self, f: &Figure) {
+    fn hang(&mut self, f: &Figure, outer: bool) {
         let body = Body::get();
         // By height, for the nearest.
         let mut by: Vec<usize> = (0..f.at.len()).filter(|v| f.out[*v] != Vec3::ZERO).collect();
@@ -1050,6 +1130,9 @@ impl Garment {
                 h.iter_mut().for_each(|x| *x *= 1.0 - much);
                 near[i].iter().for_each(|q| h.iter_mut().zip(&was[*q]).for_each(|(x, y)| *x += y * k));
             }
+        }
+        if outer {
+            self.hang_on(f, &mut held);
         }
         for (i, on) in &self.stuck {
             let mut to = vec![0.0; joints];
@@ -1170,10 +1253,11 @@ fn finish(mut g: Garment, c: &Cut, outer: bool, f: &Figure, under: &crate::wear:
     tuck.iter().for_each(|t| g.tuck(t));
     g.trim(c, outer, under);
     g.flatten();
+    g.shrink();
     g.measure();
     g.fold();
     g.edge.resize(g.at.len(), 0.0);
-    g.hang(f);
+    g.hang(f, outer);
     g
 }
 
@@ -1268,6 +1352,7 @@ fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garm
     let pit = f.points.iter().filter(|p| (0.4..0.6).contains(&p.arm)).map(|p| p.at.y).fold(f32::MAX, f32::min);
     let hips = f.joint("Hips").y;
     g.round = hips - 0.06;
+    g.pit = pit;
     let trunk = |p: &&Point| p.arm < 0.5 && p.head < 0.5;
 
     // Round the trunk, from a little over the arm's pit down.
@@ -1314,8 +1399,8 @@ fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garm
     // How high each row is: even ones, or closer where it goes into the waistband.
     let n = match tuck {
         Some(t) => ((pit - t.rim.top() - 0.03) / 0.028).round().max(2.0) as usize,
-        None if ribbed => ((pit - hem - RIBS - 0.03) / 0.028).round().max(2.0) as usize,
-        None => ((pit - hem) / 0.028).round().max(3.0) as usize,
+        None if ribbed => ((pit - hem - RIBS - 0.03) / 0.036).round().max(2.0) as usize,
+        None => ((pit - hem) / if outer { 0.036 } else { 0.028 }).round().max(3.0) as usize,
     };
     let down = if tuck.is_some() || ribbed { n + 3 } else { n };
 
@@ -1866,16 +1951,21 @@ pub(crate) mod tests {
             let own = first[1 + i];
             g.verts.iter().enumerate().for_each(|(v, p)| edge[own + v] = g.edge[p.0]);
             let tris: Vec<([usize; 3], f32)> = g.tris[..g.plain].iter().map(|t| (t.map(|v| own + v as usize), t.iter().filter(|v| matches!(g.part[g.verts[**v as usize].0], Part::Arm(_))).count() as f32 / 3.0)).collect();
-            cloth.extend(tris.iter().map(|t| t.0));
+            cloth.extend(prims[1 + i].indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| own + v as usize)));
             let mut low = vec![0];
-            low.extend(slots.iter().enumerate().filter(|x| [piece.slot(), x.1] == if h.tucked() { ["bottom", "top"] } else { ["top", "bottom"] }).map(|x| 1 + x.0));
+            low.extend(slots.iter().enumerate().filter(|x| match (piece.slot(), *x.1) {
+                ("outer", "top" | "bottom") => true,
+                ("bottom", "top") => h.tucked(),
+                ("top", "bottom") => !h.tucked(),
+                _ => false,
+            }).map(|x| 1 + x.0));
             for q in low {
                 let of: std::collections::BTreeSet<u32> = prims[q].indices.iter().copied().collect();
                 for v in of {
                     let p = rest.pos[first[q] + v as usize];
                     // Arms are in sleeves and the rest in the shirt: what is under one can be
                     // outside the other and not be seen.
-                    let arm = if q == 0 { parts()[body.verts[lo + v as usize] as usize][0] } else { 0.0 };
+                    let arm = if q == 0 { parts()[body.verts[lo + v as usize] as usize][0] } else { held_by(&prims[q].joints.as_ref().unwrap()[v as usize], prims[q].weights.as_ref().unwrap()[v as usize])[0] };
                     let near: Vec<[usize; 3]> = tris.iter().filter(|t| if arm > 0.8 { t.1 > 0.5 } else if arm < 0.2 { t.1 < 0.5 } else { true }).map(|t| t.0).filter(|t| t.iter().any(|c| rest.pos[*c].distance_squared(p) < 0.01)).collect();
                     if out(&rest.pos, &rest.nrm, &edge, &near, p).is_some_and(|d| d < 0.0) {
                         watch.push((first[q] + v as usize, near));
@@ -1903,7 +1993,7 @@ pub(crate) mod tests {
             }).collect::<Vec<f32>>()
         };
         let told = |name: &str, each: Vec<f32>| {
-            let most = (0..each.len()).max_by(|a, b| each[*a].total_cmp(&each[*b])).unwrap();
+            let Some(most) = (0..each.len()).max_by(|a, b| each[*a].total_cmp(&each[*b])) else { return (name.to_string(), 0, 0.0, Vec3::ZERO) };
             (name.to_string(), each.iter().filter(|d| **d > SEEN).count(), each[most], rest.pos[watch[most].0])
         };
         std::iter::once(told("T-pose", seen(&t))).chain(MOVES.iter().map(|name| {
@@ -1949,14 +2039,19 @@ pub(crate) mod tests {
             r#"{"top":{"id":"base_top","collar":true,"cuff":true,"tucked":true,"sleeve":1,"fit":1,"neck":"v"},"bottom":{"id":"base_bottom","cuff":true,"fit":1,"rise":1,"leg":1}}"#,
             r#"{"top":{"id":"base_top","collar":true,"cuff":true,"tucked":true,"sleeve":1,"neck":"high"},"bottom":{"id":"base_bottom","cuff":true,"length":-1,"rise":-1}}"#,
             r#"{"top":{"id":"base_top","collar":true,"cuff":true,"tucked":true,"sleeve":-0.9,"fit":-1,"neck":"scoop"},"bottom":{"id":"base_bottom","fit":-1}}"#,
+            r#"{"top":{"id":"base_top","collar":true,"neck":"high","front":"buttons"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_jacket"}}"#,
+            r#"{"top":{"id":"base_top","tucked":true,"front":"zip"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_jacket","open":false,"fit":1,"length":-1,"sleeve":-1}}"#,
+            r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_overshirt","fit":-1,"length":1}}"#,
+            r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_hoodie","fit":1,"length":1}}"#,
+            r#"{"outer":{"id":"base_hoodie","open":false,"fit":-1,"length":-1,"cuff":false},"bottom":{"id":"base_bottom"},"top":{"id":"base_top"}}"#,
         ];
         for s in [Settings::default(), wide, narrow] {
             for wear in cuts {
                 let mut h = Human::new(s);
                 h.dress(&serde_json::from_str(wear).unwrap());
-                assert_eq!(h.worn.iter().filter(|p| p.sewn.is_some()).count(), 2);
+                assert_eq!(h.worn.iter().filter(|p| p.sewn.is_some()).count(), if wear.contains("outer") { 3 } else { 2 });
                 for (slot, g) in h.worn.iter().filter_map(|p| Some((p.slot(), p.sewn.as_ref()?))) {
-                    assert!((1000..=4500).contains(&g.tris.len()), "{slot} {wear}: {} triangles", g.tris.len());
+                    assert!((1000..=5300).contains(&g.tris.len()), "{slot} {wear}: {} triangles, {} of them outside, {} before trims", g.tris.len(), g.outer, g.plain);
                     assert!(g.at.iter().all(|p| p.is_finite()) && g.weights.iter().all(|w| (w.element_sum() - 1.0).abs() < 1e-3));
                     assert!(g.verts.iter().all(|v| v.1.cmpge(Vec2::ZERO).all() && v.1.cmple(Vec2::splat(PICTURE)).all()), "{slot} {wear}: off its picture");
                     // Each edge once each way at most.
@@ -1973,7 +2068,7 @@ pub(crate) mod tests {
     /// Every triangle is nearly its own size and shape on the picture, and none is turned over.
     #[test]
     fn its_sheets_lie_flat() {
-        for wear in [r#"{"top":{"id":"base_top","sleeve":1.0},"bottom":{"id":"base_bottom"}}"#, r#"{"top":{"id":"base_top","fit":1.0,"length":1.0,"sleeve":1.0},"bottom":{"id":"base_bottom","fit":1.0,"leg":1.0}}"#, r#"{"top":{"id":"base_top","fit":-1.0,"neck":"high"},"bottom":{"id":"base_bottom","fit":-1.0,"length":-1.0}}"#, r#"{"top":{"id":"base_top","collar":true,"cuff":true,"sleeve":1.0,"tucked":true},"bottom":{"id":"base_bottom","cuff":true}}"#, r#"{"top":{"id":"base_top","collar":true,"cuff":true,"fit":1.0,"neck":"scoop"},"bottom":{"id":"base_bottom","cuff":true,"fit":1.0,"length":-1.0,"leg":1.0}}"#] {
+        for wear in [r#"{"top":{"id":"base_top","sleeve":1.0},"bottom":{"id":"base_bottom"}}"#, r#"{"top":{"id":"base_top","fit":1.0,"length":1.0,"sleeve":1.0},"bottom":{"id":"base_bottom","fit":1.0,"leg":1.0}}"#, r#"{"top":{"id":"base_top","fit":-1.0,"neck":"high"},"bottom":{"id":"base_bottom","fit":-1.0,"length":-1.0}}"#, r#"{"top":{"id":"base_top","collar":true,"cuff":true,"sleeve":1.0,"tucked":true},"bottom":{"id":"base_bottom","cuff":true}}"#, r#"{"top":{"id":"base_top","collar":true,"cuff":true,"fit":1.0,"neck":"scoop"},"bottom":{"id":"base_bottom","cuff":true,"fit":1.0,"length":-1.0,"leg":1.0}}"#, r#"{"top":{"id":"base_top","front":"buttons"},"outer":{"id":"base_jacket","fit":1.0,"length":1.0}}"#, r#"{"outer":{"id":"base_jacket","open":false}}"#, r#"{"outer":{"id":"base_hoodie"}}"#, r#"{"outer":{"id":"base_hoodie","open":false,"fit":1.0,"length":1.0}}"#, r#"{"outer":{"id":"base_overshirt","fit":-1.0}}"#] {
             for body in [Settings::default(), Settings::default().with("weight", 0.95)] {
             let mut h = Human::new(body);
             h.dress(&serde_json::from_str(wear).unwrap());
@@ -1995,7 +2090,7 @@ pub(crate) mod tests {
                 }
                 for t in &g.tris[..g.outer] {
                     let v = t.map(|v| g.verts[v as usize]);
-                    assert!(v.iter().all(|v| v.1.cmpgt(Vec2::ZERO).all() && v.1.cmplt(Vec2::splat(PICTURE)).all()), "off the picture");
+                    assert!(v.iter().all(|v| v.1.cmpgt(Vec2::ZERO).all() && v.1.cmplt(Vec2::splat(PICTURE)).all()), "{wear}: off the picture at {:?}", v.map(|v| v.1));
                     for k in 0..3 {
                         let (a, b) = (v[k], v[(k + 1) % 3]);
                         let long = g.at[a.0].distance(g.at[b.0]);
@@ -2073,6 +2168,42 @@ pub(crate) mod tests {
                 // Deep in a wide sleeve a little of the side may be seen.
                 assert!(n <= if fit > 0.5 { 6 } else { 3 } && (fit > 0.5 || far < 0.005), "{clip} at {fit}{more}: {n} places, {:.0} mm at {at}", far * 1000.0);
             }
+        }
+    }
+
+    /// Nor does a shirt, or trousers, through a jacket.
+    #[test]
+    fn nothing_comes_through_a_jacket_as_it_moves() {
+        let clips = Clips::built_in();
+        for (id, fit, open, more) in [("base_jacket", -1.0, true, ""), ("base_jacket", 0.0, false, IN), ("base_jacket", 1.0, true, ""), ("base_overshirt", 0.0, true, r#","collar":true"#), ("base_hoodie", -1.0, false, ""), ("base_hoodie", 1.0, false, "")] {
+            let wear = format!(r#"{{"top":{{"id":"base_top"{more}}},"bottom":{{"id":"base_bottom"}},"outer":{{"id":"{id}","fit":{fit},"open":{open}}}}}"#);
+            for (clip, n, far, at) in through(Settings::default(), &wear, &clips) {
+                // Behind the zip at the hem.
+                assert!(n <= 4 && far < 0.002, "{clip}, {id} at {fit}{more}: {n} places, {:.1} mm at {at}", far * 1000.0);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "prints what comes through a jacket over everything there is, to look at while changing a cut"]
+    fn measure_jackets() {
+        let clips = Clips::built_in();
+        let told = |name: String, s: Settings, inner: &str, outer: &str| {
+            let t = through(s, &format!("{{{inner},{outer}}}"), &clips);
+            let n: usize = t.iter().map(|x| x.1).sum();
+            if let Some(x) = t.iter().filter(|_| n > 0).max_by(|a, b| a.2.total_cmp(&b.2)) {
+                println!("{name}: {n}, worst {} {:.1}mm {:.2?}", x.0, x.2 * 1000.0, x.3.to_array());
+            }
+        };
+        let own = r#""top":{"id":"base_top"},"bottom":{"id":"base_bottom"}"#;
+        for (body, s) in [("wide", Settings::default().with("weight", 0.95)), ("narrow", Settings::default().with("weight", 0.05))] {
+            for (id, fit) in ["base_jacket", "base_hoodie"].into_iter().flat_map(|i| [-1.0, 0.0, 1.0].map(|f| (i, f))) {
+                told(format!("{body} {id} {fit}"), s, own, &format!(r#""outer":{{"id":"{id}","fit":{fit}}}"#));
+            }
+        }
+        for item in crate::wear::items().iter().filter(|i| matches!(i.slot.as_str(), "top" | "whole")) {
+            let inner = format!(r#""{}":{{"id":"{}"}}"#, item.slot, item.id);
+            told(item.id.clone(), Settings::default(), &inner, r#""outer":{"id":"base_jacket"}"#);
         }
     }
 

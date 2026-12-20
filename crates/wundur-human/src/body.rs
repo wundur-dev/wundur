@@ -592,7 +592,7 @@ impl Human {
         let mut order: Vec<usize> = (0..self.worn.len()).collect();
         order.sort_by_key(|i| match self.worn[*i].slot() { "top" => 1, "outer" => 2, _ => 0 });
         // A shirt is drawn in under a jacket that is closer than it.
-        let over = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.cut).map(|c| c.fit);
+        let over = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.cut);
         // Those that aren't yet in what the next is cut over.
         let mut left: Vec<(usize, bool, bool)> = vec![];
         let tucked = self.tucked();
@@ -614,8 +614,10 @@ impl Human {
             let inner = over.filter(|_| matches!(p.slot(), "top" | "whole"));
             if let Some(cut) = p.cut {
                 let f = figure.as_mut().unwrap();
-                if let Some(over) = inner {
-                    p.cut = Some(Cut { fit: cut.fit.min(if over < 0.0 { -0.25 + over * 0.6 } else { -0.25 + over * 0.85 }), ..cut });
+                if let Some(Cut { fit, sleeve, .. }) = inner {
+                    // Nor does it turn up inside a sleeve.
+                    let cuff = cut.cuff && cut.sleeve > sleeve - 0.2;
+                    p.cut = Some(Cut { fit: cut.fit.min(-0.25 + fit * if fit < 0.0 { 0.6 } else { 0.85 }), cuff, ..cut });
                 }
                 p.sew(f, &under, tucked, tuck.as_ref().filter(|_| p.slot() == "top"), prim);
                 p.cut = Some(cut);
@@ -625,7 +627,7 @@ impl Human {
             } else {
                 let sits = p.sits;
                 if let Some(over) = inner {
-                    p.sits.loose = sits.loose.min(-0.4 + over * 0.4);
+                    p.sits.loose = sits.loose.min(-0.4 + over.fit * 0.4);
                 }
                 p.fit(&self.bare, SCALE, &under, prim);
                 p.sits = sits;
@@ -662,11 +664,16 @@ impl Human {
 
     /// What is well under a jacket isn't drawn, so it can't come through.
     fn leave_out(&mut self) {
-        let Some(g) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.sewn.as_ref()) else { return };
+        let Some((g, cut)) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.sewn.as_ref().zip(p.cut)) else { return };
+        let low = g.at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        // One sees a way in at the neck, the sleeves and an open front, and none up its hem.
+        let deep = |p: Vec3, arm: f32| if arm > 0.2 || p.y > g.pit - 0.03 || cut.open && p.z > 0.0 && p.x.abs() < if p.y < low + 0.05 { 0.075 } else { 0.13 } { 0.03 } else { -0.004 };
         for (_, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]).filter(|x| matches!(x.0.slot(), "top" | "bottom" | "whole")) {
             let part: Vec<[f32; 4]> = prim.joints.as_ref().unwrap().iter().zip(prim.weights.as_ref().unwrap()).map(|(b, w)| crate::tailor::held_by(b, *w)).collect();
             let mut gone = vec![false; part.len()];
-            g.covers_of(&prim.positions, prim.normals.as_ref().unwrap(), &part, 0.03).into_iter().for_each(|v| gone[v] = true);
+            g.covers_of(&prim.positions, prim.normals.as_ref().unwrap(), &part, deep, true).into_iter().for_each(|v| gone[v] = true);
+            // Its hem is level.
+            prim.positions.iter().zip(&part).zip(&mut gone).for_each(|((p, k), gone)| *gone |= deep(*p, k[0]) < 0.0 && p.y > low + 0.012);
             prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|v| gone[*v as usize])).flatten().copied().collect();
         }
     }
