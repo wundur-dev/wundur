@@ -1,7 +1,8 @@
 //! `cargo run -p wundur-human --release --example pack_clips -- <UAL1_Standard.glb> <out dir>`:
 //! makes `clips.bin` (read by `src/clips.rs`) from the free part of Quaternius's Universal
-//! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and a
-//! reach overhead made here from its idle.
+//! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and
+//! three made here: a reach overhead from its idle, a relaxed idle, and upright sitting from
+//! its sitting.
 
 use std::io::Write;
 use std::path::Path;
@@ -109,46 +110,165 @@ fn main() {
         let i = m.animations.iter().position(|a| a.name == clip).unwrap_or_else(|| panic!("{clip}"));
         (0..=(m.animations[i].duration * FPS).round() as usize).map(|f| locals(&world_at(&m, i, f as f32 / FPS))).collect()
     };
-    for (n, (from, to)) in LIST.iter().enumerate() {
-        put(to, sampled(from));
-        // After what people do most: reaching for something overhead, with both hands.
-        if n + 1 == 13 {
-            let idle = sampled("Idle_Loop");
-            let long = idle.len();
-            let reach = idle.into_iter().enumerate().map(|(f, mut l)| {
-                let t = f as f32 / (long - 1) as f32;
-                let w = smooth(0.04, 0.4, t) * (1.0 - smooth(0.62, 0.97, t));
-                let world = |l: &[Mat4]| {
-                    let mut w = vec![Mat4::IDENTITY; l.len()];
-                    (0..l.len()).for_each(|i| w[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]) * l[i]);
-                    w
-                };
-                // Turn a bone in the world by `q`.
-                let turn = |l: &mut Vec<Mat4>, i: usize, q: Quat| {
-                    let w = world(l);
-                    let (_, r, p) = w[i].to_scale_rotation_translation();
-                    l[i] = w[up[i].unwrap()].inverse() * Mat4::from_rotation_translation(q * r, p);
-                };
-                turn(&mut l, named("spine_03"), Quat::from_rotation_x(-0.12 * w));
-                turn(&mut l, named("Head"), Quat::from_rotation_x(-0.38 * w));
-                for (s, side) in [("l", 1.0f32), ("r", -1.0)] {
-                    let [collar, arm, fore, hand, tip] = ["clavicle", "upperarm", "lowerarm", "hand", "middle_01"].map(|b| named(&format!("{b}_{s}")));
-                    turn(&mut l, collar, Quat::from_rotation_z(0.3 * w * side));
-                    let toward = |l: &mut Vec<Mat4>, i: usize, end: usize, high: f32, spread: f32, much: f32| {
-                        let w = world(l);
-                        let now = (w[end].w_axis - w[i].w_axis).truncate().normalize();
-                        let angle = high.to_radians();
-                        let aim = Vec3::new(spread * side, -angle.cos(), angle.sin()).normalize();
-                        turn(l, i, Quat::from_rotation_arc(now, now.lerp(aim, much).normalize()));
-                    };
-                    let much = smooth(0.0, 0.3, w);
-                    toward(&mut l, arm, fore, 165.0 * w, 0.22, much);
-                    toward(&mut l, fore, hand, 178.0 * w.powf(0.8), 0.02, much);
-                    toward(&mut l, hand, tip, 172.0 * w.powf(0.8), 0.0, much);
+    // Where the skin was bound.
+    let bound: Vec<Mat4> = order.iter().map(|o| skin.inverse_bind[skin.joints.iter().position(|j| j == o).unwrap()].inverse()).collect();
+    let world = |l: &[Mat4]| {
+        let mut w = vec![Mat4::IDENTITY; l.len()];
+        (0..l.len()).for_each(|i| w[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]) * l[i]);
+        w
+    };
+    let turn_of = |m: &Mat4| m.to_scale_rotation_translation().1;
+    // Have a bone turned `q` in the world from where it was bound.
+    let set = |l: &mut [Mat4], i: usize, q: Quat| {
+        let w = world(l);
+        l[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]).inverse() * Mat4::from_rotation_translation(q * turn_of(&bound[i]), w[i].w_axis.truncate());
+    };
+    // Turn a bone in the world by `q`.
+    let turn = |l: &mut [Mat4], i: usize, q: Quat| {
+        let w = world(l);
+        let (_, r, p) = w[i].to_scale_rotation_translation();
+        l[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]).inverse() * Mat4::from_rotation_translation(q * r, p);
+    };
+    // Bend a limb of two bones to put its end at `to`, its middle joint towards `pole`.
+    let reach = |l: &mut [Mat4], [a, b, c]: [usize; 3], to: Vec3, pole: Vec3| {
+        let at = |l: &[Mat4], i: usize| world(l)[i].w_axis.truncate();
+        let (pa, pb, pc) = (at(l, a), at(l, b), at(l, c));
+        let (one, two) = (pa.distance(pb), pb.distance(pc));
+        let d = (to - pa).length().clamp(0.01, (one + two) * 0.9995);
+        let along = (to - pa).normalize();
+        let side = (pole - along * pole.dot(along)).normalize();
+        let x = (one * one - two * two + d * d) / (2.0 * d);
+        let mid = pa + along * x + side * (one * one - x * x).max(0.0).sqrt();
+        turn(l, a, Quat::from_rotation_arc((pb - pa).normalize(), (mid - pa).normalize()));
+        let (pb, pc) = (at(l, b), at(l, c));
+        turn(l, b, Quat::from_rotation_arc((pc - pb).normalize(), (pa + along * d - pb).normalize()));
+    };
+    let limb = |s: &str, bones: [&str; 3]| bones.map(|b| named(&format!("{b}_{s}")));
+    const SIDES: [(&str, f32); 2] = [("l", 1.0), ("r", -1.0)];
+    // Once round in a clip that loops, and how often.
+    let wave = |t: f32, times: f32, late: f32| ((t * times - late) * std::f32::consts::TAU).sin();
+
+    // Standing as people wait: weight on both feet, arms hanging, breathing, and swaying a little.
+    let relaxed = || -> Vec<Vec<Mat4>> {
+        const LONG: usize = 240;
+        (0..=LONG).map(|f| {
+            let t = f as f32 / LONG as f32;
+            let (sway, breath, drift) = (wave(t, 1.0, 0.0), wave(t, 2.0, 0.0), wave(t, 1.0, 0.3));
+            let mut l: Vec<Mat4> = (0..order.len()).map(|i| up[i].map_or(Mat4::IDENTITY, |p| bound[p].inverse()) * bound[i]).collect();
+            let x = |d: f32| Quat::from_rotation_x(d.to_radians());
+            let y = |d: f32| Quat::from_rotation_y(d.to_radians());
+            let z = |d: f32| Quat::from_rotation_z(d.to_radians());
+            let hip = bound[hips].w_axis.truncate() + Vec3::new(sway * 0.009, -0.002, drift * 0.003);
+            l[hips] = up[hips].map_or(Mat4::IDENTITY, |p| bound[p]).inverse() * Mat4::from_rotation_translation(z(-sway * 0.7) * y(drift * 0.8) * turn_of(&bound[hips]), hip);
+            set(&mut l, named("spine_01"), z(-sway * 0.2) * y(drift * 0.6));
+            set(&mut l, named("spine_02"), z(sway * 0.4) * y(drift * 0.3) * x(-breath * 0.4));
+            set(&mut l, named("spine_03"), z(sway * 0.4) * x(-breath * 0.9));
+            set(&mut l, named("neck_01"), z(sway * 0.3) * x(breath * 0.2));
+            set(&mut l, named("Head"), y(wave(t, 1.0, 0.55) * 2.2) * x(1.0 + drift * 0.7));
+            for (s, side) in SIDES {
+                let foot = named(&format!("foot_{s}"));
+                // Feet under the hips, a little out, and flat.
+                let out = y(7.0 * side);
+                let at = bound[foot].w_axis.truncate();
+                let to = Vec3::new(bound[named(&format!("thigh_{s}"))].w_axis.x * 1.15, at.y, at.z);
+                for b in ["thigh", "calf"] {
+                    set(&mut l, named(&format!("{b}_{s}")), out);
                 }
-                l
-            });
-            put("Reach up", reach.collect());
+                reach(&mut l, limb(s, ["thigh", "calf", "foot"]), to, out * Vec3::Z);
+                set(&mut l, foot, out);
+                set(&mut l, named(&format!("ball_{s}")), out);
+                // Arms hang from where they are, elbows a little bent, palms to the thighs.
+                let collar = named(&format!("clavicle_{s}"));
+                set(&mut l, collar, z((breath * 0.9 - 1.0) * side) * x(-breath * 0.3));
+                let [arm, fore, hand] = limb(s, ["upperarm", "lowerarm", "hand"]);
+                let tip = named(&format!("middle_01_{s}"));
+                let swing = wave(t, 2.0, 0.12) * 0.006 + drift * 0.008;
+                for (i, end, to) in [(arm, fore, Vec3::new(0.15 * side, -1.0, -0.06 + swing)), (fore, hand, Vec3::new(0.05 * side, -1.0, 0.2 + swing * 1.6)), (hand, tip, Vec3::new(0.0, -1.0, 0.16 + swing * 2.0))] {
+                    let way = (bound[end].w_axis - bound[i].w_axis).truncate().normalize();
+                    // Straight down first, so palms face in, then to where it points.
+                    let down = Quat::from_rotation_arc(Vec3::X * side, Vec3::NEG_Y) * Quat::from_rotation_arc(way, Vec3::X * side);
+                    set(&mut l, i, Quat::from_rotation_arc(Vec3::NEG_Y, to.normalize()) * y(-12.0 * side) * down);
+                }
+                let palm = world(&l)[hand].to_scale_rotation_translation().1 * turn_of(&bound[hand]).inverse();
+                for (k, finger) in ["index", "middle", "ring", "pinky"].iter().enumerate() {
+                    let mut curl = 0.0;
+                    for (j, by) in [14.0, 20.0, 12.0].iter().enumerate() {
+                        curl += by + k as f32 * 3.0;
+                        set(&mut l, named(&format!("{finger}_0{}_{s}", j + 1)), palm * z(-curl * side));
+                    }
+                }
+                for (j, by) in [4.0, 10.0, 16.0].iter().enumerate() {
+                    set(&mut l, named(&format!("thumb_0{}_{s}", j + 1)), palm * x(by * 0.8) * z(-by * side * 0.6));
+                }
+            }
+            l
+        }).collect()
+    };
+    // Its sitting, with the back straight over the hips, the head level and the arms let in.
+    let upright = || -> Vec<Vec<Mat4>> {
+        let from = sampled("Sitting_Idle_Loop");
+        let long = from.len();
+        from.into_iter().enumerate().map(|(f, mut l)| {
+            let t = f as f32 / (long - 1) as f32;
+            let was = world(&l);
+            // How it is turned from where it was bound, and how much of that stays.
+            let moved = |i: usize| (turn_of(&was[i]) * turn_of(&bound[i]).inverse()).normalize();
+            let keep = |i: usize, k: f32| Quat::IDENTITY.slerp(moved(i), k);
+            let breath = Quat::from_rotation_x(-0.012 * wave(t, (long as f32 / FPS / 3.5).round().max(1.0), 0.0));
+            set(&mut l, hips, keep(hips, 0.3));
+            for (bone, k) in [("spine_01", 0.15), ("spine_02", 0.1), ("spine_03", 0.1), ("neck_01", 0.1), ("Head", 0.15)] {
+                set(&mut l, named(bone), keep(named(bone), k) * if bone == "spine_03" { breath } else { Quat::IDENTITY });
+            }
+            for (s, _) in SIDES {
+                // Legs and hands as they were.
+                let leg = limb(s, ["thigh", "calf", "foot"]);
+                let (knee, foot) = (was[leg[1]].w_axis - was[leg[0]].w_axis, was[leg[2]].w_axis.truncate());
+                reach(&mut l, leg, foot, knee.truncate());
+                set(&mut l, leg[2], moved(leg[2]));
+                set(&mut l, named(&format!("clavicle_{s}")), keep(named(&format!("clavicle_{s}")), 0.2));
+                let arm = limb(s, ["upperarm", "lowerarm", "hand"]);
+                let hand = was[arm[2]].w_axis.truncate() - Vec3::Z * 0.07;
+                let elbow = was[arm[1]].w_axis - (was[arm[0]].w_axis + was[arm[2]].w_axis) / 2.0;
+                reach(&mut l, arm, hand, elbow.truncate());
+                set(&mut l, arm[2], moved(arm[2]));
+            }
+            l
+        }).collect()
+    };
+    for (from, to) in &LIST {
+        put(to, sampled(from));
+        match *to {
+            "Idle" => put("Idle, relaxed", relaxed()),
+            "Sitting" => put("Sitting, upright", upright()),
+            // After what people do most: reaching for something overhead, with both hands.
+            "Pick up" => {
+                let idle = sampled("Idle_Loop");
+                let long = idle.len();
+                let reach = idle.into_iter().enumerate().map(|(f, mut l)| {
+                    let t = f as f32 / (long - 1) as f32;
+                    let w = smooth(0.04, 0.4, t) * (1.0 - smooth(0.62, 0.97, t));
+                    turn(&mut l, named("spine_03"), Quat::from_rotation_x(-0.12 * w));
+                    turn(&mut l, named("Head"), Quat::from_rotation_x(-0.38 * w));
+                    for (s, side) in SIDES {
+                        let [collar, arm, fore, hand, tip] = ["clavicle", "upperarm", "lowerarm", "hand", "middle_01"].map(|b| named(&format!("{b}_{s}")));
+                        turn(&mut l, collar, Quat::from_rotation_z(0.3 * w * side));
+                        let toward = |l: &mut Vec<Mat4>, i: usize, end: usize, high: f32, spread: f32, much: f32| {
+                            let w = world(l);
+                            let now = (w[end].w_axis - w[i].w_axis).truncate().normalize();
+                            let angle = high.to_radians();
+                            let aim = Vec3::new(spread * side, -angle.cos(), angle.sin()).normalize();
+                            turn(l, i, Quat::from_rotation_arc(now, now.lerp(aim, much).normalize()));
+                        };
+                        let much = smooth(0.0, 0.3, w);
+                        toward(&mut l, arm, fore, 165.0 * w, 0.22, much);
+                        toward(&mut l, fore, hand, 178.0 * w.powf(0.8), 0.02, much);
+                        toward(&mut l, hand, tip, 172.0 * w.powf(0.8), 0.0, much);
+                    }
+                    l
+                });
+                put("Reach up", reach.collect());
+            }
+            _ => {}
         }
     }
     let rest = locals(&{

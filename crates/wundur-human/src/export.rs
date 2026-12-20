@@ -47,7 +47,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
     let mut prims = from.meshes[0].prims[..things].to_vec();
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
     // So do clothes made of few triangles already: with fewer, skin comes through them.
-    let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 1500).map(|x| x.0.0).collect();
+    let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
     let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes") || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
         for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair") {

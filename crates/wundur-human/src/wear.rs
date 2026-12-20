@@ -116,7 +116,7 @@ pub fn credit_lines<'a>(items: impl IntoIterator<Item = &'a Item>) -> String {
 const IRIS: f32 = 0.2;
 
 /// Points all over some triangles, none further than `STEP` from the next, with the way out there.
-fn all_over(tris: impl Iterator<Item = ([Vec3; 3], [Vec3; 3])>, mut each: impl FnMut(Vec3, Vec3)) {
+pub(crate) fn all_over(tris: impl Iterator<Item = ([Vec3; 3], [Vec3; 3])>, mut each: impl FnMut(Vec3, Vec3)) {
     const STEP: f32 = 0.012;
     for ([a, b, c], [na, nb, nc]) in tris {
         let n = (a.distance(b).max(b.distance(c)).max(c.distance(a)) / STEP).ceil().clamp(1.0, 12.0) as usize;
@@ -323,6 +323,9 @@ const LONGER: [(&str, f32); 4] = [("toigo_basic_tucked_t-shirt", 0.45), ("elvs_m
 /// Tops cut to lie close: they don't hang.
 const CLOSE: [&str; 5] = ["toigo_bodice-style_top", "toigo_camisole_top", "toigo_keyhole_tank_top", "toigo_turtleneck_halter_top", "punkduck_off-shoulder_long-sleeve_top"];
 
+/// Clothes of fewer triangles are made finer.
+const COARSE: usize = 1000;
+
 struct Place {
     on: [usize; 3],
     shares: Vec3,
@@ -337,6 +340,8 @@ pub(crate) struct Piece {
     verts: Vec<usize>,
     uv: Vec<Vec2>,
     indices: Vec<u32>,
+    /// How many of those were one triangle before it was split.
+    group: usize,
     /// The body's positions nobody sees under it.
     hides: Vec<usize>,
     /// For clothes: the skin's position each place is nearest to, and how far off.
@@ -345,6 +350,17 @@ pub(crate) struct Piece {
     pub(crate) sits: Fit,
     /// How much of each place is on the body or legs, and not the arms.
     trunk: Vec<f32>,
+    /// Each place's height as it was made, in the packed body's lengths.
+    made: Vec<f32>,
+}
+
+/// Cloth cut off below a line.
+struct Cut {
+    /// For each corner of a triangle below the line that is kept: those above it there, and
+    /// how far it goes towards each.
+    up: std::collections::HashMap<u32, Vec<(u32, f32)>>,
+    /// The triangles left.
+    left: Vec<u32>,
 }
 
 impl Piece {
@@ -377,7 +393,117 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        Piece { item, places, verts, uv, indices, hides, near, color, sits, trunk }
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![] };
+        while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
+            piece.split();
+        }
+        if !piece.near.is_empty() {
+            piece.made = piece.as_made().0.iter().map(|p| p.y).collect();
+        }
+        piece
+    }
+
+    /// Where each place is on the packed body, and how its offsets are scaled there.
+    fn as_made(&self) -> (Vec<Vec3>, Vec3) {
+        let base = &Body::get().base;
+        let size: Vec3 = std::array::from_fn(|k| {
+            let (a, b, was) = self.item.scale[k];
+            if was == 0.0 { 1.0 } else { (base[a][k] - base[b][k]).abs() / was }
+        })
+        .into();
+        (self.places.iter().map(|p| (0..3).map(|i| base[p.on[i]] * p.shares[i]).sum::<Vec3>() + p.off * size).collect(), size)
+    }
+
+    /// A shorter hem: how much of its height is cut off.
+    fn crop(&self) -> f32 {
+        if self.slot() == "shoes" { 0.0 } else { (-self.length()).max(0.0) * 0.33 }
+    }
+
+    /// Cut at the height its fit asks (None: it is whole). Squeezed up instead, its hem would
+    /// bunch.
+    fn cut(&self) -> Option<Cut> {
+        let crop = self.crop();
+        if crop <= 0.0 {
+            return None;
+        }
+        let (lo, hi) = self.made.iter().zip(&self.trunk).filter(|x| *x.1 > 0.6).fold((f32::MAX, f32::MIN), |(lo, hi), (y, _)| (lo.min(*y), hi.max(*y)));
+        let line = lo + (hi - lo) * crop;
+        // Not sleeves, which hang lower than some hems.
+        let below = |i: u32| self.trunk[self.verts[i as usize]] > 0.5 && self.made[self.verts[i as usize]] < line;
+        let mut cut = Cut { up: Default::default(), left: vec![] };
+        for t in self.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| below(*i))) {
+            cut.left.extend(t);
+            for v in t.iter().filter(|v| below(**v)) {
+                let on = cut.up.entry(*v).or_default();
+                for u in t.iter().filter(|u| !below(**u)) {
+                    let (a, b) = (self.made[self.verts[*v as usize]], self.made[self.verts[*u as usize]]);
+                    if on.iter().all(|x| x.0 != *u) {
+                        on.push((*u, ((line - a) / (b - a).max(1e-6)).clamp(0.0, 1.0)));
+                    }
+                }
+            }
+        }
+        Some(cut)
+    }
+
+    /// Each triangle made four, the new corners where a curve through the old ones would be and
+    /// each on the skin nearest to it: cloth of few triangles folds in hard creases otherwise.
+    fn split(&mut self) {
+        let body = Body::get();
+        let (at, size) = self.as_made();
+        let mut nrm = vec![Vec3::ZERO; at.len()];
+        for t in self.indices.as_chunks::<3>().0 {
+            let t = t.map(|i| self.verts[i as usize]);
+            let x = (at[t[1]] - at[t[0]]).cross(at[t[2]] - at[t[0]]);
+            t.iter().for_each(|v| nrm[*v] += x);
+        }
+        nrm.iter_mut().for_each(|n| *n = n.normalize_or_zero());
+        let skin = &body.parts[0];
+        let skin: Vec<([usize; 3], Vec3, Vec3)> = (body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter())
+            .map(|t| {
+                let on = t.map(|i| body.verts[i as usize] as usize);
+                let [a, b, c] = on.map(|v| body.base[v]);
+                (on, (a + b + c) / 3.0, (b - a).cross(c - a).normalize_or_zero())
+            })
+            .collect();
+        // By the two places, and the two corners, a new one is between.
+        let (mut places, mut corners) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        let mut out = Vec::with_capacity(self.indices.len() * 4);
+        for t in std::mem::take(&mut self.indices).as_chunks::<3>().0 {
+            let mid = [(0, 1), (1, 2), (2, 0)].map(|(i, j)| {
+                let (a, b) = (t[i].min(t[j]), t[i].max(t[j]));
+                *corners.entry((a, b)).or_insert_with(|| {
+                    let (p, q) = (self.verts[a as usize], self.verts[b as usize]);
+                    let place = *places.entry((p.min(q), p.max(q))).or_insert_with(|| {
+                        let m = (at[p] + at[q]) / 2.0;
+                        let down = |v: usize| nrm[v] * (m - at[v]).dot(nrm[v]);
+                        let m = m - (down(p) + down(q)) * 0.375;
+                        let out = nrm[p] + nrm[q];
+                        // Facing the way it does, so not the other leg's.
+                        let (on, ..) = skin.iter().filter(|s| s.2.dot(out) > 0.0).min_by(|a, b| a.1.distance_squared(m).total_cmp(&b.1.distance_squared(m))).expect("the body has skin");
+                        let [a, b, c] = on.map(|v| body.base[v]);
+                        // Where on it, or at its nearest edge.
+                        let n = (b - a).cross(c - a);
+                        let share = |x: Vec3, y: Vec3| ((y - x).cross(m - x).dot(n) / n.length_squared()).max(0.0);
+                        let shares = Vec3::new(share(b, c), share(c, a), share(a, b));
+                        let shares = shares / shares.element_sum();
+                        let foot = a * shares.x + b * shares.y + c * shares.z;
+                        self.places.push(Place { on: *on, shares, off: (m - foot) / size });
+                        let near = [p, q].map(|v| self.near[v]).into_iter().min_by_key(|n| n.1).unwrap();
+                        self.near.push(near);
+                        self.trunk.push((self.trunk[p] + self.trunk[q]) / 2.0);
+                        self.places.len() - 1
+                    });
+                    self.verts.push(place);
+                    self.uv.push((self.uv[a as usize] + self.uv[b as usize]) / 2.0);
+                    self.verts.len() as u32 - 1
+                })
+            });
+            let ([a, b, c], [ab, bc, ca]) = (*t, mid);
+            out.extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+        }
+        self.indices = out;
+        self.group *= 4;
     }
 
     /// How far off the body its outer side lies there (boots have a lining too).
@@ -425,7 +551,11 @@ impl Piece {
             }
         }
         let gone: Vec<bool> = self.near.iter().map(|n| under[n.0]).collect();
-        self.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| gone[self.verts[*i as usize]])).flatten().copied().collect()
+        // Those split go by what they were, or a waistband would be gone right up to the hem.
+        let seen = self.indices.chunks(self.group).filter(|t| !t.iter().all(|i| gone[self.verts[*i as usize]])).flatten().copied();
+        let Some(cut) = self.cut() else { return seen.collect() };
+        let left: std::collections::HashSet<[u32; 3]> = cut.left.as_chunks::<3>().0.iter().copied().collect();
+        seen.collect::<Vec<u32>>().as_chunks::<3>().0.iter().filter(|t| left.contains(*t)).flatten().copied().collect()
     }
 
     /// Its picture made to look drawn: cloth and hair shaded by their shape and their grain
@@ -699,12 +829,12 @@ impl Piece {
     fn up(&self, down: f32, tall: f32) -> f32 {
         // The hem moves, and what is above it less and less.
         let reach = if self.slot() == "shoes" { 0.0 } else { 0.3 * tall };
-        self.sits.raise * 0.05 - self.length() * reach * (down * 1.4 - 0.4).max(0.0).powf(1.5)
+        self.sits.raise * 0.05 - self.length().max(0.0) * reach * (down * 1.4 - 0.4).max(0.0).powf(1.5)
     }
 
     /// Have cloth lie as cloth does: `at`, where each place would be if it clung to the body.
     /// It hangs straight from what stands out, sits as its fit asks, and stays outside `under`.
-    fn drape(&self, at: &mut [Vec3], hips: f32, under: &Under) {
+    fn drape(&self, at: &mut [Vec3], left: &[u32], hips: f32, under: &Under) {
         let loose = self.sits.loose;
         let slot = self.slot();
         // Whatever isn't moved lies as it was made to; tops go over whatever trousers there are.
@@ -714,7 +844,7 @@ impl Piece {
         // Outer layers stay further out than inner ones: pockets, collars, a bib over a shirt.
         let off: Vec<f32> = at.iter().map(|p| 0.003 + 0.4 * under.near(*p).map_or(0.01, |n| n.1.clamp(0.0, 0.01))).collect();
         let (lo, hi) = at.iter().zip(&self.trunk).filter(|x| *x.1 > 0.6).fold((f32::MAX, f32::MIN), |(lo, hi), (p, _)| (lo.min(p.y), hi.max(p.y)));
-        let tris = || self.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| self.verts[i as usize]));
+        let tris = || left.as_chunks::<3>().0.iter().map(|t| t.map(|i| self.verts[i as usize]));
         let usual = if slot == "top" && !CLOSE.contains(&self.item.id.as_str()) { 0.7 } else { 0.0 };
         let hang = if loose > 0.0 { usual + (1.0 - usual) * loose } else { usual * (1.0 + loose) };
         if hang > 0.0 && matches!(slot, "top" | "whole") {
@@ -731,16 +861,16 @@ impl Piece {
         if self.length() != 0.0 || self.sits.raise != 0.0 {
             at.iter_mut().zip(&self.trunk).for_each(|(p, k)| p.y += k * self.up(((hi - p.y) / tall).clamp(0.0, 1.0), tall));
         }
-        if loose != 0.0 {
+        if loose > 0.0 {
             let mut n = vec![Vec3::ZERO; at.len()];
             for t in tris() {
                 let x = (at[t[1]] - at[t[0]]).cross(at[t[2]] - at[t[0]]);
                 t.iter().for_each(|v| n[*v] += x);
             }
-            at.iter_mut().zip(&n).for_each(|(p, n)| *p += n.normalize_or_zero() * loose * if loose > 0.0 { 0.012 } else { 0.01 });
+            at.iter_mut().zip(&n).for_each(|(p, n)| *p += n.normalize_or_zero() * loose * 0.012);
         }
         // Out of whatever is under it: its corners, then what is between them.
-        for _ in 0..3 {
+        for _ in 0..if loose < 0.0 { 8 } else { 3 } {
             at.iter_mut().zip(&off).for_each(|(p, off)| *p += under.push(*p, *off).unwrap_or_default());
             let mut more = vec![Vec3::ZERO; at.len()];
             for t in tris() {
@@ -768,7 +898,7 @@ impl Piece {
         let on = |p: &Place| (0..3).map(|i| Body::get().base[p.on[i]].y * p.shares[i]).sum::<f32>();
         let (lo, hi) = self.places.iter().zip(&self.trunk).filter(|x| *x.1 > 0.6).map(|x| on(x.0)).fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
         // The body is kept in tenths of a metre.
-        let (hem, neck) = (self.up(1.0, (hi - lo) / 10.0) * 10.0, self.up(0.0, 0.0) * 10.0);
+        let (hem, neck) = (self.up(1.0, (hi - lo) / 10.0) * 10.0 + self.crop() * (hi - lo), self.up(0.0, 0.0) * 10.0);
         let arms = arms();
         self.hides.iter().copied().filter(|v| arms[*v] > 0.5 || (Body::get().base[*v].y > lo + hem.max(0.0) + 0.3 && Body::get().base[*v].y < hi + neck.min(0.0) * 2.0 - if neck < 0.0 { 0.3 } else { 0.0 })).collect()
     }
@@ -782,11 +912,51 @@ impl Piece {
         })
         .into();
         debug_assert!(size.cmpgt(Vec3::splat(unit * 0.2)).all());
-        let mut at: Vec<Vec3> = self.places.iter().map(|p| (0..3).map(|i| pos[p.on[i]] * p.shares[i]).sum::<Vec3>() + p.off * size).collect();
+        // Tight: what stands off the body comes to it, inner layers still under outer ones, and
+        // the collar less.
+        let tight = if matches!(self.slot(), "top" | "bottom" | "whole") { (-self.sits.loose).max(0.0) } else { 0.0 };
+        let high = self.made.iter().copied().fold(f32::MIN, f32::max);
+        let mut at: Vec<Vec3> = (self.places.iter().enumerate())
+            .map(|(i, p)| {
+                let mut off = p.off * size;
+                if tight > 0.0 {
+                    const LIES: f32 = 0.004;
+                    let (far, k) = (off.length(), tight * 0.8 * ((high - self.made[i]) / 0.8).clamp(0.0, 1.0));
+                    if far > LIES {
+                        off *= (LIES + (far - LIES) * (1.0 - k)) / far;
+                    }
+                }
+                (0..3).map(|i| pos[p.on[i]] * p.shares[i]).sum::<Vec3>() + off
+            })
+            .collect();
+        let cut = self.cut();
+        if let Some(cut) = &cut {
+            let mut moved = std::collections::HashMap::<usize, (Vec3, f32)>::new();
+            for (v, on) in &cut.up {
+                let v = self.verts[*v as usize];
+                let e = moved.entry(v).or_default();
+                on.iter().for_each(|(u, k)| *e = (e.0 + at[v].lerp(at[self.verts[*u as usize]], *k), e.1 + 1.0));
+            }
+            let mut kept = vec![false; at.len()];
+            cut.left.iter().for_each(|i| kept[self.verts[*i as usize]] = true);
+            moved.iter().for_each(|(v, (p, n))| at[*v] = *p / *n);
+            // What is cut off is nowhere; out of the way, at what is left.
+            if let Some(some) = moved.keys().min().map(|v| at[*v]) {
+                at.iter_mut().zip(&kept).filter(|x| !x.1).for_each(|x| *x.0 = some);
+            }
+        }
+        let left = cut.as_ref().map_or(&self.indices, |c| &c.left);
+        if is_clothes(self.slot()) {
+            let mut uv = self.uv.clone();
+            for (v, on) in cut.iter().flat_map(|c| &c.up) {
+                uv[*v as usize] = on.iter().map(|(u, k)| self.uv[*v as usize].lerp(self.uv[*u as usize], *k)).sum::<Vec2>() / on.len() as f32;
+            }
+            prim.uv0 = Some(uv);
+        }
         if is_clothes(self.slot()) {
             let body = Body::get();
             let hip = &body.joints[body.joint("mixamorig:Hips").expect("hips")].head;
-            self.drape(&mut at, hip.iter().map(|v| pos[*v].y).sum::<f32>() / hip.len() as f32, under);
+            self.drape(&mut at, left, hip.iter().map(|v| pos[*v].y).sum::<f32>() / hip.len() as f32, under);
             // What was moved along the body goes with what it now lies on.
             let moved = self.length() != 0.0 || self.sits.raise != 0.0;
             let skin: Vec<usize> = if moved { (0..pos.len()).filter(|v| arms()[*v] < 0.3).collect() } else { vec![] };
@@ -805,7 +975,7 @@ impl Piece {
             prim.weights = Some(self.verts.iter().map(|v| held[*v].1).collect());
         }
         let mut nrm = vec![Vec3::ZERO; at.len()];
-        for t in self.indices.as_chunks::<3>().0 {
+        for t in left.as_chunks::<3>().0 {
             let [a, b, c] = t.map(|i| self.verts[i as usize]);
             let x = (at[b] - at[a]).cross(at[c] - at[a]);
             [a, b, c].iter().for_each(|&v| nrm[v] += x);
@@ -874,6 +1044,38 @@ mod tests {
         wear.refit("top", Fit::default());
         h.dress(&wear);
         assert!(h.pose(None).pos == was);
+    }
+
+    /// A shorter hem is cut, not squeezed: level, and nothing above it moved.
+    #[test]
+    fn a_shorter_hem_is_cut() {
+        for id in ["namuhekam_male_polo_shirt", "elvs_crude_t-shirt_male"] {
+            let worn = |length: f32| {
+                let mut wear = Wear::default().with("top", id);
+                wear.refit("top", Fit { length, ..Default::default() });
+                let mut h = Human::new(Settings::default());
+                h.dress(&wear);
+                let at = 1 + h.slots().position(|s| s == "top").unwrap();
+                h.model.meshes[0].prims[at].clone()
+            };
+            let (whole, short) = (worn(0.0), worn(-1.0));
+            assert!(short.indices.len() < whole.indices.len());
+            // Edges of one triangle only, near the bottom: the hem.
+            let drawn = |p: &Prim| p.indices.iter().map(|i| p.positions[*i as usize].y).fold(f32::MAX, f32::min);
+            assert!(drawn(&short) > drawn(&whole) + 0.1, "{id}: {} {}", drawn(&whole), drawn(&short));
+            let hem: Vec<f32> = short.indices.iter().map(|i| *i as usize).filter(|i| short.positions[*i].y < drawn(&short) + 0.012).map(|i| short.positions[i].x).collect();
+            let wide = hem.iter().copied().fold(f32::MIN, f32::max) - hem.iter().copied().fold(f32::MAX, f32::min);
+            assert!(wide > 0.12, "{id}: a hem that isn't level, {wide}");
+        }
+    }
+
+    /// Few triangles fold in creases: those are made finer, and stay the same piece.
+    #[test]
+    fn coarse_clothes_are_made_finer() {
+        let p = Piece::new(item("bottom", "cortu_cargo_pants").unwrap(), None, Fit::default());
+        assert_eq!((p.indices.len() / 3, p.item.indices / 3, p.group), (1568, 392, 12));
+        assert!(p.near.len() == p.places.len() && p.trunk.len() == p.places.len() && p.uv.len() == p.verts.len());
+        assert!(items().iter().filter(|i| matches!(i.slot.as_str(), "top" | "bottom" | "whole")).all(|i| Piece::new(i, None, Fit::default()).indices.len() / 3 >= COARSE));
     }
 
     /// Tops hide the waistband under them; of trousers and boots, the outer hide the inner.
@@ -948,7 +1150,7 @@ mod tests {
     fn every_item_is_whole_and_stays_on_the_body_in_any_shape() {
         let body = Body::get();
         assert!(items().len() >= 26);
-        let ends = SLIDERS.iter().enumerate().fold(Settings::default(), |s, (i, x)| s.with(x.id, if i % 2 == 0 { x.min } else { x.max }));
+        let ends = SLIDERS.iter().enumerate().fold(Settings::default(), |s, (i, x)| s.with(x.id, if i % 2 == 0 { x.min } else { x.max })).with("outline", 0.0);
         for i in items() {
             let p = Piece::new(i, None, Fit::default());
             assert!(p.places.iter().all(|x| x.on.iter().all(|v| *v < body.base.len()) && (x.shares.element_sum() - 1.0).abs() < 0.02), "{}", i.id);

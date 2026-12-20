@@ -47,12 +47,18 @@ Not in it: clothes, hair, export, agent tools, children.
 
 ## The sliders
 
-44, in four groups, all in one table (`SLIDERS` in `doc.rs`) that the packer, the body, the tab
+In groups, all in one table (`SLIDERS` in `doc.rs`) that the packer, the body, the tab
 and the file read. A new detail slider is a line there and a run of `examples/pack.rs`.
 
 - Alone, every slider has its whole range. What others are set to can stop one (a waist on a
   thin body, legs on a tall one), and a group is eased off when many of its sliders are far
   out. The tab says which, and the file keeps what was asked for.
+- Posture is in "Body shape": `neck_angle`, `head_forward`, `shoulder_roll` and `upper_back`
+  (`body::stand`). The spine bends as one curve from the small of the back to the skull, the
+  shoulders ride on it and the face stays level. It changes the rest pose, skin and bones together,
+  so clothes, every animation and an export follow, and an export still rests in a T. The mesh was
+  made stooped (its neck 23 degrees forward, where the animations' own skeleton has 11), so everyone
+  is first brought upright by as much.
 - Adults: age starts at 18, and near it neither the face nor the height can be made younger.
 - Three CC0 skins are mixed by heritage; the skin tone leaves the suit alone.
 - The body is a woman's. A man's needs its targets and skins packed and a slider.
@@ -113,10 +119,14 @@ MakeHuman's own clothes and its site's asset packs.
   don't. Then it is pushed out of the body and of the trousers under it, and its outer layers stay
   outside its inner ones.
 - A top, a bottom and a whole-body piece each have a fit: `loose` (tight to loose), `length` and
-  `raise`, from -1 to 1. It is kept with the item (`"fit": { "length": 0.4 }`). A hem that is moved
-  goes with the bones it then lies on, and skin a shorter one bares is drawn again.
-- Known: a polo shirt's hem, made as a band of its own, comes out ragged; long hems over loose
-  trousers can bunch at the sides.
+  `raise`, from -1 to 1. It is kept with the item (`"fit": { "length": 0.4 }`). A longer hem
+  goes with the bones it then lies on. A shorter one is cut at a level line, not squeezed up, and
+  the skin it bares is drawn again. Tight brings cloth to the body, inner layers still under outer.
+- Clothes of under 1,000 triangles are made finer when they are put on (cargo pants 392 to 1,568),
+  curved between their corners and held by the skin there, or they fold in creases. So they are the
+  same in the tab, in how animations fit and in an export.
+- Known: a polo shirt's own hem, a band by itself, is ragged unless cut; long hems over loose
+  trousers can bunch at the sides; bent far over, trousers come through the back of a shirt.
 
 ## Style
 
@@ -144,9 +154,41 @@ light menu has toon shading, to see it as a comic game would draw it.
 
 ## Animations
 
-44 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
-Animation Library (CC0), and a reach overhead made here. Mixamo's are not bundled: its terms
+46 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
+Animation Library (CC0), and three made here: a reach overhead, a relaxed idle (weight on both
+feet, arms hanging) and sitting upright. Mixamo's are not bundled: its terms
 don't let the files be handed on. A person's own GLB of them still works.
+
+`character_options` says how fast each goes over the ground for that character, for a game to move
+them by. For ours it is what their maker's moving versions cover, by the length of the legs; for
+others it is measured from the feet on the floor (the two agree within a fifth on ours).
+
+## Animations that fit the body
+
+A clip was made for one body; on another, hands sink into thighs or clothes. `contact.rs` goes
+through a clip on the body as it is shaped and dressed, 30 times a second of it:
+
+- The body is a cloud of skin points, each with how thick the clothes over it are. Hands and
+  forearms inside it are moved out by bending the arm (two bones, the elbow swung round), and a
+  hand that should touch something is laid on it. Hands that hold one thing stay together. The
+  whole body and the feet are moved so the soles stand on the floor; swimmers have none.
+- Each moment is worked out alone, then evened out over time and worked out again. It is evened out
+  most where hands are nearly still, where the least jump is seen. Loops close as they did.
+- What is kept is rules, never poses. Those for the clips that come with Wundur are `MADE`: sitting (both),
+  sitting down and getting up have hands on their own thighs. The others were measured and touch
+  nothing. A character's file has only what a person changed:
+  `"motion": { "Sitting": { "touch": { "left hand": null }, "move": { "right hand": [0, 0.02, 0] } } }`.
+  `touch` names a place (and " when near"), null for nothing; `move` is out, up and forward in
+  metres on a body 1.7 m tall, for the whole clip.
+- What can't be put right is flagged, not forced: a hand still over 5 mm inside, one short of what it
+  should touch, a foot over 2 cm in the floor; and, apart, a hand moved over 10 cm to fit.
+- In the tab: "Fit to body" turns it off to compare, marks under the slider are the flagged moments,
+  a dot on each hand is dragged to move it, and the group Animation says what each hand rests on.
+  An agent has `character_motion` (the list) and `motion` in `character_edit`.
+- Over the 46 clips, in a sweater and cargo pants, those with a hand over 5 mm inside went from 15
+  to 3 on a narrow body, 25 to 6 on an average one and 27 to 5 on a wide one. Left: Fall dead
+  (1.9 cm), Roll (1.1), Get up (1.0), Sit down (0.9), and less in Kneel and fix, Jump and Hit in the head.
+- All of them take about 0.55 s. Not yet: in an export the clips are as they came.
 
 ## Export
 
@@ -159,7 +201,7 @@ don't let the files be handed on. A person's own GLB of them still works.
   a clip from the rest pose, and Mixamo's are made on a T. Checked in Unity with a Mixamo idle,
   walk and run: the knees' distance over the hips' was 1.29, 1.11 and 0.81 on Mixamo's own
   skeleton; 1.68, 1.51 and 1.20 on ours resting relaxed; 1.23, 1.06 and 0.77 resting in a T.
-- With a triangle budget, eyes, brows, lashes and clothes of under 1,500 triangles are
+- With a triangle budget, eyes, brows, lashes and clothes of under 2,100 triangles are
   kept whole; hair loses the inner sides of its
   locks first, but no lock. About 20,000 holds up close; at 8,000 skin comes through the collar.
 - What must be credited is in the file (`asset.copyright`) and a `.credits.txt` beside it; the
@@ -170,7 +212,7 @@ don't let the files be handed on. A person's own GLB of them still works.
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.
-- `character_new`, `character_edit`, `character_view`, `character_export`, `character_options` and
+- `character_new`, `character_edit`, `character_view`, `character_motion`, `character_export`, `character_options` and
   `show_character`
   (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
 - The tab is where the work happens. A change by the agent goes into the open tab (opened if
@@ -186,7 +228,7 @@ don't let the files be handed on. A person's own GLB of them still works.
 
 ## Later, in order
 
-FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
+Fitted animations written into the export; FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
 (hem, sleeves, neckline, width, a picture printed on them); chunky drawn hair; an outer layer (coats, hats); more hair, short natural curls
 and fades first; expressions; a man's body and facial hair.
 
