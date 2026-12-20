@@ -4,6 +4,7 @@
 //! - [`data`]: the packed body (MakeHuman's CC0 mesh, targets, joints and weights).
 //! - [`doc`]: the `.character.json` file: the settings, and their limits.
 //! - [`body`]: a [`Human`](body::Human): the settings turned into a model to draw.
+//! - [`wear`]: hair, brows and lashes, refitted to the shape.
 //! - [`clips`]: animations from a GLB with Mixamo bone names, retargeted as they play.
 //!
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
@@ -13,7 +14,8 @@ pub mod clips;
 pub mod data;
 pub mod doc;
 mod skin;
+pub mod wear;
 
 pub use body::Human;
 pub use clips::Clips;
-pub use doc::{CharacterDoc, SLIDERS, Settings, Slider};
+pub use doc::{CharacterDoc, Color, SLIDERS, SLOTS, Settings, Slider, Wear};

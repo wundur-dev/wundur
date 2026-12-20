@@ -125,8 +125,8 @@ struct Shared {
     queue: wgpu::Queue,
     frame_layout: wgpu::BindGroupLayout,
     mat_layout: wgpu::BindGroupLayout,
-    /// By (double sided, flat).
-    pipelines: HashMap<(bool, bool), wgpu::RenderPipeline>,
+    /// By (double sided, flat, the soft part of [`Alpha::Soft`]).
+    pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
     backdrop: wgpu::RenderPipeline,
     samplers: Mutex<HashMap<(u32, u32, bool, bool), wgpu::Sampler>>,
     white: wgpu::TextureView,
@@ -147,8 +147,8 @@ struct Gpu {
 }
 
 struct Loaded {
-    /// The model, its materials, and its textures.
-    key: (usize, usize, Vec<Option<u64>>),
+    /// The model, its materials' colours, and its textures.
+    key: (usize, Vec<Vec4>, Vec<Option<u64>>),
     /// Per material (and one more: glTF's default material).
     mats: Vec<wgpu::BindGroup>,
 }
@@ -231,16 +231,19 @@ impl Shared {
         let mut pipelines = HashMap::new();
         for double_sided in [false, true] {
             for flat in [false, true] {
-                pipelines.insert((double_sided, flat), Self::pipeline(&device, &module, &pipeline_layout, double_sided, flat));
+                for soft in [false, true] {
+                    pipelines.insert((double_sided, flat, soft), Self::pipeline(&device, &module, &pipeline_layout, double_sided, flat, soft));
+                }
             }
         }
         Some(Shared { device, queue, frame_layout, mat_layout, pipelines, backdrop, samplers: Mutex::new(HashMap::new()), white, magenta })
     }
 
-    fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, double_sided: bool, flat: bool) -> wgpu::RenderPipeline {
+    fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, double_sided: bool, flat: bool, soft: bool) -> wgpu::RenderPipeline {
         {
             let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4];
-            let constants = [("FLAT", if flat { 1.0 } else { 0.0 })];
+            let constants = [("FLAT", if flat { 1.0 } else { 0.0 }), ("SOFT", if soft { 1.0 } else { 0.0 })];
+            let target = wgpu::ColorTargetState { blend: soft.then_some(wgpu::BlendState::ALPHA_BLENDING), ..COLOR.into() };
             let opts = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("model"),
@@ -252,9 +255,9 @@ impl Shared {
                     buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs })],
                 },
                 primitive: wgpu::PrimitiveState { cull_mode: if double_sided { None } else { Some(wgpu::Face::Back) }, front_face: wgpu::FrontFace::Ccw, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+                depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!soft), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
                 multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-                fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs_model"), compilation_options: opts, targets: &[Some(COLOR.into())] }),
+                fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs_model"), compilation_options: opts, targets: &[Some(target)] }),
                 multiview_mask: None,
                 cache: None,
             })
@@ -300,7 +303,7 @@ impl Shared {
 impl Gpu {
     /// Upload `model`'s textures and materials, unless it's the one already uploaded.
     fn load(&mut self, model: &Model) {
-        let key = (model as *const Model as usize, model.materials.len(), model.images.iter().map(|t| t.as_ref().map(|t| t.id)).collect());
+        let key = (model as *const Model as usize, model.materials.iter().map(|m| m.base).collect::<Vec<_>>(), model.images.iter().map(|t| t.as_ref().map(|t| t.id)).collect());
         if self.loaded.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
@@ -344,6 +347,7 @@ impl Gpu {
                     match m.alpha {
                         Alpha::Mask(c) => c.max(1e-6),
                         Alpha::Blend => 0.5,
+                        Alpha::Soft => 0.8,
                         Alpha::Opaque => 0.0,
                     },
                     0.0,
@@ -509,11 +513,17 @@ impl Gpu {
             pass.draw(0..3, 0..1);
             pass.set_vertex_buffer(0, vbuf.slice(..));
             pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for ((m, flat), range) in &draws {
-                let ds = model.materials.get(*m).is_some_and(|mm| mm.double_sided);
-                pass.set_pipeline(&self.s.pipelines[&(ds, *flat)]);
-                pass.set_bind_group(1, &loaded.mats[*m], &[]);
-                pass.draw_indexed(range.clone(), 0, 0..1);
+            // What is blended comes after everything solid.
+            for soft in [false, true] {
+                for ((m, flat), range) in &draws {
+                    let mat = model.materials.get(*m);
+                    if soft && mat.is_none_or(|mm| mm.alpha != Alpha::Soft) {
+                        continue;
+                    }
+                    pass.set_pipeline(&self.s.pipelines[&(mat.is_some_and(|mm| mm.double_sided), *flat, soft)]);
+                    pass.set_bind_group(1, &loaded.mats[*m], &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
             }
         }
         enc.copy_texture_to_buffer(

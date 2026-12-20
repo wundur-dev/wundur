@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use wundur_human::body::{asked, blend, limited};
 use wundur_human::data::Body;
-use wundur_human::{Clips, Human, SLIDERS, Settings};
+use wundur_human::wear::items;
+use wundur_human::{Color, Clips, Human, SLIDERS, Settings, Wear};
 use wundur_render::Look;
 use wundur_render::glam::Vec3;
 use wundur_render::gpu::GpuRenderer;
@@ -58,6 +59,23 @@ fn main() {
         sheet.add(&mut h, &face, close(&face, yaw));
     }
     sheet.save(6, out.join("base.png"));
+    // Everything there is to wear, on an average head.
+    for (slot, name, color) in [("hair", "hair.png", None), ("hair", "hair-blond.png", Some("#c8a064")), ("brows", "brows.png", None), ("lashes", "lashes.png", None)] {
+        for i in items().iter().filter(|i| i.slot == slot) {
+            let mut wear = Wear::default().with(slot, &i.id);
+            if let Some(c) = color.and_then(Color::parse) {
+                wear.paint(slot, c);
+            }
+            h.dress(&wear);
+            let s = h.pose(None);
+            for yaw in if slot == "hair" { [30.0, 160.0] } else { [0.0, 35.0] } {
+                let o = close(&face, yaw);
+                sheet.add(&mut h, &s, if slot == "hair" { o } else { Orbit { distance: 0.4, target: o.target + Vec3::Y * 0.01, ..o } });
+            }
+        }
+        sheet.save(if slot == "hair" { 10 } else { 8 }, out.join(name));
+    }
+    h.dress(&Wear::default());
     // Each slider at its ends, by group: the body, or the face.
     let mut groups: Vec<&str> = SLIDERS.iter().map(|s| s.group).collect();
     groups.dedup();
@@ -76,7 +94,9 @@ fn main() {
     let mut x = 88172645u32;
     for k in 0..12 {
         let s = SLIDERS.iter().fold(d, |s, sl| {
-            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
             let u = (x >> 8) as f32 / (u32::MAX >> 8) as f32;
             // Half of them moderate, half as far as they go.
             let u = if k < 6 { 0.5 + (u - 0.5) * 0.6 } else { u.round() };
@@ -167,6 +187,24 @@ fn main() {
                 })
                 .collect();
             println!("against Blender: mean {:.3} mm, worst {:.3} mm", off.iter().sum::<f32>() / off.len() as f32, off.iter().fold(0.0f32, |a, b| a.max(*b)));
+            // What is worn, beside Blender's, from the feet up on both.
+            let floor = theirs.iter().map(|p| p[2].as_f64().unwrap() as f32).take(13380).fold(f32::MAX, f32::min);
+            for (what, theirs) in c["worn"].as_object().unwrap() {
+                let (slot, id) = what.split_once('/').unwrap();
+                h.dress(&Wear::none().with(slot, id));
+                let ours = &h.model.meshes[0].prims[2].positions;
+                // The other way round to theirs: ours are by corner.
+                let far: Vec<f32> = theirs
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|b| {
+                        let b = Vec3::new(b[0].as_f64().unwrap() as f32, b[2].as_f64().unwrap() as f32 - floor, -b[1].as_f64().unwrap() as f32);
+                        ours.iter().map(|a| a.distance(b)).fold(f32::MAX, f32::min) * 1000.0
+                    })
+                    .collect();
+                println!("  {what}: mean {:.2} mm, worst {:.2} mm", far.iter().sum::<f32>() / far.len() as f32, far.iter().fold(0.0f32, |a, b| a.max(*b)));
+            }
         }
         sheet.save(6, out.join("compared.png"));
     }

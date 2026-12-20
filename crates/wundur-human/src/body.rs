@@ -9,8 +9,9 @@ use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
-use crate::doc::{SLIDERS, Settings};
+use crate::doc::{SLIDERS, Settings, Wear};
 use crate::skin::Skins;
+use crate::wear::{Piece, pieces};
 
 /// The mesh's decimetres to metres.
 const SCALE: f32 = 0.1;
@@ -189,6 +190,11 @@ pub struct Human {
     /// Each position cloth smooths over, as shares of those around that patch.
     flat: Vec<(usize, Vec<(usize, f32)>)>,
     settings: Settings,
+    /// What it wears, and each piece: the mesh's parts after the body's own.
+    wear: Wear,
+    worn: Vec<Piece>,
+    /// The positions before the suit smooths them: what is worn sits on these.
+    bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     rest: Vec<Rest>,
@@ -250,7 +256,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, model, rest: vec![], skins: None, painted: None };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None };
         h.reshape();
         h
     }
@@ -269,6 +275,41 @@ impl Human {
         true
     }
 
+    /// Wear this (a new human wears nothing but the suit).
+    pub fn dress(&mut self, wear: &Wear) {
+        if *wear == self.wear {
+            return;
+        }
+        let ids = |w: &Wear| w.all().map(|x| (x.slot, x.id)).collect::<Vec<_>>();
+        let same = ids(wear) == ids(&self.wear);
+        self.wear = wear.clone();
+        let own = self.body.parts.len();
+        if same {
+            // Only colours: the pictures stay.
+            for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| crate::wear::item(w.slot, &w.id).is_some())) {
+                p.color = w.color;
+            }
+        } else {
+            self.worn = pieces(wear);
+            self.model.meshes[0].prims.truncate(own);
+            self.model.images.truncate(1);
+            for (i, p) in self.worn.iter().enumerate() {
+                self.model.meshes[0].prims.push(p.prim(self.body, own + i));
+                self.model.images.push(Some(p.picture()));
+            }
+            self.fit();
+        }
+        self.model.materials.truncate(own);
+        self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(1 + i)));
+    }
+
+    fn fit(&mut self) {
+        let own = self.body.parts.len();
+        for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[own..]) {
+            p.fit(&self.bare, SCALE, prim);
+        }
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
@@ -285,7 +326,7 @@ impl Human {
     }
 
     pub fn triangles(&self) -> usize {
-        self.body.indices.len() / 3
+        self.model.meshes[0].prims.iter().map(|p| p.indices.len() / 3).sum()
     }
 
     pub fn joint(&self, name: &str) -> Option<usize> {
@@ -312,6 +353,8 @@ impl Human {
         for p in &mut pos {
             *p = Vec3::new(p.x, p.y - floor, p.z) * SCALE;
         }
+        self.bare.clone_from(&pos);
+        self.fit();
         // Over the suit, what cloth would bridge is smoothed away: in then out, so it keeps
         // its size.
         for (v, shares) in &self.flat {
@@ -499,7 +542,9 @@ mod tests {
     fn mixed(seed: u32) -> Settings {
         let mut x = seed.wrapping_mul(2654435761) | 1;
         SLIDERS.iter().fold(Settings::default(), |s, sl| {
-            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
             let u = match x % 4 {
                 0 => 0.0,
                 1 => 1.0,

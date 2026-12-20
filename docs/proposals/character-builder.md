@@ -1,6 +1,6 @@
 # Character builder
 
-Status: first slice approved 2026-12-19; the other sliders added 2026-12-20. Branch `character-builder`.
+Status: first slice approved 2026-12-19; the other sliders, then hair, brows and lashes, added 2026-12-20. Branch `character-builder`.
 
 ## Why
 
@@ -56,7 +56,19 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
 - Three CC0 skins are mixed by heritage; the skin tone leaves the suit alone.
 - The body is a woman's. A man's needs its targets and skins packed and a slider.
 
+## Hair, brows and lashes
+
+Added 2026-12-20: 10 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
+(`examples/pack_wear.rs`, which refuses a file that doesn't say it is CC0; `src/wear.rs`).
+
+- They are refitted to the shape with MakeHuman's own maths and move with the bones under them.
+  Long hair follows the head stiffly: nothing swings.
+- The pictures are kept as light and dark only, evened out, and the colour chosen is laid on
+  them. The braid's was painted for black hair and stays a little streaky when blond.
+- Brows take a darker shade of the hair's colour until they are given their own.
+- In the file: `"wear": { "hair": { "id": "braid01", "color": "#211c1d" }, "lashes": null }`.
+
 ## Later, in order
 
-A man's body; brows and lashes; hair and clothes with credits; GLB export; FBX export (tested in Unity); agent
-tools.
+Clothes with credits; skin details (wrinkles from the CC0 middle-aged and old skins, freckles,
+moles, blush); a man's body; GLB export; FBX export (tested in Unity); agent tools.

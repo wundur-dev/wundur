@@ -246,7 +246,7 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
                     let m = mat(rt.orig as usize);
                     let cutoff = match m.alpha {
                         Alpha::Mask(c) => Some(c),
-                        Alpha::Blend => Some(0.5),
+                        Alpha::Blend | Alpha::Soft => Some(0.5),
                         Alpha::Opaque => None,
                     };
                     for y in ya..=yb as usize {

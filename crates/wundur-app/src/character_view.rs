@@ -11,6 +11,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -18,7 +19,8 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
-use wundur_human::{CharacterDoc, Clips, Human, SLIDERS, Settings};
+use wundur_human::wear::{item, items};
+use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, Settings, Wear};
 use wundur_render::Look;
 use wundur_render::glam::Vec3;
 use wundur_render::view::{FrameSpec, Orbit};
@@ -45,6 +47,7 @@ const HOME: (f32, f32) = (25.0, 6.0);
 
 struct Frame {
     settings: Settings,
+    wear: Wear,
     clip: Option<(usize, f32)>,
     /// None: frame the whole body.
     orbit: Option<Orbit>,
@@ -74,6 +77,32 @@ fn is_narrow(tab: Pixels) -> bool {
     tab < PANEL + px(240.)
 }
 
+/// Hair colours people have, and a few they dye it, offered first.
+const HAIR: [[u8; 3]; 12] = [
+    [24, 20, 20],
+    [45, 31, 24],
+    [74, 48, 33],
+    [110, 72, 46],
+    [148, 104, 66],
+    [190, 150, 98],
+    [222, 194, 146],
+    [140, 62, 30],
+    [94, 30, 26],
+    [150, 148, 146],
+    [226, 224, 220],
+    [52, 92, 150],
+];
+
+fn shown(c: Color) -> Hsla {
+    let [r, g, b] = c.0.map(|x| x as f32 / 255.0);
+    Rgba { r, g, b, a: 1.0 }.into()
+}
+
+fn chosen(c: Hsla) -> Color {
+    let c = Rgba::from(c);
+    Color([c.r, c.g, c.b].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
 pub struct CharacterView {
     pub path: PathBuf,
     focus: FocusHandle,
@@ -82,6 +111,10 @@ pub struct CharacterView {
     /// Why the file couldn't be read: nothing is drawn or saved over it.
     failed: Option<String>,
     sliders: Vec<Entity<SliderState>>,
+    /// The colour of what is in each of `SLOTS`.
+    colors: Vec<Entity<ColorPickerState>>,
+    /// The slot being given a colour: one step to undo, until its picker closes.
+    painting: Option<usize>,
     /// The character before the drag going on.
     before: Option<CharacterDoc>,
     undo: Vec<CharacterDoc>,
@@ -143,6 +176,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         let t = Instant::now();
         let human = human.get_or_insert_with(|| Human::new(f.settings));
         human.set(f.settings);
+        human.dress(&f.wear);
         human.paint();
         let clip = clips.as_ref().and_then(|c| f.clip.filter(|(i, _)| *i < c.list().len()).map(|(i, t)| (c, i, t)));
         let scene = human.pose(clip);
@@ -192,6 +226,28 @@ impl CharacterView {
                 state
             })
             .collect();
+        let colors = SLOTS
+            .iter()
+            .enumerate()
+            .map(|(i, (slot, ..))| {
+                let color = doc.wear.get(slot).map(|w| shown(w.color));
+                let state = cx.new(|cx| {
+                    let s = ColorPickerState::new(window, cx);
+                    if let Some(c) = color { s.default_value(c) } else { s }
+                });
+                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &ColorPickerEvent, window, cx| {
+                    if let ColorPickerEvent::Change(Some(c)) = ev {
+                        v.paint(i, chosen(*c), window, cx);
+                    }
+                }));
+                subs.push(cx.observe(&state, move |v, state, cx| {
+                    if v.painting == Some(i) && !state.read(cx).is_open() {
+                        v.let_go(cx);
+                    }
+                }));
+                state
+            })
+            .collect();
         let scrub = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.));
         subs.push(cx.subscribe_in(&scrub, window, |v, _, ev: &SliderEvent, _, cx| {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
@@ -219,6 +275,8 @@ impl CharacterView {
             doc,
             failed,
             sliders,
+            colors,
+            painting: None,
             before: None,
             undo: vec![],
             redo: vec![],
@@ -279,7 +337,41 @@ impl CharacterView {
         cx.notify();
     }
 
+    /// What is in a slot gets another colour.
+    fn paint(&mut self, slot: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
+        let name = SLOTS[slot].0;
+        if self.doc.wear.get(name).is_none_or(|w| w.color == color) {
+            return;
+        }
+        self.painting = Some(slot);
+        self.before.get_or_insert(self.doc.clone());
+        self.doc.wear.paint(name, color);
+        self.note = None;
+        self.show_colors(Some(slot), window, cx);
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// Put something else (None: nothing) in a slot.
+    fn put_on(&mut self, slot: &str, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        doc.wear.put(slot, id);
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
+    /// The pickers show the character's colours (`but`: the one being used already does).
+    fn show_colors(&self, but: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        for (i, state) in self.colors.iter().enumerate().filter(|x| Some(x.0) != but) {
+            let Some(w) = self.doc.wear.get(SLOTS[i].0) else { continue };
+            if state.read(cx).value().map(chosen) != Some(w.color) {
+                state.update(cx, |s, cx| s.set_value(shown(w.color), window, cx));
+            }
+        }
+    }
+
     fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.painting = None;
         if let Some(b) = self.before.take()
             && b != self.doc
         {
@@ -295,6 +387,7 @@ impl CharacterView {
             let value = self.doc.settings.get(s.id).unwrap_or(s.usual);
             state.update(cx, |x, cx| x.set_value(value, window, cx));
         }
+        self.show_colors(None, window, cx);
         if self.doc.clips != old.clips {
             (self.clips, self.clip) = (vec![], None);
             self.pause(cx);
@@ -418,7 +511,7 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, face: self.face, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, face: self.face, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
@@ -474,7 +567,8 @@ impl CharacterView {
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
-    /// `drag <slider> <value>` (without letting go), `clips <path>`, `clip <name>|rest`,
+    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`,
+    /// `paint <slot> <#rrggbb>`, `colors <slot>` (open or close its picker), `clips <path>`, `clip <name>|rest`,
     /// `play`, `pause`, `time <seconds>`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`.
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
@@ -488,6 +582,22 @@ impl CharacterView {
                 if cmd == "set" {
                     self.let_go(cx);
                 }
+            }
+            "wear" | "paint" => {
+                let Some(i) = SLOTS.iter().position(|s| s.0 == two.0) else { return format!("no slot {}", two.0) };
+                let what = two.1.trim();
+                if cmd == "paint" {
+                    let Some(c) = Color::parse(what) else { return format!("no colour {what}") };
+                    self.colors[i].update(cx, |s, cx| s.select_color(shown(c), window, cx));
+                } else if what == "none" || item(two.0, what).is_some() {
+                    self.put_on(two.0, Some(what).filter(|w| *w != "none"), window, cx);
+                } else {
+                    return format!("no {} called {what}", two.0);
+                }
+            }
+            "colors" => {
+                let Some(i) = SLOTS.iter().position(|s| s.0 == arg) else { return format!("no slot {arg}") };
+                self.colors[i].update(cx, |s, cx| s.toggle_open(cx));
             }
             "clips" => self.use_clips(PathBuf::from(arg), window, cx),
             "clip" => {
@@ -521,8 +631,9 @@ impl CharacterView {
             other => return format!("unknown character command {other}"),
         }
         format!(
-            "{} · clip {} at {:.2} · undo {} · dirty {} · frames {} · {:.1} ms at {}x{} · {}",
+            "{} · wears {} · clip {} at {:.2} · undo {} · dirty {} · frames {} · {:.1} ms at {}x{} · {}",
             serde_json::to_string(&self.doc.settings).unwrap_or_default(),
+            self.doc.wear.all().map(|w| format!("{} {} {}", w.slot, w.id, w.color)).collect::<Vec<_>>().join(", "),
             self.clip.and_then(|c| self.clips.get(c)).map_or("-", |c| c.0.as_str()),
             self.time,
             self.undo.len(),
@@ -584,10 +695,62 @@ impl CharacterView {
             .child(Button::new("cv-body").ghost().xsmall().label("Body").tooltip("Frame the whole body (or double-click)").on_click(cx.listener(|v, _, _, cx| v.look_from(0.0, 0.0, false, cx))))
             .child(Button::new("cv-face").ghost().xsmall().label("Face").tooltip("Look closely at the face").on_click(cx.listener(|v, _, _, cx| v.look_from(20.0, 4.0, true, cx))))
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(border))
-            .child(Button::new("cv-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.undo(window, cx))))
+            .child(Button::new("cv-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty() && self.before.is_none()).on_click(cx.listener(|v, _, window, cx| v.undo(window, cx))))
             .child(Button::new("cv-redo").ghost().xsmall().icon(I::Redo2).tooltip("Redo (Shift+Cmd+Z)").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.redo(window, cx))))
             .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))));
         div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
+    }
+
+    /// Whether a group is open, with its header put in `rows`.
+    fn group(&self, n: usize, group: &'static str, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> bool {
+        let open = !self.folded.contains(&group);
+        let fold = cx.listener(move |v, _: &ClickEvent, _, cx| {
+            let before = v.folded.len();
+            v.folded.retain(|g| *g != group);
+            if v.folded.len() == before {
+                v.folded.push(group);
+            }
+            cx.notify();
+        });
+        rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), n == 0, cx).flex_none().on_click(fold).into_any_element());
+        open
+    }
+
+    /// A slot: what is in it, and its colour.
+    fn slot_row(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let (slot, label, _) = SLOTS[i];
+        let worn = self.doc.wear.get(slot);
+        let known = worn.as_ref().map(|w| item(slot, &w.id));
+        let name = match (&worn, known) {
+            (None, _) => "None".to_string(),
+            (_, Some(Some(x))) => x.name.clone(),
+            (Some(w), _) => format!("{} (missing)", w.id),
+        };
+        let (me, now) = (cx.entity().downgrade(), worn.as_ref().map(|w| w.id.clone()));
+        let pick = Button::new(("cv-wear", i)).ghost().xsmall().label(name).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+            let choice = |name: String, id: Option<&'static str>| {
+                let me = me.clone();
+                PopupMenuItem::new(name).checked(now.as_deref() == id).on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.put_on(slot, id, window, cx));
+                })
+            };
+            menu = menu.item(choice("None".into(), None)).separator();
+            for x in items().iter().filter(|x| x.slot == slot) {
+                menu = menu.item(choice(x.name.clone(), Some(&x.id)));
+            }
+            menu
+        });
+        let color = ColorPicker::new(&self.colors[i]).xsmall().featured_colors(HAIR.map(|c| shown(Color(c))).to_vec()).accessibility_label(format!("{label} colour"));
+        div()
+            .flex_none()
+            .px(px(6.))
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_none().w(px(if self.narrow { 50. } else { 112. })).truncate().child(label))
+            .child(div().flex_1().min_w_0().flex().child(pick))
+            .when(known.flatten().is_some(), |d| d.child(div().flex_none().child(color)))
     }
 
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -598,18 +761,11 @@ impl CharacterView {
         let mut groups: Vec<&'static str> = SLIDERS.iter().map(|x| x.group).collect();
         groups.dedup();
         let mut rows: Vec<AnyElement> = vec![];
+        if self.group(0, "Hair, brows and lashes", &mut rows, cx) {
+            rows.extend((0..SLOTS.len()).rev().map(|i| self.slot_row(i, cx).into_any_element()));
+        }
         for (n, group) in groups.into_iter().enumerate() {
-            let open = !self.folded.contains(&group);
-            let fold = cx.listener(move |v, _: &ClickEvent, _, cx| {
-                let before = v.folded.len();
-                v.folded.retain(|g| *g != group);
-                if v.folded.len() == before {
-                    v.folded.push(group);
-                }
-                cx.notify();
-            });
-            rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), n == 0, cx).flex_none().on_click(fold).into_any_element());
-            if !open {
+            if !self.group(n + 1, group, &mut rows, cx) {
                 continue;
             }
             if limits.eased.contains(&group) {
@@ -849,7 +1005,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), clip: Some((3, 0.5)), orbit: None, face: true, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), orbit: None, face: true, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips("/nowhere/walks.glb".into())).unwrap();
         ask.send(frame(50)).unwrap();
@@ -901,6 +1057,26 @@ mod tests {
         cx.update(|cx| assert_eq!(v.read(cx).doc.settings, Settings::default()));
         run(&v, "redo", cx);
         cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("age"), 61.0));
+        // What is worn: a choice and a colour are a step each, and brows follow the hair.
+        let wears = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.all().map(|w| format!("{} {}", w.id, w.color)).collect::<Vec<_>>());
+        let usual = wears(cx);
+        let steps = cx.update(|cx| v.read(cx).undo.len());
+        run(&v, "wear hair braid01", cx);
+        run(&v, "paint hair #c08040", cx);
+        run(&v, "wear lashes none", cx);
+        assert_eq!(wears(cx), ["eyebrow001 #906030", "braid01 #c08040"]);
+        cx.update(|cx| {
+            assert_eq!(v.read(cx).undo.len(), steps + 3);
+            assert_eq!(v.read(cx).colors[0].read(cx).value().map(super::chosen).unwrap().to_string(), "#906030");
+        });
+        assert!(run(&v, "wear hair wig99", cx).starts_with("no hair"));
+        run(&v, "save", cx);
+        assert_eq!(cx.update(|cx| v.read(cx).doc.clone()), CharacterDoc::read(&path).unwrap());
+        for _ in 0..3 {
+            run(&v, "undo", cx);
+        }
+        assert_eq!(wears(cx), usual);
+        cx.update(|cx| assert_eq!(v.read(cx).colors[2].read(cx).value().map(super::chosen).unwrap().to_string(), "#4a3021"));
         run(&broken, "set age 50", cx);
         run(&broken, "save", cx);
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
