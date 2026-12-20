@@ -39,6 +39,8 @@ pub struct Look {
     pub ink: f32,
     /// What is worn under the clothes, above and below.
     under: [Option<Layer>; 2],
+    /// Hair painted on the scalp, in its colour: stubble where it is shaved.
+    pub scalp: Option<[u8; 3]>,
 }
 
 impl Look {
@@ -46,7 +48,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), ink: s.of("ink"), under }
+        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), ink: s.of("ink"), under, scalp: None }
     }
 
     /// Whether the light catches both alike.

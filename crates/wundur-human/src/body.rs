@@ -738,7 +738,8 @@ impl Human {
     /// changed.
     pub fn paint(&mut self) {
         let under = self.under();
-        let want = Look::of(&self.settings, under);
+        let mut want = Look::of(&self.settings, under);
+        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_made())).map(|h| h.color.map_or([74, 48, 33], |c| c.0));
         if self.painted != Some(want) {
             let skins = self.skins.get_or_insert_with(Skins::read);
             skins.lay(&want);
@@ -746,6 +747,9 @@ impl Human {
             let mut skin = skins.mix(&want);
             if want.ink > 0.0 {
                 skin = lash_line(self.body, skin, want.ink);
+            }
+            if let Some(color) = want.scalp {
+                skin = crate::hairdo::paint_scalp(skin, color);
             }
             self.model.images[0] = Some(skin);
             if was.is_none_or(|w| !w.same_relief(&want)) {

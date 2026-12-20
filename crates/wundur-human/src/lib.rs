@@ -18,6 +18,7 @@ pub mod data;
 pub mod doc;
 pub mod export;
 pub mod fabric;
+mod hairdo;
 mod paint;
 mod skin;
 mod tailor;

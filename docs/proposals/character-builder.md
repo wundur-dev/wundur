@@ -78,6 +78,15 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   them. The braid's was painted for black hair and stays a little streaky when blond.
 - Brows take a darker shade of the hair's colour until they are given their own.
 - In the file: `"wear": { "hair": { "id": "braid01", "color": "#211c1d" }, "lashes": null }`.
+- Wundur's own hair, `base_undercut` ("Undercut", CC0, `src/hairdo.rs`): an asymmetric
+  undercut made in code rather than packed. Ten round rope locks (about 3 cm, a slight twist)
+  start at the shaved edge on her right, rise, roll over the crown piled up off the scalp, and
+  fall down her left side in an S to the jaw, each ending in one rounded taper that curls in;
+  a fringe crosses her left brow and goes back along the temple and cheek to the chin. The
+  right side and the back on that side are painted on the scalp as stubble in the hair's colour,
+  fading in from the hairline and on into the dark under the locks. Matte, darker in the gaps
+  and lighter along each lock. It is made once for the packed body and then fitted like packed
+  hair, so it suits any head, and it is opaque (no see-through cards).
 
 ## Skin details
 

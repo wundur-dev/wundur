@@ -82,7 +82,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
+        [own("hair", "base_undercut", "Undercut"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
     })
 }
 
@@ -94,6 +94,11 @@ impl Item {
     /// Whether Wundur cuts it ([`crate::tailor`]).
     pub fn is_cut(&self) -> bool {
         Cut::usual(&self.id).is_some()
+    }
+
+    /// Whether it is hair Wundur makes ([`crate::hairdo`]): solid locks, not packed.
+    pub fn is_made(&self) -> bool {
+        self.id == "base_undercut"
     }
 
     /// Whether a game (or anything else) with it in must name its author.
@@ -393,6 +398,11 @@ impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         if item.is_cut() {
             return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), shown: vec![] };
+        }
+        if item.is_made() {
+            let made = crate::hairdo::undercut();
+            let places = on_head(&made.at);
+            return Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, shown: vec![] };
         }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
@@ -734,6 +744,8 @@ impl Piece {
             // In its picture.
             _ if self.finish.is_some() => 1.0,
             "eyes" => 0.12,
+            // Solid locks show their shape better less glossy.
+            "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
             _ => 0.94,
         }
@@ -780,13 +792,16 @@ impl Piece {
             mr_tex: self.finish.map(|_| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
-            alpha: if self.slot() == "eyes" || clothes && self.item.solid == 0 { Alpha::Opaque } else { Alpha::Soft },
+            alpha: if self.slot() == "eyes" || self.item.is_made() || clothes && self.item.solid == 0 { Alpha::Opaque } else { Alpha::Soft },
             double_sided: true,
             ..Default::default()
         }
     }
 
     pub(crate) fn picture(&self) -> Texture {
+        if self.item.is_made() {
+            return Texture::new(crate::hairdo::picture());
+        }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture");
         if is_clothes(&self.item.slot) {
@@ -837,6 +852,9 @@ impl Piece {
         }
         if let Some(f) = &self.finish {
             return Some(fabric::relief(f.material));
+        }
+        if self.item.is_made() {
+            return Some(normals(&crate::hairdo::relief(), 512, 3.0));
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_luma8();
@@ -1066,7 +1084,7 @@ impl Piece {
         for (i, v) in self.verts.iter().enumerate() {
             prim.positions[i] = at[*v];
         }
-        if self.slot() == "hair" {
+        if self.slot() == "hair" && !self.item.is_made() {
             // Hair takes the light as the head's shape does, not as each flat lock: the sheen
             // runs over all of it, and the edges of the locks don't shine.
             let body = Body::get();
@@ -1083,6 +1101,33 @@ impl Piece {
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());
     }
+}
+
+/// Places for points round the packed body's head, each on the skin nearest it that moves with
+/// the head alone: hair made for it then moves as the head does.
+fn on_head(points: &[Vec3]) -> Vec<Place> {
+    let body = Body::get();
+    let h = body.joint("mixamorig:Head").expect("a head") as u16;
+    let on = |v: usize| body.bones[v].iter().zip(body.weights[v].to_array()).filter(|x| *x.0 == h).map(|x| x.1).sum::<f32>() > 0.9;
+    let skin = &body.parts[0];
+    let tris: Vec<([usize; 3], Vec3)> = (body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter())
+        .map(|t| t.map(|i| body.verts[i as usize] as usize))
+        .filter(|t| t.iter().all(|v| on(*v)))
+        .map(|t| (t, t.iter().map(|v| body.base[*v]).sum::<Vec3>() / 3.0))
+        .collect();
+    points
+        .iter()
+        .map(|m| {
+            let (t, _) = tris.iter().min_by(|a, b| a.1.distance_squared(*m).total_cmp(&b.1.distance_squared(*m))).expect("the head has skin");
+            let [a, b, c] = t.map(|v| body.base[v]);
+            let n = (b - a).cross(c - a);
+            let share = |x: Vec3, y: Vec3| ((y - x).cross(*m - x).dot(n) / n.length_squared()).max(0.0);
+            let shares = Vec3::new(share(b, c), share(c, a), share(a, b));
+            let shares = shares / shares.element_sum().max(1e-6);
+            let foot = a * shares.x + b * shares.y + c * shares.z;
+            Place { on: *t, shares, off: *m - foot }
+        })
+        .collect()
 }
 
 /// Everything in `wear` there is, in the order it is drawn.
@@ -1185,7 +1230,7 @@ mod tests {
     #[test]
     fn every_item_says_who_made_it_and_asks_for_credit_when_it_must() {
         for i in items() {
-            assert!(!i.name.is_empty() && !i.author.is_empty() && (i.source.starts_with("http") || i.is_cut() && i.author == "Wundur"), "{}", i.id);
+            assert!(!i.name.is_empty() && !i.author.is_empty() && (i.source.starts_with("http") || (i.is_cut() || i.is_made()) && i.author == "Wundur"), "{}", i.id);
             assert!(i.licence == "CC0" || i.licence.starts_with("CC BY"), "{}: {}", i.id, i.licence);
             assert!(!i.needs_credit() || i.credit().contains(&i.author) && i.credit().contains(&i.licence));
         }
