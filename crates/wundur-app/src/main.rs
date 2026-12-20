@@ -68,6 +68,7 @@ mod messaging;
 mod pty;
 mod image_view;
 mod model_view;
+mod character_view;
 mod pose_editor;
 mod on_screen;
 mod native_spinner;

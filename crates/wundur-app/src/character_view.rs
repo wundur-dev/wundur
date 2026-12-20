@@ -1,0 +1,844 @@
+//! The character builder: a `.character.json` in a tab. Sliders beside a person who changes
+//! as they move, standing or in the middle of an animation, so a joint that bends badly shows
+//! at once.
+//!
+//! The body is shaped, posed and drawn by `wundur-human` and the GPU renderer on a thread of
+//! the tab's own; the newest request wins, so dragging never queues up frames. An empty file
+//! is a new character.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use wundur_human::body::limited;
+use wundur_human::{CharacterDoc, Clips, Human, SLIDERS, Settings};
+use wundur_render::Look;
+use wundur_render::glam::Vec3;
+use wundur_render::view::{FrameSpec, Orbit};
+
+use crate::actions::{PoseRedo, PoseUndo, Save};
+use crate::model_view::{last_look, renderer, thousands};
+
+/// Whether `path` is a character file.
+pub fn is_character(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().ends_with(".character.json"))
+}
+
+pub enum CharacterEvent {
+    Activated,
+    Closed,
+}
+
+impl EventEmitter<CharacterEvent> for CharacterView {}
+impl EventEmitter<PanelEvent> for CharacterView {}
+
+/// Where the view starts: turned a little, from just above.
+const HOME: (f32, f32) = (25.0, 6.0);
+
+struct Frame {
+    settings: Settings,
+    clip: Option<(usize, f32)>,
+    /// None: frame the whole body.
+    orbit: Option<Orbit>,
+    look: Look,
+    width: u32,
+    height: u32,
+}
+
+enum Ask {
+    Frame(Frame),
+    Clips(PathBuf),
+}
+
+enum Answer {
+    Frame { image: Arc<RenderImage>, orbit: Orbit, ms: f32, triangles: usize },
+    Clips(Result<Vec<(String, f32)>, String>),
+}
+
+/// The sliders' width beside the body.
+const PANEL: Pixels = px(220.);
+
+/// Whether a tab this wide has no room for the sliders beside the body (the side column at its
+/// usual width hasn't).
+fn is_narrow(tab: Pixels) -> bool {
+    tab < PANEL + px(240.)
+}
+
+pub struct CharacterView {
+    pub path: PathBuf,
+    focus: FocusHandle,
+    doc: CharacterDoc,
+    saved: CharacterDoc,
+    /// Why the file couldn't be read: nothing is drawn or saved over it.
+    failed: Option<String>,
+    sliders: Vec<Entity<SliderState>>,
+    /// The character before the drag going on.
+    before: Option<CharacterDoc>,
+    undo: Vec<CharacterDoc>,
+    redo: Vec<CharacterDoc>,
+    ask: mpsc::Sender<Ask>,
+    clips: Vec<(String, f32)>,
+    clip: Option<usize>,
+    time: f32,
+    playing: bool,
+    scrub: Entity<SliderState>,
+    orbit: Option<Orbit>,
+    look: Look,
+    frame: Option<Arc<RenderImage>>,
+    size: (u32, u32),
+    scale: f32,
+    /// Too narrow for the sliders beside the body: they go under it.
+    narrow: bool,
+    drag: Option<(Point<Pixels>, bool)>,
+    ms: f32,
+    drawn: u64,
+    triangles: usize,
+    note: Option<String>,
+    player: Option<Task<()>>,
+    _draw: Task<()>,
+    _subs: Vec<Subscription>,
+}
+
+/// The drawing thread: it ends when the view (the only asker) is gone.
+fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
+    let mut r = renderer();
+    let mut human: Option<Human> = None;
+    let mut clips: Option<Clips> = None;
+    while let Ok(first) = asks.recv() {
+        let mut newest = None;
+        for ask in std::iter::once(first).chain(asks.try_iter()) {
+            match ask {
+                Ask::Frame(f) => newest = Some(f),
+                Ask::Clips(path) => {
+                    let read = Clips::load(&path);
+                    let said = read.as_ref().map(Clips::list).map_err(|e| format!("Couldn't use {}: {e}", path.display()));
+                    if let Ok(c) = read {
+                        clips = Some(c);
+                        // What was asked before names another file's animations.
+                        newest = newest.map(|f: Frame| Frame { clip: None, ..f });
+                    }
+                    if answers.send_blocking(Answer::Clips(said)).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        let Some(f) = newest else { continue };
+        let t = Instant::now();
+        let human = human.get_or_insert_with(|| Human::new(f.settings));
+        human.set(f.settings);
+        let clip = clips.as_ref().and_then(|c| f.clip.filter(|(i, _)| *i < c.list().len()).map(|(i, t)| (c, i, t)));
+        let scene = human.pose(clip);
+        let home = || Orbit::fit(&human.pose(None), HOME.0, HOME.1, f.width as f32 / f.height as f32);
+        let orbit = f.orbit.unwrap_or_else(home);
+        // The camera goes along with a body that walks off.
+        let mut seen = orbit;
+        if clip.is_some() {
+            let c = scene.center();
+            seen.target += Vec3::new(c.x, 0.0, c.z);
+        }
+        let mut img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        // gpui keeps images as BGRA.
+        for p in img.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+        }
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
+        if answers.send_blocking(Answer::Frame { image, orbit, ms, triangles: human.triangles() }).is_err() {
+            return;
+        }
+    }
+}
+
+impl CharacterView {
+    pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (doc, failed) = match CharacterDoc::read(&path) {
+            Ok(d) => (d, None),
+            Err(e) => (CharacterDoc::default(), Some(e)),
+        };
+        let mut subs = vec![];
+        let sliders = SLIDERS
+            .iter()
+            .map(|s| {
+                let step = if s.id == "age" { 1.0 } else { 0.01 };
+                let state = cx.new(|_| SliderState::new().min(s.min).max(s.max).step(step).default_value(doc.settings.get(s.id).unwrap_or(s.usual)));
+                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
+                    SliderEvent::Change(x) => v.slide(s.id, x.end(), cx),
+                    SliderEvent::Release(x) => {
+                        v.slide(s.id, x.end(), cx);
+                        v.let_go(cx);
+                    }
+                }));
+                state
+            })
+            .collect();
+        let scrub = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.));
+        subs.push(cx.subscribe_in(&scrub, window, |v, _, ev: &SliderEvent, _, cx| {
+            let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
+            v.pause(cx);
+            v.time = x.end() * v.clip_len();
+            v.request(cx);
+        }));
+        let (ask, asks) = mpsc::channel();
+        let (answer, answers) = async_channel::unbounded();
+        // Not in tests: gpui's test scheduler refuses to be woken from another thread. `draw`
+        // has a test of its own.
+        if !cfg!(test) {
+            std::thread::Builder::new().name("character-view".into()).spawn(move || draw(asks, answer)).ok();
+        }
+        let _draw = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(a) = answers.recv().await {
+                if this.update_in(cx, |v, window, cx| v.answered(a, window, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let v = Self {
+            focus: cx.focus_handle(),
+            saved: doc.clone(),
+            doc,
+            failed,
+            sliders,
+            before: None,
+            undo: vec![],
+            redo: vec![],
+            ask,
+            clips: vec![],
+            clip: None,
+            time: 0.0,
+            playing: false,
+            scrub,
+            orbit: None,
+            look: Look { floor: true, ..last_look(cx) },
+            frame: None,
+            size: (0, 0),
+            narrow: false,
+            scale: 1.0,
+            drag: None,
+            ms: 0.0,
+            drawn: 0,
+            triangles: 0,
+            note: None,
+            player: None,
+            _draw,
+            _subs: subs,
+            path,
+        };
+        v.read_clips();
+        v
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
+    fn dirty(&self) -> bool {
+        self.doc != self.saved
+    }
+
+    fn read_clips(&self) {
+        if let Some(p) = self.doc.clips_path(&self.dir()) {
+            let _ = self.ask.send(Ask::Clips(p));
+        }
+    }
+
+    // ------------------------------------------------------------------ changes
+
+    /// A slider moved: one step to undo from when it is picked up to when it is let go.
+    fn slide(&mut self, id: &str, value: f32, cx: &mut Context<Self>) {
+        let now = self.doc.clone();
+        if !self.doc.settings.set(id, value) || self.doc == now {
+            return;
+        }
+        self.before.get_or_insert(now);
+        self.request(cx);
+        cx.notify();
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        if let Some(b) = self.before.take()
+            && b != self.doc
+        {
+            self.undo.push(b);
+            self.redo.clear();
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, doc: CharacterDoc, window: &mut Window, cx: &mut Context<Self>) -> CharacterDoc {
+        let old = std::mem::replace(&mut self.doc, doc);
+        for (s, state) in SLIDERS.iter().zip(&self.sliders) {
+            let value = self.doc.settings.get(s.id).unwrap_or(s.usual);
+            state.update(cx, |x, cx| x.set_value(value, window, cx));
+        }
+        if self.doc.clips != old.clips {
+            (self.clips, self.clip) = (vec![], None);
+            self.pause(cx);
+            self.read_clips();
+        }
+        self.request(cx);
+        cx.notify();
+        old
+    }
+
+    fn change(&mut self, doc: CharacterDoc, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        if doc != self.doc {
+            let old = self.show(doc, window, cx);
+            self.undo.push(old);
+            self.redo.clear();
+        }
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        if let Some(d) = self.undo.pop() {
+            let old = self.show(d, window, cx);
+            self.redo.push(old);
+        }
+    }
+
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        if let Some(d) = self.redo.pop() {
+            let old = self.show(d, window, cx);
+            self.undo.push(old);
+        }
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.failed.is_some() {
+            return;
+        }
+        self.note = Some(match self.doc.write(&self.path) {
+            Ok(()) => {
+                self.saved = self.doc.clone();
+                "Saved.".into()
+            }
+            Err(e) => format!("Couldn't save: {e}"),
+        });
+        cx.notify();
+    }
+
+    fn use_clips(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let given = path.strip_prefix(self.dir()).map(Path::to_path_buf).unwrap_or(path);
+        self.note = None;
+        self.change(CharacterDoc { clips: Some(given.to_string_lossy().into()), ..self.doc.clone() }, window, cx);
+    }
+
+    fn pick_clips(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(p) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |v, window, cx| v.use_clips(p, window, cx));
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ playing
+
+    fn clip_len(&self) -> f32 {
+        self.clip.and_then(|c| self.clips.get(c)).map_or(0.0, |c| c.1.max(1e-3))
+    }
+
+    fn choose(&mut self, clip: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.clip = clip;
+        self.time = 0.0;
+        self.scrub.update(cx, |s, cx| s.set_value(0.0, window, cx));
+        if clip.is_some() { self.play(window, cx) } else { self.pause(cx) }
+        self.request(cx);
+    }
+
+    fn play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clip.is_none() {
+            return;
+        }
+        self.playing = true;
+        let mut last = Instant::now();
+        self.player = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let dt = last.elapsed().as_secs_f32();
+                last = Instant::now();
+                let go = this.update_in(cx, |v, window, cx| {
+                    let len = v.clip_len();
+                    if !v.playing || len == 0.0 {
+                        return false;
+                    }
+                    v.time = (v.time + dt).rem_euclid(len);
+                    let at = v.time / len;
+                    v.scrub.update(cx, |s, cx| s.set_value(at, window, cx));
+                    v.request(cx);
+                    cx.notify();
+                    true
+                });
+                if !go.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn pause(&mut self, cx: &mut Context<Self>) {
+        self.playing = false;
+        self.player = None;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    fn request(&mut self, _: &mut Context<Self>) {
+        let (width, height) = self.size;
+        if width < 2 || height < 2 || self.failed.is_some() {
+            return;
+        }
+        let _ = self.ask.send(Ask::Frame(Frame { settings: self.doc.settings, clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, look: self.look, width, height }));
+    }
+
+    fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
+        match a {
+            Answer::Frame { image, orbit, ms, triangles } => {
+                if let Some(old) = self.frame.replace(image) {
+                    // Its pixels leave the GPU's image atlas.
+                    cx.drop_image(old, None);
+                }
+                self.orbit.get_or_insert(orbit);
+                (self.ms, self.triangles) = (ms, triangles);
+                self.drawn += 1;
+            }
+            Answer::Clips(Ok(list)) => {
+                self.clips = list;
+                let walk = self.clips.iter().position(|c| c.0.to_lowercase().contains("walk")).unwrap_or(0);
+                self.choose(Some(walk), window, cx);
+            }
+            Answer::Clips(Err(e)) => {
+                (self.clips, self.clip) = (vec![], None);
+                self.pause(cx);
+                self.note = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    fn resized(&mut self, size: (u32, u32), scale: f32, cx: &mut Context<Self>) {
+        if (self.size, self.scale) != (size, scale) {
+            (self.size, self.scale) = (size, scale);
+            self.request(cx);
+        }
+    }
+
+    fn look_from(&mut self, yaw: f32, pitch: f32, close: bool, cx: &mut Context<Self>) {
+        // The face of a body whose height the sliders set: from the last frame's framing.
+        self.orbit = close.then(|| Orbit { yaw, pitch, distance: 0.95, target: Vec3::new(0.0, self.eye_height(), 0.03) });
+        if !close && let Some(o) = self.orbit.as_mut() {
+            (o.yaw, o.pitch) = (yaw, pitch);
+        }
+        self.request(cx);
+    }
+
+    fn eye_height(&self) -> f32 {
+        let h = Human::new(self.doc.settings);
+        h.joint("mixamorig:Head").map_or(1.5, |j| h.rest()[j].at.y + 0.07)
+    }
+
+    /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
+    /// `drag <slider> <value>` (without letting go), `clips <path>`, `clip <name>|rest`,
+    /// `play`, `pause`, `time <seconds>`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
+    /// `redo`, `save`, `state`.
+    pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
+        let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
+        let two = arg.split_once(' ').unwrap_or((arg, ""));
+        match cmd {
+            "set" | "drag" => {
+                let (Some(i), Ok(value)) = (SLIDERS.iter().position(|s| s.id == two.0), two.1.trim().parse::<f32>()) else { return format!("no slider or value in {arg}") };
+                self.sliders[i].update(cx, |s, cx| s.set_value(value, window, cx));
+                self.slide(two.0, value, cx);
+                if cmd == "set" {
+                    self.let_go(cx);
+                }
+            }
+            "clips" => self.use_clips(PathBuf::from(arg), window, cx),
+            "clip" => {
+                let found = self.clips.iter().position(|c| c.0.eq_ignore_ascii_case(arg));
+                if found.is_none() && arg != "rest" {
+                    return format!("no clip {arg}");
+                }
+                self.choose(found, window, cx);
+            }
+            "play" => self.play(window, cx),
+            "pause" => self.pause(cx),
+            "time" => {
+                self.pause(cx);
+                self.time = arg.parse::<f32>().unwrap_or(0.0).clamp(0.0, self.clip_len());
+                self.request(cx);
+            }
+            "view" => {
+                if let (Some(o), Ok(yaw), Ok(pitch)) = (self.orbit.as_mut(), two.0.parse(), two.1.parse()) {
+                    (o.yaw, o.pitch) = (yaw, pitch);
+                }
+                self.request(cx);
+            }
+            "face" => self.look_from(20.0, 4.0, true, cx),
+            "body" => self.look_from(0.0, 0.0, false, cx),
+            "undo" => self.undo(window, cx),
+            "redo" => self.redo(window, cx),
+            "save" => self.save(cx),
+            "state" => {}
+            other => return format!("unknown character command {other}"),
+        }
+        format!(
+            "{} · clip {} at {:.2} · undo {} · dirty {} · frames {} · {:.1} ms at {}x{} · {}",
+            serde_json::to_string(&self.doc.settings).unwrap_or_default(),
+            self.clip.and_then(|c| self.clips.get(c)).map_or("-", |c| c.0.as_str()),
+            self.time,
+            self.undo.len(),
+            self.dirty(),
+            self.drawn,
+            self.ms,
+            self.size.0,
+            self.size.1,
+            self.failed.as_deref().or(self.note.as_deref()).unwrap_or("-")
+        )
+    }
+
+    // ------------------------------------------------------------------ the view
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        use gpui_kit::assets::IconName as I;
+        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let me = cx.entity().downgrade();
+        let (chosen, clips) = (self.clip, self.clips.clone());
+        let label = chosen.and_then(|c| clips.get(c)).map_or("Standing".to_string(), |c| c.0.clone());
+        let mut left = div().flex().flex_wrap().min_w_0().items_center().gap_1().child(
+            Button::new("cv-clip").ghost().xsmall().label(label).dropdown_caret(true).tooltip("Play an animation on them while you shape them").dropdown_menu(move |mut menu, _, _| {
+                let pick = |to: Option<usize>| {
+                    let me = me.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        let _ = me.update(cx, |v, cx| v.choose(to, window, cx));
+                    }
+                };
+                menu = menu.item(PopupMenuItem::new("Standing").checked(chosen.is_none()).on_click(pick(None)));
+                for (i, (name, len)) in clips.iter().enumerate() {
+                    menu = menu.item(PopupMenuItem::new(format!("{name}  ({len:.2}s)")).checked(chosen == Some(i)).on_click(pick(Some(i))));
+                }
+                let me = me.clone();
+                menu.separator().item(PopupMenuItem::new("Animations from a GLB…").on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.pick_clips(window, cx));
+                }))
+            }),
+        );
+        if self.clip.is_some() {
+            let playing = self.playing;
+            left = left
+                .child(
+                    Button::new("cv-play")
+                        .ghost()
+                        .xsmall()
+                        .icon(if playing { I::Pause } else { I::Play })
+                        .tooltip(if playing { "Pause" } else { "Play" })
+                        .on_click(cx.listener(move |v, _, window, cx| if playing { v.pause(cx) } else { v.play(window, cx) })),
+                )
+                .child(div().flex_none().w(px(120.)).child(Slider::new(&self.scrub)))
+                .child(div().text_xs().text_color(muted).w(px(78.)).child(format!("{:.2} / {:.2}s", self.time, self.clip_len())));
+        }
+        let dirty = self.dirty();
+        let right = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .child(Button::new("cv-body").ghost().xsmall().label("Body").tooltip("Frame the whole body (or double-click)").on_click(cx.listener(|v, _, _, cx| v.look_from(0.0, 0.0, false, cx))))
+            .child(Button::new("cv-face").ghost().xsmall().label("Face").tooltip("Look closely at the face").on_click(cx.listener(|v, _, _, cx| v.look_from(20.0, 4.0, true, cx))))
+            .child(div().w(px(1.)).h(px(16.)).mx_1().bg(border))
+            .child(Button::new("cv-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.undo(window, cx))))
+            .child(Button::new("cv-redo").ghost().xsmall().icon(I::Redo2).tooltip("Redo (Shift+Cmd+Z)").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.redo(window, cx))))
+            .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))));
+        div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
+    }
+
+    fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let s = &self.doc.settings;
+        let (_, held) = limited(s);
+        let rows = SLIDERS.iter().zip(&self.sliders).map(|(sl, state)| {
+            let value = s.get(sl.id).unwrap_or(sl.usual);
+            let shown = match sl.id {
+                "age" => format!("{value:.0}"),
+                _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
+                _ => format!("{:.0}", value * 100.0),
+            };
+            let why = if sl.id == "waist" { "Held back: narrower isn't possible on a body this thin" } else { "Held back: it wouldn't fit a body this size" };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().flex().justify_between().child(sl.label).child(div().text_color(muted).child(shown)))
+                .child(Slider::new(state))
+                .when(held.contains(&sl.id), |d| d.child(div().text_xs().text_color(muted).child(why)))
+        });
+        let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), ..v.doc.clone() }, window, cx));
+        div()
+            .id("cv-panel")
+            .flex_none()
+            .map(|d| if self.narrow { d.w_full().h(relative(0.45)).border_t_1().gap_2() } else { d.w(PANEL).h_full().border_r_1().gap_4() })
+            .overflow_y_scroll()
+            .border_color(border)
+            .p_3()
+            .flex()
+            .flex_col()
+            .text_sm()
+            .children(rows)
+            .child(div().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").disabled(*s == Settings::default()).on_click(usual)))
+    }
+
+    fn stage(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let me = cx.entity().downgrade();
+        let frame = self.frame.clone();
+        let narrow = self.narrow;
+        let canvas = canvas(
+            move |bounds, window, cx| {
+                let s = window.scale_factor();
+                let dots = |p: Pixels| ((p / px(1.0)) * s).round().max(0.0) as u32;
+                let size = (dots(bounds.size.width), dots(bounds.size.height));
+                let me = me.clone();
+                // The whole tab's width, whichever way it is laid out now.
+                let tab = bounds.size.width + if narrow { px(0.) } else { PANEL };
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        if v.narrow != is_narrow(tab) {
+                            v.narrow = is_narrow(tab);
+                            return cx.notify();
+                        }
+                        v.resized(size, s, cx)
+                    });
+                });
+            },
+            move |bounds, _, window, _| {
+                if let Some(img) = frame {
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), img, 0, false);
+                }
+            },
+        )
+        .size_full();
+        let press = |pan: bool| {
+            cx.listener(move |v: &mut Self, e: &MouseDownEvent, window, cx| {
+                window.focus(&v.focus, cx);
+                if e.click_count >= 2 && !pan {
+                    return v.look_from(0.0, 0.0, false, cx);
+                }
+                v.drag = Some((e.position, pan || e.modifiers.shift || e.modifiers.alt));
+                cx.notify();
+            })
+        };
+        let (left, right) = (press(false), press(true));
+        let release = || {
+            cx.listener(|v: &mut Self, _: &MouseUpEvent, _, cx| {
+                if v.drag.take().is_some() {
+                    cx.notify();
+                }
+            })
+        };
+        div()
+            .id("cv-stage")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .map(|d| if self.narrow { d.w_full() } else { d.h_full() })
+            .overflow_hidden()
+            .cursor(if self.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+            .child(canvas)
+            .on_mouse_down(MouseButton::Left, left)
+            .on_mouse_down(MouseButton::Right, right)
+            .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
+                let Some((last, pan)) = v.drag else { return };
+                if e.pressed_button.is_none() {
+                    v.drag = None;
+                    cx.notify();
+                    return;
+                }
+                let (dx, dy) = ((e.position.x - last.x) / px(1.0), (e.position.y - last.y) / px(1.0));
+                v.drag = Some((e.position, pan));
+                let height = v.size.1 as f32 / v.scale.max(1.0);
+                if let Some(o) = v.orbit.as_mut() {
+                    if pan { o.pan(dx, dy, height) } else { o.turn(dx, dy) }
+                }
+                v.request(cx);
+            }))
+            .on_mouse_up(MouseButton::Left, release())
+            .on_mouse_up(MouseButton::Right, release())
+            .on_mouse_up_out(MouseButton::Left, release())
+            .on_mouse_up_out(MouseButton::Right, release())
+            .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| {
+                let dy = e.delta.pixel_delta(px(16.)).y / px(1.0);
+                if let Some(o) = v.orbit.as_mut() {
+                    o.zoom(dy / 40.0);
+                }
+                v.request(cx);
+            }))
+    }
+}
+
+impl Focusable for CharacterView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for CharacterView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (bg, fg, muted) = (cx.theme().background, cx.theme().foreground, cx.theme().muted_foreground);
+        let root = div()
+            .id("character-view")
+            .key_context("CharacterView")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|v, _: &PoseUndo, window, cx| v.undo(window, cx)))
+            .on_action(cx.listener(|v, _: &PoseRedo, window, cx| v.redo(window, cx)))
+            .on_action(cx.listener(|v, _: &Save, _, cx| v.save(cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(bg)
+            .text_color(fg);
+        if let Some(e) = &self.failed {
+            return root.child(div().flex_1().flex().items_center().justify_center().p_4().text_sm().text_color(muted).child(format!("Couldn't open {}: {e}", self.path.display())));
+        }
+        let over = if self.look.dark { hsla(0., 0., 0.85, 0.85) } else { hsla(0., 0., 0.15, 0.75) };
+        let foot = div()
+            .absolute()
+            .left(px(10.))
+            .right(px(10.))
+            .bottom(px(8.))
+            .flex()
+            .gap_2()
+            .text_xs()
+            .text_color(over)
+            .child(div().flex_1().min_w_0().truncate().child(self.note.clone().unwrap_or_else(|| "Drag: turn · Shift-drag: pan · Scroll: zoom".into())))
+            .child(div().flex_none().child(format!("{} triangles · {:.0} ms", thousands(self.triangles), self.ms)));
+        let (bar, panel, stage) = (self.toolbar(cx), self.panel(cx), self.stage(cx));
+        let body = div().flex_1().min_h_0().flex();
+        let stage = stage.child(foot);
+        root.child(bar).child(if self.narrow { body.flex_col().child(stage).child(panel) } else { body.child(panel).child(stage) })
+    }
+}
+
+impl BasePanel for CharacterView {
+    fn panel_name(&self) -> &'static str {
+        "Character"
+    }
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(CharacterEvent::Closed);
+    }
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if active {
+            cx.emit(CharacterEvent::Activated);
+        } else {
+            // Behind another tab, nothing needs drawing.
+            self.pause(cx);
+        }
+    }
+    fn dump(&self, _: &App) -> PanelState {
+        let mut s = PanelState::new(self.panel_name());
+        s.info = PanelInfo::panel(serde_json::json!({ "path": self.path }));
+        s
+    }
+}
+
+impl Panel for CharacterView {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let name = self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Character".into());
+        let name = if self.dirty() { format!("{name} •") } else { name };
+        div().flex().items_center().gap_1().child(Icon::new(gpui_kit::assets::IconName::PersonStanding).xsmall()).child(div().max_w(px(180.)).truncate().child(name))
+    }
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use gpui_kit::{AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size};
+    use wundur_human::{CharacterDoc, Settings};
+
+    use super::{Answer, Ask, CharacterView, Frame, Look, Path, draw, is_character};
+
+    #[test]
+    fn only_character_files_open_here() {
+        assert!(is_character(Path::new("a/Hero.Character.json")) && !is_character(Path::new("a/character.json")));
+    }
+
+    /// Of the frames asked for while it is busy only the newest is drawn; animations it can't
+    /// read are said so and drawing goes on; it ends when nobody can ask.
+    #[test]
+    fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
+        let (ask, asks) = mpsc::channel();
+        let (answer, answers) = async_channel::unbounded();
+        let frame = |width| Ask::Frame(Frame { settings: Settings::default(), clip: Some((3, 0.5)), orbit: None, look: Look::default(), width, height: 40 });
+        ask.send(frame(30)).unwrap();
+        ask.send(Ask::Clips("/nowhere/walks.glb".into())).unwrap();
+        ask.send(frame(50)).unwrap();
+        drop(ask);
+        draw(asks, answer);
+        assert!(matches!(answers.recv_blocking(), Ok(Answer::Clips(Err(e))) if e.contains("walks.glb")));
+        let Ok(Answer::Frame { image, orbit, triangles, .. }) = answers.recv_blocking() else { panic!("no frame") };
+        assert_eq!(image.size(0).width.0, 50);
+        assert!(orbit.distance > 1.0 && triangles > 20_000);
+        assert!(answers.recv_blocking().is_err());
+    }
+
+    /// A drag is one step to undo; saving writes the file; a file it can't read is never
+    /// written over.
+    #[gpui_kit::test]
+    async fn sliders_undo_and_save(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-character-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, bad) = (dir.join("a.character.json"), dir.join("b.character.json"));
+        std::fs::write(&path, "").unwrap();
+        std::fs::write(&bad, "{ not json").unwrap();
+        let mut views = vec![];
+        let handle = cx.update(|cx| {
+            let bounds = Bounds { origin: Default::default(), size: size(px(700.), px(500.)) };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                views.push(cx.new(|cx| CharacterView::new(bad.clone(), window, cx)));
+                let v = cx.new(|cx| CharacterView::new(path.clone(), window, cx));
+                views.push(v.clone());
+                v
+            })
+            .unwrap()
+            .0
+        });
+        let (broken, v) = (views[0].clone(), views[1].clone());
+        let run = |v: &Entity<CharacterView>, line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap();
+        for at in ["30", "45", "60"] {
+            run(&v, &format!("drag age {at}"), cx);
+        }
+        run(&v, "set age 61", cx);
+        run(&v, "set waist -0.5", cx);
+        cx.update(|cx| assert_eq!((v.read(cx).undo.len(), v.read(cx).dirty()), (2, true)));
+        run(&v, "save", cx);
+        let saved = CharacterDoc::read(&path).unwrap().settings;
+        assert_eq!((saved.age, saved.waist), (61.0, -0.5));
+        run(&v, "undo", cx);
+        run(&v, "undo", cx);
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings, Settings::default()));
+        run(&v, "redo", cx);
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings.age, 61.0));
+        run(&broken, "set age 50", cx);
+        run(&broken, "save", cx);
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -174,6 +174,11 @@ pub fn pose_with(model: &Model, anim: Option<(usize, f32)>, set: &[Option<Trs>])
     s
 }
 
+/// Where every node of `model` is in the world, `time` seconds into animation `anim`.
+pub fn world_at(model: &Model, anim: usize, time: f32) -> Vec<Mat4> {
+    pose(model, Some((anim, time))).world
+}
+
 /// A channel's value at `t` (clamped to its keys).
 fn sample(interp: Interp, times: &[f32], values: &[f32], n: usize, t: f32) -> Option<Vec<f32>> {
     let keys = times.len();

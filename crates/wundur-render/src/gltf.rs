@@ -135,7 +135,7 @@ pub struct Texture {
 }
 
 impl Texture {
-    fn new(img: image::RgbaImage) -> Texture {
+    pub fn new(img: image::RgbaImage) -> Texture {
         let (mut w, mut h) = img.dimensions();
         let mut levels = vec![(w, h, img.into_raw())];
         while w > 1 || h > 1 {

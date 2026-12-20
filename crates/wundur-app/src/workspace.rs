@@ -63,6 +63,7 @@ enum Made {
     Web(Entity<WebPanel>),
     Model(Entity<crate::model_view::ModelView>),
     Pose(Entity<crate::pose_editor::PoseEditor>),
+    Character(Entity<crate::character_view::CharacterView>),
     Sprites(Entity<crate::sprite_view::SpriteView>),
 }
 
@@ -169,6 +170,16 @@ pub fn register_panels(cx: &mut App) {
         f.made.borrow_mut().push(Made::Pose(view.clone()));
         panel_handle(view)
     });
+    register_panel(cx, "Character", |ctx, window, cx| {
+        let f = factory(&ctx, cx).expect("a workspace for this dock");
+        let path = match ctx.info() {
+            PanelInfo::Panel(v) => v.get("path").and_then(|p| p.as_str()).map(PathBuf::from).unwrap_or_default(),
+            _ => PathBuf::new(),
+        };
+        let view = cx.new(|cx| crate::character_view::CharacterView::new(path, window, cx));
+        f.made.borrow_mut().push(Made::Character(view.clone()));
+        panel_handle(view)
+    });
     register_panel(cx, "Sprites", |ctx, window, cx| {
         let f = factory(&ctx, cx).expect("a workspace for this dock");
         let path = match ctx.info() {
@@ -228,6 +239,8 @@ pub struct Workspace {
     models: Vec<Entity<crate::model_view::ModelView>>,
     /// Pose editors (see `pose_editor`).
     poses: Vec<Entity<crate::pose_editor::PoseEditor>>,
+    /// Characters being shaped (see `character_view`).
+    characters: Vec<Entity<crate::character_view::CharacterView>>,
     /// Sprite sheets (see `sprite_view`).
     sprites: Vec<Entity<crate::sprite_view::SpriteView>>,
     /// Game assets being made (see `asset_panel`).
@@ -422,6 +435,7 @@ impl Workspace {
             webs: Vec::new(),
             models: Vec::new(),
             poses: Vec::new(),
+            characters: Vec::new(),
             sprites: Vec::new(),
             assets: Vec::new(),
             _watch: watch,
@@ -584,6 +598,7 @@ impl Workspace {
                 Made::Asset(view) => self.adopt_asset(view, window, cx),
                 Made::Model(view) => self.adopt_model(view, window, cx),
                 Made::Pose(view) => self.adopt_pose(view, window, cx),
+                Made::Character(view) => self.adopt_character(view, window, cx),
                 Made::Sprites(view) => self.adopt_sprites(view, window, cx),
             }
         }
@@ -905,6 +920,10 @@ impl Workspace {
         // A pose file opens in the pose editor (a link to a line in it opens the text).
         if line.is_none() && crate::pose_editor::is_pose(&path) {
             return self.open_pose(path, window, cx);
+        }
+        // A character file opens in the character builder, the same way.
+        if line.is_none() && crate::character_view::is_character(&path) {
+            return self.open_character(path, window, cx);
         }
         // A sprite sheet's JSON opens the sheet (a link to a line in it opens the text).
         if line.is_none() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) && crate::sprite_view::is_sheet(&path) {
@@ -1309,6 +1328,36 @@ impl Workspace {
         self.poses.push(view);
     }
 
+    /// Open the character file at `path` in the character builder (the tab it's already in, if
+    /// any).
+    pub fn open_character(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.characters.iter().find(|m| m.read(cx).path == path).cloned() {
+            self.show_panel(PanelId::from(view.entity_id()), window, cx);
+            return;
+        }
+        let view = cx.new(|cx| crate::character_view::CharacterView::new(path, window, cx));
+        self.adopt_character(view.clone(), window, cx);
+        self.place_code(panel_handle(view.clone()), window, cx);
+        let handle = view.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
+    fn adopt_character(&mut self, view: Entity<crate::character_view::CharacterView>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::character_view::CharacterEvent;
+        let id = view.entity_id();
+        let sub = cx.subscribe_in(&view, window, |ws, view, ev: &CharacterEvent, _, cx| match ev {
+            CharacterEvent::Activated => ws.touch_code(view.entity_id()),
+            CharacterEvent::Closed => {
+                ws.characters.retain(|m| m != view);
+                ws.panel_subs.remove(&view.entity_id());
+                cx.notify();
+            }
+        });
+        self.panel_subs.insert(id, vec![sub]);
+        self.touch_code(id);
+        self.characters.push(view);
+    }
+
     /// Show the sprite sheet at `path` (its JSON) in the sheet view: the tab it's already in,
     /// read again, if any.
     pub fn open_sprites(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -1575,6 +1624,11 @@ impl Workspace {
             "pose" => {
                 let Some(view) = self.poses.last().cloned() else { return "no pose editor open".into() };
                 return view.update(cx, |v, cx| v.command(arg, cx));
+            }
+            // Tests: a command for the character opened last (see CharacterView::command).
+            "character" => {
+                let Some(view) = self.characters.last().cloned() else { return "no character open".into() };
+                return view.update(cx, |v, cx| v.command(arg, window, cx));
             }
             "new-asset" => self.open_asset(None, window, cx),
             "asset" => {
