@@ -4,12 +4,15 @@
 //! { "format": "wundur-character", "version": 1,
 //!   "settings": { "age": 25, "weight": 0.5, "waist": -0.2 },
 //!   "wear": { "hair": { "id": "bob01", "color": "#3b2a20" }, "lashes": null },
-//!   "clips": "walks.glb" }
+//!   "clips": "walks.glb",
+//!   "motion": { "Sitting": { "touch": { "left hand": null }, "move": { "right hand": [0, 0.02, 0] } } } }
 //! ```
 //!
 //! - A setting left out has its usual value; one out of range is brought into it.
 //! - `wear`: what is worn in each slot; `null` for nothing, left out for the usual.
 //! - `clips`: a GLB whose animations it plays, relative to this file (or absolute).
+//! - `motion`: by clip, only what differs from how it is fitted to the body by itself
+//!   ([`crate::contact`]). Rules, never poses: another shape is worked out again.
 //! - What this version doesn't know beside `settings` is kept when the file is saved.
 
 use std::collections::BTreeMap;
@@ -17,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+
+use crate::contact::{ClipRules, Motion};
 
 pub const FORMAT: &str = "wundur-character";
 pub const VERSION: u32 = 1;
@@ -424,13 +429,15 @@ pub struct CharacterDoc {
     pub wear: Wear,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clips: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub motion: Motion,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), other: Map::new() }
     }
 }
 
@@ -459,6 +466,15 @@ impl CharacterDoc {
         std::fs::write(path, text + "\n").map_err(|e| e.to_string())
     }
 
+    /// Change what is decided about one clip; nothing decided leaves nothing in the file.
+    pub fn motion_of(&mut self, clip: &str, change: impl FnOnce(&mut ClipRules)) {
+        let rules = self.motion.entry(clip.into()).or_default();
+        change(rules);
+        if rules.is_empty() {
+            self.motion.remove(clip);
+        }
+    }
+
     /// Where its clips are, for a character file in `dir`.
     pub fn clips_path(&self, dir: &Path) -> Option<PathBuf> {
         self.clips.as_ref().map(|c| dir.join(c))
@@ -477,6 +493,17 @@ mod tests {
         let again = CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap();
         assert_eq!(again, d);
         assert_eq!(again.other["mood"], "calm");
+        // What was decided about an animation, in words; nothing decided isn't written.
+        assert!(!serde_json::to_string(&d).unwrap().contains("motion"));
+        d.motion_of("Sitting", |r| {
+            r.touch.insert("left hand".into(), None);
+            r.set_moved("right hand", [0.0, 0.0204, 0.0]);
+        });
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(text.contains(r#""motion":{"Sitting":{"touch":{"left hand":null},"move":{"right hand":[0.0,0.02,0.0]}}}"#), "{text}");
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), d);
+        d.motion_of("Sitting", |r| *r = Default::default());
+        assert_eq!(d, again);
     }
 
     #[test]

@@ -603,6 +603,61 @@ impl Human {
         &self.rest
     }
 
+    /// The skin as it stands: each point's place, the way out, and the bones it moves with; and
+    /// beside them how thick the clothes over each are.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn surface(&self) -> (Vec<(Vec3, Vec3, [u16; 4], [f32; 4])>, Vec<f32>) {
+        let body = self.body;
+        let skin = &body.parts[0];
+        let tris = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize));
+        let mut out = vec![Vec3::ZERO; self.bare.len()];
+        for t in tris {
+            let x = (self.bare[t[1]] - self.bare[t[0]]).cross(self.bare[t[2]] - self.bare[t[0]]);
+            t.iter().for_each(|v| out[*v] += x);
+        }
+        let of: Vec<usize> = (0..out.len()).filter(|v| out[*v] != Vec3::ZERO).collect();
+        let points: Vec<_> = of.iter().map(|v| (self.bare[*v], out[*v].normalize_or(Vec3::Y), body.bones[*v], body.weights[*v].to_array())).collect();
+        // A grid of them, for the nearest to each bit of cloth.
+        const CELL: f32 = 0.03;
+        let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+        let size = ((hi - lo) / CELL).as_ivec3() + 1;
+        let cell = |p: Vec3| ((p - lo) / CELL).floor().as_ivec3();
+        let mut cells = vec![vec![]; (size.x * size.y * size.z) as usize];
+        points.iter().enumerate().for_each(|(i, p)| { let c = cell(p.0); cells[((c.y * size.z + c.z) * size.x + c.x) as usize].push(i); });
+        let clothes: Vec<_> = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).filter(|x| crate::doc::is_clothes(x.0.slot())).map(|x| x.1).collect();
+        let over = |prim: &Prim| {
+            let mut thick = vec![0f32; points.len()];
+            let at = |t: &[u32; 3]| t.map(|i| prim.positions[i as usize]);
+            crate::wear::all_over(prim.indices.as_chunks::<3>().0.iter().map(|t| (at(t), [Vec3::Y; 3])), |p, _| {
+                let c = cell(p);
+                let mut best = (f32::MAX, 0);
+                for y in (c.y - 1).max(0)..(c.y + 2).min(size.y) {
+                    for z in (c.z - 1).max(0)..(c.z + 2).min(size.z) {
+                        for x in (c.x - 1).max(0)..(c.x + 2).min(size.x) {
+                            for i in &cells[((y * size.z + z) * size.x + x) as usize] {
+                                let d = points[*i].0.distance_squared(p);
+                                if d < best.0 {
+                                    best = (d, *i);
+                                }
+                            }
+                        }
+                    }
+                }
+                if best.0 < f32::MAX {
+                    let i = best.1;
+                    thick[i] = thick[i].max((p - points[i].0).dot(points[i].1)).min(0.05);
+                }
+            });
+            thick
+        };
+        let mut thick = vec![0f32; points.len()];
+        std::thread::scope(|s| {
+            let parts: Vec<_> = clothes.iter().map(|p| s.spawn(|| over(p))).collect();
+            parts.into_iter().for_each(|t| thick.iter_mut().zip(t.join().unwrap()).for_each(|(a, b)| *a = a.max(b)));
+        });
+        (points, thick)
+    }
+
     fn reshape(&mut self) {
         let body = self.body;
         let mut pos = blend(body, &targets(&self.settings));

@@ -1,5 +1,6 @@
 //! The agent's hands on the character builder: `character_new`, `character_edit`,
-//! `character_view`, `character_export`, `character_options` and `show_character`.
+//! `character_view`, `character_motion`, `character_export`, `character_options` and
+//! `show_character`.
 //!
 //! An agent and the person work on one character together. A change goes into the character's
 //! open tab (opened if need be), as a step the person can undo, and is saved; pictures are
@@ -11,10 +12,12 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, EntityId, Global, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
+use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{CharacterDoc, export, Clips, Color, Fit, Human, SLIDERS, SLOTS, STYLES, has_fit, is_clothes};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
+use wundur_render::pose::Scene;
 use wundur_render::view::{FrameSpec, Orbit};
 use wundur_render::{Look, Rig, View};
 
@@ -75,7 +78,11 @@ pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Opt
             Err(e) => Err(e),
         };
         std::thread::spawn(move || {
-            let done = job.and_then(|job| if tool == "character_export" { export(&cwd, &args, job) } else { finish(&cwd, &args, tool != "show_character", job) });
+            let done = job.and_then(|job| match tool.as_str() {
+                "character_export" => export(&cwd, &args, job),
+                "character_motion" => motion(&cwd, &args, job).map(|text| (text, None)),
+                _ => finish(&cwd, &args, tool != "show_character", job),
+            });
             let (text, error, picture) = match done {
                 Ok((text, picture)) => (text, false, picture),
                 Err(e) => (e, true, None),
@@ -141,6 +148,9 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
+    if done.animations > 0 {
+        out.push_str("The animations in the file are as they came: fitting them to the body shows in the tab and in pictures, and isn't written to the file yet. Hands may go through this body in a game.\n");
+    }
     if triangles.is_some_and(|t| total > t + t / 50) {
         out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");
     }
@@ -178,6 +188,8 @@ pub struct Panel {
     pub orbit: Option<Orbit>,
     pub face: bool,
     pub clip: Option<(String, f32)>,
+    /// Whether animations are shown made to fit the body.
+    pub fit: bool,
     pub look: Look,
     pub size: (u32, u32),
 }
@@ -196,7 +208,7 @@ fn number(v: &Value) -> Option<f32> {
 
 /// An object, or one written out as text (some agents send those).
 fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
-    let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
+    let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else if key == "motion" { r#"{ "Sitting": { "touch": { "left hand": "left thigh" } } }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
     match args.get(key) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(o)) => Ok(o.clone()),
@@ -254,7 +266,7 @@ fn check(cwd: &Path, tool: &str, args: &Value, tab: Option<&CharacterDoc>) -> Re
     let turned = if tool == "show_character" { text(args, "view").map(shot_of).transpose()?.into_iter().collect() } else { shots(args)?.unwrap_or_default() };
     light(args)?;
     let path = if tool == "character_new" { new_path(cwd, args)? } else { named(cwd, args)? };
-    let shows = tool == "show_character" || !matches!(tool, "character_view" | "character_export") && flag(args, "show").unwrap_or(true);
+    let shows = tool == "show_character" || !matches!(tool, "character_view" | "character_motion" | "character_export") && flag(args, "show").unwrap_or(true);
     if turned.contains(&Shot::Panel) && tab.is_none() && !shows {
         return Err(NO_PANEL.into());
     }
@@ -403,6 +415,9 @@ fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Conte
     if let Some(light) = light(args)? {
         v.light(light, cx);
     }
+    if let Some(fit) = flag(args, "fit") {
+        v.set_fit(fit, cx);
+    }
     let time = args.get("time").and_then(number);
     if let Some(name) = text(args, "animation") {
         v.play_named(name, time, window, cx)?;
@@ -414,7 +429,7 @@ fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Conte
 
 /// `from` with what a call asks for; nothing is changed if any of it can't be.
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), ..from.clone() } } else { from.clone() };
     for (name, value) in object(args, "settings")? {
         let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
@@ -486,7 +501,108 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             }
         };
     }
+    let given = object(args, "motion")?;
+    if !given.is_empty() {
+        let list = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?.list();
+        for (name, v) in given {
+            let clip = &list[find_clip(&list, &name)?].0;
+            let mut rules = if v.is_null() { ClipRules::default() } else { doc.motion.get(clip).cloned().unwrap_or_default() };
+            if !v.is_null() {
+                decide(&mut rules, clip, &v)?;
+            }
+            doc.motion_of(clip, |r| *r = rules);
+        }
+    }
     Ok(doc)
+}
+
+/// Change what is decided about a clip: `{ touch: { "left hand": "left thigh" }, move: { "right hand": [0, 0.02, 0] } }`.
+fn decide(rules: &mut ClipRules, clip: &str, v: &Value) -> Result<(), String> {
+    let wrong = || format!("motion for {clip} is {{ touch: {{ \"left hand\": \"left thigh\" }}, move: {{ \"right hand\": [0, 0.02, 0] }} }}, or null for automatic.");
+    let given = v.as_object().ok_or_else(wrong)?;
+    if given.is_empty() || given.keys().any(|k| k != "touch" && k != "move") {
+        return Err(wrong());
+    }
+    let hand = |name: &str| HANDS.into_iter().find(|h| h.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("{clip}: \"{name}\" isn't a hand. There are: {}.", HANDS.join(", ")));
+    for key in ["touch", "move"].into_iter().filter(|k| given.contains_key(*k)) {
+        if given[key].is_null() {
+            if key == "touch" { rules.touch.clear() } else { rules.shift.clear() }
+            continue;
+        }
+        for (name, v) in given[key].as_object().ok_or_else(wrong)? {
+            let hand = hand(name)?;
+            if key == "move" {
+                let by: Option<Vec<f32>> = if v.is_null() { Some(vec![0.0; 3]) } else { v.as_array().and_then(|a| a.iter().map(number).collect()) };
+                let by: Option<[f32; 3]> = by.and_then(|b| b.try_into().ok()).filter(|b: &[f32; 3]| b.iter().all(|x| x.abs() <= FURTHEST));
+                rules.set_moved(hand, by.ok_or_else(|| format!("{clip}: {hand} moves by [out, up, forward] in metres, each -{FURTHEST} to {FURTHEST}."))?);
+                continue;
+            }
+            match v.as_str().map(|w| w.trim().to_lowercase()).as_deref() {
+                None if v.is_null() => drop(rules.touch.remove(hand)),
+                Some("automatic") => drop(rules.touch.remove(hand)),
+                Some("nothing") => drop(rules.touch.insert(hand.into(), None)),
+                Some(words) if touch(words).is_some() => drop(rules.touch.insert(hand.into(), Some(words.into()))),
+                _ => return Err(format!("{clip}: {hand} can touch {}, each also with \" when near\" after it; or \"nothing\", or \"automatic\".", PLACES.join(", "))),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What hands do in a clip, in words.
+fn said_rules(clip: &str, rules: Option<&ClipRules>) -> String {
+    let hands = touches(clip, rules);
+    let all = (0..2).map(|i| {
+        let own = rules.is_some_and(|r| r.touch.contains_key(HANDS[i]));
+        let on = match hands[i] {
+            Some((p, near)) => format!("on the {}{}", PLACES[p], if near { " when near" } else { "" }),
+            None if own => "touches nothing".into(),
+            None => "free".into(),
+        };
+        let by = rules.map_or([0.0; 3], |r| r.moved(HANDS[i]));
+        let by = if by == [0.0; 3] { String::new() } else { format!(", moved [{}]", by.map(|x| format!("{x}")).join(", ")) };
+        format!("{} {on}{}{by}", HANDS[i], if own { " (set)" } else { "" })
+    });
+    all.collect::<Vec<_>>().join("; ")
+}
+
+/// How animations fit the body: which moments are still wrong, or were moved far to be right.
+fn motion(cwd: &Path, args: &Value, job: Job) -> Result<String, String> {
+    let Job::Tell { path, doc, said, .. } = job else { return Err("No character.".into()) };
+    let clips = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?;
+    let list = clips.list();
+    let one = text(args, "animation").map(|n| find_clip(&list, n)).transpose()?;
+    let mut human = Human::new(doc.settings);
+    human.dress(&doc.wear);
+    let solid = human.solid();
+    let mut out = said;
+    let mut fine = vec![];
+    for (i, (name, long)) in list.iter().enumerate().filter(|(i, _)| one.is_none_or(|o| o == *i)) {
+        let rules = doc.motion.get(name);
+        let fitted = human.fit_on(&solid, &clips, i, rules);
+        let mut flags = fitted.flags();
+        flags.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if flags.is_empty() && rules.is_none() && one.is_none() {
+            fine.push(name.as_str());
+            continue;
+        }
+        out.push_str(&format!("{name} ({long:.2} s): {}.\n", said_rules(name, rules)));
+        if one.is_some() {
+            let most = |g: &dyn Fn(&wundur_human::contact::Moment) -> f32| fitted.moments.iter().map(g).fold(0.0, f32::max) * 100.0;
+            out.push_str(&format!("  As it came: hands up to {:.1} cm inside the body, feet up to {:.1} cm under the floor. Fitted: {:.1} and {:.1}.\n", most(&|m| m.hands[0].was.max(m.hands[1].was)), most(&|m| -m.feet[0]), most(&|m| m.hands[0].is.max(m.hands[1].is)), most(&|m| -m.feet[1])));
+        }
+        for (from, to, worst) in &flags {
+            out.push_str(&format!("  {from:.2} to {to:.2} s, worst at {:.2}: {}\n", worst.time, worst.wrong().join(", ")));
+        }
+        if flags.is_empty() {
+            out.push_str("  Nothing to look at.\n");
+        }
+    }
+    if !fine.is_empty() {
+        out.push_str(&format!("Fit, with nothing to look at: {}.\n", fine.join(", ")));
+    }
+    out.push_str("Look at a moment with character_view (animation, time; fit: false is as it came). Change one with character_edit's motion.");
+    Ok(out)
 }
 
 /// What differs, in words: `waist -0.20 → -0.35`.
@@ -507,6 +623,15 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
     }
     if old.clips != new.clips {
         out.push(format!("animations {}", new.clips.as_deref().unwrap_or("none")));
+    }
+    let mut names: Vec<&String> = old.motion.keys().chain(new.motion.keys()).collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        let of = |m: &Motion| m.get(name).map_or("automatic".to_string(), |r| said_rules(name, Some(r)));
+        if old.motion.get(name) != new.motion.get(name) {
+            out.push(format!("motion of {name}: {} → {}", of(&old.motion), of(&new.motion)));
+        }
     }
     out
 }
@@ -561,8 +686,7 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     let Some(shots) = shots(args)?.filter(|_| draws) else { return Ok((out.trim_end().into(), None)) };
     let dir = path.parent().unwrap_or(cwd);
     // The animation the call names, or for the person's own view the one in their tab.
-    let mut loaded = None;
-    let mut play = None;
+    let mut posed = None;
     let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
     let wanted = text(args, "animation").map(|n| (n.to_string(), args.get("time").and_then(number))).or(in_panel.map(|(n, t)| (n, Some(t))));
     if let Some((name, time)) = wanted {
@@ -571,12 +695,22 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
         let i = find_clip(&list, &name)?;
         let time = time.unwrap_or(list[i].1 * 0.25).clamp(0.0, list[i].1);
         out.push_str(&format!("Posed as in {} at {time:.2} of {:.2} s.\n", list[i].0, list[i].1));
-        (loaded, play) = (Some(clips), Some((i, time)));
+        // As the person has it, when it is their view.
+        let theirs = panel.as_ref().is_none_or(|p| p.fit) || !shots.contains(&Shot::Panel);
+        posed = Some(if flag(args, "fit").unwrap_or(theirs) {
+            let rules = doc.motion.get(&list[i].0);
+            let fitted = human.fit_clip(&clips, i, rules);
+            let flags: Vec<String> = fitted.flags().iter().map(|f| format!("at {:.2} s {}", f.2.time, f.2.wrong().join(", "))).collect();
+            out.push_str(&format!("Fitted to the body: {}. {}\n", said_rules(&list[i].0, rules), if flags.is_empty() { "Nothing to look at in it.".into() } else { format!("To look at: {}.", flags.join("; ")) }));
+            human.pose_fitted(&clips, i, time, &fitted)
+        } else {
+            out.push_str("As it came, not fitted to the body.\n");
+            human.pose(Some((&clips, i, time)))
+        });
     }
     human.paint();
-    let clip = loaded.as_ref().zip(play).map(|(c, (i, t))| (c, i, t));
     let tall = args.get("size").and_then(number).unwrap_or(640.0).clamp(256.0, 1024.0) as u32;
-    let sheet = picture(&human, None, clip, &shots, light(args)?, panel.as_ref(), tall)?;
+    let sheet = picture(&human, None, posed, &shots, light(args)?, panel.as_ref(), tall)?;
     let (file, names) = save_sheet(cwd, &path, "character", &sheet, &shots)?;
     out.push_str(&format!("Picture {}: {names}.", shown(cwd, &file)));
     Ok((out, Some(file)))
@@ -669,13 +803,14 @@ fn shots(args: &Value) -> Result<Option<Vec<Shot>>, String> {
 }
 
 /// The shots side by side, `tall` pixels each.
-/// `file`: what was written of them, to draw instead.
-fn picture(human: &Human, file: Option<&Model>, clip: Option<(&Clips, usize, f32)>, shots: &[Shot], light: Option<Rig>, panel: Option<&Panel>, tall: u32) -> Result<image::RgbImage, String> {
+/// `file`: what was written of them, to draw instead; `posed`: in the middle of an animation.
+fn picture(human: &Human, file: Option<&Model>, posed: Option<Scene>, shots: &[Shot], light: Option<Rig>, panel: Option<&Panel>, tall: u32) -> Result<image::RgbImage, String> {
     let wide = tall * 4 / 5;
     let (across, down) = (shots.len().min(ACROSS) as u32, shots.len().div_ceil(ACROSS) as u32);
     let mut sheet = image::RgbImage::from_pixel(across * wide, down * tall, image::Rgb([150, 152, 156]));
     let mut r = crate::model_view::renderer();
-    let scene = file.map_or_else(|| human.pose(clip), |m| wundur_render::pose::pose(m, None));
+    let moves = posed.is_some();
+    let scene = posed.unwrap_or_else(|| file.map_or_else(|| human.pose(None), |m| wundur_render::pose::pose(m, None)));
     for (n, shot) in shots.iter().enumerate() {
         let (orbit, part, look, w, h) = match shot {
             Shot::From { part, yaw, pitch, .. } => (part.orbit(human.height(), *yaw, *pitch), *part, Look { floor: true, light: light.unwrap_or(Rig::Neutral), ..Default::default() }, wide, tall),
@@ -689,7 +824,7 @@ fn picture(human: &Human, file: Option<&Model>, clip: Option<(&Clips, usize, f32
         };
         let (yaw, pitch) = if let Shot::From { yaw, pitch, .. } = shot { (*yaw, *pitch) } else { crate::character_view::HOME };
         let mut seen = orbit.unwrap_or_else(|| Orbit::fit(&human.pose(None), yaw, pitch, w as f32 / h as f32));
-        if clip.is_some() {
+        if moves {
             seen.target += part.moved(human, &scene);
         }
         let img = r.render(file.unwrap_or(&human.model), &scene, &seen.camera(), &FrameSpec { width: w, height: h, look, best: true });
@@ -730,6 +865,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         };
         out.push_str("\nAnimations (name: seconds)\n");
         out.extend(clips_of(file.as_deref())?.list().iter().map(|(n, s)| format!("{n}: {s:.2}\n")));
+        out.push_str(&format!("What a hand ({}) can touch in one, in character_edit's motion: {}.\n", HANDS.join(", "), PLACES.join(", ")));
     }
     for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {
         let note = match *slot {
@@ -847,10 +983,35 @@ mod tests {
             (json!({ "wear": { "whole": "male_worksuit01", "top": "janexx_old_female_sweater" } }), "one or the other"),
             (json!({ "animations": "gone.glb" }), "no such file"),
             (json!({ "settings": [1] }), "object"),
+            (json!({ "motion": { "cartwheel": null } }), "Crouch walk"),
+            (json!({ "motion": { "Sitting": { "touch": { "left hand": "moon" } } } }), "left thigh"),
+            (json!({ "motion": { "Sitting": { "touch": { "left foot": "belly" } } } }), "right hand"),
+            (json!({ "motion": { "Sitting": { "move": { "left hand": [0, 2, 0] } } } }), "0.25"),
+            (json!({ "motion": { "Sitting": { "hold": 1 } } }), "touch"),
         ] {
             let e = try_change(&d, args).unwrap_err();
             assert!(e.contains(says), "{e}");
         }
+    }
+
+    #[test]
+    fn what_hands_do_in_an_animation_is_set_told_and_taken_back() {
+        let d = CharacterDoc::default();
+        let a = try_change(&d, json!({ "motion": { "sitting": { "touch": { "left hand": "nothing" }, "move": { "right hand": [0, 0.02, 0.01] } } } })).unwrap();
+        assert_eq!(differences(&d, &a), ["motion of Sitting: automatic → left hand touches nothing (set); right hand on the right thigh, moved [0, 0.02, 0.01]"]);
+        // One thing at a time, the rest stays; automatic again; all of a clip.
+        let b = try_change(&a, json!({ "motion": { "Sitting": { "touch": { "left hand": "Belly when near", "right hand": "automatic" } } } })).unwrap();
+        assert_eq!(said_rules("Sitting", b.motion.get("Sitting")), "left hand on the belly when near (set); right hand on the right thigh, moved [0, 0.02, 0.01]");
+        assert_eq!(try_change(&b, json!({ "motion": { "Sitting": { "touch": null, "move": { "right hand": null } } } })).unwrap(), d);
+        assert_eq!(try_change(&b, json!({ "motion": { "Sitting": null } })).unwrap(), d);
+        assert_eq!(try_change(&b, json!({ "reset": true })).unwrap(), d);
+        // The list: one clip with its numbers, all with those that are fine together.
+        let doc = try_change(&b, json!({ "settings": { "hips": 1, "thighs": 1, "weight": 0.7 } })).unwrap();
+        let list = |args: Value| motion(Path::new("/p"), &args, Job::Tell { path: "/p/a.character.json".into(), doc: Box::new(doc.clone()), panel: None, said: String::new() }).unwrap();
+        let one = list(json!({ "animation": "sitting" }));
+        assert!(one.starts_with("Sitting (") && one.contains("As it came: hands up to") && !one.contains("Idle"), "{one}");
+        let all = list(json!({}));
+        assert!(all.contains("Sitting (") && all.contains("Fall dead (") && all.contains("nothing to look at: Idle"), "{all}");
     }
 
     #[test]
@@ -938,7 +1099,7 @@ mod tests {
         assert!(text.contains("ada.character.json: 1.") && text.contains("waist (drawn at") && text.contains("janexx") && text.contains("CC BY"), "{text}");
         assert_eq!(image::image_dimensions(pic.unwrap()).unwrap(), (4 * 204, 512));
         assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
-        let panel = Panel { orbit: None, face: false, clip: None, look: Look::default(), size: (800, 400) };
+        let panel = Panel { orbit: None, face: false, clip: None, fit: true, look: Look::default(), size: (800, 400) };
         assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
         assert!(finish(&cwd, &json!({ "animation": "walk", "views": "front", "size": 256 }), true, job(None)).unwrap().0.contains("Posed as in Walk at"));
         assert!(finish(&cwd, &json!({ "animation": "cartwheel" }), true, job(None)).unwrap_err().contains("Crouch walk"));

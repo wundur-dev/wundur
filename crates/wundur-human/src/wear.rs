@@ -116,7 +116,7 @@ pub fn credit_lines<'a>(items: impl IntoIterator<Item = &'a Item>) -> String {
 const IRIS: f32 = 0.2;
 
 /// Points all over some triangles, none further than `STEP` from the next, with the way out there.
-fn all_over(tris: impl Iterator<Item = ([Vec3; 3], [Vec3; 3])>, mut each: impl FnMut(Vec3, Vec3)) {
+pub(crate) fn all_over(tris: impl Iterator<Item = ([Vec3; 3], [Vec3; 3])>, mut each: impl FnMut(Vec3, Vec3)) {
     const STEP: f32 = 0.012;
     for ([a, b, c], [na, nb, nc]) in tris {
         let n = (a.distance(b).max(b.distance(c)).max(c.distance(a)) / STEP).ceil().clamp(1.0, 12.0) as usize;

@@ -15,13 +15,16 @@ use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPick
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
+use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{CharacterDoc, Clips, Color, Fit, Human, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, own_colors};
-use wundur_render::{Look, Rig, Shading};
+use wundur_render::glam::Vec3;
+use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
 
 use crate::character_tools::{Panel as Seen, find_clip};
@@ -60,6 +63,8 @@ struct Frame {
     settings: Settings,
     wear: Wear,
     clip: Option<(usize, f32)>,
+    /// What is decided about that clip; None: shown as it came, not made to fit the body.
+    rules: Option<ClipRules>,
     /// None: frame the whole body.
     orbit: Option<Orbit>,
     /// Where it is framed from, then.
@@ -79,12 +84,68 @@ enum Ask {
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32 },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion> },
     Clips(Result<Vec<(String, f32)>, String>),
+}
+
+/// The animation in a frame, as it was made to fit.
+struct Motion {
+    clip: usize,
+    /// None: shown as it came.
+    fitted: Option<Arc<Fitted>>,
+    held: Held,
+    camera: Camera,
+}
+
+/// A hand being moved.
+struct Grip {
+    side: usize,
+    from: Point<Pixels>,
+    /// How far it was moved before.
+    was: [f32; 3],
+    held: Held,
+    /// A pixel across the view, where the hand is, and one up.
+    right: Vec3,
+    up: Vec3,
+}
+
+/// The last clip made to fit: the body it was for, then the clip and what is decided about it.
+#[derive(Default)]
+struct Kept {
+    body: Option<(Shape, Solid)>,
+    clip: Option<(usize, ClipRules, Arc<Fitted>)>,
+}
+
+/// What a body's surface depends on; the colours of what is worn don't count.
+type Shape = (Settings, Vec<(&'static str, String, Fit)>);
+
+impl Kept {
+    fn fit(&mut self, human: &Human, f: &Frame, clips: &Clips, clip: usize, rules: &ClipRules) -> Arc<Fitted> {
+        let shape: Shape = (f.settings, f.wear.all().map(|w| (w.slot, w.id, w.fit)).collect());
+        if self.body.as_ref().is_none_or(|b| b.0 != shape) {
+            *self = Kept { body: Some((shape, human.solid())), clip: None };
+        }
+        let solid = &self.body.as_ref().expect("just made").1;
+        match &self.clip {
+            Some((c, r, fitted)) if *c == clip && r == rules => fitted.clone(),
+            _ => {
+                let fitted = Arc::new(human.fit_on(solid, clips, clip, Some(rules)));
+                self.clip = Some((clip, rules.clone(), fitted.clone()));
+                fitted
+            }
+        }
+    }
 }
 
 /// The sliders' width beside the body.
 const PANEL: Pixels = px(290.);
+
+/// Ahead of a camera, to its right, and up.
+fn axes(c: &Camera) -> (Vec3, Vec3, Vec3) {
+    let fwd = (c.target - c.eye).normalize_or(Vec3::NEG_Z);
+    let right = fwd.cross(c.up).normalize_or(Vec3::X);
+    (fwd, right, right.cross(fwd))
+}
 
 /// Whether a tab this wide has no room for the sliders beside the body (the side column at its
 /// usual width hasn't).
@@ -177,6 +238,11 @@ pub struct CharacterView {
     time: f32,
     playing: bool,
     scrub: Entity<SliderState>,
+    /// Animations are made to fit the body (off: shown as they came, to compare).
+    fit: bool,
+    /// The last frame's.
+    motion: Option<Motion>,
+    grip: Option<Grip>,
     orbit: Option<Orbit>,
     /// Where the body is framed from, while `orbit` is none.
     from: (f32, f32),
@@ -213,9 +279,13 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
     let mut r = renderer();
     let mut human: Option<Human> = None;
     let mut clips = Clips::built_in();
+    let mut kept = Kept::default();
     while let Ok(first) = asks.recv() {
         let mut newest = None;
         for ask in std::iter::once(first).chain(asks.try_iter()) {
+            if matches!(ask, Ask::Clips(_)) {
+                kept.clip = None;
+            }
             match ask {
                 Ask::Frame(f) => newest = Some(*f),
                 Ask::Clips(None) => {
@@ -242,7 +312,11 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         human.dress(&f.wear);
         human.paint();
         let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
-        let scene = human.pose(clip);
+        let fitted = clip.zip(f.rules.as_ref()).map(|((c, i, _), rules)| kept.fit(human, &f, c, i, rules));
+        let scene = match (clip, &fitted) {
+            (Some((c, i, t)), Some(fitted)) => human.pose_fitted(c, i, t, fitted),
+            _ => human.pose(clip),
+        };
         let home = || Orbit::fit(&human.pose(None), f.from.0, f.from.1, f.width as f32 / f.height as f32);
         let orbit = f.orbit.unwrap_or_else(home);
         // The camera goes along with a body that walks off.
@@ -250,6 +324,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         if clip.is_some() {
             seen.target += f.part.moved(human, &scene);
         }
+        let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera: seen.camera() });
         let mut img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         // gpui keeps images as BGRA.
@@ -257,7 +332,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height() }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion }).is_err() {
             return;
         }
     }
@@ -366,6 +441,9 @@ impl CharacterView {
             time: 0.0,
             playing: false,
             scrub,
+            fit: true,
+            motion: None,
+            grip: None,
             orbit: None,
             from: HOME,
             part: Part::Body,
@@ -595,7 +673,8 @@ impl CharacterView {
                         cx.reveal_path(&to);
                         let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let credits = if e.files.len() > 1 { ", with the credits its game must give beside it" } else { "" };
-                        format!("Exported {name}: {:.1} MB, {} triangles{credits}", e.bytes as f32 / 1e6, e.meshes.iter().map(|m| m.1).sum::<usize>())
+                        let motion = if e.animations > 0 { ". Its animations are as they came, not fitted to the body yet" } else { "" };
+                        format!("Exported {name}: {:.1} MB, {} triangles{credits}{motion}", e.bytes as f32 / 1e6, e.meshes.iter().map(|m| m.1).sum::<usize>())
                     }
                     Err(e) => format!("Couldn't export: {e}"),
                 });
@@ -672,6 +751,97 @@ impl CharacterView {
         cx.notify();
     }
 
+    // ------------------------------------------------------------------ fitting animations
+
+    fn clip_name(&self) -> Option<&str> {
+        self.clip.and_then(|c| self.clips.get(c)).map(|c| c.0.as_str())
+    }
+
+    /// What is decided about the animation playing.
+    fn rules(&self) -> ClipRules {
+        self.clip_name().and_then(|c| self.doc.motion.get(c)).cloned().unwrap_or_default()
+    }
+
+    /// How the animation playing was made to fit, once a frame of it is drawn.
+    fn fitted(&self) -> Option<&Fitted> {
+        self.motion.as_ref().filter(|m| Some(m.clip) == self.clip).and_then(|m| m.fitted.as_deref())
+    }
+
+    fn decide(&mut self, change: impl FnOnce(&mut ClipRules), window: &mut Window, cx: &mut Context<Self>) {
+        let Some(clip) = self.clip_name().map(str::to_string) else { return };
+        let mut doc = self.doc.clone();
+        doc.motion_of(&clip, change);
+        self.fit = true;
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
+    /// What a hand touches: `None`, as the animation means it; `Some(None)`, nothing.
+    fn set_touch(&mut self, side: usize, to: Option<Option<String>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.decide(
+            |r| {
+                match to {
+                    Some(to) => r.touch.insert(HANDS[side].into(), to),
+                    None => r.touch.remove(HANDS[side]),
+                };
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub fn set_fit(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.fit = on;
+        self.grip = None;
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// Where a hand is in the view, from its top left; only while it can be taken hold of.
+    fn hand_at(&self, side: usize) -> Option<Point<Pixels>> {
+        let m = self.motion.as_ref().filter(|m| Some(m.clip) == self.clip && m.fitted.is_some() && !self.playing)?;
+        let (w, h) = (self.size.0 as f32 / self.scale.max(0.1), self.size.1 as f32 / self.scale.max(0.1));
+        let (fwd, right, up) = axes(&m.camera);
+        let to = m.held.hands[side] - m.camera.eye;
+        let deep = to.dot(fwd);
+        let k = h * 0.5 / (m.camera.fov * 0.5).tan() / deep;
+        let (x, y) = (w * 0.5 + to.dot(right) * k, h * 0.5 - to.dot(up) * k);
+        (deep > 0.01 && (0.0..w).contains(&x) && (0.0..h).contains(&y)).then(|| point(px(x), px(y)))
+    }
+
+    fn take(&mut self, side: usize, from: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(m) = self.motion.as_ref().filter(|m| m.fitted.is_some()) else { return };
+        let (fwd, right, up) = axes(&m.camera);
+        let deep = (m.held.hands[side] - m.camera.eye).dot(fwd);
+        let dot = 2.0 * deep * (m.camera.fov * 0.5).tan() / (self.size.1 as f32 / self.scale.max(0.1)).max(1.0);
+        self.grip = Some(Grip { side, from, was: self.rules().moved(HANDS[side]), held: m.held, right: right * dot, up: up * dot });
+        cx.notify();
+    }
+
+    /// The hand held goes along with the pointer, in the whole animation.
+    fn drag_hand(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let (Some(g), Some(clip)) = (&self.grip, self.clip_name().map(str::to_string)) else { return };
+        let side = g.side;
+        let by = g.right * ((to.x - g.from.x) / px(1.0)) - g.up * ((to.y - g.from.y) / px(1.0));
+        let by = g.held.shift(side, by);
+        let to = std::array::from_fn(|i| g.was[i] + by[i]);
+        let now = self.doc.clone();
+        self.doc.motion_of(&clip, |r| r.set_moved(HANDS[side], to));
+        if self.doc == now {
+            return;
+        }
+        self.before.get_or_insert(now);
+        self.note = contact::touches(&clip, Some(&self.rules()))[side].map(|(place, _)| format!("This hand stays on the {}. To lift it off, choose \"Touches nothing\" for it under Animation", PLACES[place]));
+        self.request(cx);
+        cx.notify();
+    }
+
+    fn let_go_hand(&mut self, cx: &mut Context<Self>) {
+        if self.grip.take().is_some() {
+            self.let_go(cx);
+        }
+    }
+
     // ------------------------------------------------------------------ drawing
 
     fn request(&mut self, _: &mut Context<Self>) {
@@ -679,12 +849,13 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, from: self.from, part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, fitted, ms, triangles, height } => {
+            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion } => {
+                self.motion = motion;
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas: this window's too, which gpui
                     // passes over while it is being updated unless it is given.
@@ -777,7 +948,7 @@ impl CharacterView {
     /// What the person is looking at.
     pub fn panel_view(&self) -> Seen {
         let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
-        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, look: self.look, size: self.size }
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, fit: self.fit, look: self.look, size: self.size }
     }
 
     pub fn agent_saw(&self) -> Option<&CharacterDoc> {
@@ -862,7 +1033,8 @@ impl CharacterView {
     /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`,
     /// `paint <slot> <#rrggbb>|none`, `colors <slot>` (open or close its picker), `credits`,
     /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
-    /// `play`, `pause`, `time <seconds>`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
+    /// `play`, `pause`, `time <seconds>`, `adapt on|off`, `touch left|right <place>|nothing|auto`,
+    /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`.
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
@@ -917,6 +1089,30 @@ impl CharacterView {
                     return format!("no clip {arg}");
                 }
                 self.choose(found, window, cx);
+            }
+            // Whether animations are made to fit; what a hand touches; a hand dragged so many
+            // pixels right and down; what is to be looked at.
+            "adapt" => self.set_fit(arg != "off", cx),
+            "touch" => {
+                let to = match two.1.trim() {
+                    "auto" => None,
+                    "nothing" => Some(None),
+                    words if touch(words).is_some() => Some(Some(words.to_string())),
+                    words => return format!("no place {words}"),
+                };
+                self.set_touch(usize::from(two.0 == "right"), to, window, cx);
+            }
+            "hold" => {
+                let (x, y) = two.1.trim().split_once(' ').unwrap_or_default();
+                let by = point(px(x.parse().unwrap_or(0.0)), px(y.parse().unwrap_or(0.0)));
+                self.take(usize::from(two.0 == "right"), Point::default(), cx);
+                self.drag_hand(by, cx);
+                self.let_go_hand(cx);
+            }
+            "flags" => {
+                let flags = self.fitted().map(Fitted::flags);
+                let said: Vec<String> = flags.iter().flatten().map(|f| format!("{:.2}-{:.2} {}", f.0, f.1, f.2.wrong().join(", "))).collect();
+                return format!("fit {} · hands {:?} · {} · {}", self.fit, [0, 1].map(|i| self.hand_at(i)), serde_json::to_string(&self.doc.motion).unwrap_or_default(), if flags.is_some() { said.join("; ") } else { "not worked out".into() });
             }
             "play" => self.play(window, cx),
             "pause" => self.pause(cx),
@@ -1002,8 +1198,17 @@ impl CharacterView {
                         .tooltip(if playing { "Pause" } else { "Play" })
                         .on_click(cx.listener(move |v, _, window, cx| if playing { v.pause(cx) } else { v.play(window, cx) })),
                 )
-                .child(div().flex_none().w(px(120.)).child(Slider::new(&self.scrub)))
-                .child(div().text_xs().text_color(muted).w(px(78.)).child(format!("{:.2} / {:.2}s", self.time, self.clip_len())));
+                .child(self.timeline(cx))
+                .child(div().text_xs().text_color(muted).w(px(78.)).child(format!("{:.2} / {:.2}s", self.time, self.clip_len())))
+                .child(
+                    Button::new("cv-adapt")
+                        .ghost()
+                        .xsmall()
+                        .label("Fit to body")
+                        .selected(self.fit)
+                        .tooltip(if self.fit { "Hands are kept out of the body and clothes, and feet on the floor. Click to compare with the animation as it came" } else { "Shown as it came: hands may go through the body. Click to fit it again" })
+                        .on_click(cx.listener(|v, _, _, cx| v.set_fit(!v.fit, cx))),
+                );
         }
         let (look, me) = (self.look, cx.entity().downgrade());
         let light = Button::new("cv-light").ghost().xsmall().label(look.light.label()).dropdown_caret(true).tooltip("The light on them").dropdown_menu(move |mut menu, _, _| {
@@ -1057,6 +1262,106 @@ impl CharacterView {
         div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
     }
 
+    /// The slider through an animation, with the moments to look at marked under it.
+    fn timeline(&self, cx: &mut Context<Self>) -> Div {
+        let long = self.clip_len();
+        let flags = self.fitted().map(Fitted::flags).unwrap_or_default();
+        let (wrong, far) = (cx.theme().warning, cx.theme().muted_foreground.opacity(0.4));
+        let marks = flags.into_iter().enumerate().map(|(i, (from, to, worst))| {
+            let (a, b) = ((from / long).clamp(0.0, 1.0), (to / long).clamp(0.0, 1.0));
+            let says: SharedString = format!("{:.2} s: {}", worst.time, worst.wrong().join(", ")).into();
+            div()
+                .id(("cv-mark", i))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(a.min(0.97)))
+                .w(relative((b - a).max(0.03)))
+                .rounded_sm()
+                .bg(if worst.amiss() { wrong } else { far })
+                .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
+                .on_click(cx.listener(move |v, _, window, cx| v.stop_at(worst.time, window, cx)))
+        });
+        div().flex_none().w(px(150.)).flex().flex_col().child(div().h(px(20.)).child(Slider::new(&self.scrub))).child(div().relative().w_full().h(px(5.)).children(marks))
+    }
+
+    /// What a hand does in the animation, to choose from.
+    fn hand_row(&self, side: usize, cx: &mut Context<Self>) -> Div {
+        let clip = self.clip_name().unwrap_or_default();
+        let rules = self.rules();
+        let own = rules.touch.contains_key(HANDS[side]);
+        let now = contact::touches(clip, Some(&rules))[side];
+        let on = |t: Option<(usize, bool)>| t.map_or("Moves freely".to_string(), |(p, near)| format!("On the {}{}", PLACES[p], if near { ", when near" } else { "" }));
+        let usual = on(contact::touches(clip, None)[side]);
+        let label = match (own, now) {
+            (true, None) => "Touches nothing".to_string(),
+            _ => on(now),
+        };
+        let me = cx.entity().downgrade();
+        let pick = Button::new(("cv-touch", side)).ghost().xsmall().label(label).dropdown_caret(true).tooltip("What this hand rests on in this animation").dropdown_menu(move |mut menu, _, _| {
+            let choice = |name: String, checked: bool, to: Option<Option<String>>| {
+                let me = me.clone();
+                PopupMenuItem::new(name).checked(checked).on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.set_touch(side, to.clone(), window, cx));
+                })
+            };
+            let words = |place: usize, near: bool| Some(Some(format!("{}{}", PLACES[place], if near { " when near" } else { "" })));
+            menu = menu.item(choice(format!("Automatic ({})", usual.to_lowercase()), !own, None)).item(choice("Touches nothing".into(), own && now.is_none(), Some(None))).separator();
+            for (i, place) in PLACES.iter().enumerate() {
+                menu = menu.item(choice(format!("On the {place}"), own && now.is_some_and(|n| n.0 == i), words(i, now.is_some_and(|n| n.1))));
+            }
+            if let Some((place, near)) = now {
+                menu = menu.separator().item(choice("Only while it is near".into(), near, words(place, !near)));
+            }
+            menu
+        });
+        let name = ["Left hand", "Right hand"][side];
+        div().flex_none().px(px(6.)).h(px(26.)).flex().items_center().gap_2().child(div().flex_none().w(px(if self.narrow { 66. } else { 112. })).truncate().child(name)).child(div().flex_1().min_w_0().flex().child(pick))
+    }
+
+    /// How the animation playing fits the body: what hands rest on, and what is to be looked at.
+    fn motion_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let small = |text: String| div().flex_none().px(px(6.)).text_xs().text_color(muted).child(text).into_any_element();
+        if !self.fit {
+            return vec![small("Shown as it came. \"Fit to body\" above keeps hands out of the body.".into())];
+        }
+        let rules = self.rules();
+        let mut rows: Vec<AnyElement> = vec![];
+        for (side, hand) in HANDS.into_iter().enumerate() {
+            rows.push(self.hand_row(side, cx).into_any_element());
+            let by = Vec3::from_array(rules.moved(hand)).length();
+            if by > 0.0 {
+                let back = Button::new(("cv-unmove", side)).ghost().xsmall().label("Put back").on_click(cx.listener(move |v, _, window, cx| v.decide(|r| r.set_moved(hand, [0.0; 3]), window, cx)));
+                rows.push(div().flex_none().px(px(6.)).flex().items_center().justify_between().text_xs().text_color(muted).child(format!("You moved it {:.0} cm", (by * 100.0).max(1.0))).child(back).into_any_element());
+            }
+        }
+        match self.fitted().map(Fitted::flags) {
+            None => rows.push(small("Working it out…".into())),
+            Some(flags) if flags.is_empty() => rows.push(small("Fits: nothing goes through the body.".into())),
+            Some(flags) => {
+                let mut said = None;
+                for (i, worst) in flags.iter().map(|f| f.2).filter(Moment::amiss).chain(flags.iter().map(|f| f.2).filter(|m| !m.amiss())).enumerate() {
+                    if said != Some(worst.amiss()) {
+                        said = Some(worst.amiss());
+                        rows.push(small(if worst.amiss() { "Not quite right yet:" } else { "Moved a long way to fit. Does it still look right?" }.into()));
+                    }
+                    let says = format!("{:.2} s  {}", worst.time, worst.wrong().first().cloned().unwrap_or_default());
+                    let go = div().id(("cv-flag", i)).flex_none().px(px(6.)).py(px(1.)).text_xs().rounded_sm().cursor_pointer().hover(|d| d.bg(cx.theme().accent)).child(says).on_click(cx.listener(move |v, _, window, cx| v.stop_at(worst.time, window, cx)));
+                    rows.push(go.into_any_element());
+                }
+            }
+        }
+        let hint = if self.playing { "Pause to move a hand by dragging it." } else { "Drag the dot on a hand to move it in the whole animation." };
+        rows.push(small(hint.into()));
+        if !rules.is_empty() {
+            let auto = Button::new("cv-auto").ghost().xsmall().label("Back to automatic").tooltip("Forget what you changed in this animation").on_click(cx.listener(|v, _, window, cx| v.decide(|r| *r = ClipRules::default(), window, cx)));
+            rows.push(div().flex_none().flex().child(auto).into_any_element());
+        }
+        rows
+    }
+
     /// Whether a group is open, with its header put in `rows`.
     fn group(&self, n: usize, group: &'static str, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> bool {
         let open = !self.folded.contains(&group);
@@ -1068,7 +1373,8 @@ impl CharacterView {
             }
             cx.notify();
         });
-        rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), n == 0, cx).flex_none().on_click(fold).into_any_element());
+        let first = rows.is_empty();
+        rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), first, cx).flex_none().on_click(fold).into_any_element());
         open
     }
 
@@ -1182,6 +1488,9 @@ impl CharacterView {
         let mut groups: Vec<&'static str> = SLIDERS.iter().map(|x| x.group).collect();
         groups.dedup();
         let mut rows: Vec<AnyElement> = vec![];
+        if self.clip.is_some() && self.group(99, "Animation", &mut rows, cx) {
+            rows.extend(self.motion_rows(cx));
+        }
         if self.group(0, "Hair and eyes", &mut rows, cx) {
             rows.extend((0..SLOTS.len()).rev().filter(|i| !is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
         }
@@ -1292,11 +1601,39 @@ impl CharacterView {
         let (left, right) = (press(false), press(true));
         let release = || {
             cx.listener(|v: &mut Self, _: &MouseUpEvent, _, cx| {
+                v.let_go_hand(cx);
                 if v.drag.take().is_some() {
                     cx.notify();
                 }
             })
         };
+        let accent = cx.theme().blue;
+        let dots = [0, 1].into_iter().filter_map(|side| Some((side, self.hand_at(side)?))).map(|(side, at)| {
+            let held = self.grip.as_ref().is_some_and(|g| g.side == side);
+            div()
+                .id(("cv-hand", side))
+                .absolute()
+                .left(at.x - px(8.))
+                .top(at.y - px(8.))
+                .size(px(16.))
+                .rounded_full()
+                .border_2()
+                .border_color(white())
+                .shadow_sm()
+                .bg(accent.opacity(if held { 0.9 } else { 0.6 }))
+                .hover(|d| d.bg(accent))
+                .cursor(if held { CursorStyle::ClosedHand } else { CursorStyle::PointingHand })
+                .when(!held, |d| d.tooltip(move |window, cx| Tooltip::new(format!("Drag to move the {} in the whole animation", HANDS[side])).build(window, cx)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                        window.focus(&v.focus, cx);
+                        v.take(side, e.position, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        });
+        let dots: Vec<_> = dots.collect();
         div()
             .id("cv-stage")
             .relative()
@@ -1307,9 +1644,13 @@ impl CharacterView {
             .overflow_hidden()
             .cursor(if self.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .child(canvas)
+            .children(dots)
             .on_mouse_down(MouseButton::Left, left)
             .on_mouse_down(MouseButton::Right, right)
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
+                if v.grip.is_some() {
+                    return if e.pressed_button.is_some() { v.drag_hand(e.position, cx) } else { v.let_go_hand(cx) };
+                }
                 let Some((last, pan)) = v.drag else { return };
                 if e.pressed_button.is_none() {
                     v.drag = None;
@@ -1440,7 +1781,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), orbit: None, from: HOME, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();

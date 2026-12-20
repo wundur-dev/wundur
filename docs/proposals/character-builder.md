@@ -148,6 +148,32 @@ light menu has toon shading, to see it as a comic game would draw it.
 Animation Library (CC0), and a reach overhead made here. Mixamo's are not bundled: its terms
 don't let the files be handed on. A person's own GLB of them still works.
 
+## Animations that fit the body
+
+A clip was made for one body; on another, hands sink into thighs or clothes. `contact.rs` goes
+through a clip on the body as it is shaped and dressed, 30 times a second of it:
+
+- The body is a cloud of skin points, each with how thick the clothes over it are. Hands and
+  forearms inside it are moved out by bending the arm (two bones, the elbow swung round), and a
+  hand that should touch something is laid on it. Hands that hold one thing stay together. The
+  whole body and the feet are moved so the soles stand on the floor; swimmers have none.
+- Each moment is worked out alone, then evened out over time and worked out again. It is evened out
+  most where hands are nearly still, where the least jump is seen. Loops close as they did.
+- What is kept is rules, never poses. Those for the clips that come with Wundur are `MADE`: sitting,
+  sitting down and getting up have hands on their own thighs. The others were measured and touch
+  nothing. A character's file has only what a person changed:
+  `"motion": { "Sitting": { "touch": { "left hand": null }, "move": { "right hand": [0, 0.02, 0] } } }`.
+  `touch` names a place (and " when near"), null for nothing; `move` is out, up and forward in
+  metres on a body 1.7 m tall, for the whole clip.
+- What can't be put right is flagged, not forced: a hand still over 5 mm inside, one short of what it
+  should touch, a foot over 2 cm in the floor; and, apart, a hand moved over 10 cm to fit.
+- In the tab: "Fit to body" turns it off to compare, marks under the slider are the flagged moments,
+  a dot on each hand is dragged to move it, and the group Animation says what each hand rests on.
+  An agent has `character_motion` (the list) and `motion` in `character_edit`.
+- Over the 44 clips, dressed, those with a hand over 5 mm inside went from 11 to 5 on a narrow body
+  and from 22 to 5 on a wide one. Left: Roll and Fall dead (1.3 cm), Kneel and fix (1.1), Pick up (0.8).
+- All 44 take about 0.55 s. Not yet: in an export the clips are as they came.
+
 ## Export
 
 `wundur-human/src/export.rs` makes the model, `wundur-render/src/glb.rs` writes it.
@@ -170,7 +196,7 @@ don't let the files be handed on. A person's own GLB of them still works.
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.
-- `character_new`, `character_edit`, `character_view`, `character_export`, `character_options` and
+- `character_new`, `character_edit`, `character_view`, `character_motion`, `character_export`, `character_options` and
   `show_character`
   (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
 - The tab is where the work happens. A change by the agent goes into the open tab (opened if
@@ -186,7 +212,7 @@ don't let the files be handed on. A person's own GLB of them still works.
 
 ## Later, in order
 
-FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
+Fitted animations written into the export; FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
 (hem, sleeves, neckline, width, a picture printed on them); chunky drawn hair; an outer layer (coats, hats); more hair, short natural curls
 and fades first; expressions; a man's body and facial hair.
 
