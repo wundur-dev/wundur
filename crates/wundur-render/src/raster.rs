@@ -136,8 +136,14 @@ pub enum Rig {
     /// Soft and even, white light: the neutral look for checking a model.
     #[default]
     Studio,
+    /// Soft white light under which a matte colour looks as it was chosen: for judging colours.
+    Neutral,
     /// A warm high sun and a blue sky.
     Daylight,
+    /// A grey sky: soft light from above and hardly a shadow.
+    Overcast,
+    /// A warm lamp to one side in a dim room.
+    Lamplight,
     /// A low orange sun, a purple sky and a strong warm rim.
     Sunset,
     /// Dim blue moonlight with a bright rim: a dark scene.
@@ -145,12 +151,15 @@ pub enum Rig {
 }
 
 impl Rig {
-    pub const ALL: [Rig; 4] = [Rig::Studio, Rig::Daylight, Rig::Sunset, Rig::Night];
+    pub const ALL: [Rig; 7] = [Rig::Studio, Rig::Neutral, Rig::Daylight, Rig::Overcast, Rig::Sunset, Rig::Lamplight, Rig::Night];
 
     /// Its name in settings and commands.
     pub fn id(self) -> &'static str {
         match self {
             Rig::Studio => "studio",
+            Rig::Neutral => "neutral",
+            Rig::Overcast => "overcast",
+            Rig::Lamplight => "lamplight",
             Rig::Daylight => "daylight",
             Rig::Sunset => "sunset",
             Rig::Night => "night",
@@ -160,6 +169,9 @@ impl Rig {
     pub fn label(self) -> &'static str {
         match self {
             Rig::Studio => "Studio",
+            Rig::Neutral => "Neutral",
+            Rig::Overcast => "Overcast",
+            Rig::Lamplight => "Lamplight",
             Rig::Daylight => "Daylight",
             Rig::Sunset => "Sunset",
             Rig::Night => "Night",
@@ -529,6 +541,8 @@ pub(crate) struct Lights {
     pub(crate) ambient: f32,
     pub(crate) env: f32,
     pub(crate) shading: Shading,
+    /// The tone curve that leaves colours as they are (see `neutral`), not the filmic one.
+    pub(crate) true_color: bool,
 }
 
 /// [`Lights::uniforms`]: directions, colours, sky, ground, key colour.
@@ -546,6 +560,27 @@ impl Lights {
         let white = Vec3::ONE;
         let (lamps, sky, ground, ambient, env) = match look.light {
             Rig::Studio => ([Lamp([-0.45, 0.75, 0.6], white, 2.1), Lamp([0.75, 0.1, 0.55], white, 0.55), Lamp([0.2, 0.55, -0.8], white, 0.9)], SKY, GROUND, 0.75, 1.0),
+            Rig::Neutral => (
+                [Lamp([-0.5, 0.6, 0.75], white, 0.86), Lamp([0.8, 0.15, 0.55], white, 0.28), Lamp([0.3, 0.5, -0.8], white, 0.45)],
+                Vec3::splat(0.8),
+                Vec3::splat(0.5),
+                0.66,
+                0.65,
+            ),
+            Rig::Overcast => (
+                [Lamp([-0.2, 0.95, 0.35], Vec3::new(0.92, 0.96, 1.0), 0.6), Lamp([0.6, 0.4, 0.6], Vec3::new(0.92, 0.96, 1.0), 0.1), Lamp([0.0, 0.7, -0.7], Vec3::new(0.92, 0.96, 1.0), 0.25)],
+                Vec3::new(0.88, 0.93, 1.0),
+                Vec3::new(0.36, 0.35, 0.33),
+                0.95,
+                0.7,
+            ),
+            Rig::Lamplight => (
+                [Lamp([-0.75, 0.35, 0.5], Vec3::new(1.0, 0.76, 0.5), 1.7), Lamp([0.8, 0.2, 0.4], Vec3::new(0.5, 0.62, 0.9), 0.1), Lamp([0.6, 0.5, -0.7], Vec3::new(1.0, 0.7, 0.42), 0.45)],
+                Vec3::new(0.34, 0.29, 0.26),
+                Vec3::new(0.2, 0.15, 0.12),
+                0.6,
+                0.6,
+            ),
             Rig::Daylight => (
                 [Lamp([-0.6, 0.8, 0.25], Vec3::new(1.0, 0.9, 0.74), 3.2), Lamp([0.7, 0.2, 0.5], Vec3::new(0.55, 0.7, 1.0), 0.2), Lamp([0.3, 0.5, -0.8], Vec3::new(1.0, 0.95, 0.85), 0.4)],
                 Vec3::new(0.42, 0.58, 0.95),
@@ -570,7 +605,7 @@ impl Lights {
         };
         let place = |c: [f32; 3]| (right * c[0] + up * c[1] + to_cam * c[2]).normalize();
         let dirs = [0, 1, 2].map(|i| (place(lamps[i].0), lamps[i].1 * lamps[i].2));
-        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading }
+        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading, true_color: matches!(look.light, Rig::Neutral | Rig::Overcast | Rig::Lamplight) }
     }
 
     /// The sky and ground's light from direction `n`.
@@ -703,7 +738,22 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     if !clay {
         c += emissive();
     }
-    aces(c).map(linear_to_srgb)
+    if l.true_color { neutral(c) } else { aces(c) }.map(linear_to_srgb)
+}
+
+/// Khronos' PBR Neutral tone curve: colours stay as they are, less what a dull surface
+/// reflects of the sky, and only what is nearly white is brought down.
+fn neutral(c: Vec3) -> Vec3 {
+    let (start, fade) = (0.8 - 0.04, 0.15);
+    let low = c.min_element();
+    let c = c - if low < 0.08 { low - 6.25 * low * low } else { 0.04 };
+    let peak = c.max_element();
+    if peak < start {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new = 1.0 - d * d / (peak + d - start);
+    (c * new / peak).lerp(Vec3::splat(new), 1.0 - 1.0 / (fade * (peak - new) + 1.0))
 }
 
 /// Cel shading in linear light: each light in hard steps (shadow, half lit, lit), a flat sky

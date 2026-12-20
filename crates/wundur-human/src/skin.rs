@@ -17,6 +17,8 @@ static SUIT: &[u8] = include_bytes!("../data/suit.png");
 static LINES: &[u8] = include_bytes!("../data/skin-lines.jpg");
 /// Red: where the cheeks flush. Green: where eyes look tired.
 static FLUSH: &[u8] = include_bytes!("../data/skin-flush.png");
+/// Relief, then roughness and openness (see `examples/pack_skin.rs`).
+static SURFACE: &[u8] = include_bytes!("../data/skin-surface.jpg");
 /// Freckles and moles, 8 bytes each (see `examples/pack_skin.rs`).
 static SPOTS: &[u8] = include_bytes!("../data/skin-spots.bin");
 
@@ -43,6 +45,15 @@ impl Look {
         Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), dressed }
     }
 
+    /// Whether the light catches both alike, and whether cloth covers the same of both.
+    pub fn same_relief(&self, other: &Look) -> bool {
+        self.lined == other.lined && self.same_cover(other)
+    }
+
+    pub fn same_cover(&self, other: &Look) -> bool {
+        self.dressed == other.dressed
+    }
+
     /// How far inside what is left of the suit a texel is.
     fn depth(&self, at: &[u8; 4]) -> u8 {
         match self.dressed {
@@ -63,24 +74,37 @@ pub struct Skins {
     /// Each skin at every size, RGBA (nothing in A).
     skins: [Levels; 3],
     suit: Levels,
-    /// Lines, flush and tiredness in R, G and B.
+    /// Lines, flush, tiredness and openness in R, G, B and A.
     details: Levels,
+    /// Relief around a half, as wide as the skins.
+    relief: image::GrayImage,
+    /// Roughness and openness, half as wide, side by side.
+    touch: image::GrayImage,
 }
+
+/// How deep the relief and the lines are, as slopes between texels.
+const RELIEF: f32 = 2.4;
+const LINE: f32 = 5.5;
 
 impl Skins {
     pub fn read() -> Skins {
         let read = |b: &'static [u8]| Texture::new(image::load_from_memory(b).expect("a packed skin").to_rgba8()).levels;
         std::thread::scope(|s| {
             let suit = s.spawn(|| read(SUIT));
-            let details = s.spawn(|| {
+            let surface = image::load_from_memory(SURFACE).expect("the packed surface").into_luma8();
+            let n = surface.width();
+            let relief = image::imageops::crop_imm(&surface, 0, 0, n, n).to_image();
+            let touch = image::imageops::crop_imm(&surface, 0, n, n, n / 2).to_image();
+            let open = image::imageops::resize(&image::imageops::crop_imm(&touch, n / 2, 0, n / 2, n / 2).to_image(), n, n, image::imageops::FilterType::Triangle);
+            let details = s.spawn(move || {
                 let lines = image::load_from_memory(LINES).expect("the packed lines").into_luma8();
                 let flush = image::load_from_memory(FLUSH).expect("the packed flush").into_rgb8();
                 let flush = image::imageops::resize(&flush, lines.width(), lines.height(), image::imageops::FilterType::Triangle);
-                let px = lines.pixels().zip(flush.pixels()).flat_map(|(l, f)| [l[0], f[0], f[1], 255]).collect();
+                let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
             let skins = SKINS.map(|b| s.spawn(move || read(b)));
-            Skins { skins: skins.map(|t| t.join().unwrap()), suit: suit.join().unwrap(), details: details.join().unwrap() }
+            Skins { skins: skins.map(|t| t.join().unwrap()), suit: suit.join().unwrap(), details: details.join().unwrap(), relief, touch }
         })
     }
 
@@ -97,6 +121,9 @@ impl Skins {
         let table = |k: f32, left: [f32; 3]| -> Vec<[u32; 3]> { (0..256).map(|i| left.map(|l| ((1.0 - k * (1.0 - l) * i as f32 / 255.0) * 4096.0) as u32)).collect() };
         let (flush, tired) = (table(look.blush, [0.98, 0.74, 0.75]), table(look.tired, [0.72, 0.62, 0.67]));
         let lines: Vec<u32> = (0..256).map(|i| (((i as f32 - 128.0) / 200.0 * look.lined * DEEP).exp() * 4096.0) as u32).collect();
+        // Light that gets in a hollow (beside the nose, under the lip, between fingers) has been
+        // through skin: what is left of it is warm.
+        let warm: Vec<[u32; 3]> = (0..256).map(|i| [0.12, 0.3, 0.34].map(|l| ((1.0 - l * (1.0 - i as f32 / 255.0)) * 4096.0) as u32)).collect();
         let detailed = look.lined > 0.0 || look.blush > 0.0 || look.tired > 0.0;
         // The suit by how far inside it a texel is: how much of it shows, and its colour.
         let suit: Vec<[u32; 4]> = (0..256)
@@ -119,7 +146,7 @@ impl Skins {
                         let at = n * run..n * run + out.len();
                         let [a, b, c] = from.map(|f| f[at.clone()].as_chunks::<4>().0);
                         let (depth, details) = (depth[at.clone()].as_chunks::<4>().0, details[at].as_chunks::<4>().0);
-                        let (flush, tired, lines, suit, toned) = (&flush, &tired, &lines, &suit, &toned);
+                        let (flush, tired, lines, suit, toned, warm) = (&flush, &tired, &lines, &suit, &toned, &warm);
                         let mut work = move || {
                             for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                                 let cloth = suit[look.depth(&depth[i]) as usize];
@@ -129,6 +156,7 @@ impl Skins {
                                 for c3 in 0..3 {
                                     let x = ((a[i][c3] as u32 * k[0] + b[i][c3] as u32 * k[1] + c[i][c3] as u32 * k[2] + 128) >> 8).min(255);
                                     let mut t = toned[x as usize] as u32;
+                                    t = (t * warm[d[3] as usize][c3]) >> 12;
                                     if detailed {
                                         let left = (((lines[d[0] as usize] * flush[d[1] as usize][c3]) >> 12) * tired[d[2] as usize][c3]) >> 12;
                                         t = ((t * left) >> 12).min(255);
@@ -147,6 +175,67 @@ impl Skins {
             .collect();
         Texture::of(levels)
     }
+
+    /// What catches the light: pores and creases, the lines, and the weave of the suit, as a
+    /// normal map.
+    pub fn relief(&self, look: &Look) -> Texture {
+        let n = self.relief.width() as usize;
+        let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.suit[0].2);
+        let height: Vec<f32> = (0..n * n)
+            .map(|i| {
+                let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
+                let cloth = ((look.depth(at).max(at[2]) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
+                let skin = (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                skin * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
+            })
+            .collect();
+        normals(&height, n, 1.0)
+    }
+
+    /// Occlusion in red, roughness in green, metal (none) in blue.
+    pub fn touch(&self, look: &Look) -> Texture {
+        let n = self.touch.height();
+        let (w, _, depth) = &self.suit[1];
+        assert_eq!(*w, n);
+        Texture::new(image::RgbaImage::from_fn(n, n, |x, y| {
+            let i = (y * n + x) as usize * 4;
+            let at: &[u8; 4] = depth[i..i + 4].try_into().unwrap();
+            let cloth = look.depth(at).max(at[2]) > 20;
+            let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
+            image::Rgba([self.touch.get_pixel(n + x, y)[0], rough, 0, 255])
+        }))
+    }
+}
+
+/// An uneven weave: a height for each texel, the same every time.
+pub(crate) fn grain(x: usize, y: usize) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 13;
+    (h & 0xffff) as f32 / 65535.0 - 0.5
+}
+
+/// The normal map (glTF's: green up the picture) of a square height map `n` wide, whose
+/// heights are in texels when `k` is one.
+pub(crate) fn normals(height: &[f32], n: usize, k: f32) -> Texture {
+    let mut px = vec![255u8; n * n * 4];
+    let run = n.div_ceil(8).max(16);
+    std::thread::scope(|s| {
+        for (part, out) in px.chunks_mut(run * n * 4).enumerate() {
+            s.spawn(move || {
+                for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (x, y) = (i % n, part * run + i / n);
+                    let at = |x: usize, y: usize| height[y.min(n - 1) * n + x.min(n - 1)];
+                    let dx = (at(x + 1, y) - at(x.saturating_sub(1), y)) * 0.5 * k;
+                    let dy = (at(x, y + 1) - at(x, y.saturating_sub(1))) * 0.5 * k;
+                    let long = (dx * dx + dy * dy + 1.0).sqrt();
+                    let byte = |v: f32| ((v / long * 0.5 + 0.5) * 255.0).round() as u8;
+                    *o = [byte(-dx), byte(dy), byte(1.0), 255];
+                }
+            });
+        }
+    });
+    Texture::new(image::RgbaImage::from_raw(n as u32, n as u32, px).unwrap())
 }
 
 /// Lay the freckles and moles on a level of the skin, `w` texels wide.

@@ -78,7 +78,7 @@ Added 2026-12-20: wrinkles, freckles and how dark they are, moles, blush and tir
   and dark so they suit any skin. They come with age from 35; the slider adds or takes away.
 - Freckles and moles are made by us: a fixed list with a rank each, so a slider adds to the
   ones already there.
-- They are painted, with no shape under them: light doesn't catch in a wrinkle.
+- Wrinkles are in the normal map too, so light catches in them; freckles and the rest are paint.
 
 ## Clothes and credits
 
@@ -106,10 +106,41 @@ MakeHuman's own clothes and its site's asset packs.
 - Skirts and long gowns follow the legs: a floor-length hem tears into points in a long stride.
   Cloth needs its own bones or simulation for that, which is the game's to do.
 
+## Surfaces, light and eyes
+
+- Skin, hair and cloth are told apart by what every engine's plain material has: a colour, a
+  normal map, roughness and occlusion. No shader of our own, so what is seen is what is exported.
+- The skin's fine relief and its sheen (nose, forehead, lips) are in `data/skin-surface.jpg`; the
+  hollows are painted a little warmer, standing in for light that passes through skin.
+- Hair takes the light as the head's shape does, so one soft sheen runs over all its locks.
+- Seven lights. Neutral is the tab's and the agent's usual one: colours come out as chosen.
+- Eyes are a piece of their own, in many colours; the lids' shadow on them is painted in.
+
+## Animations
+
+44 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
+Animation Library (CC0), and a reach overhead made here. Mixamo's are not bundled: its terms
+don't let the files be handed on. A person's own GLB of them still works.
+
+## Export
+
+`wundur-human/src/export.rs` makes the model, `wundur-render/src/glb.rs` writes it.
+
+- One skeleton with Mixamo's bone names; a skinned mesh each for the body and everything worn.
+- Chosen colours are put into the pictures, as a file can't ask for lighter than white. Hair and
+  lace are cut out, brows and lashes blend.
+- With a triangle budget, eyes, brows and lashes are kept whole; hair loses the inner sides of its
+  locks first, but no lock. About 20,000 holds up close; at 8,000 skin comes through the collar.
+- What must be credited is in the file (`asset.copyright`) and a `.credits.txt` beside it; the
+  settings are in `asset.extras.character`.
+- Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
+  through. It is a Generic rig there; Humanoid needs an FBX.
+
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.
-- `character_new`, `character_edit`, `character_view`, `character_options` and `show_character`
+- `character_new`, `character_edit`, `character_view`, `character_export`, `character_options` and
+  `show_character`
   (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
 - The tab is where the work happens. A change by the agent goes into the open tab (opened if
   need be, never taking the keyboard), shows there at once, is one step the person can undo,
@@ -117,10 +148,12 @@ MakeHuman's own clothes and its site's asset packs.
   what the tab holds; `panel` is the person's own view.
 - Every answer tells what the person changed since the agent last looked. The agent can undo
   its own changes only.
-- A change is made whole or not at all; errors name what there is to choose from.
+- A change is made whole or not at all, and everything a call asks for (views, light, animation)
+  is checked before any of it is done; errors name what there is to choose from.
 - A character file written by something else is taken in when the tab is shown, when the agent
   edits it, and at the next tool call, as a step to undo.
 
 ## Later, in order
 
-An outer layer (coats, hats); a man's body; GLB export with the credits beside it; FBX export (tested in Unity).
+FBX export (for Unity's Humanoid rig); an outer layer (coats, hats); more hair, short natural curls
+and fades first; expressions; a man's body and facial hair.

@@ -1,5 +1,5 @@
 //! The agent's hands on the character builder: `character_new`, `character_edit`,
-//! `character_view`, `character_options` and `show_character`.
+//! `character_view`, `character_export`, `character_options` and `show_character`.
 //!
 //! An agent and the person work on one character together. A change goes into the character's
 //! open tab (opened if need be), as a step the person can undo, and is saved; pictures are
@@ -12,10 +12,11 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity,
 use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, is_clothes};
+use wundur_human::{CharacterDoc, export, Clips, Color, Human, SLIDERS, SLOTS, is_clothes};
 use wundur_render::glam::Vec3;
+use wundur_render::gltf::{Alpha, Model};
 use wundur_render::view::{FrameSpec, Orbit};
-use wundur_render::{Look, View};
+use wundur_render::{Look, Rig, View};
 
 use crate::agent_session::{AgentSession, SessionEvent};
 use crate::character_view::{CharacterView, Part, is_character};
@@ -53,14 +54,28 @@ fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>
 pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Option<Reply>, cx: &mut App) {
     let cwd = session.read(cx).cwd().to_path_buf();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // All of the call is checked before any of it is done: a view it can't draw mustn't
+        // leave a change behind.
+        let checked = cx.update(|cx| {
+            let path = if tool == "character_new" { new_path(&cwd, &args) } else { named(&cwd, &args) };
+            let tab = path.ok().and_then(|p| tabs(&p, session.entity_id(), cx).0.first().map(|t| t.0.read(cx).doc().clone()));
+            check(&cwd, &tool, &args, tab.as_ref())
+        });
+        let checked = match checked {
+            Ok(Some((file, name))) => cx.background_spawn(async move { clips_of(file.as_deref()).and_then(|c| find_clip(&c.list(), &name)).map(drop) }).await,
+            other => other.map(drop),
+        };
         // Opening the tab takes a turn of the window's, so what it is told comes after.
-        let begun = cx.update(|cx| begin(&session, &cwd, &tool, &args, cx));
+        let begun = match checked {
+            Ok(()) => cx.update(|cx| begin(&session, &cwd, &tool, &args, cx)),
+            Err(e) => Err(e),
+        };
         let job = match begun {
             Ok(path) => cx.update(|cx| act(&cwd, &tool, &args, path, session.entity_id(), cx)),
             Err(e) => Err(e),
         };
         std::thread::spawn(move || {
-            let done = job.and_then(|job| finish(&cwd, &args, tool != "show_character", job));
+            let done = job.and_then(|job| if tool == "character_export" { export(&cwd, &args, job) } else { finish(&cwd, &args, tool != "show_character", job) });
             let (text, error, picture) = match done {
                 Ok((text, picture)) => (text, false, picture),
                 Err(e) => (e, true, None),
@@ -72,6 +87,83 @@ pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Opt
         });
     })
     .detach();
+}
+
+/// The animations to go with an export: none, all, or those named.
+fn chosen_clips(list: &[(String, f32)], v: Option<&Value>) -> Result<Vec<usize>, String> {
+    let names: Vec<&str> = match v {
+        None | Some(Value::Null) => vec![],
+        Some(Value::String(s)) => s.split(',').collect(),
+        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().ok_or("animations are names.")).collect::<Result<_, _>>()?,
+        _ => return Err("animations is all, none, or names with commas between them.".into()),
+    };
+    let names: Vec<&str> = names.into_iter().map(str::trim).filter(|n| !n.is_empty()).collect();
+    match names[..] {
+        [one] if one.eq_ignore_ascii_case("none") => Ok(vec![]),
+        [one] if one.eq_ignore_ascii_case("all") => Ok((0..list.len()).collect()),
+        _ => {
+            let mut all = names.into_iter().map(|n| find_clip(list, n)).collect::<Result<Vec<_>, _>>()?;
+            let mut seen = std::collections::HashSet::new();
+            all.retain(|i| seen.insert(*i));
+            Ok(all)
+        }
+    }
+}
+
+/// Write a character as a GLB, and show what the file holds, read back from it.
+fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>), String> {
+    let Job::Tell { path, doc, said, .. } = job else { return Err("Nothing to export.".into()) };
+    let to = match text(args, "path") {
+        Some(p) => resolve(cwd, p),
+        None => export_path(&path),
+    };
+    if !to.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) {
+        return Err(format!("{} must end in .glb: that is the only kind written so far.", shown(cwd, &to)));
+    }
+    if to.exists() && flag(args, "replace") != Some(true) && !export::ours(&to) {
+        return Err(format!("{} is there already and isn't an exported character: give another path, or replace: true to write over it.", shown(cwd, &to)));
+    }
+    let whole = |key: &str, least: f32, most: f32| match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => number(v).filter(|n| (least..=most).contains(n)).map(Some).ok_or(format!("{key} is a number from {least} to {most}.")),
+    };
+    let triangles = whole("triangles", 3000.0, 1_000_000.0)?.map(|n| n as usize);
+    let texture = whole("texture", 256.0, 4096.0)?.map_or(2048, |n| n as u32);
+    let shots = if text(args, "views").is_some() { shots(args)?.unwrap_or_default() } else { ["front", "back", "face"].map(shot_of).into_iter().collect::<Result<_, _>>()? };
+    if shots.contains(&Shot::Panel) {
+        return Err("The pictures are of the file that is written, which the panel doesn't show: name angles.".into());
+    }
+    let clips = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?;
+    let chosen = chosen_clips(&clips.list(), args.get("animations"))?;
+    let mut human = Human::new(doc.settings);
+    human.dress(&doc.wear);
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen })?;
+    let total: usize = done.meshes.iter().map(|m| m.1).sum();
+    let mut out = said;
+    out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
+    if triangles.is_some_and(|t| total > t + t / 50) {
+        out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");
+    }
+    if let Some(credit) = done.files.get(1) {
+        out.push_str(&format!("Some of what it wears must be credited in the game. The lines are in {}:\n{}", shown(cwd, credit), credit_lines(credits(&doc.wear))));
+    }
+    if shots.is_empty() {
+        return Ok((out.trim_end().into(), None));
+    }
+    let mut model = wundur_render::gltf::load(&to)?;
+    for m in model.materials.iter_mut().filter(|m| m.alpha == Alpha::Blend) {
+        m.alpha = Alpha::Soft;
+    }
+    let sheet = picture(&human, Some(&model), None, &shots, light(args)?, None, 640)?;
+    let (file, names) = save_sheet(cwd, &path, "export", &sheet, &shots)?;
+    out.push_str(&format!("Picture of the file, read back, {}: {names}.", shown(cwd, &file)));
+    Ok((out, Some(file)))
+}
+
+/// Where a character is exported to unless told: beside it, by the same name.
+pub fn export_path(character: &Path) -> PathBuf {
+    let name = character.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    character.with_file_name(format!("{}.glb", name.strip_suffix(".character.json").unwrap_or(&name)))
 }
 
 /// What is left to do away from the window: facts and pictures.
@@ -150,6 +242,48 @@ fn new_path(cwd: &Path, args: &Value) -> Result<PathBuf, String> {
     }
     let dir = folder.map_or(cwd.to_path_buf(), |f| resolve(cwd, f));
     Ok(dir.join(format!("{slug}.character.json")))
+}
+
+/// Whether the pictures a call asks for can be drawn, and its tab turned as it says. Gives
+/// the animation it names and the character's own file of them, which takes longer to look in.
+/// `tab`: the character as an open tab has it.
+fn check(cwd: &Path, tool: &str, args: &Value, tab: Option<&CharacterDoc>) -> Result<Option<(Option<PathBuf>, String)>, String> {
+    if tool == "character_options" {
+        return Ok(None);
+    }
+    let turned = if tool == "show_character" { text(args, "view").map(shot_of).transpose()?.into_iter().collect() } else { shots(args)?.unwrap_or_default() };
+    light(args)?;
+    let path = if tool == "character_new" { new_path(cwd, args)? } else { named(cwd, args)? };
+    let shows = tool == "show_character" || !matches!(tool, "character_view" | "character_export") && flag(args, "show").unwrap_or(true);
+    if turned.contains(&Shot::Panel) && tab.is_none() && !shows {
+        return Err(NO_PANEL.into());
+    }
+    let Some(name) = text(args, "animation") else {
+        return if args.get("time").is_some_and(|t| !t.is_null()) { Err("time goes with animation: say which one.".into()) } else { Ok(None) };
+    };
+    if if tool == "show_character" { name.eq_ignore_ascii_case("none") } else { turned.is_empty() } {
+        return Ok(None);
+    }
+    // The one it will have once the call is done.
+    let given = args.get("animations").filter(|_| matches!(tool, "character_new" | "character_edit"));
+    let file = match given {
+        Some(v) => v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(|f| resolve(cwd, f)),
+        None if tool == "character_new" => None,
+        None => {
+            let dir = path.parent().unwrap_or(cwd);
+            match tab {
+                Some(doc) => doc.clips_path(dir),
+                None => CharacterDoc::read(&path)?.clips_path(dir),
+            }
+        }
+    };
+    Ok(Some((file, name.to_string())))
+}
+
+const NO_PANEL: &str = "The character isn't open in a tab, so there is no panel view: show_character opens it.";
+/// The animations in a file, and those that come with Wundur.
+fn clips_of(file: Option<&Path>) -> Result<Clips, String> {
+    file.map_or(Ok(Clips::built_in()), |f| Clips::load(f).map_err(|e| format!("Couldn't use {}: {e}", f.display())))
 }
 
 /// Make the file of a new character, and open the tab if it is wanted.
@@ -265,6 +399,9 @@ fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Conte
             Shot::Panel => {}
             Shot::From { part, yaw, pitch, .. } => v.look_at(part, yaw, pitch, cx),
         }
+    }
+    if let Some(light) = light(args)? {
+        v.light(light, cx);
     }
     let time = args.get("time").and_then(number);
     if let Some(name) = text(args, "animation") {
@@ -409,8 +546,7 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
     let wanted = text(args, "animation").map(|n| (n.to_string(), args.get("time").and_then(number))).or(in_panel.map(|(n, t)| (n, Some(t))));
     if let Some((name, time)) = wanted {
-        let file = doc.clips_path(dir).ok_or("The character has no animations: give it some with character_edit's animations (a GLB).")?;
-        let clips = Clips::load(&file).map_err(|e| format!("Couldn't use {}: {e}", file.display()))?;
+        let clips = clips_of(doc.clips_path(dir).as_deref())?;
         let list = clips.list();
         let i = find_clip(&list, &name)?;
         let time = time.unwrap_or(list[i].1 * 0.25).clamp(0.0, list[i].1);
@@ -420,18 +556,24 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     human.paint();
     let clip = loaded.as_ref().zip(play).map(|(c, (i, t))| (c, i, t));
     let tall = args.get("size").and_then(number).unwrap_or(640.0).clamp(256.0, 1024.0) as u32;
-    let sheet = picture(&human, clip, &shots, panel.as_ref(), tall)?;
+    let sheet = picture(&human, None, clip, &shots, light(args)?, panel.as_ref(), tall)?;
+    let (file, names) = save_sheet(cwd, &path, "character", &sheet, &shots)?;
+    out.push_str(&format!("Picture {}: {names}.", shown(cwd, &file)));
+    Ok((out, Some(file)))
+}
+
+/// Keep a sheet of pictures with the project's others; its file, and what it shows.
+fn save_sheet(cwd: &Path, character: &Path, kind: &str, sheet: &image::RgbImage, shots: &[Shot]) -> Result<(PathBuf, String), String> {
     let own = cwd.join(".wundur");
     std::fs::create_dir_all(own.join("looks")).map_err(|e| e.to_string())?;
     if !own.join(".gitignore").exists() {
         let _ = std::fs::write(own.join(".gitignore"), "*\n");
     }
-    let stem = path.file_name().map(|n| n.to_string_lossy().to_lowercase().replace(".character.json", "")).unwrap_or_default();
-    let file = own.join("looks").join(format!("{stem}.character.png"));
+    let stem = character.file_name().map(|n| n.to_string_lossy().to_lowercase().replace(".character.json", "")).unwrap_or_default();
+    let file = own.join("looks").join(format!("{stem}.{kind}.png"));
     sheet.save(&file).map_err(|e| format!("Couldn't save the picture: {e}"))?;
     let names: Vec<String> = shots.iter().map(Shot::name).collect();
-    out.push_str(&format!("Picture {}: {}.", shown(cwd, &file), names.join(", ")));
-    Ok((out, Some(file)))
+    Ok((file, names.join(", ")))
 }
 
 /// The animation a name means: all of it, else part of it.
@@ -482,6 +624,12 @@ fn shot_of(given: &str) -> Result<Shot, String> {
     Ok(Shot::From { part, yaw, pitch, name })
 }
 
+/// The light a call asks for, if it does.
+fn light(args: &Value) -> Result<Option<Rig>, String> {
+    let Some(name) = text(args, "light") else { return Ok(None) };
+    Rig::from_id(name).map(Some).ok_or_else(|| format!("There is no light \"{name}\". There are: {}.", Rig::ALL.map(Rig::id).join(", ")))
+}
+
 /// The views a call asks for. None: no picture.
 fn shots(args: &Value) -> Result<Option<Vec<Shot>>, String> {
     let given: Vec<String> = match args.get("views") {
@@ -501,21 +649,22 @@ fn shots(args: &Value) -> Result<Option<Vec<Shot>>, String> {
 }
 
 /// The shots side by side, `tall` pixels each.
-fn picture(human: &Human, clip: Option<(&Clips, usize, f32)>, shots: &[Shot], panel: Option<&Panel>, tall: u32) -> Result<image::RgbImage, String> {
+/// `file`: what was written of them, to draw instead.
+fn picture(human: &Human, file: Option<&Model>, clip: Option<(&Clips, usize, f32)>, shots: &[Shot], light: Option<Rig>, panel: Option<&Panel>, tall: u32) -> Result<image::RgbImage, String> {
     let wide = tall * 4 / 5;
     let (across, down) = (shots.len().min(ACROSS) as u32, shots.len().div_ceil(ACROSS) as u32);
     let mut sheet = image::RgbImage::from_pixel(across * wide, down * tall, image::Rgb([150, 152, 156]));
     let mut r = crate::model_view::renderer();
-    let scene = human.pose(clip);
+    let scene = file.map_or_else(|| human.pose(clip), |m| wundur_render::pose::pose(m, None));
     for (n, shot) in shots.iter().enumerate() {
         let (orbit, part, look, w, h) = match shot {
-            Shot::From { part, yaw, pitch, .. } => (part.orbit(human.height(), *yaw, *pitch), *part, Look { floor: true, ..Default::default() }, wide, tall),
+            Shot::From { part, yaw, pitch, .. } => (part.orbit(human.height(), *yaw, *pitch), *part, Look { floor: true, light: light.unwrap_or(Rig::Neutral), ..Default::default() }, wide, tall),
             Shot::Panel => {
-                let p = panel.ok_or("The character isn't open in a tab, so there is no panel view: show_character opens it.")?;
+                let p = panel.ok_or(NO_PANEL)?;
                 // Its own shape, as large as fits.
                 let (pw, ph) = (p.size.0.max(1) as f32, p.size.1.max(1) as f32);
                 let k = (wide as f32 / pw).min(tall as f32 / ph);
-                (p.orbit, if p.face { Part::Face } else { Part::Body }, p.look, ((pw * k) as u32).max(1), ((ph * k) as u32).max(1))
+                (p.orbit, if p.face { Part::Face } else { Part::Body }, Look { light: light.unwrap_or(p.look.light), ..p.look }, ((pw * k) as u32).max(1), ((ph * k) as u32).max(1))
             }
         };
         let (yaw, pitch) = if let Shot::From { yaw, pitch, .. } = shot { (*yaw, *pitch) } else { crate::character_view::HOME };
@@ -523,7 +672,7 @@ fn picture(human: &Human, clip: Option<(&Clips, usize, f32)>, shots: &[Shot], pa
         if clip.is_some() {
             seen.target += part.moved(human, &scene);
         }
-        let img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: w, height: h, look, best: true });
+        let img = r.render(file.unwrap_or(&human.model), &scene, &seen.camera(), &FrameSpec { width: w, height: h, look, best: true });
         let (x0, y0) = ((n % ACROSS) as u32 * wide + (wide - w) / 2, (n / ACROSS) as u32 * tall + (tall - h) / 2);
         for (x, y, p) in img.enumerate_pixels() {
             sheet.put_pixel(x0 + x, y0 + y, image::Rgb([p[0], p[1], p[2]]));
@@ -546,14 +695,23 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
             out.push_str(&format!("{} {} to {}, {}: {}\n", s.id, s.min, s.max, s.usual, s.label));
         }
     }
-    if what == "animations" {
-        let path = named(cwd, args)?;
-        let file = CharacterDoc::read(&path)?.clips_path(path.parent().unwrap_or(cwd)).ok_or("The character has no animations: give it some with character_edit's animations (a GLB).")?;
-        let clips = Clips::load(&file).map_err(|e| format!("Couldn't use {}: {e}", file.display()))?;
-        return Ok(clips.list().iter().map(|(n, s)| format!("{n} ({s:.2} s)\n")).collect());
+    if matches!(what, "all" | "animations") {
+        let file = match text(args, "character") {
+            Some(_) => {
+                let path = named(cwd, args)?;
+                CharacterDoc::read(&path)?.clips_path(path.parent().unwrap_or(cwd))
+            }
+            None => None,
+        };
+        out.push_str("\nAnimations (name: seconds)\n");
+        out.extend(clips_of(file.as_deref())?.list().iter().map(|(n, s)| format!("{n}: {s:.2}\n")));
     }
     for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {
-        let note = if is_clothes(slot) { "usual: nothing; color: its own unless given" } else { "color: a hair colour, brows follow the hair" };
+        let note = match *slot {
+            "eyes" => "always there; color: the iris, its own unless given",
+            _ if is_clothes(slot) => "usual: nothing; color: its own unless given",
+            _ => "color: a hair colour, brows follow the hair",
+        };
         out.push_str(&format!("\n{label}: wear.{slot} ({note})\n"));
         for i in items().iter().filter(|i| i.slot == *slot) {
             out.push_str(&format!("{}: {}{}{}\n", i.id, i.name, if i.id == *usual { " (usual)" } else { "" }, if i.needs_credit() { format!(" [must credit {}, {}]", i.author, i.licence) } else { String::new() }));
@@ -681,6 +839,62 @@ mod tests {
         assert!(find_clip(&list, "jump").unwrap_err().contains("Walk_Fast"));
     }
 
+    /// Nothing may be written by a call that then can't draw what it was asked for.
+    #[test]
+    fn a_call_that_cannot_be_answered_is_refused_before_it_changes_anything() {
+        let cwd = std::env::temp_dir().join(format!("wundur-character-check-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        CharacterDoc::default().write(&cwd.join("a.character.json")).unwrap();
+        std::fs::write(cwd.join("walks.glb"), "not a glb").unwrap();
+        let try_it = |tool: &str, mut args: Value, tab: Option<&CharacterDoc>| {
+            args["character"] = json!("a.character.json");
+            args["name"] = json!("b");
+            check(&cwd, tool, &args, tab)
+        };
+        for tool in ["character_new", "character_edit", "character_view"] {
+            assert!(try_it(tool, json!({ "settings": { "jaw": 0.5 }, "views": "front, back upper" }), None).unwrap_err().contains("back upper"), "{tool}");
+            assert_eq!(try_it(tool, json!({ "animation": "walk" }), None), Ok(Some((None, "walk".into()))), "{tool}");
+            assert!(try_it(tool, json!({ "time": 1 }), None).unwrap_err().contains("animation"), "{tool}");
+            assert!(try_it(tool, json!({ "light": "disco" }), None).unwrap_err().contains("neutral"), "{tool}");
+            assert_eq!(try_it(tool, json!({ "views": "face left, legs back", "light": "sunset" }), None), Ok(None));
+        }
+        assert!(try_it("show_character", json!({ "view": "elbow" }), None).is_err());
+        assert_eq!(try_it("show_character", json!({ "animation": "none" }), None), Ok(None));
+        assert!(try_it("character_edit", json!({ "views": "panel", "show": false }), None).unwrap_err().contains("show_character"));
+        assert_eq!(try_it("character_edit", json!({ "views": "panel", "show": false }), Some(&CharacterDoc::default())), Ok(None));
+        // The file it will have by then, or that the tab has.
+        let (file, name) = try_it("character_edit", json!({ "animations": "walks.glb", "animation": "walk" }), None).unwrap().unwrap();
+        assert_eq!((file.clone(), name.as_str()), (Some(cwd.join("walks.glb")), "walk"));
+        assert!(clips_of(file.as_deref()).err().unwrap().contains("walks.glb"));
+        assert!(find_clip(&clips_of(None).unwrap().list(), "crouch").is_ok());
+        let tab = CharacterDoc { clips: Some("tab.glb".into()), ..Default::default() };
+        assert_eq!(try_it("character_view", json!({ "animation": "walk" }), Some(&tab)).unwrap().unwrap().0, Some(cwd.join("tab.glb")));
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn an_export_is_checked_first_and_writes_over_only_its_own() {
+        let cwd = std::env::temp_dir().join(format!("wundur-character-export-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let doc = try_change(&CharacterDoc::default(), json!({ "wear": { "top": "janexx_old_female_sweater" } })).unwrap();
+        let run = |args: Value| export(&cwd, &args, Job::Tell { path: cwd.join("ada.character.json"), doc: Box::new(doc.clone()), panel: None, said: String::new() });
+        for (args, says) in [
+            (json!({ "path": "ada.fbx" }), ".glb"),
+            (json!({ "triangles": 12 }), "triangles"),
+            (json!({ "animations": "idle, moonwalk" }), "moonwalk"),
+        ] {
+            assert!(run(args).unwrap_err().contains(says));
+        }
+        assert!(!cwd.join("ada.glb").exists());
+        let (text, pic) = run(json!({ "animations": "idle, walk, idle", "triangles": 15000 })).unwrap();
+        assert!(text.contains("ada.glb") && text.contains("2 animations") && text.contains("ada.credits.txt"), "{text}");
+        assert!(pic.unwrap().is_file() && std::fs::read_to_string(cwd.join("ada.credits.txt")).unwrap().contains("CC BY"));
+        run(json!({ "views": "none" })).unwrap();
+        std::fs::write(cwd.join("other.glb"), "something else").unwrap();
+        assert!(run(json!({ "path": "other.glb" })).unwrap_err().contains("replace"));
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
     #[test]
     fn the_answer_has_the_facts_the_credits_and_a_picture() {
         let cwd = std::env::temp_dir().join(format!("wundur-character-tools-{}", std::process::id()));
@@ -693,7 +907,8 @@ mod tests {
         assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
         let panel = Panel { orbit: None, face: false, clip: None, look: Look::default(), size: (800, 400) };
         assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
-        assert!(finish(&cwd, &json!({ "animation": "walk" }), true, job(None)).unwrap_err().contains("no animations"));
+        assert!(finish(&cwd, &json!({ "animation": "walk", "views": "front", "size": 256 }), true, job(None)).unwrap().0.contains("Posed as in Walk at"));
+        assert!(finish(&cwd, &json!({ "animation": "cartwheel" }), true, job(None)).unwrap_err().contains("Crouch walk"));
         assert_eq!(finish(&cwd, &json!({ "views": "none" }), true, job(None)).unwrap().1, None);
         let _ = std::fs::remove_dir_all(&cwd);
         let all = options(&cwd, &json!({})).unwrap();

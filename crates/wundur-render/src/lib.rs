@@ -9,6 +9,7 @@
 
 pub mod export;
 mod font;
+pub mod glb;
 pub mod gltf;
 #[cfg(feature = "gpu")]
 pub mod gpu;

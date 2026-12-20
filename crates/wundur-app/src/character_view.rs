@@ -20,13 +20,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, Settings, Wear, is_clothes};
-use wundur_render::Look;
+use wundur_human::{CharacterDoc, Clips, Color, Human, export, SLIDERS, SLOTS, Settings, Wear, is_clothes, own_colors};
+use wundur_render::{Look, Rig};
 use wundur_render::view::{FrameSpec, Orbit};
 
 use crate::character_tools::{Panel as Seen, find_clip};
 use crate::actions::{PoseRedo, PoseUndo, Save};
-use crate::model_view::{last_look, renderer, thousands};
+use crate::model_view::{look_of, renderer, saved_look, thousands};
 use crate::panels::{LIST_SMALL, section_header};
 
 /// Whether `path` is a character file.
@@ -73,7 +73,8 @@ struct Frame {
 
 enum Ask {
     Frame(Box<Frame>),
-    Clips(PathBuf),
+    /// The file of its own animations (None: only those that come with Wundur).
+    Clips(Option<PathBuf>),
 }
 
 enum Answer {
@@ -107,6 +108,9 @@ const HAIR: [[u8; 3]; 12] = [
     [52, 92, 150],
 ];
 
+/// Eyes' colours to start from.
+const IRIS: [[u8; 3]; 8] = [[58, 34, 20], [92, 58, 32], [128, 92, 48], [104, 110, 62], [78, 104, 78], [74, 106, 136], [116, 150, 178], [126, 134, 138]];
+
 /// Colours for clothes to start from.
 const CLOTH: [[u8; 3]; 12] = [
     [30, 30, 34],
@@ -133,6 +137,12 @@ fn chosen(c: Hsla) -> Color {
     Color([c.r, c.g, c.b].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
+/// The look last chosen in a character's tab: at first, light that shows colours as they are.
+fn last_look(cx: &App) -> Look {
+    let saved = cx.try_global::<crate::AppSettings>().and_then(|s| s.0.borrow().character_viewer.clone());
+    saved.map_or(Look { floor: true, light: Rig::Neutral, ..Default::default() }, |l| look_of(&l))
+}
+
 pub struct CharacterView {
     pub path: PathBuf,
     focus: FocusHandle,
@@ -155,6 +165,8 @@ pub struct CharacterView {
     agent_made: Vec<CharacterDoc>,
     ask: mpsc::Sender<Ask>,
     clips: Vec<(String, f32)>,
+    /// The file of its own animations is being read.
+    reading: bool,
     clip: Option<usize>,
     /// An animation to show (and where in it to stop) once they are read.
     wanted: Option<(String, Option<f32>)>,
@@ -183,6 +195,10 @@ pub struct CharacterView {
     /// How far down the panel is.
     scroll: ScrollHandle,
     note: Option<String>,
+    /// Whether an export takes the animations along.
+    with_clips: bool,
+    /// A file is being written.
+    exporting: bool,
     player: Option<Task<()>>,
     _draw: Task<()>,
     _subs: Vec<Subscription>,
@@ -192,20 +208,23 @@ pub struct CharacterView {
 fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
     let mut r = renderer();
     let mut human: Option<Human> = None;
-    let mut clips: Option<Clips> = None;
+    let mut clips = Clips::built_in();
     while let Ok(first) = asks.recv() {
         let mut newest = None;
         for ask in std::iter::once(first).chain(asks.try_iter()) {
             match ask {
                 Ask::Frame(f) => newest = Some(*f),
-                Ask::Clips(path) => {
+                Ask::Clips(None) => {
+                    clips = Clips::built_in();
+                    newest = newest.map(|f: Frame| Frame { clip: None, ..f });
+                }
+                Ask::Clips(Some(path)) => {
                     let read = Clips::load(&path);
                     let said = read.as_ref().map(Clips::list).map_err(|e| format!("Couldn't use {}: {e}", path.display()));
-                    if let Ok(c) = read {
-                        clips = Some(c);
-                        // What was asked before names another file's animations.
-                        newest = newest.map(|f: Frame| Frame { clip: None, ..f });
-                    }
+                    // Those that come with Wundur are there whatever the file is.
+                    clips = read.unwrap_or_else(|_| Clips::built_in());
+                    // What was asked before names another file's animations.
+                    newest = newest.map(|f: Frame| Frame { clip: None, ..f });
                     if answers.send_blocking(Answer::Clips(said)).is_err() {
                         return;
                     }
@@ -218,7 +237,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         human.set(f.settings);
         human.dress(&f.wear);
         human.paint();
-        let clip = clips.as_ref().and_then(|c| f.clip.filter(|(i, _)| *i < c.list().len()).map(|(i, t)| (c, i, t)));
+        let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
         let scene = human.pose(clip);
         let home = || Orbit::fit(&human.pose(None), f.from.0, f.from.1, f.width as f32 / f.height as f32);
         let orbit = f.orbit.unwrap_or_else(home);
@@ -305,7 +324,7 @@ impl CharacterView {
                 }
             }
         });
-        let v = Self {
+        let mut v = Self {
             focus: cx.focus_handle(),
             saved: doc.clone(),
             doc,
@@ -320,7 +339,8 @@ impl CharacterView {
             agent_saw: None,
             agent_made: vec![],
             ask,
-            clips: vec![],
+            clips: Clips::built_in().list(),
+            reading: false,
             clip: None,
             wanted: None,
             time: 0.0,
@@ -329,7 +349,7 @@ impl CharacterView {
             orbit: None,
             from: HOME,
             part: Part::Body,
-            look: Look { floor: true, ..last_look(cx) },
+            look: last_look(cx),
             frame: None,
             size: (0, 0),
             narrow: false,
@@ -341,6 +361,8 @@ impl CharacterView {
             height: 1.65,
             folded: vec![],
             note: None,
+            with_clips: true,
+            exporting: false,
             player: None,
             _draw,
             _subs: subs,
@@ -358,10 +380,10 @@ impl CharacterView {
         self.doc != self.saved
     }
 
-    fn read_clips(&self) {
-        if let Some(p) = self.doc.clips_path(&self.dir()) {
-            let _ = self.ask.send(Ask::Clips(p));
-        }
+    fn read_clips(&mut self) {
+        let file = self.doc.clips_path(&self.dir());
+        self.reading = file.is_some();
+        let _ = self.ask.send(Ask::Clips(file));
     }
 
     // ------------------------------------------------------------------ changes
@@ -444,7 +466,7 @@ impl CharacterView {
         }
         self.show_colors(None, window, cx);
         if self.doc.clips != old.clips {
-            (self.clips, self.clip) = (vec![], None);
+            (self.clips, self.clip) = (Clips::built_in().list(), None);
             self.pause(cx);
             self.read_clips();
         }
@@ -490,6 +512,53 @@ impl CharacterView {
             Err(e) => format!("Couldn't save: {e}"),
         });
         cx.notify();
+    }
+
+    /// Ask where, and write the character as a GLB of at most `triangles`.
+    fn pick_export(&mut self, triangles: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let to = crate::character_tools::export_path(&self.path);
+        let name = to.file_name().map(|n| n.to_string_lossy().to_string());
+        let picked = cx.prompt_for_new_path(to.parent().unwrap_or(Path::new(".")), name.as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else { return };
+            let _ = this.update(cx, |v, cx| v.export(to, triangles, cx));
+        })
+        .detach();
+    }
+
+    fn export(&mut self, to: PathBuf, triangles: Option<usize>, cx: &mut Context<Self>) {
+        if self.exporting || self.failed.is_some() {
+            return;
+        }
+        self.exporting = true;
+        self.note = Some("Exporting…".into());
+        cx.notify();
+        let (doc, own, with_clips) = (self.doc.clone(), self.doc.clips_path(&self.dir()), self.with_clips);
+        let to = if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) { to } else { PathBuf::from(format!("{}.glb", to.display())) };
+        let work = cx.background_spawn(async move {
+            let clips = own.map_or(Ok(Clips::built_in()), |f| Clips::load(&f).map_err(|e| format!("couldn't use {}: {e}", f.display())))?;
+            let mut human = Human::new(doc.settings);
+            human.dress(&doc.wear);
+            let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen }).map(|e| (to, e))
+        });
+        cx.spawn(async move |this, cx| {
+            let done: Result<_, String> = work.await;
+            let _ = this.update(cx, |v, cx| {
+                v.exporting = false;
+                v.note = Some(match done {
+                    Ok((to, e)) => {
+                        cx.reveal_path(&to);
+                        let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        let credits = if e.files.len() > 1 { ", with the credits its game must give beside it" } else { "" };
+                        format!("Exported {name}: {:.1} MB, {} triangles{credits}", e.bytes as f32 / 1e6, e.meshes.iter().map(|m| m.1).sum::<usize>())
+                    }
+                    Err(e) => format!("Couldn't export: {e}"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn use_clips(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -594,6 +663,7 @@ impl CharacterView {
                 self.drawn += 1;
             }
             Answer::Clips(Ok(list)) => {
+                self.reading = false;
                 self.clips = list;
                 if let Some((name, time)) = self.wanted.take() {
                     if let Err(e) = self.play_named(&name, time, window, cx) {
@@ -605,7 +675,7 @@ impl CharacterView {
                 self.choose(Some(walk), window, cx);
             }
             Answer::Clips(Err(e)) => {
-                (self.clips, self.clip, self.wanted) = (vec![], None, None);
+                (self.clips, self.clip, self.wanted, self.reading) = (Clips::built_in().list(), None, None, false);
                 self.pause(cx);
                 self.note = Some(e);
             }
@@ -622,6 +692,24 @@ impl CharacterView {
 
     fn look_from(&mut self, yaw: f32, pitch: f32, close: bool, cx: &mut Context<Self>) {
         self.look_at(if close { Part::Face } else { Part::Body }, yaw, pitch, cx);
+    }
+
+    /// Light them another way, here only.
+    pub fn light(&mut self, light: Rig, cx: &mut Context<Self>) {
+        self.look.light = light;
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// The person's choice of look: the next tab opens with it.
+    fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
+        self.look = look;
+        if let Some(settings) = cx.try_global::<crate::AppSettings>().map(|s| s.0.clone()) {
+            settings.borrow_mut().character_viewer = Some(saved_look(look));
+            let _ = settings.borrow().save();
+        }
+        self.request(cx);
+        cx.notify();
     }
 
     /// Look at a part of them from an angle (0 is from the front, 90 from their left).
@@ -692,10 +780,7 @@ impl CharacterView {
             self.choose(None, window, cx);
             return Ok(());
         }
-        if self.doc.clips.is_none() {
-            return Err("The character has no animations: give it some with character_edit's animations (a GLB).".into());
-        }
-        if self.clips.is_empty() {
+        if self.reading {
             self.wanted = Some((name.into(), time));
             return Ok(());
         }
@@ -750,7 +835,7 @@ impl CharacterView {
             "wear" | "paint" => {
                 let Some(i) = SLOTS.iter().position(|s| s.0 == two.0) else { return format!("no slot {}", two.0) };
                 let what = two.1.trim();
-                if cmd == "paint" && what == "none" && is_clothes(two.0) {
+                if cmd == "paint" && what == "none" && own_colors(two.0) {
                     self.uncolor(i, window, cx);
                 } else if cmd == "paint" {
                     let Some(c) = Color::parse(what) else { return format!("no colour {what}") };
@@ -786,11 +871,18 @@ impl CharacterView {
                 }
                 self.request(cx);
             }
+            "light" => match Rig::from_id(arg) {
+                Some(light) => self.set_look(Look { light, ..self.look }, cx),
+                None => return format!("no light \"{arg}\" ({})", Rig::ALL.map(Rig::id).join(", ")),
+            },
+            "dark" => self.set_look(Look { dark: !self.look.dark, ..self.look }, cx),
+            "fixed" => self.set_look(Look { fixed_light: !self.look.fixed_light, ..self.look }, cx),
             "face" => self.look_from(20.0, 4.0, true, cx),
             "body" => self.look_from(0.0, 0.0, false, cx),
             "undo" => self.undo(window, cx),
             "redo" => self.redo(window, cx),
             "save" => self.save(cx),
+            "export" => self.export(PathBuf::from(two.0), two.1.trim().parse().ok(), cx),
             "state" => {}
             other => return format!("unknown character command {other}"),
         }
@@ -826,12 +918,17 @@ impl CharacterView {
                         let _ = me.update(cx, |v, cx| v.choose(to, window, cx));
                     }
                 };
-                menu = menu.item(PopupMenuItem::new("Standing").checked(chosen.is_none()).on_click(pick(None)));
+                menu = menu.scrollable(true).item(PopupMenuItem::new("Standing").checked(chosen.is_none()).on_click(pick(None)));
+                // A file's own come first.
+                let own = clips.len() - Clips::built_in().list().len();
                 for (i, (name, len)) in clips.iter().enumerate() {
+                    if i == own {
+                        menu = menu.separator();
+                    }
                     menu = menu.item(PopupMenuItem::new(format!("{name}  ({len:.2}s)")).checked(chosen == Some(i)).on_click(pick(Some(i))));
                 }
                 let me = me.clone();
-                menu.separator().item(PopupMenuItem::new("Animations from a GLB…").on_click(move |_, window, cx| {
+                menu.separator().item(PopupMenuItem::new("Your own, from a GLB…").on_click(move |_, window, cx| {
                     let _ = me.update(cx, |v, cx| v.pick_clips(window, cx));
                 }))
             }),
@@ -850,18 +947,53 @@ impl CharacterView {
                 .child(div().flex_none().w(px(120.)).child(Slider::new(&self.scrub)))
                 .child(div().text_xs().text_color(muted).w(px(78.)).child(format!("{:.2} / {:.2}s", self.time, self.clip_len())));
         }
+        let (look, me) = (self.look, cx.entity().downgrade());
+        let light = Button::new("cv-light").ghost().xsmall().label(look.light.label()).dropdown_caret(true).tooltip("The light on them").dropdown_menu(move |mut menu, _, _| {
+            let pick = |to: Look| {
+                let me = me.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |v, cx| v.set_look(to, cx));
+                }
+            };
+            for light in std::iter::once(Rig::Neutral).chain(Rig::ALL.into_iter().filter(|l| *l != Rig::Neutral)) {
+                let name = if light == Rig::Neutral { "Neutral  (colours as they are)" } else { light.label() };
+                menu = menu.item(PopupMenuItem::new(name).checked(look.light == light).on_click(pick(Look { light, ..look })));
+            }
+            menu.separator()
+                .item(PopupMenuItem::new("Light stays put as the view turns").checked(look.fixed_light).on_click(pick(Look { fixed_light: !look.fixed_light, ..look })))
+                .item(PopupMenuItem::new("Dark backdrop").checked(look.dark).on_click(pick(Look { dark: !look.dark, ..look })))
+        });
+        let (with_clips, me) = (self.with_clips, cx.entity().downgrade());
+        let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some()).tooltip("Write them as a rigged GLB for a game engine").dropdown_menu(move |mut menu, _, _| {
+            for (name, triangles) in [("GLB, full detail…", None), ("GLB, 25,000 triangles…", Some(25_000)), ("GLB, 15,000 triangles…", Some(15_000))] {
+                let me = me.clone();
+                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.pick_export(triangles, window, cx));
+                }));
+            }
+            let me = me.clone();
+            menu.separator().item(PopupMenuItem::new("With all the animations").checked(with_clips).on_click(move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.with_clips = !v.with_clips;
+                    cx.notify();
+                });
+            }))
+        });
         let dirty = self.dirty();
         let right = div()
             .flex()
-            .flex_none()
+            .flex_wrap()
+            .min_w_0()
             .items_center()
             .gap_0p5()
+            .child(light)
             .child(Button::new("cv-body").ghost().xsmall().label("Body").tooltip("Frame the whole body (or double-click)").on_click(cx.listener(|v, _, _, cx| v.look_from(0.0, 0.0, false, cx))))
             .child(Button::new("cv-face").ghost().xsmall().label("Face").tooltip("Look closely at the face").on_click(cx.listener(|v, _, _, cx| v.look_from(20.0, 4.0, true, cx))))
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(border))
             .child(Button::new("cv-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty() && self.before.is_none()).on_click(cx.listener(|v, _, window, cx| v.undo(window, cx))))
             .child(Button::new("cv-redo").ghost().xsmall().icon(I::Redo2).tooltip("Redo (Shift+Cmd+Z)").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.redo(window, cx))))
-            .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))));
+            .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))))
+            .child(export);
         div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
     }
 
@@ -892,7 +1024,7 @@ impl CharacterView {
             (Some(w), _) => format!("{} (missing)", w.id),
         };
         let (me, now) = (cx.entity().downgrade(), worn.as_ref().map(|w| w.id.clone()));
-        let colored = is_clothes(slot) && worn.as_ref().is_some_and(|w| w.color.is_some());
+        let colored = own_colors(slot) && worn.as_ref().is_some_and(|w| w.color.is_some());
         let pick = Button::new(("cv-wear", i)).ghost().xsmall().label(name).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
             let choice = |name: String, id: Option<&'static str>| {
                 let me = me.clone();
@@ -900,7 +1032,10 @@ impl CharacterView {
                     let _ = me.update(cx, |v, cx| v.put_on(slot, id, window, cx));
                 })
             };
-            menu = menu.scrollable(true).item(choice("None".into(), None));
+            menu = menu.scrollable(true);
+            if slot != "eyes" {
+                menu = menu.item(choice("None".into(), None));
+            }
             if colored {
                 let me = me.clone();
                 menu = menu.item(PopupMenuItem::new("Original colours").on_click(move |_, window, cx| {
@@ -920,8 +1055,12 @@ impl CharacterView {
             }
             menu
         });
-        let start = if is_clothes(slot) { CLOTH } else { HAIR };
-        let color = ColorPicker::new(&self.colors[i]).xsmall().featured_colors(start.map(|c| shown(Color(c))).to_vec()).accessibility_label(format!("{label} colour"));
+        let start = match slot {
+            "eyes" => IRIS.to_vec(),
+            _ if is_clothes(slot) => CLOTH.to_vec(),
+            _ => HAIR.to_vec(),
+        };
+        let color = ColorPicker::new(&self.colors[i]).xsmall().featured_colors(start.into_iter().map(|c| shown(Color(c))).collect()).accessibility_label(format!("{label} colour"));
         // In the colours it was made in, there is no one colour to show.
         let color = if worn.as_ref().is_some_and(|w| w.color.is_none()) { color.icon(gpui_kit::assets::IconName::Palette) } else { color };
         div()
@@ -944,7 +1083,7 @@ impl CharacterView {
         let mut groups: Vec<&'static str> = SLIDERS.iter().map(|x| x.group).collect();
         groups.dedup();
         let mut rows: Vec<AnyElement> = vec![];
-        if self.group(0, "Hair, brows and lashes", &mut rows, cx) {
+        if self.group(0, "Hair and eyes", &mut rows, cx) {
             rows.extend((0..SLOTS.len()).rev().filter(|i| !is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
         }
         if self.group(1, "Clothes", &mut rows, cx) {
@@ -1207,7 +1346,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), orbit: None, from: HOME, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
-        ask.send(Ask::Clips("/nowhere/walks.glb".into())).unwrap();
+        ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
         drop(ask);
         draw(asks, answer);
@@ -1264,10 +1403,10 @@ mod tests {
         run(&v, "wear hair braid01", cx);
         run(&v, "paint hair #c08040", cx);
         run(&v, "wear lashes none", cx);
-        assert_eq!(wears(cx), ["eyebrow001 #906030", "braid01 #c08040"]);
+        assert_eq!(wears(cx), ["brown -", "eyebrow001 #906030", "braid01 #c08040"]);
         cx.update(|cx| {
             assert_eq!(v.read(cx).undo.len(), steps + 3);
-            assert_eq!(v.read(cx).colors[0].read(cx).value().map(super::chosen).unwrap().to_string(), "#906030");
+            assert_eq!(v.read(cx).colors[1].read(cx).value().map(super::chosen).unwrap().to_string(), "#906030");
         });
         assert!(run(&v, "wear hair wig99", cx).starts_with("no hair"));
         run(&v, "save", cx);
@@ -1276,22 +1415,26 @@ mod tests {
             run(&v, "undo", cx);
         }
         assert_eq!(wears(cx), usual);
-        cx.update(|cx| assert_eq!(v.read(cx).colors[2].read(cx).value().map(super::chosen).unwrap().to_string(), "#4a3021"));
+        cx.update(|cx| assert_eq!(v.read(cx).colors[3].read(cx).value().map(super::chosen).unwrap().to_string(), "#4a3021"));
         // Clothes: a whole-body piece takes the place of both halves; a colour can be taken off
         // again; what must be credited is.
         run(&v, "wear top janexx_old_female_sweater", cx);
         run(&v, "wear bottom cortu_jeans_shorts", cx);
         run(&v, "paint top #203040", cx);
-        assert_eq!(wears(cx)[3..], ["janexx_old_female_sweater #203040", "cortu_jeans_shorts -"]);
+        assert_eq!(wears(cx)[4..], ["janexx_old_female_sweater #203040", "cortu_jeans_shorts -"]);
         let owed = run(&v, "credits", cx);
         assert!(owed.lines().count() == 1 && owed.contains("janexx") && owed.contains("CC BY"), "{owed}");
         run(&v, "paint top none", cx);
-        assert_eq!(wears(cx)[3], "janexx_old_female_sweater -");
+        assert_eq!(wears(cx)[4], "janexx_old_female_sweater -");
+        run(&v, "paint eyes #406040", cx);
+        assert_eq!(wears(cx)[0], "brown #406040");
+        run(&v, "paint eyes none", cx);
+        assert_eq!(wears(cx)[0], "brown -");
         run(&v, "wear whole male_worksuit01", cx);
-        assert_eq!(wears(cx)[3..], ["male_worksuit01 -"]);
+        assert_eq!(wears(cx)[4..], ["male_worksuit01 -"]);
         assert_eq!(run(&v, "credits", cx), "");
         run(&v, "undo", cx);
-        assert_eq!(wears(cx).len(), 5);
+        assert_eq!(wears(cx).len(), 6);
         // An agent's change is a step of its own, saved with what the person had moved; what
         // else writes the file is taken in, and undo has what wasn't saved.
         run(&v, "set age 33", cx);

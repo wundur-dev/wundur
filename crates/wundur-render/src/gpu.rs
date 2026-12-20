@@ -82,6 +82,7 @@ struct FrameU {
     light: [[f32; 4]; 3],
     /// Each light's colour times its strength.
     light_col: [[f32; 4]; 3],
+    /// Direction to the key light, w: the tone curve that keeps colours.
     key: [f32; 4],
     /// Sky colour, w: ambient.
     sky: [f32; 4],
@@ -147,8 +148,8 @@ struct Gpu {
 }
 
 struct Loaded {
-    /// The model, its materials' colours, and its textures.
-    key: (usize, Vec<Vec4>, Vec<Option<u64>>),
+    /// The model, its materials, and its textures.
+    key: (usize, Vec<Material>, Vec<Option<u64>>),
     /// Per material (and one more: glTF's default material).
     mats: Vec<wgpu::BindGroup>,
 }
@@ -303,7 +304,7 @@ impl Shared {
 impl Gpu {
     /// Upload `model`'s textures and materials, unless it's the one already uploaded.
     fn load(&mut self, model: &Model) {
-        let key = (model as *const Model as usize, model.materials.iter().map(|m| m.base).collect::<Vec<_>>(), model.images.iter().map(|t| t.as_ref().map(|t| t.id)).collect());
+        let key = (model as *const Model as usize, model.materials.clone(), model.images.iter().map(|t| t.as_ref().map(|t| t.id)).collect());
         if self.loaded.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
@@ -451,7 +452,7 @@ impl Gpu {
             eye: b.eye.extend(1.0).to_array(),
             light,
             light_col,
-            key: lights.key.extend(0.0).to_array(),
+            key: lights.key.extend(if lights.true_color { 1.0 } else { 0.0 }).to_array(),
             sky,
             ground,
             key_col,
