@@ -19,6 +19,7 @@
 //! - [`outbox`]: messages sent while the agent works, waiting their turn;
 //! - [`summary`]: turn summaries from a language model server the person chose;
 //! - [`skill_install`]: installing skills from git repositories;
+//! - [`shipped_skills`]: the skills that come with Wundur;
 //! - [`table`]: a table from a reply, as CSV or as Markdown to copy.
 
 pub mod account;
@@ -64,6 +65,7 @@ pub mod sandbox;
 pub mod secrets;
 pub mod save;
 pub mod settings;
+pub mod shipped_skills;
 pub mod skill_install;
 pub mod skills;
 pub mod slash;
