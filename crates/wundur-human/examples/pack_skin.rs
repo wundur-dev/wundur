@@ -1,5 +1,5 @@
 //! `cargo run -p wundur-human --release --example pack_skin -- <skins dir> <out dir>`: makes
-//! `skin-lines.jpg`, `skin-flush.png` and `skin-spots.bin` (read by `src/skin.rs`) from
+//! `skin-lines.jpg`, `skin-flush.png`, `skin-surface.jpg` and `skin-spots.bin` (read by `src/skin.rs`) from
 //! MakeHuman's CC0 skins and the packed body.
 
 use std::path::Path;
@@ -49,6 +49,151 @@ fn detail(img: &image::RgbImage) -> Vec<f32> {
     let n = N as u32;
     let around = resize(&resize(&log, n / 24, n / 24, FilterType::Triangle), n, n, FilterType::CatmullRom);
     log.iter().zip(around.iter()).map(|(a, b)| a - b).collect()
+}
+
+/// `skin-surface.jpg`: what the skin is like to the touch, as three grey pictures one under
+/// the other. Its relief (pores, knuckles, the lips' lines) at full size; then, at half size
+/// side by side, how rough it is and how little of what is around reaches it.
+fn surface(body: &Body, places: &[Option<Vec3>], plain: &image::RgbImage, eye: Vec3, out: &Path) {
+    let skin = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+    let at = |v: u32| body.base[body.verts[v as usize] as usize];
+    // How far into the open each position looks: rays that go 3.5 cm without meeting anything.
+    // Short, so it holds in any pose.
+    const FAR: f32 = 0.35;
+    let tris: Vec<([Vec3; 3], Vec3, f32)> = body.parts.iter().flat_map(|p| body.indices[p.start..p.start + p.len].as_chunks::<3>().0).map(|t| {
+        let p = t.map(at);
+        let mid = (p[0] + p[1] + p[2]) / 3.0;
+        (p, mid, p.iter().map(|q| q.distance(mid)).fold(0.0, f32::max))
+    }).collect();
+    let mut normals = vec![Vec3::ZERO; body.base.len()];
+    for t in skin.as_chunks::<3>().0 {
+        let v = t.map(|i| body.verts[i as usize] as usize);
+        let x = (body.base[v[1]] - body.base[v[0]]).cross(body.base[v[2]] - body.base[v[0]]);
+        v.iter().for_each(|i| normals[*i] += x);
+    }
+    let mut dice = Dice(0x1234_5677);
+    let dirs: Vec<Vec3> = std::iter::repeat_with(|| Vec3::new(dice.roll(), dice.roll(), dice.roll()) * 2.0 - 1.0).filter(|d| (0.01..1.0).contains(&d.length_squared())).map(Vec3::normalize).take(160).collect();
+    let open: Vec<f32> = {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done: Vec<std::sync::OnceLock<f32>> = normals.iter().map(|_| Default::default()).collect();
+        std::thread::scope(|s| {
+            for _ in 0..10 {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(n) = normals.get(i) else { break };
+                    let n = n.normalize_or_zero();
+                    if n == Vec3::ZERO {
+                        continue;
+                    }
+                    let o = body.base[i] + n * 0.004;
+                    let near: Vec<_> = tris.iter().filter(|t| t.1.distance(o) < FAR + t.2).collect();
+                    let (mut sum, mut all) = (0.0, 0.0);
+                    for d in dirs.iter().filter(|d| d.dot(n) > 0.05) {
+                        let hit = near.iter().filter_map(|([a, b, c], ..)| {
+                            let (e1, e2, s) = (*b - *a, *c - *a, o - *a);
+                            let h = d.cross(e2);
+                            let det = e1.dot(h);
+                            if det.abs() < 1e-12 {
+                                return None;
+                            }
+                            let q = s.cross(e1);
+                            let (u, v, t) = (s.dot(h) / det, d.dot(q) / det, e2.dot(q) / det);
+                            (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-3 && t < FAR).then_some(t)
+                        }).fold(FAR, f32::min);
+                        sum += d.dot(n) * (hit / FAR).sqrt();
+                        all += d.dot(n);
+                    }
+                    done[i].set(sum / all).unwrap();
+                });
+            }
+        });
+        done.into_iter().map(|d| d.into_inner().unwrap_or(1.0)).collect()
+    };
+    // The lips: what the lips' own sliders move.
+    let mut lips = vec![0f32; body.base.len()];
+    for t in ["mouth-upperlip-volume-incr", "mouth-lowerlip-volume-incr"] {
+        let far = |d: &[i16; 3]| Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32).length();
+        let most = body.targets[t].iter().map(|r| far(&r.1)).fold(0.0, f32::max);
+        body.targets[t].iter().for_each(|(i, d)| lips[*i as usize] = lips[*i as usize].max(smooth(0.25, 0.6, far(d) / most)));
+    }
+    let half = N / 2;
+    let (mut opens, mut lip) = (vec![f32::NAN; half * half], vec![0f32; half * half]);
+    for t in skin.as_chunks::<3>().0 {
+        let uv = t.map(|v| body.uv[v as usize] * half as f32);
+        let v = t.map(|v| body.verts[v as usize] as usize);
+        let area = (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let (lo, hi) = (uv[0].min(uv[1]).min(uv[2]).max(Vec2::ZERO), uv[0].max(uv[1]).max(uv[2]));
+        for y in lo.y as usize..=(hi.y as usize).min(half - 1) {
+            for x in lo.x as usize..=(hi.x as usize).min(half - 1) {
+                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let w = [0, 1, 2].map(|k| (uv[(k + 1) % 3] - q).perp_dot(uv[(k + 2) % 3] - q) / area);
+                if w.iter().all(|w| *w > -0.1) {
+                    opens[y * half + x] = (0..3).map(|k| open[v[k]] * w[k]).sum();
+                    lip[y * half + x] = (0..3).map(|k| lips[v[k]] * w[k]).sum();
+                }
+            }
+        }
+    }
+    let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    // Pores: small pits at no regular spacing, and the fine creases between them; larger on
+    // the nose and cheeks, hardly there on the lips and lids.
+    let mut pits = vec![0f32; N * N];
+    for cell in 0..(N / 3) * (N / 3) {
+        let (x, y) = ((cell % (N / 3)) as f32 * 3.0 + dice.roll() * 3.0, (cell / (N / 3)) as f32 * 3.0 + dice.roll() * 3.0);
+        let (r, deep) = (0.8 + 0.7 * dice.roll(), 0.3 + 0.7 * dice.roll());
+        for ty in (y - 2.5).max(0.0) as usize..=((y + 2.5) as usize).min(N - 1) {
+            for tx in (x - 2.5).max(0.0) as usize..=((x + 2.5) as usize).min(N - 1) {
+                let d = Vec2::new(tx as f32 + 0.5 - x, ty as f32 + 0.5 - y).length_squared();
+                pits[ty * N + tx] -= deep * (-d / (r * r)).exp();
+            }
+        }
+    }
+    let painted = detail(plain);
+    let relief = |x: usize, y: usize| -> f32 {
+        let i = y * N + x;
+        let Some(p) = places[i] else { return 0.0 };
+        let q = Vec3::new(p.x.abs(), p.y, p.z);
+        // The scalp's stubble is colour, not shape.
+        let face = p.y > eye.y - 1.4 && p.z > eye.z - 1.3;
+        let scalp = if p.y > eye.y - 1.4 { smooth(eye.y + 0.5, eye.y + 0.75, p.y).max(1.0 - smooth(eye.z - 1.3, eye.z - 1.0, p.z)) } else { 0.0 };
+        let lips = lip[y / 2 * half + x / 2];
+        let coarse = patch(q, Vec3::new(0.0, eye.y - 0.3, eye.z + 0.3), Vec3::new(0.2, 0.25, 0.5)).max(0.8 * patch(q, eye + Vec3::new(0.05, -0.35, 0.0), Vec3::new(0.25, 0.22, 0.6)));
+        let lid = patch(q, eye, Vec3::new(0.2, 0.12, 0.6));
+        let pores = (if face { 0.55 + 0.6 * coarse } else { 0.5 }) * (1.0 - 0.85 * lips) * (1.0 - 0.8 * lid);
+        // What the skin was painted with: dark where it goes in.
+        pits[i] * 0.13 * pores + painted[i].clamp(-0.35, 0.2) * (1.0 - scalp) * (1.0 + lips) * 0.5
+    };
+    let mut grey = image::GrayImage::new(N as u32, (N + half) as u32);
+    for y in 0..N {
+        for x in 0..N {
+            grey.put_pixel(x as u32, y as u32, image::Luma([byte(0.5 + relief(x, y))]));
+        }
+    }
+    for y in 0..half {
+        for x in 0..half {
+            let i = y * half + x;
+            let rough = match (0..4).find_map(|k| places[(y * 2 + k / 2) * N + x * 2 + k % 2]) {
+                None => 0.84,
+                Some(p) => {
+                    let q = Vec3::new(p.x.abs(), p.y, p.z);
+                    let nose = patch(q, Vec3::new(0.0, eye.y - 0.3, eye.z + 0.4), Vec3::new(0.13, 0.24, 0.35));
+                    let brow = patch(q, Vec3::new(0.0, eye.y + 0.48, eye.z + 0.1), Vec3::new(0.42, 0.22, 0.5));
+                    let cheek = patch(q, eye + Vec3::new(0.12, -0.22, 0.0), Vec3::new(0.16, 0.1, 0.5));
+                    let chin = patch(q, Vec3::new(0.0, eye.y - 1.0, eye.z + 0.15), Vec3::new(0.14, 0.12, 0.4));
+                    0.84 - (0.26 * nose).max(0.2 * brow).max(0.12 * cheek).max(0.1 * chin).max(0.36 * lip[i])
+                }
+            };
+            grey.put_pixel(x as u32, (N + y) as u32, image::Luma([byte(rough)]));
+            grey.put_pixel((half + x) as u32, (N + y) as u32, image::Luma([byte(if opens[i].is_nan() { 1.0 } else { opens[i] })]));
+        }
+    }
+    let mut jpg = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 82).encode_image(&grey).unwrap();
+    println!("surface: {} bytes", jpg.len());
+    std::fs::write(out.join("skin-surface.jpg"), jpg).unwrap();
 }
 
 fn main() {
@@ -127,6 +272,7 @@ fn main() {
     // Spots, each with a rank: a slider shows those ranked under it, so moving it adds to
     // what is there. Kind, x, y (texels), radius (32nds of a texel), rank, shade.
     let plain = open(skins, pairs[1].0);
+    surface(body, &places, &plain, eye, out);
     let suit = image::open(out.join("suit.png")).expect("suit.png").to_rgba8();
     let mut dice = Dice(0x02f6_e2b1);
     let mut spots: Vec<(u8, Vec2, f32, f32, f32)> = vec![];

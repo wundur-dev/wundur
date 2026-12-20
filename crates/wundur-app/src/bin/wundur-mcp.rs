@@ -124,7 +124,7 @@ Its tools:\n\
 - list_sessions, send_message: reach the person's other open sessions (other agents, other folders); the person sees every message and may have to allow it.\n\
 - look_at_model: look at 3D models (GLB/glTF) yourself, from fixed angles, several side by side, with their facts and warnings; check every model you make or change with it. show_model: open one in the person's model viewer.\n\
 - voxel_new, voxel_edit, voxel_script, voxel_view, voxel_export: build a game asset from voxels with shape ops or a short script (props, kits, weapons, towers), look at it as you go, and write it as a low-poly GLB.\n\
-- character_new, character_edit, character_view, character_options, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change.\n\
+- character_new, character_edit, character_view, character_options, character_export, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change, and write it as a rigged GLB.\n\
 - pack_sprites: cut the sprites out of a sheet (one you made, with a plain or transparent background) and pack them into a game-ready sheet with its JSON; it opens for the person. show_sprite_sheet: open an existing sheet.\n\
 - The person's tool packs (make_image, edit_image, model_from_*, rig_model, music, sound_effect, voice_line and others) make game assets and more: search for them when a task needs one.\n\
 - ask_to_choose: when the person should pick between pictures or models you made (variants, an edit and its original), or confirm one, show them with this rather than describing them or asking in text. Ask when it is a matter of their taste or you are unsure; skip it when they said to just go ahead.\n\
@@ -252,16 +252,17 @@ fn tools() -> Value {
         },
         {
             "name": "character_new",
-            "description": "Make a realistic human for a game: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage and skin, and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. Not exported as a GLB yet. Answers with the facts and pictures.",
+            "description": "Make a realistic human for a game: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage and skin, and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. Answers with the facts and pictures.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "The character's name (\"Ada\" makes ada.character.json in the project; \"characters/Ada\" in a folder), or a .character.json path." },
                     "settings": { "type": "object", "description": "Sliders by id, like { \"age\": 40, \"waist\": -0.3 }; those left out have their usual value." },
-                    "wear": { "type": "object", "description": "What goes in each slot (brows, lashes, hair, top, bottom, whole, shoes): an item's id, { id, color: \"#rrggbb\" }, or null for nothing. whole takes the place of top and bottom." },
+                    "wear": { "type": "object", "description": "What goes in each slot (eyes, brows, lashes, hair, top, bottom, whole, shoes): an item's id, { id, color: \"#rrggbb\" }, or null for nothing. whole takes the place of top and bottom." },
                     "replace": { "type": "boolean", "description": "Start again a character that is already there." },
                     "show": { "type": "boolean", "description": "Open it in the person's tab (default true)." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view; none for no picture." },
+                    "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                 },
                 "required": ["name"],
             },
@@ -275,11 +276,12 @@ fn tools() -> Value {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "settings": { "type": "object", "description": "Sliders to set, by id, like { \"jaw\": 0.4, \"freckles\": 0.6 }: the new value, not how much to add. null: back to usual." },
                     "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color }, { color } to recolour what is there (\"original\": the colours it was made in), or null for nothing." },
-                    "animations": { "type": "string", "description": "A GLB with animations for Mixamo's skeleton, for them to play." },
+                    "animations": { "type": "string", "description": "A GLB with animations of your own (a skeleton with Mixamo's bone names, or Unreal's), besides those that come with Wundur." },
                     "reset": { "type": "boolean", "description": "Start from the usual sliders, hair and clothes, then apply the rest." },
                     "undo": { "type": "boolean", "description": "Take back your last change instead. Refused if the person has changed something since." },
                     "show": { "type": "boolean", "description": "Open it in the person's tab if it isn't (default true)." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view: pick what the change shows in (\"face, face left\" for a nose). none for no picture." },
+                    "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                 },
                 "required": ["character"],
             },
@@ -292,9 +294,28 @@ fn tools() -> Value {
                 "properties": {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "views": { "type": "string", "description": "Up to 8, comma-separated: front, left, right, back, three-quarter, back-three-quarter, top; a part alone or with one of those: face, upper, legs, hand, feet (\"face left\", \"legs back\"); panel: exactly what the person's tab shows. Default: front, three-quarter, back, face." },
-                    "animation": { "type": "string", "description": "Pose it from this animation (its name or part of it)." },
+                    "animation": { "type": "string", "description": "Pose it from this animation (its name or part of it): Idle, Walk, Jog, Crouch, Sitting, Reach up and others come with Wundur (character_options lists them)." },
                     "time": { "type": "number", "description": "Seconds into the animation (default a quarter of the way)." },
+                    "light": { "type": "string", "description": "The light in the pictures: neutral (default: colours as they were chosen), studio, daylight, overcast, sunset, lamplight or night." },
                     "size": { "type": "integer", "description": "Pixels tall per picture (256 to 1024, default 640)." },
+                },
+                "required": ["character"],
+            },
+        },
+        {
+            "name": "character_export",
+            "description": "Write a character as a GLB for a game engine: one skeleton with Mixamo's bone names (mixamorig:Hips...), a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom and shoes, plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), and the animations you name. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character": { "type": "string", "description": "The .character.json path." },
+                    "path": { "type": "string", "description": "Where to write the .glb (default: beside the character, by its name)." },
+                    "triangles": { "type": "integer", "description": "At most about this many triangles (default: all, around 25,000 to 45,000). 15,000 to 25,000 still looks right close up; under 10,000 is for the distance, and skin may come through cloth." },
+                    "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048)." },
+                    "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
+                    "views": { "type": "string", "description": "Pictures to answer with, as in character_view (default front, back, face); none for no picture." },
+                    "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
+                    "replace": { "type": "boolean", "description": "Write over a file that isn't an exported character." },
                 },
                 "required": ["character"],
             },
@@ -305,7 +326,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "what": { "type": "string", "description": "all (default), sliders, wear, one slot (hair, top, shoes...), or animations (those of the character given)." },
+                    "what": { "type": "string", "description": "all (default), sliders, wear, one slot (hair, top, shoes...), or animations (with a character: its own too)." },
                     "character": { "type": "string", "description": "For animations: the .character.json path." },
                 },
             },
@@ -320,6 +341,7 @@ fn tools() -> Value {
                     "view": { "type": "string", "description": "What to look at: one view, as in character_view (\"face\", \"back\", \"legs left\")." },
                     "animation": { "type": "string", "description": "Play this animation (its name or part of it); none to stand still." },
                     "time": { "type": "number", "description": "Stop at this many seconds into it instead of playing." },
+                    "light": { "type": "string", "description": "The light in their tab: neutral, studio, daylight, overcast, sunset, lamplight or night." },
                 },
                 "required": ["character"],
             },

@@ -316,6 +316,8 @@ pub struct Settings {
     pub summaries: crate::summary::Config,
     /// The model viewer's look as last chosen: new model tabs open with it.
     pub model_viewer: ViewerLook,
+    /// The character builder's, when one was chosen.
+    pub character_viewer: Option<ViewerLook>,
     /// The Wundur account ([`crate::account`]): the API's address, this machine's key id.
     pub account: crate::account::Config,
     /// Parent mode ([`crate::parent`]): off until a parent sets it up.

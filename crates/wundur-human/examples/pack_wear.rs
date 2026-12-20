@@ -173,8 +173,13 @@ const LIST: &[(&str, &str, &str)] = &[
 
 const MOST: usize = 28_000;
 
+/// MakeHuman's own eyes.
+const EYES: [(&str, &str); 9] =
+    [("brown", "Brown"), ("brownlight", "Light brown"), ("green", "Green"), ("bluegreen", "Blue-green"), ("blue", "Blue"), ("lightblue", "Light blue"), ("deepblue", "Deep blue"), ("ice", "Pale grey"), ("grey", "Grey")];
+
 fn list() -> Vec<(&'static str, String, String)> {
-    let mut out: Vec<_> = (1..=12).map(|i| ("brows", format!("eyebrow{i:03}"), format!("Brows {i}"))).collect();
+    let mut out: Vec<_> = EYES.iter().map(|(i, n)| ("eyes", i.to_string(), n.to_string())).collect();
+    out.extend((1..=12).map(|i| ("brows", format!("eyebrow{i:03}"), format!("Brows {i}"))));
     out.extend((1..=4).map(|i| ("lashes", format!("eyelashes{i:02}"), format!("Lashes {i}"))));
     out.extend(LIST.iter().map(|(s, i, n)| (*s, i.to_string(), n.to_string())));
     out
@@ -330,6 +335,25 @@ fn round(x: f32, n: f32) -> f32 {
     (x * n).round() / n
 }
 
+/// Where each eye is on their picture, and how far it reaches from there.
+const EYE_AT: [Vec2; 2] = [Vec2::new(0.2914, 0.7057), Vec2::new(0.7043, 0.2971)];
+const EYE_WIDE: f32 = 0.29;
+
+/// The eyeballs without the clear shell over them (what is under it is all there is to see),
+/// each on its own half of a picture twice as wide as high.
+fn eyeballs(obj: &mut obj::Obj) {
+    let shell = |c: &(usize, usize)| obj.uv[c.1].x > 0.86 && obj.uv[c.1].y < 0.14;
+    for faces in obj.groups.values_mut() {
+        faces.retain(|f| !f.iter().all(shell));
+    }
+    for uv in &mut obj.uv {
+        let p = Vec2::new(uv.x, 1.0 - uv.y);
+        let i = (p.distance(EYE_AT[1]) < p.distance(EYE_AT[0])) as usize;
+        let q = (p - EYE_AT[i]) / (2.0 * EYE_WIDE) + 0.5;
+        *uv = Vec2::new((q.x + i as f32) / 2.0, 1.0 - q.y);
+    }
+}
+
 struct Packed {
     about: Value,
     blob: Vec<u8>,
@@ -342,9 +366,14 @@ fn pack(slot: &str, id: &str, label: &str, dir: &Path, packs: &HashMap<String, V
     let clo = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|p| p.extension().is_some_and(|e| e == "mhclo")).unwrap_or_else(|| panic!("{id}: no .mhclo"));
     let text = String::from_utf8_lossy(&std::fs::read(clo).unwrap()).to_string();
     let word = |text: &str, k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix([' ', '\t']).map(|v| v.trim().to_string()));
-    let material = dir.join(word(&text, "material").unwrap_or_else(|| panic!("{id}: no material")));
+    let material = dir.join(if slot == "eyes" { format!("../materials/{id}.mhmat") } else { word(&text, "material").unwrap_or_else(|| panic!("{id}: no material")) });
+    let beside = material.parent().unwrap().to_path_buf();
     let material = String::from_utf8_lossy(&std::fs::read(material).unwrap()).to_string();
-    let obj = read_obj(&dir.join(word(&text, "obj_file").unwrap()));
+    let mut obj = read_obj(&dir.join(word(&text, "obj_file").unwrap()));
+    if slot == "eyes" {
+        eyeballs(&mut obj);
+    }
+    assert!(slot != "eyes" || material.contains("explicitly released as CC0"));
     let from = from(id, &text, packs);
     // Each vertex: three of the body's positions with shares, and how far off them.
     let (mut scale, mut rows, mut listing, mut gone, mut going) = (HashMap::new(), vec![], false, vec![], false);
@@ -447,13 +476,38 @@ fn pack(slot: &str, id: &str, label: &str, dir: &Path, packs: &HashMap<String, V
     let mut blob = z.finish().unwrap();
     let mesh = blob.len();
 
-    let png = dir.join(word(&material, "diffuseTexture").unwrap_or_else(|| panic!("{id}: no picture")));
+    let png = beside.join(word(&material, "diffuseTexture").unwrap_or_else(|| panic!("{id}: no picture")));
     let n = if slot == "shoes" || !(clothes || slot == "hair") { 512 } else { 1024 };
     let img = image::ImageReader::open(&png).unwrap().with_guessed_format().unwrap().decode().unwrap_or_else(|e| panic!("{}: {e}", png.display())).to_rgba32f();
     let img = if img.dimensions() == (n as u32, n as u32) { img } else { image::imageops::resize(&img, n as u32, n as u32, image::imageops::FilterType::Triangle) };
     let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     let mut alpha: Vec<f32> = img.pixels().map(|p| p[3]).collect();
-    let (picture, solid) = if clothes {
+    // How light cloth mostly is, and how far from that it goes (a logarithm): what a colour
+    // laid on it needs.
+    let (mut mid, mut spread) = (0.0, 0.0);
+    let (picture, solid) = if slot == "eyes" {
+        // Each eye's square of the picture, side by side.
+        let img = image::open(&png).unwrap().to_rgb8();
+        let mut both = image::RgbImage::new(1024, 512);
+        for (i, c) in EYE_AT.iter().enumerate() {
+            let k = img.width() as f32;
+            let (x, y, n) = (((c.x - EYE_WIDE) * k) as u32, ((c.y - EYE_WIDE) * k) as u32, (2.0 * EYE_WIDE * k) as u32);
+            let mut one = image::imageops::crop_imm(&img, x, y, n, n).to_image();
+            if id == "brown" {
+                // It is nearer red: as light and dark as it was, in a brown people have.
+                for (x, y, p) in one.enumerate_pixels_mut() {
+                    let out = Vec2::new(x as f32, y as f32).distance(Vec2::splat(n as f32 / 2.0)) / n as f32;
+                    let here = ((0.205 - out) / 0.02).clamp(0.0, 1.0);
+                    let light = (p[0] as f32 + p[1] as f32 + p[2] as f32) / 84.0;
+                    [62.0, 36.0, 20.0].iter().enumerate().for_each(|(c, k)| p[c] = (p[c] as f32 * (1.0 - here) + (k * light).min(255.0) * here) as u8);
+                }
+            }
+            image::imageops::replace(&mut both, &image::imageops::resize(&one, 512, 512, image::imageops::FilterType::Lanczos3), i as i64 * 512, 0);
+        }
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 88).encode_image(&both).unwrap();
+        (jpg, vec![])
+    } else if clothes {
         // Where on the picture the cloth is.
         let mut used = vec![false; n * n];
         for t in tris.as_chunks::<3>().0 {
@@ -481,6 +535,10 @@ fn pack(slot: &str, id: &str, label: &str, dir: &Path, packs: &HashMap<String, V
         let lace = clear > 0.01;
         said += &format!("; {:.1}% clear", clear * 100.0);
         let opaque: Vec<f32> = used.iter().zip(&alpha).map(|(u, a)| if *u && *a > 0.3 { 1.0 } else { 0.0 }).collect();
+        let mut light: Vec<f32> = (0..n * n).filter(|i| opaque[*i] > 0.0).map(|i| img.as_raw().as_chunks::<4>().0[i]).map(|p| (0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]).max(0.01)).collect();
+        light.sort_by(f32::total_cmp);
+        mid = light[light.len() / 2];
+        spread = (light.iter().map(|l| (l / mid).ln().powi(2)).sum::<f32>() / light.len() as f32).sqrt();
         let channels = [0, 1, 2].map(|c| {
             let mut ch: Vec<f32> = img.pixels().map(|p| p[c]).collect();
             bleed(&mut ch, &opaque, n);
@@ -509,11 +567,21 @@ fn pack(slot: &str, id: &str, label: &str, dir: &Path, packs: &HashMap<String, V
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 88).encode(&px, n as u32, n as u32 * 2, image::ExtendedColorType::L8).unwrap();
         (jpg, vec![])
     };
+    // Folds and weave, as the light catches them, where its author made them.
+    let bumps = word(&material, "normalmapTexture").filter(|_| clothes).map_or(vec![], |f| {
+        let img = image::ImageReader::open(beside.join(&f)).unwrap().with_guessed_format().unwrap().decode().unwrap_or_else(|e| panic!("{id} {f}: {e}")).to_rgb8();
+        let img = image::imageops::resize(&img, 512, 512, image::imageops::FilterType::Triangle);
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 85).encode_image(&img).unwrap();
+        jpg
+    });
+    said += &format!("; light {:.2} spread {spread:.2}; bumps {}", mid, bumps.len());
     let said = format!("{slot} {id} ({}, {}): {} triangles, mesh {mesh}, picture {}{said}", from.author, from.licence, tris.len() / 3, picture.len() + solid.len());
     let about = json!({ "slot": slot, "id": id, "name": label, "author": from.author, "licence": from.licence, "source": from.source, "after": from.after, "scale": scale,
-        "places": rows.len(), "verts": corners.len(), "indices": tris.len(), "mesh": mesh, "picture": picture.len(), "solid": solid.len(), "hides": hides.len() });
+        "places": rows.len(), "verts": corners.len(), "indices": tris.len(), "mesh": mesh, "picture": picture.len(), "solid": solid.len(), "hides": hides.len(), "bumps": bumps.len(), "mid": round(mid, 1000.0), "spread": round(spread, 1000.0) });
     blob.extend(picture);
     blob.extend(solid);
+    blob.extend(bumps);
     Packed { about, blob, said }
 }
 
@@ -532,6 +600,7 @@ fn main() {
             packs.extend(about);
         }
     }
+    EYES.iter().for_each(|(id, _)| drop(dirs.insert(id.to_string(), data.join("eyes/high-poly"))));
     let skin = skin(Body::get());
     let list = list();
     let next = std::sync::atomic::AtomicUsize::new(0);

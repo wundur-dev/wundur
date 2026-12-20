@@ -75,7 +75,7 @@ pub const SLIDERS: [Slider; COUNT] = [
     moves("Head and face", "oval", "Square to oval", &["head/head-oval"], &["head/head-square"]),
     moves("Head and face", "round", "Long to round", &["head/head-round"], &["head/head-rectangular"]),
     moves("Head and face", "eye_size", "Eye size", &["eyes/?-eye-scale-incr"], &["eyes/?-eye-scale-decr"]),
-    moves("Head and face", "eye_open", "Eye openness", &["eyes/?-eye-height2-incr"], &["eyes/?-eye-height2-decr"]),
+    moves("Head and face", "eye_open", "Eye openness", &["eyes/?-eye-height2-incr", "eyes/?-eye-height3-incr"], &["eyes/?-eye-height1-decr", "eyes/?-eye-height2-decr", "eyes/?-eye-height2-decr", "eyes/?-eye-height3-decr"]),
     moves("Head and face", "eye_tilt", "Outer eye corner", &["eyes/?-eye-corner2-up"], &["eyes/?-eye-corner2-down"]),
     moves("Head and face", "brow_angle", "Brow angle", &["eyebrows/eyebrows-angle-up"], &["eyebrows/eyebrows-angle-down"]),
     moves("Head and face", "brow_height", "Brow height", &["eyebrows/eyebrows-trans-up"], &["eyebrows/eyebrows-trans-down"]),
@@ -210,7 +210,8 @@ impl<'de> Deserialize<'de> for Color {
 
 /// Where something is worn: its id, its label, and what is there unless the file says ("" for
 /// nothing).
-pub const SLOTS: [(&str, &str, &str); 7] = [
+pub const SLOTS: [(&str, &str, &str); 8] = [
+    ("eyes", "Eyes", "brown"),
     ("brows", "Brows", "eyebrow001"),
     ("lashes", "Lashes", "eyelashes01"),
     ("hair", "Hair", "ponytail01"),
@@ -225,10 +226,15 @@ pub fn is_clothes(slot: &str) -> bool {
     matches!(slot, "top" | "bottom" | "whole" | "shoes")
 }
 
+/// Whether what goes in a slot comes in colours of its own: one chosen is laid over them.
+pub fn own_colors(slot: &str) -> bool {
+    slot == "eyes" || is_clothes(slot)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Put {
     id: String,
-    /// None: the slot's usual one, or for clothes as they were made.
+    /// None: the slot's usual one, or for clothes and eyes as they were made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<Color>,
     #[serde(flatten)]
@@ -244,7 +250,7 @@ pub struct Wear(BTreeMap<String, Option<Put>>);
 pub struct Worn {
     pub slot: &'static str,
     pub id: String,
-    /// None: as it was made (clothes only).
+    /// None: as it was made (clothes and eyes only).
     pub color: Option<Color>,
 }
 
@@ -268,9 +274,11 @@ impl Wear {
         let (id, color) = match self.0.get(slot) {
             None if usual.is_empty() => return None,
             None => (usual.to_string(), None),
+            // Nobody is without eyes.
+            Some(None) if slot == "eyes" => (usual.to_string(), None),
             Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color))?,
         };
-        Some(Worn { slot, id, color: color.or_else(|| (!is_clothes(slot)).then(|| self.usual_color(slot))) })
+        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))) })
     }
 
     /// Brows go with the hair, even when it is off.
@@ -291,7 +299,7 @@ impl Wear {
     /// there; clothes come as they were made. Something for the whole body takes the place of a
     /// top and a bottom, and they of it.
     pub fn put(&mut self, slot: &str, id: Option<&str>) {
-        if is_clothes(slot) && id.is_none() {
+        if own_colors(slot) && id.is_none() {
             self.0.remove(slot);
             return;
         }
@@ -300,7 +308,7 @@ impl Wear {
             "top" | "bottom" => drop(self.0.remove("whole")),
             _ => {}
         }
-        let color = if is_clothes(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
+        let color = if own_colors(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
         self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, other: Map::new() }));
     }
 
@@ -387,7 +395,7 @@ mod tests {
     fn what_is_worn_comes_back_and_brows_go_with_the_hair() {
         let parse = |wear: &str| CharacterDoc::parse(&format!(r#"{{"format":"wundur-character","version":1,"wear":{wear}}}"#));
         let usual = CharacterDoc::default().wear;
-        assert_eq!(usual.all().map(|w| w.id).collect::<Vec<_>>(), [SLOTS[0].2, SLOTS[1].2, SLOTS[2].2]);
+        assert_eq!(usual.all().map(|w| w.id).collect::<Vec<_>>(), [SLOTS[0].2, SLOTS[1].2, SLOTS[2].2, SLOTS[3].2]);
         let mut d = parse(r##"{"hair":{"id":"braid01","color":"#C08040"},"lashes":null,"hat":{"id":"cap"}}"##).unwrap();
         assert_eq!(d.wear.get("hair").unwrap().color, Some(Color([0xc0, 0x80, 0x40])));
         assert_eq!(d.wear.get("brows").unwrap().color, Some(Color([144, 96, 48])));

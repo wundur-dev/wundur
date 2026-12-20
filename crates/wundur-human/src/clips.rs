@@ -5,17 +5,32 @@
 //! can't be copied. What is copied is how far each bone has turned in the world from its
 //! rest pose, after lining up the limbs' rest directions. The hips' path is scaled by the
 //! length of the legs. It's worked out for each frame as it is drawn, so it follows the shape.
+//!
+//! Some come with Wundur (`data/clips.bin`, made by `examples/pack_clips.rs`): Quaternius's
+//! Universal Animation Library, CC0, and a reach overhead made here.
 
+use std::io::Read;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use wundur_render::glam::{Mat3, Mat4, Quat, Vec3};
-use wundur_render::gltf::{self, Model};
+use wundur_render::gltf::{self, Animation, Channel, Facts, Interp, Model, Node, Path3, Skin};
 use wundur_render::pose::{Trs, world_at};
 
 use crate::body::{Human, node_of};
 use crate::data::Body;
 
-pub struct Clips {
+static BUILT_IN: &[u8] = include_bytes!("../data/clips.bin");
+
+/// Who made the animations that come with Wundur.
+pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https://quaternius.com/packs/universalanimationlibrary.html, CC0";
+
+/// Animations: a file's, then those that come with Wundur.
+#[derive(Clone)]
+pub struct Clips(Vec<Arc<Set>>);
+
+/// One skeleton's animations.
+struct Set {
     /// The skeleton and its animations; its meshes are dropped.
     model: Model,
     /// By our joint: theirs of the same name.
@@ -35,8 +50,40 @@ struct Source {
     aim: Option<(usize, Vec3)>,
 }
 
-fn plain(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
+/// A bone's name as Mixamo has it, without its prefix. Unreal's names are understood too.
+fn plain(name: &str) -> String {
+    let n = name.rsplit(':').next().unwrap_or(name);
+    let whole = match n {
+        "pelvis" => "Hips",
+        "spine_01" => "Spine",
+        "spine_02" => "Spine1",
+        "spine_03" => "Spine2",
+        "neck_01" => "Neck",
+        "head" => "Head",
+        _ => "",
+    };
+    if !whole.is_empty() {
+        return whole.into();
+    }
+    let Some((part, side)) = n.strip_suffix("_l").map(|p| (p, "Left")).or_else(|| n.strip_suffix("_r").map(|p| (p, "Right"))) else { return n.into() };
+    let to = match part {
+        "clavicle" => "Shoulder".to_string(),
+        "upperarm" => "Arm".into(),
+        "lowerarm" => "ForeArm".into(),
+        "hand" => "Hand".into(),
+        "thigh" => "UpLeg".into(),
+        "calf" => "Leg".into(),
+        "foot" => "Foot".into(),
+        "ball" => "ToeBase".into(),
+        _ => {
+            let finger = [("thumb", "Thumb"), ("index", "Index"), ("middle", "Middle"), ("ring", "Ring"), ("pinky", "Pinky")].into_iter().find_map(|(f, to)| Some((to, part.strip_prefix(f)?.strip_prefix("_0")?)));
+            match finger.filter(|(_, k)| matches!(*k, "1" | "2" | "3")) {
+                Some((f, k)) => format!("Hand{f}{k}"),
+                None => return n.into(),
+            }
+        }
+    };
+    format!("{side}{to}")
 }
 
 /// The joint a limb's bone points at: these are lined up between rest poses. Others (spine,
@@ -44,6 +91,7 @@ fn plain(name: &str) -> &str {
 /// standing differently, so they aren't.
 fn limb_end(name: &str) -> Option<String> {
     let n = plain(name);
+    let n = n.as_str();
     let (side, part) = if let Some(p) = n.strip_prefix("Left") { ("Left", p) } else { ("Right", n.strip_prefix("Right")?) };
     let to = match part {
         "Arm" => "ForeArm".to_string(),
@@ -60,11 +108,102 @@ fn limb_end(name: &str) -> Option<String> {
 }
 
 impl Clips {
+    /// Those of a file, and those that come with Wundur.
     pub fn load(path: &Path) -> Result<Clips, String> {
         Clips::new(gltf::load(path)?)
     }
 
-    pub fn new(mut model: Model) -> Result<Clips, String> {
+    pub fn new(model: Model) -> Result<Clips, String> {
+        Ok(Clips([vec![Arc::new(Set::new(model)?)], Clips::built_in().0].concat()))
+    }
+
+    /// Those that come with Wundur.
+    pub fn built_in() -> Clips {
+        static READ: OnceLock<Arc<Set>> = OnceLock::new();
+        Clips(vec![READ.get_or_init(|| Arc::new(Set::new(unpack(BUILT_IN)).expect("the packed animations"))).clone()])
+    }
+
+    /// Each animation's name and length in seconds.
+    pub fn list(&self) -> Vec<(String, f32)> {
+        self.0.iter().flat_map(|s| s.model.animations.iter().map(|a| (a.name.clone(), a.duration))).collect()
+    }
+
+    fn find(&self, mut clip: usize) -> Option<(&Set, usize)> {
+        self.0.iter().find_map(|s| {
+            let n = s.model.animations.len();
+            if clip < n {
+                return Some((&**s, clip));
+            }
+            clip -= n;
+            None
+        })
+    }
+
+    /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
+    pub(crate) fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
+        self.find(clip).map(|(s, i)| s.pose(human, i, time)).unwrap_or_default()
+    }
+
+    /// How far each limb's rest direction is from `human`'s in the first file, in degrees.
+    pub fn rest_gaps(&self, human: &Human) -> Vec<(&'static str, f32)> {
+        self.0[0].rest_gaps(human)
+    }
+}
+
+/// The packed animations as the model they came from: a JSON head (its length first), then
+/// each clip's turns (four shorts a bone) and hips (three shorts, tenths of a millimetre) by
+/// frame, all in one zlib stream.
+fn unpack(packed: &[u8]) -> Model {
+    let mut raw = vec![];
+    flate2::read::ZlibDecoder::new(packed).read_to_end(&mut raw).expect("the packed animations");
+    let len = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
+    /// Its name, what it hangs from, and where and how it is at rest.
+    type Bone = (String, Option<usize>, [f32; 3], [f32; 4]);
+    #[derive(serde::Deserialize)]
+    struct Head {
+        fps: f32,
+        bones: Vec<Bone>,
+        bind: Vec<[f32; 16]>,
+        hips: usize,
+        clips: Vec<(String, usize)>,
+    }
+    let h: Head = serde_json::from_slice(&raw[4..4 + len]).expect("the packed animations' head");
+    let mut shorts = raw[4 + len..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32);
+    let nodes = h.bones.iter().enumerate().map(|(i, (name, _, t, r))| Node {
+        name: name.clone(),
+        children: h.bones.iter().enumerate().filter(|(_, b)| b.1 == Some(i)).map(|(k, _)| k).collect(),
+        translation: Vec3::from_array(*t),
+        rotation: Quat::from_array(*r).normalize(),
+        scale: Vec3::ONE,
+        matrix: None,
+        mesh: None,
+        skin: None,
+        point: false,
+    });
+    let nodes: Vec<Node> = nodes.collect();
+    let animations = h
+        .clips
+        .iter()
+        .map(|(name, frames)| {
+            let times: Vec<f32> = (0..*frames).map(|f| f as f32 / h.fps).collect();
+            let (mut turns, mut hips) = (vec![vec![]; nodes.len()], vec![]);
+            for _ in 0..*frames {
+                turns.iter_mut().for_each(|t| t.extend(shorts.by_ref().take(4).map(|x| x / 32767.0)));
+                hips.extend(shorts.by_ref().take(3).map(|x| x / 10_000.0));
+            }
+            let channel = |node, path, values| Channel { node, path, interp: Interp::Linear, times: times.clone(), values };
+            let mut channels: Vec<Channel> = turns.into_iter().enumerate().map(|(i, v)| channel(i, Path3::Rotation, v)).collect();
+            channels.push(channel(h.hips, Path3::Translation, hips));
+            Animation { name: name.clone(), duration: times.last().copied().unwrap_or(0.0), channels }
+        })
+        .collect();
+    let skin = Skin { joints: (0..nodes.len()).collect(), inverse_bind: h.bind.iter().map(Mat4::from_cols_array).collect() };
+    let roots = h.bones.iter().enumerate().filter(|b| b.1.1.is_none()).map(|b| b.0).collect();
+    Model { nodes, roots, meshes: vec![], skins: vec![skin], materials: vec![], images: vec![], animations, facts: Facts::default() }
+}
+
+impl Set {
+    fn new(mut model: Model) -> Result<Set, String> {
         if model.animations.is_empty() {
             return Err("it has no animations".into());
         }
@@ -90,7 +229,7 @@ impl Clips {
                 Some(s)
             })
             .collect();
-        let need = |name: &str| find(name).ok_or_else(|| format!("its skeleton has no {name} bone (it needs Mixamo's bone names)"));
+        let need = |name: &str| find(name).ok_or_else(|| format!("its skeleton has no {name} bone (it needs Mixamo's bone names, or Unreal's)"));
         let (hip, foot, head) = (need("Hips")?, need("LeftFoot")?, need("Head")?);
         need("LeftArm")?;
         need("RightUpLeg")?;
@@ -98,16 +237,10 @@ impl Clips {
             return Err("its skeleton isn't standing upright (Y up) in its rest pose".into());
         }
         let hips = body.joints.iter().position(|j| plain(&j.name) == "Hips").expect("the body has hips");
-        Ok(Clips { bones, hips, leg: hip.at.y - foot.at.y, ankle: foot.at.y, model })
+        Ok(Set { bones, hips, leg: hip.at.y - foot.at.y, ankle: foot.at.y, model })
     }
 
-    /// Each animation's name and length in seconds.
-    pub fn list(&self) -> Vec<(String, f32)> {
-        self.model.animations.iter().map(|a| (a.name.clone(), a.duration)).collect()
-    }
-
-    /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
-    pub(crate) fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
+    fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
         let world = world_at(&self.model, clip, time);
         let rest = human.rest();
         let mut turns = vec![Quat::IDENTITY; rest.len()];
@@ -149,8 +282,7 @@ impl Clips {
         set
     }
 
-    /// How far each limb's rest direction is from `human`'s, in degrees.
-    pub fn rest_gaps(&self, human: &Human) -> Vec<(&'static str, f32)> {
+    fn rest_gaps(&self, human: &Human) -> Vec<(&'static str, f32)> {
         let rest = human.rest();
         let gap = |(i, (n, b)): (usize, (&'static str, &Option<Source>))| {
             let (end, dir) = b.as_ref()?.aim?;
@@ -211,7 +343,8 @@ mod tests {
     fn a_clip_from_a_rig_with_other_axes_and_units_plays_the_same() {
         let h = Human::new(Settings::default());
         let clips = Clips::new(other_rig(&h)).unwrap();
-        assert_eq!(clips.list(), [("Raise".to_string(), 1.0)]);
+        assert_eq!(clips.list()[0], ("Raise".to_string(), 1.0));
+        assert!(clips.list().len() > 30);
         // At its start it is the rest pose.
         let (rest, start) = (h.pose(None), h.pose(Some((&clips, 0, 0.0))));
         let far = rest.pos.iter().zip(&start.pos).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);

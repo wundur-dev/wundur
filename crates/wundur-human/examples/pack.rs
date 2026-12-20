@@ -144,6 +144,7 @@ fn main() {
         }
     }
     files.sort();
+    files.dedup();
     let (mut targets, mut idx, mut d) = (vec![], Vec::<u16>::new(), [vec![], vec![], vec![]]);
     for (name, path) in &files {
         let mut text = String::new();

@@ -77,7 +77,7 @@ pub enum Alpha {
     Soft,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct TexRef {
     /// The glTF image it shows (`None`: none that could be read).
     pub image: Option<usize>,
@@ -94,7 +94,7 @@ pub struct TexRef {
     pub amount: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Material {
     pub name: String,
     pub base: Vec4,

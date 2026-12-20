@@ -28,6 +28,7 @@ use wundur_render::glam::Vec3;
 use wundur_render::gltf::Model;
 use wundur_render::gpu::GpuRenderer;
 use wundur_render::view::{FrameRenderer, FrameSpec, Orbit};
+use wundur_core::settings::ViewerLook;
 use wundur_render::{Look, Rig, Shading};
 
 /// The renderer model tabs draw with: the GPU, or the CPU on a machine without a usable one.
@@ -784,7 +785,7 @@ impl ModelView {
             },
             "light" => match Rig::from_id(arg) {
                 Some(light) => self.set_look(Look { light, ..self.look }, cx),
-                None => return format!("no light \"{arg}\" (studio, daylight, sunset, night)"),
+                None => return format!("no light \"{arg}\" ({})", Rig::ALL.map(Rig::id).join(", ")),
             },
             "fixed" => self.set_look(Look { fixed_light: !self.look.fixed_light, ..self.look }, cx),
             "floor" => self.set_look(Look { floor: !self.look.floor, ..self.look }, cx),
@@ -823,7 +824,10 @@ impl ModelView {
 
 /// The look last chosen in any model tab (the default before there was one).
 pub(crate) fn last_look(cx: &App) -> Look {
-    let saved = cx.try_global::<crate::AppSettings>().map(|s| s.0.borrow().model_viewer.clone()).unwrap_or_default();
+    look_of(&cx.try_global::<crate::AppSettings>().map(|s| s.0.borrow().model_viewer.clone()).unwrap_or_default())
+}
+
+pub(crate) fn look_of(saved: &ViewerLook) -> Look {
     Look {
         dark: saved.dark,
         floor: saved.floor,
@@ -833,9 +837,13 @@ pub(crate) fn last_look(cx: &App) -> Look {
     }
 }
 
+pub(crate) fn saved_look(look: Look) -> ViewerLook {
+    ViewerLook { shading: look.shading.id().into(), light: look.light.id().into(), fixed_light: look.fixed_light, dark: look.dark, floor: look.floor }
+}
+
 fn remember_look(look: Look, cx: &App) {
     let Some(settings) = cx.try_global::<crate::AppSettings>().map(|s| s.0.clone()) else { return };
-    let saved = wundur_core::settings::ViewerLook { shading: look.shading.id().into(), light: look.light.id().into(), fixed_light: look.fixed_light, dark: look.dark, floor: look.floor };
+    let saved = saved_look(look);
     if settings.borrow().model_viewer != saved {
         settings.borrow_mut().model_viewer = saved;
         let _ = settings.borrow().save();

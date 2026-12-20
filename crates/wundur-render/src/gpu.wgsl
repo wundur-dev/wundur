@@ -7,7 +7,7 @@ struct Frame {
   eye: vec4<f32>,
   light: array<vec4<f32>, 3>,
   light_col: array<vec4<f32>, 3>,
-  key: vec4<f32>,
+  key: vec4<f32>,     // w the tone curve that keeps colours
   sky: vec4<f32>,     // w ambient
   ground: vec4<f32>,  // w environment
   key_col: vec4<f32>, // w shading: 0 material, 1 toon, 2 unlit, 3 clay
@@ -64,6 +64,20 @@ fn linear_to_srgb(x: vec3<f32>) -> vec3<f32> {
 fn aces(v: vec3<f32>) -> vec3<f32> {
   let x = v * 0.9;
   return (x * (x * 2.51 + 0.03)) / (x * (x * 2.43 + 0.59) + 0.14);
+}
+
+// Khronos' PBR Neutral tone curve (raster.rs `neutral`).
+fn neutral(v: vec3<f32>) -> vec3<f32> {
+  let start = 0.8 - 0.04;
+  let low = min(v.r, min(v.g, v.b));
+  let c = v - select(0.04, low - 6.25 * low * low, low < 0.08);
+  let peak = max(c.r, max(c.g, c.b));
+  if (peak < start) {
+    return c;
+  }
+  let d = 1.0 - start;
+  let top = 1.0 - d * d / (peak + d - start);
+  return mix(c * top / peak, vec3<f32>(top), 1.0 - 1.0 / (0.15 * (peak - top) + 1.0));
 }
 
 fn background(t: f32) -> vec3<f32> {
@@ -319,5 +333,8 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   let ambient = around(n) * F.sky.w;
   c = c + (diffuse * ambient * (vec3<f32>(1.0) - fr) + fr * env(refl, rough)) * ao;
   c = c + emissive;
+  if (F.key.w > 0.5) {
+    return vec4<f32>(linear_to_srgb(neutral(c)), 1.0);
+  }
   return vec4<f32>(linear_to_srgb(aces(c)), 1.0);
 }

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use wundur_render::glam::{Mat3, Mat4, Quat, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef};
+use wundur_render::glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef, Texture};
 use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
@@ -203,7 +203,15 @@ pub struct Human {
     skins: Option<Skins>,
     /// What the skin was last painted from.
     painted: Option<Look>,
+    /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
+    eyes: (image::RgbaImage, Vec<Vec3>),
 }
+
+/// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
+/// comes after, two each: colour and relief.
+const PICTURES: usize = 3;
+/// The body's own parts of the mesh: the skin. The eyes are worn.
+const OWN: usize = 1;
 
 /// A joint's node.
 pub(crate) fn node_of(joint: usize) -> usize {
@@ -214,17 +222,13 @@ impl Human {
     pub fn new(settings: Settings) -> Human {
         let body = Body::get();
         let plain = |name: &str, base: Vec4, roughness: f32| Material { name: name.into(), base, roughness, ..Default::default() };
-        let skin_tex = TexRef { image: Some(0), tex_coord: 0, wrap: [33071; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 };
-        let materials = vec![
-            Material { base_tex: Some(skin_tex), ..plain("skin", Vec4::ONE, 0.62) },
-            plain("eyes", Vec4::ONE, 0.25),
-        ];
+        let skin_tex = |image| TexRef { image: Some(image), tex_coord: 0, wrap: [33071; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 };
+        let materials = vec![Material { base_tex: Some(skin_tex(0)), normal_tex: Some(skin_tex(1)), mr_tex: Some(skin_tex(2)), occlusion_tex: Some(skin_tex(2)), ..plain("skin", Vec4::ONE, 1.0) }];
         debug_assert!(materials.iter().all(|m| m.alpha == Alpha::Opaque));
         let n = body.verts.len();
         let by = |v: &u16| *v as usize;
-        let colors = eye_colors(body);
         let prims = body
-            .parts
+            .parts[..OWN]
             .iter()
             .enumerate()
             .map(|(i, p)| {
@@ -237,7 +241,7 @@ impl Human {
                     normals: Some(vec![Vec3::Y; verts.len()]),
                     uv0: Some(body.uv[lo as usize..hi as usize].to_vec()),
                     uv1: None,
-                    colors: (p.name == "eyes").then(|| colors[lo as usize..hi as usize].to_vec()),
+                    colors: None,
                     joints: Some(verts.iter().map(|v| body.bones[by(v)]).collect()),
                     weights: Some(verts.iter().map(|v| body.weights[by(v)]).collect()),
                     indices: run.iter().map(|i| i - lo).collect(),
@@ -257,9 +261,9 @@ impl Human {
         }
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
-        let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None };
-        h.reshape();
+        let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None, eyes: Default::default() };
+        h.put_on(&Wear::none());
         h
     }
 
@@ -279,14 +283,18 @@ impl Human {
 
     /// Wear this (a new human wears nothing but the suit).
     pub fn dress(&mut self, wear: &Wear) {
-        if *wear == self.wear {
-            return;
+        if *wear != self.wear {
+            self.put_on(wear);
         }
-        // Clothes in their own colours and in one chosen have different pictures.
-        let ids = |w: &Wear| w.all().map(|x| (x.slot, x.id, x.color.is_some())).collect::<Vec<_>>();
-        let same = ids(wear) == ids(&self.wear);
+    }
+
+    fn put_on(&mut self, wear: &Wear) {
+        // Clothes in their own colours and in one chosen have different pictures, and eyes
+        // have the colour in theirs.
+        let ids = |w: &Wear| w.all().map(|x| (x.color.filter(|_| x.slot == "eyes"), x.slot, x.id, x.color.is_some())).collect::<Vec<_>>();
+        let same = !self.worn.is_empty() && ids(wear) == ids(&self.wear);
         self.wear = wear.clone();
-        let own = self.body.parts.len();
+        let own = OWN;
         if same {
             // Only colours: the pictures stay.
             for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| crate::wear::item(w.slot, &w.id).is_some())) {
@@ -295,12 +303,16 @@ impl Human {
         } else {
             self.worn = pieces(wear);
             self.model.meshes[0].prims.truncate(own);
-            self.model.images.truncate(1);
+            self.model.images.truncate(PICTURES);
             for (i, p) in self.worn.iter().enumerate() {
                 let mut prim = p.prim(self.body, own + i);
                 prim.indices = p.seen(&self.worn);
                 self.model.meshes[0].prims.push(prim);
                 self.model.images.push(Some(p.picture()));
+                self.model.images.push(p.relief());
+                if p.slot() == "eyes" {
+                    self.eyes = (p.eyes(), vec![]);
+                }
             }
             self.hidden = vec![false; self.body.base.len()];
             self.worn.iter().flat_map(|p| &p.hides).for_each(|&v| self.hidden[v] = true);
@@ -312,13 +324,18 @@ impl Human {
             self.reshape();
         }
         self.model.materials.truncate(own);
-        self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(1 + i)));
+        self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(PICTURES + 2 * i)));
     }
 
     fn fit(&mut self) {
-        let own = self.body.parts.len();
+        let own = OWN;
         for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[own..]) {
             p.fit(&self.bare, SCALE, prim);
+            if p.slot() == "eyes" {
+                // Lids nearly shut are flatter than the eyes: those go back a little.
+                let shut = (-self.settings.of("eye_open")).max(0.0);
+                prim.positions.iter_mut().for_each(|q| q.z -= shut * 0.0016);
+            }
         }
     }
 
@@ -333,9 +350,116 @@ impl Human {
     pub fn paint(&mut self) {
         let want = Look::of(&self.settings, self.dressed());
         if self.painted != Some(want) {
-            self.model.images[0] = Some(self.skins.get_or_insert_with(Skins::read).mix(&want));
+            let skins = self.skins.get_or_insert_with(Skins::read);
+            let was = self.painted;
+            self.model.images[0] = Some(skins.mix(&want));
+            if was.is_none_or(|w| !w.same_relief(&want)) {
+                self.model.images[1] = Some(skins.relief(&want));
+            }
+            if was.is_none_or(|w| !w.same_cover(&want)) {
+                self.model.images[2] = Some(skins.touch(&want));
+            }
             self.painted = Some(want);
         }
+        self.shade_eyes();
+    }
+
+    /// The lids shade the eyes: under the upper one, and in the corners. Worked out again when
+    /// their shape changes.
+    fn shade_eyes(&mut self) {
+        let Some(i) = self.worn.iter().position(|p| p.slot() == "eyes") else { return };
+        let body = self.body;
+        // The skin round the eyes: the same triangles in every shape.
+        static LIDS: std::sync::OnceLock<Vec<[usize; 3]>> = std::sync::OnceLock::new();
+        let lids = LIDS.get_or_init(|| {
+            let part = |k: usize| body.indices[body.parts[k].start..body.parts[k].start + body.parts[k].len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize));
+            let balls: Vec<Vec3> = part(1).flatten().map(|v| body.base[v]).collect();
+            part(0).filter(|t| balls.iter().any(|b| b.distance_squared(body.base[t[0]]) < 0.12f32.powi(2))).collect()
+        });
+        let prim = &self.model.meshes[0].prims[OWN + i];
+        let shape: Vec<Vec3> = prim.positions.iter().copied().chain(lids.iter().flatten().map(|v| self.bare[*v])).collect();
+        if shape == self.eyes.1 {
+            return;
+        }
+        let normals = prim.normals.as_ref().unwrap();
+        // Light from above and in front, over the half of it an eye could see.
+        const N: i32 = 5;
+        let dirs: Vec<(Vec3, f32)> = (-N..=N)
+            .flat_map(|x| (-N..=N).map(move |y| Vec3::new(x as f32, y as f32, 0.0) / N as f32))
+            .filter(|d| d.length_squared() < 0.95)
+            .map(|d| (Vec3::new(d.x, d.y, (1.0 - d.length_squared()).sqrt()), 0.35 + 0.65 * (d.y * 0.5 + 0.5)))
+            .collect();
+        let tris: Vec<([Vec3; 3], Vec3)> = lids.iter().map(|t| t.map(|v| self.bare[v])).map(|t| (t, (t[0] + t[1] + t[2]) / 3.0)).collect();
+        const FAR: f32 = 0.012;
+        let open: Vec<f32> = std::thread::scope(|s| {
+            let run = prim.positions.len().div_ceil(6).max(1);
+            let parts: Vec<_> = prim
+                .positions
+                .chunks(run)
+                .zip(normals.chunks(run))
+                .map(|(pos, nrm)| {
+                    let (tris, dirs) = (&tris, &dirs);
+                    s.spawn(move || {
+                        let one = |(p, n): (&Vec3, &Vec3)| {
+                            if n.z < 0.0 {
+                                return 0.5;
+                            }
+                            let near: Vec<_> = tris.iter().filter(|t| t.1.distance_squared(*p) < (FAR + 0.004).powi(2)).collect();
+                            let (mut sum, mut all) = (0.0, 0.0);
+                            for (d, k) in dirs.iter().filter(|d| d.0.dot(*n) > 0.0) {
+                                let hit = near.iter().any(|([a, b, c], _)| {
+                                    let (e1, e2, o) = (*b - *a, *c - *a, *p - *a);
+                                    let h = d.cross(e2);
+                                    let det = e1.dot(h);
+                                    let q = o.cross(e1);
+                                    let (u, v, t) = (o.dot(h) / det, d.dot(q) / det, e2.dot(q) / det);
+                                    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > -2e-4 && t < FAR
+                                });
+                                let k = k * d.dot(*n);
+                                all += k;
+                                sum += if hit { 0.0 } else { k };
+                            }
+                            sum / all.max(1e-6)
+                        };
+                        pos.iter().zip(nrm).map(one).collect::<Vec<f32>>()
+                    })
+                })
+                .collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        });
+        let mut img = self.eyes.0.clone();
+        let (w, h) = img.dimensions();
+        let uv = self.worn[i].uv();
+        for t in prim.indices.as_chunks::<3>().0 {
+            let p = t.map(|i| uv[i as usize] * Vec2::new(w as f32, h as f32));
+            let o = t.map(|i| open[i as usize]);
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]).max(Vec2::ZERO), p[0].max(p[1]).max(p[2]));
+            for y in lo.y as u32..=(hi.y as u32).min(h - 1) {
+                for x in lo.x as u32..=(hi.x as u32).min(w - 1) {
+                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+                    // The edge a texel is on belongs to one side of it.
+                    if k.iter().zip([0, 1, 2]).all(|(v, e)| *v > 0.0 || *v == 0.0 && t[(e + 1) % 3] < t[(e + 2) % 3]) {
+                        let open = (0..3).map(|i| o[i] * k[i]).sum::<f32>();
+                        let from = self.eyes.0.get_pixel(x, y).0;
+                        // What is left is warm: it came through the lid.
+                        let left = [0.34, 0.24, 0.22].map(|l| l + (1.0 - l) * (open * 1.15).min(1.0));
+                        img.put_pixel(x, y, image::Rgba([0, 1, 2, 3].map(|c| if c < 3 { (from[c] as f32 * left[c]) as u8 } else { 255 })));
+                    }
+                }
+            }
+        }
+        self.model.images[PICTURES + 2 * i] = Some(Texture::new(img));
+        self.eyes.1 = shape;
+    }
+
+    /// What is worn, in the order it is drawn.
+    pub(crate) fn slots(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.worn.iter().map(Piece::slot)
     }
 
     /// From the floor to the top of the head, standing (metres).
@@ -374,7 +498,7 @@ impl Human {
         self.bare.clone_from(&pos);
         self.fit();
         // It stands on its soles.
-        let own = body.parts.len();
+        let own = OWN;
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");
         let under = soles.flat_map(|x| &x.1.positions).map(|p| p.y).fold(0.0, f32::min);
         if under < 0.0 {
@@ -395,7 +519,7 @@ impl Human {
         [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&self.cloth, k));
         // Normals by position, so texture seams don't show.
         let prims = &mut self.model.meshes[0].prims;
-        for (prim, part) in prims.iter_mut().zip(&body.parts) {
+        for (prim, part) in prims.iter_mut().zip(&body.parts[..OWN]) {
             let run = &body.indices[part.start..part.start + part.len];
             let lo = run.iter().min().copied().unwrap_or(0) as usize;
             let mut nrm = vec![Vec3::ZERO; pos.len()];
@@ -536,30 +660,6 @@ fn filled(body: &Body) -> Vec<(usize, Vec<(usize, f32)>)> {
     (0..n).map(|i| (body.flat[i], round.iter().enumerate().map(|(k, v)| (*v, (m[i][n + k] / m[i][i]) as f32)).filter(|x| x.1.abs() > 1e-5).collect())).collect()
 }
 
-/// The eyes' colours, by drawn vertex: white, with an iris and a pupil at the front.
-fn eye_colors(body: &Body) -> Vec<Vec4> {
-    let mut out = vec![Vec4::ONE; body.verts.len()];
-    let Some(part) = body.parts.iter().find(|p| p.name == "eyes") else { return out };
-    for side in [-1.0f32, 1.0] {
-        let mine: Vec<usize> = body.indices[part.start..part.start + part.len].iter().map(|&i| i as usize).filter(|&i| body.base[body.verts[i] as usize].x * side > 0.0).collect();
-        let at = |i: usize| body.base[body.verts[i] as usize];
-        let (lo, hi) = mine.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| (a.min(at(i)), b.max(at(i))));
-        let mid = (lo + hi) * 0.5;
-        for i in mine {
-            let d = (at(i) - mid).normalize_or(Vec3::Z);
-            let off = d.angle_between(Vec3::Z).to_degrees();
-            out[i] = if off < 14.0 {
-                Vec4::new(0.01, 0.01, 0.01, 1.0)
-            } else if off < 34.0 {
-                Vec4::new(0.09, 0.045, 0.02, 1.0)
-            } else {
-                Vec4::new(0.8, 0.78, 0.76, 1.0)
-            };
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,6 +706,37 @@ mod tests {
             assert!(scene.pos.iter().all(|p| p.is_finite()));
             assert!(scene.min.y.abs() < 0.01 && (1.25..2.35).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
+    }
+
+    /// The lids' shade is on the eyes, and goes as they open.
+    #[test]
+    fn lids_open_and_shade_the_eyes() {
+        let seen = |at: f32| {
+            let mut h = Human::new(Settings::default().with("eye_open", at));
+            h.paint();
+            // The white just over each iris.
+            let (w, _, px) = &h.model.images[PICTURES].as_ref().unwrap().levels[0];
+            [256, 768].map(|x| px[((256 - 112) * *w as usize + x) * 4] as f64).iter().sum::<f64>() / 2.0
+        };
+        let (usual, wide) = (seen(0.0), seen(1.0));
+        assert!(usual < wide - 10.0 && wide > 80.0, "{usual} {wide}");
+    }
+
+    /// Only what an engine's own material can draw: colour, normal, occlusion and roughness.
+    #[test]
+    fn every_material_has_its_maps() {
+        let mut h = Human::new(Settings::default());
+        h.dress(&Wear::default().with("top", "mindfront_lusekofta"));
+        h.paint();
+        let skin = &h.model.materials[0];
+        assert!(skin.base_tex.is_some() && skin.normal_tex.is_some() && skin.mr_tex.is_some() && skin.occlusion_tex.is_some());
+        for m in &h.model.materials {
+            for t in [&m.base_tex, &m.normal_tex, &m.mr_tex, &m.occlusion_tex].into_iter().flatten() {
+                assert!(h.model.images[t.image.unwrap()].is_some(), "{}", m.name);
+            }
+        }
+        assert!(h.model.materials.iter().filter(|m| m.normal_tex.is_some()).count() == 3);
+        assert_eq!(h.model.materials.len(), h.model.meshes[0].prims.len());
     }
 
     #[test]

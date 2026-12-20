@@ -5,6 +5,7 @@
 //! - [`doc`]: the `.character.json` file: the settings, and their limits.
 //! - [`body`]: a [`Human`](body::Human): the settings turned into a model to draw.
 //! - [`wear`]: hair, brows, lashes and clothes, refitted to the shape, and who made them.
+//! - [`export`]: a character as a GLB for a game engine.
 //! - [`clips`]: animations from a GLB with Mixamo bone names, retargeted as they play.
 //!
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
@@ -13,9 +14,10 @@ pub mod body;
 pub mod clips;
 pub mod data;
 pub mod doc;
+pub mod export;
 mod skin;
 pub mod wear;
 
 pub use body::Human;
 pub use clips::Clips;
-pub use doc::{CharacterDoc, Color, SLIDERS, SLOTS, Settings, Slider, Wear, is_clothes};
+pub use doc::{CharacterDoc, Color, SLIDERS, SLOTS, Settings, Slider, Wear, is_clothes, own_colors};

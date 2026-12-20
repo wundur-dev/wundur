@@ -9,7 +9,8 @@
 //! places, the corners' places and UVs, the triangles, the body's positions it hides,
 //! and for clothes the position each place is nearest to with how far off it is, in 0.1 mm) and its
 //! picture. Hair's is a grey JPEG: how light it is, and below that how solid. Clothes' is in
-//! colour, with a second, grey one of how solid when there is anything to see through.
+//! colour, with a second, grey one of how solid when there is anything to see through, and a
+//! normal map of its folds where its author made one.
 
 use std::io::Read;
 use std::sync::OnceLock;
@@ -20,6 +21,7 @@ use wundur_render::gltf::{Alpha, Material, Prim, TexRef, Texture};
 
 use crate::data::Body;
 use crate::doc::{Color, Wear, is_clothes};
+use crate::skin::{grain, normals};
 
 static WEAR: &[u8] = include_bytes!("../data/wear.bin");
 
@@ -53,6 +55,13 @@ pub struct Item {
     solid: usize,
     #[serde(default)]
     hides: usize,
+    #[serde(default)]
+    bumps: usize,
+    /// Cloth's middle lightness, and how far from it it goes.
+    #[serde(default)]
+    mid: f32,
+    #[serde(default)]
+    spread: f32,
     #[serde(skip)]
     at: usize,
 }
@@ -66,7 +75,7 @@ pub fn items() -> &'static [Item] {
         let mut at = 4 + len;
         for i in &mut items {
             i.at = at;
-            at += i.mesh + i.picture + i.solid;
+            at += i.mesh + i.picture + i.solid + i.bumps;
         }
         items
     })
@@ -101,6 +110,9 @@ pub fn credits(wear: &Wear) -> Vec<&'static Item> {
 pub fn credit_lines<'a>(items: impl IntoIterator<Item = &'a Item>) -> String {
     items.into_iter().map(|i| i.credit() + "\n").collect()
 }
+
+/// The iris's radius on its eye's square of the picture.
+const IRIS: f32 = 0.2;
 
 struct Place {
     on: [usize; 3],
@@ -204,6 +216,10 @@ impl Piece {
         &self.item.slot
     }
 
+    pub(crate) fn uv(&self) -> &[Vec2] {
+        &self.uv
+    }
+
     /// What it draws, before it is fitted.
     pub(crate) fn prim(&self, body: &Body, material: usize) -> Prim {
         // A place moves with the bones of what it sits on: the four that count most.
@@ -239,20 +255,24 @@ impl Piece {
         }
     }
 
+    /// `image`: its picture; the one after is its relief, if it has any.
     pub(crate) fn material(&self, image: usize) -> Material {
         let clothes = is_clothes(&self.item.slot);
+        let tint = self.color.filter(|_| self.slot() != "eyes");
         let tex = TexRef { image: Some(image), tex_coord: 0, wrap: [if clothes { 10497 } else { 33071 }; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 };
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
-            base: self.color.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)),
+            base: tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)),
+            normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: match self.item.slot.as_str() {
-                "hair" => 0.65,
-                "shoes" => 0.55,
-                _ => 0.9,
+                "eyes" => 0.12,
+                "hair" => 0.62,
+                "shoes" => 0.62,
+                _ => 0.94,
             },
-            alpha: if clothes && self.item.solid == 0 { Alpha::Opaque } else { Alpha::Soft },
+            alpha: if self.slot() == "eyes" || clothes && self.item.solid == 0 { Alpha::Opaque } else { Alpha::Soft },
             double_sided: true,
             ..Default::default()
         }
@@ -264,6 +284,9 @@ impl Piece {
         if is_clothes(&self.item.slot) {
             return self.cloth(img.into_rgb8());
         }
+        if self.slot() == "eyes" {
+            return Texture::new(self.eyes());
+        }
         let img = img.into_luma8();
         let n = img.width();
         Texture::new(image::RgbaImage::from_fn(n, n, |x, y| {
@@ -272,27 +295,79 @@ impl Piece {
         }))
     }
 
+    /// The eyes' picture, the iris in the colour chosen.
+    pub(crate) fn eyes(&self) -> image::RgbaImage {
+        let from = self.item.at + self.item.mesh;
+        let mut img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_rgba8();
+        let Some(Color(to)) = self.color else { return img };
+        let n = img.height() as f32;
+        let light = |p: &image::Rgba<u8>| (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 255.0;
+        // How far from the middle of its eye, as a share of the iris.
+        let out = |x: u32, y: u32| ((x as f32 + 0.5) % n / n - 0.5).hypot((y as f32 + 0.5) / n - 0.5) / IRIS;
+        let ring: Vec<f32> = img.enumerate_pixels().filter(|(x, y, _)| (0.45..0.85).contains(&out(*x, *y))).map(|(.., p)| light(p)).collect();
+        let mid = (ring.iter().sum::<f32>() / ring.len() as f32).max(0.02);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let here = ((1.04 - out(x, y)) / 0.08).clamp(0.0, 1.0);
+            let k = light(p) / mid;
+            for c in 0..3 {
+                p[c] = (p[c] as f32 * (1.0 - here) + (to[c] as f32 * k).min(255.0) * here) as u8;
+            }
+        }
+        img
+    }
+
+    /// Whether the light shows strands, folds or a weave on it.
+    fn has_relief(&self) -> bool {
+        self.slot() == "hair" || is_clothes(self.slot())
+    }
+
+    /// Its normal map: hair's from its strands, light ones standing out; clothes' as their
+    /// author made it, with a weave.
+    pub(crate) fn relief(&self) -> Option<Texture> {
+        if !self.has_relief() {
+            return None;
+        }
+        let from = self.item.at + self.item.mesh;
+        let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_luma8();
+        let n = img.width() as usize;
+        let light = img.as_raw();
+        if self.slot() == "hair" {
+            let height: Vec<f32> = light[..n * n].iter().map(|l| *l as f32 / 255.0).collect();
+            return Some(normals(&height, n, 3.0));
+        }
+        let cloth = self.slot() != "shoes";
+        let height: Vec<f32> = (0..n * n).map(|i| light[i] as f32 / 255.0 * 1.2 + if cloth { grain(i % n, i / n) * 0.35 } else { 0.0 }).collect();
+        let fine = normals(&height, n, 1.0);
+        if self.item.bumps == 0 {
+            return Some(fine);
+        }
+        let at = from + self.item.picture + self.item.solid;
+        let made = image::load_from_memory(&WEAR[at..at + self.item.bumps]).expect("a packed relief").into_rgb8();
+        let made = image::imageops::resize(&made, n as u32, n as u32, image::imageops::FilterType::Triangle);
+        let px = fine.levels[0].2.as_chunks::<4>().0.iter().zip(made.pixels()).flat_map(|(f, m)| {
+            let v = |p: [u8; 3]| Vec3::from(p.map(|c| c as f32 / 127.5 - 1.0));
+            let (f, m) = (v([f[0], f[1], f[2]]), v(m.0));
+            let b = Vec3::new(f.x + m.x, f.y + m.y, (f.z * m.z).max(0.05)).normalize();
+            let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+            [byte(b.x), byte(b.y), byte(b.z), 255]
+        });
+        Some(Texture::new(image::RgbaImage::from_raw(n as u32, n as u32, px.collect()).unwrap()))
+    }
+
     /// Clothes in the colours they were made in, or only how light they are to lay a colour on.
     fn cloth(&self, img: image::RgbImage) -> Texture {
         let (w, h) = img.dimensions();
         let at = self.item.at + self.item.mesh + self.item.picture;
         let solid = (self.item.solid > 0).then(|| image::load_from_memory(&WEAR[at..at + self.item.solid]).expect("a packed picture").into_luma8());
-        let light = |p: &image::Rgb<u8>| (p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8;
-        let shade = self.color.map(|_| {
-            // Its lighter parts become the colour chosen, however dark it was.
-            let mut many = [0u32; 256];
-            img.pixels().for_each(|p| many[light(p) as usize] += 1);
-            let mut left = w * h / 10;
-            let top = (0..256).rev().find(|&i| {
-                left = left.saturating_sub(many[i]);
-                left == 0
-            });
-            255.0 / LIGHTEST / top.unwrap_or(255).max(20) as f32
-        });
+        let light = |p: &image::Rgb<u8>| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as usize;
+        // The cloth's middle lightness becomes the colour chosen, however dark it was made; its
+        // folds and seams stay, but no deeper than cloth's are.
+        let k = (0.22 / self.item.spread.max(1e-3)).min(1.0);
+        let shade: Option<Vec<u8>> = self.color.map(|_| (0..256).map(|l| (255.0 / LIGHTEST * ((l as f32).max(2.0) / 255.0 / self.item.mid.max(0.01)).powf(k)).min(255.0) as u8).collect());
         Texture::new(image::RgbaImage::from_fn(w, h, |x, y| {
             let p = img.get_pixel(x, y);
             let a = solid.as_ref().map_or(255, |s| s.get_pixel(x, y)[0]);
-            let c = shade.map_or(p.0, |k| [(light(p) as f32 * k).min(255.0) as u8; 3]);
+            let c = shade.as_ref().map_or(p.0, |s| [s[light(p)]; 3]);
             image::Rgba([c[0], c[1], c[2], a])
         }))
     }
@@ -315,6 +390,21 @@ impl Piece {
         }
         for (i, v) in self.verts.iter().enumerate() {
             prim.positions[i] = at[*v];
+        }
+        if self.slot() == "hair" {
+            // Hair takes the light as the head's shape does, not as each flat lock: the sheen
+            // runs over all of it, and the edges of the locks don't shine.
+            let body = Body::get();
+            let head = &body.joints[body.joint("mixamorig:Head").expect("a head")];
+            let middle = |of: &[usize]| of.iter().map(|v| pos[*v]).sum::<Vec3>() / of.len() as f32;
+            let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
+            for (n, p) in nrm.iter_mut().zip(&at) {
+                let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
+                let own = n.normalize_or(out);
+                // Not the side of it that faces the head.
+                let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
+                *n = own * (1.0 - 0.65 * outer) + out * outer;
+            }
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());
     }
@@ -359,6 +449,45 @@ mod tests {
         assert!(credits(&Wear::default()).is_empty());
     }
 
+    /// A colour chosen is what a piece mostly shows, whatever it was made in.
+    #[test]
+    fn clothes_come_out_in_the_colour_chosen() {
+        let want = Color([110, 110, 112]);
+        for i in items().iter().filter(|i| is_clothes(&i.slot)) {
+            let p = Piece::new(i, Some(want));
+            let (pic, k) = (p.picture(), p.material(0).base.x);
+            let (w, h, px) = &pic.levels[0];
+            // Where its triangles' middles are on it.
+            let mut shown: Vec<f32> = p
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| {
+                    let uv = t.iter().map(|i| p.uv[*i as usize]).sum::<Vec2>() / 3.0;
+                    let (x, y) = ((uv.x.rem_euclid(1.0) * *w as f32) as u32 % w, (uv.y.rem_euclid(1.0) * *h as f32) as u32 % h);
+                    ((px[((y * w + x) * 4) as usize] as f32 / 255.0).powf(2.2) * k).powf(1.0 / 2.2) * 255.0
+                })
+                .collect();
+            shown.sort_by(f32::total_cmp);
+            let mid = shown[shown.len() / 2];
+            assert!((mid - 110.0).abs() < 34.0, "{} shows {mid}", i.id);
+        }
+    }
+
+    #[test]
+    fn eyes_take_a_colour_in_the_iris_alone() {
+        let p = |c| Piece::new(item("eyes", "brown").unwrap(), c).eyes();
+        let (own, green) = (p(None), p(Some(Color([60, 130, 60]))));
+        assert_eq!(own.dimensions(), (1024, 512));
+        for mid in [256, 768] {
+            assert!(green.get_pixel(mid, 256)[1] < 30, "a black pupil");
+            let iris = green.get_pixel(mid + 70, 256);
+            assert!(iris[1] > iris[0] + 20 && iris[1] > iris[2] + 20, "{iris:?}");
+            assert_eq!(green.get_pixel(mid + 130, 256), own.get_pixel(mid + 130, 256));
+        }
+    }
+
     #[test]
     fn every_item_is_whole_and_stays_on_the_body_in_any_shape() {
         let body = Body::get();
@@ -373,12 +502,13 @@ mod tests {
                 let mut h = Human::new(s);
                 h.dress(&Wear::none().with(&i.slot, &i.id));
                 let prims = &h.model.meshes[0].prims;
-                assert_eq!(prims.len(), 3, "{}", i.id);
+                let n = if i.slot == "eyes" { 1 } else { 2 };
+                assert_eq!(prims.len(), n + 1, "{}", i.id);
                 let top = h.height();
-                let (lo, hi) = prims[2].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {
                     // From the crown down to the hips at most.
-                    "brows" | "lashes" | "hair" => (top * 0.4, top + 0.12, 0.4),
+                    "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.12, 0.4),
                     "top" => (top * 0.35, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
                     "whole" => (-0.01, top * 0.92, 1.0),
@@ -386,7 +516,7 @@ mod tests {
                     s => panic!("slot {s}"),
                 };
                 assert!(hi.y < highest && lo.y > lowest && lo.x > -wide && hi.x < wide, "{}: {lo} to {hi} on {top}", i.id);
-                let w = prims[2].weights.as_ref().unwrap();
+                let w = prims[n].weights.as_ref().unwrap();
                 assert!(w.iter().all(|w| (w.element_sum() - 1.0).abs() < 1e-3));
             }
         }
