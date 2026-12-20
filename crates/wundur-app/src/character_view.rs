@@ -20,8 +20,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Human, export, SLIDERS, SLOTS, Settings, Wear, is_clothes, own_colors};
-use wundur_render::{Look, Rig};
+use wundur_human::{CharacterDoc, Clips, Color, Fit, Human, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, own_colors};
+use wundur_render::{Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
 
 use crate::character_tools::{Panel as Seen, find_clip};
@@ -153,6 +153,10 @@ pub struct CharacterView {
     sliders: Vec<Entity<SliderState>>,
     /// The colour of what is in each of `SLOTS`.
     colors: Vec<Entity<ColorPickerState>>,
+    /// How what is in a slot sits: the slot, which of `Fit`'s, and its slider.
+    fits: Vec<(&'static str, &'static str, Entity<SliderState>)>,
+    /// Slots whose fit is shown.
+    fitting: Vec<&'static str>,
     /// The slot being given a colour: one step to undo, until its picker closes.
     painting: Option<usize>,
     /// The character before the drag going on.
@@ -281,6 +285,20 @@ impl CharacterView {
                 state
             })
             .collect();
+        let fits = (SLOTS.iter().map(|s| s.0).filter(|s| has_fit(s)).flat_map(|s| Fit::NAMES.map(|n| (s, n))))
+            .map(|(slot, name)| {
+                let at = doc.wear.get(slot).and_then(|w| w.fit.get(name)).unwrap_or_default();
+                let state = cx.new(|_| SliderState::new().min(-1.0).max(1.0).step(0.01).default_value(at));
+                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
+                    SliderEvent::Change(x) => v.refit(slot, name, x.end(), cx),
+                    SliderEvent::Release(x) => {
+                        v.refit(slot, name, x.end(), cx);
+                        v.let_go(cx);
+                    }
+                }));
+                (slot, name, state)
+            })
+            .collect();
         let colors = SLOTS
             .iter()
             .enumerate()
@@ -331,6 +349,8 @@ impl CharacterView {
             failed,
             sliders,
             colors,
+            fits,
+            fitting: vec![],
             painting: None,
             scroll: ScrollHandle::new(),
             before: None,
@@ -400,6 +420,29 @@ impl CharacterView {
         cx.notify();
     }
 
+    /// What is in a slot sits another way.
+    fn refit(&mut self, slot: &str, name: &str, value: f32, cx: &mut Context<Self>) {
+        let now = self.doc.clone();
+        let Some(mut fit) = now.wear.get(slot).map(|w| w.fit) else { return };
+        fit.set(name, value);
+        self.doc.wear.refit(slot, fit);
+        if self.doc == now {
+            return;
+        }
+        self.before.get_or_insert(now);
+        self.note = None;
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// The fit's sliders show the character's.
+    fn show_fits(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for (slot, name, state) in &self.fits {
+            let value = self.doc.wear.get(slot).and_then(|w| w.fit.get(name)).unwrap_or_default();
+            state.update(cx, |x, cx| x.set_value(value, window, cx));
+        }
+    }
+
     /// What is in a slot gets another colour (None: those it was made in).
     fn paint(&mut self, slot: usize, color: Option<Color>, window: &mut Window, cx: &mut Context<Self>) {
         let name = SLOTS[slot].0;
@@ -465,6 +508,7 @@ impl CharacterView {
             state.update(cx, |x, cx| x.set_value(value, window, cx));
         }
         self.show_colors(None, window, cx);
+        self.show_fits(window, cx);
         if self.doc.clips != old.clips {
             (self.clips, self.clip) = (Clips::built_in().list(), None);
             self.pause(cx);
@@ -832,6 +876,20 @@ impl CharacterView {
                     self.let_go(cx);
                 }
             }
+            "fit" => {
+                let (name, value) = two.1.trim().split_once(' ').unwrap_or_default();
+                let Some(f) = self.fits.iter().find(|f| f.0 == two.0 && f.1 == name) else { return format!("no fit {arg}") };
+                let value = value.parse().unwrap_or(0.0);
+                f.2.clone().update(cx, |s, cx| s.set_value(value, window, cx));
+                self.refit(two.0, name, value, cx);
+                self.let_go(cx);
+            }
+            "fitting" => self.open_fit(SLOTS.iter().find(|s| s.0 == arg).map_or("top", |s| s.0), cx),
+            "style" => match STYLES.iter().find(|s| s.0.eq_ignore_ascii_case(arg)) {
+                Some(s) => self.change(CharacterDoc { settings: self.doc.settings.styled(s.1), ..self.doc.clone() }, window, cx),
+                None => return format!("no style {arg}"),
+            },
+            "toon" => self.set_look(Look { shading: if self.look.shading == Shading::Toon { Shading::Material } else { Shading::Toon }, ..self.look }, cx),
             "wear" | "paint" => {
                 let Some(i) = SLOTS.iter().position(|s| s.0 == two.0) else { return format!("no slot {}", two.0) };
                 let what = two.1.trim();
@@ -959,7 +1017,9 @@ impl CharacterView {
                 let name = if light == Rig::Neutral { "Neutral  (colours as they are)" } else { light.label() };
                 menu = menu.item(PopupMenuItem::new(name).checked(look.light == light).on_click(pick(Look { light, ..look })));
             }
+            let toon = look.shading == Shading::Toon;
             menu.separator()
+                .item(PopupMenuItem::new("Toon shading, as a comic game draws").checked(toon).on_click(pick(Look { shading: if toon { Shading::Material } else { Shading::Toon }, ..look })))
                 .item(PopupMenuItem::new("Light stays put as the view turns").checked(look.fixed_light).on_click(pick(Look { fixed_light: !look.fixed_light, ..look })))
                 .item(PopupMenuItem::new("Dark backdrop").checked(look.dark).on_click(pick(Look { dark: !look.dark, ..look })))
         });
@@ -1010,6 +1070,41 @@ impl CharacterView {
         });
         rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), n == 0, cx).flex_none().on_click(fold).into_any_element());
         open
+    }
+
+    /// Show or hide how what is in a slot sits.
+    fn open_fit(&mut self, slot: &'static str, cx: &mut Context<Self>) {
+        let before = self.fitting.len();
+        self.fitting.retain(|s| *s != slot);
+        if self.fitting.len() == before {
+            self.fitting.push(slot);
+        }
+        cx.notify();
+    }
+
+    /// A name, a slider and its value, as wide as the panel lets it.
+    fn slider_row(&self, label: &str, state: &Entity<SliderState>, value: String, cx: &Context<Self>) -> Div {
+        let label = div().flex_none().truncate().child(label.to_string());
+        let value = div().flex_none().w(px(40.)).text_right().text_color(cx.theme().muted_foreground).child(value);
+        let line = div().flex().items_center().gap_2();
+        let d = div().flex_none().px(px(6.));
+        // No room for all three on one line in the side column.
+        if self.narrow {
+            d.pb_2().child(line.justify_between().child(label).child(value)).child(Slider::new(state))
+        } else {
+            d.child(line.h(px(24.)).child(label.w(px(112.))).child(div().flex_1().min_w_0().child(Slider::new(state))).child(value))
+        }
+    }
+
+    /// How what is in a slot sits, while it is shown.
+    fn fit_rows(&self, slot: &'static str, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(worn) = self.doc.wear.get(slot).filter(|_| self.fitting.contains(&slot)) else { return vec![] };
+        let label = |name: &str| match name {
+            "loose" => "   Tight / loose",
+            "length" => "   Short / long",
+            _ => "   Lower / higher",
+        };
+        self.fits.iter().filter(|f| f.0 == slot).map(|(_, name, state)| self.slider_row(label(name), state, format!("{:+.0}", worn.fit.get(name).unwrap_or(0.0) * 100.0), cx).into_any_element()).collect()
     }
 
     /// A slot: what is in it, and its colour.
@@ -1072,6 +1167,10 @@ impl CharacterView {
             .gap_2()
             .child(div().flex_none().w(px(if self.narrow { 50. } else { 112. })).truncate().child(label))
             .child(div().flex_1().min_w_0().flex().child(pick))
+            .when(has_fit(slot) && known.flatten().is_some(), |d| {
+                let open = self.fitting.contains(&slot);
+                d.child(Button::new(("cv-fit", i)).ghost().xsmall().label("Fit").selected(open).tooltip("How it sits: tighter or looser, shorter or longer").on_click(cx.listener(move |v, _, _, cx| v.open_fit(slot, cx))))
+            })
             .when(known.flatten().is_some(), |d| d.child(div().flex_none().child(color)))
     }
 
@@ -1087,7 +1186,10 @@ impl CharacterView {
             rows.extend((0..SLOTS.len()).rev().filter(|i| !is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
         }
         if self.group(1, "Clothes", &mut rows, cx) {
-            rows.extend((0..SLOTS.len()).filter(|i| is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
+            for i in (0..SLOTS.len()).filter(|i| is_clothes(SLOTS[*i].0)) {
+                rows.push(self.slot_row(i, cx).into_any_element());
+                rows.extend(self.fit_rows(SLOTS[i].0, cx));
+            }
         }
         let owed = credits(&self.doc.wear);
         if !owed.is_empty() && self.group(2, "Credits", &mut rows, cx) {
@@ -1102,6 +1204,14 @@ impl CharacterView {
             }
             if limits.eased.contains(&group) {
                 rows.push(small("Eased off: so many of these this far out don't make a person".into()).px(px(6.)).into_any_element());
+            }
+            if group == "Style" {
+                let looks = STYLES.iter().enumerate().map(|(i, (name, style))| {
+                    let to = (*s).styled(*style);
+                    let on = to == *s;
+                    Button::new(("cv-style", i)).ghost().xsmall().label(*name).selected(on).on_click(cx.listener(move |v, _, window, cx| v.change(CharacterDoc { settings: to, ..v.doc.clone() }, window, cx)))
+                });
+                rows.push(div().flex_none().flex().flex_wrap().gap_1().children(looks).into_any_element());
             }
             for (sl, state) in SLIDERS.iter().zip(&self.sliders).filter(|x| x.0.group == group) {
                 let value = s.of(sl.id);
@@ -1118,21 +1228,7 @@ impl CharacterView {
                     _ => "Held back: it wouldn't fit this body",
                 };
                 rows.push(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .map(|d| {
-                            let label = div().flex_none().truncate().child(sl.label);
-                            let shown = div().flex_none().w(px(40.)).text_right().text_color(muted).child(shown);
-                            let line = div().flex().items_center().gap_2();
-                            let slider = Slider::new(state);
-                            // No room for all three on one line in the side column.
-                            if self.narrow {
-                                d.pb_2().child(line.justify_between().child(label).child(shown)).child(slider)
-                            } else {
-                                d.child(line.h(px(24.)).child(label.w(px(112.))).child(div().flex_1().min_w_0().child(slider)).child(shown))
-                            }
-                        })
+                    self.slider_row(sl.label, state, shown, cx)
                         .when(limits.held.contains(&sl.id), |d| d.child(small(why.into())))
                         .into_any_element(),
                 );

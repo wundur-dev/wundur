@@ -106,6 +106,32 @@ MakeHuman's own clothes and its site's asset packs.
 - Skirts and long gowns follow the legs: a floor-length hem tears into points in a long stride.
   Cloth needs its own bones or simulation for that, which is the game's to do.
 
+## How clothes sit
+
+- A top hangs: from the armpits down it goes straight from what stands out above to what stands
+  out below, all round, instead of following every hollow. Those cut close (a camisole, a bodice)
+  don't. Then it is pushed out of the body and of the trousers under it, and its outer layers stay
+  outside its inner ones.
+- A top, a bottom and a whole-body piece each have a fit: `loose` (tight to loose), `length` and
+  `raise`, from -1 to 1. It is kept with the item (`"fit": { "length": 0.4 }`). A hem that is moved
+  goes with the bones it then lies on, and skin a shorter one bares is drawn again.
+- Known: a polo shirt's hem, made as a band of its own, comes out ragged; long hems over loose
+  trousers can bunch at the sides.
+
+## Style
+
+Four sliders, all in the model itself, so they go out with it:
+
+- `painted`: grain is brushed out of skin, cloth and hair, and the shape's own light and shade is
+  painted in, warm on skin. `paint.rs` works it out from the shape, so it follows any body.
+- `ink`: lines at lids and hems; brows and lashes as strokes.
+- `outline`: a dark shell round everything. The tab's and the agent's pictures show it; an export
+  leaves it out, as a game's toon shader draws its own, as wide on the screen from near and far.
+- `bold`: larger eyes and lips, a simpler and narrower lower face.
+
+`STYLES` are places to start from (Realistic, Soft, Comic, Bold comic), buttons in the tab. The
+light menu has toon shading, to see it as a comic game would draw it.
+
 ## Surfaces, light and eyes
 
 - Skin, hair and cloth are told apart by what every engine's plain material has: a colour, a
@@ -129,7 +155,12 @@ don't let the files be handed on. A person's own GLB of them still works.
 - One skeleton with Mixamo's bone names; a skinned mesh each for the body and everything worn.
 - Chosen colours are put into the pictures, as a file can't ask for lighter than white. Hair and
   lace are cut out, brows and lashes blend.
-- With a triangle budget, eyes, brows and lashes are kept whole; hair loses the inner sides of its
+- It rests in a T-pose, though the body is made in a relaxed stance: Unity's Humanoid measures
+  a clip from the rest pose, and Mixamo's are made on a T. Checked in Unity with a Mixamo idle,
+  walk and run: the knees' distance over the hips' was 1.29, 1.11 and 0.81 on Mixamo's own
+  skeleton; 1.68, 1.51 and 1.20 on ours resting relaxed; 1.23, 1.06 and 0.77 resting in a T.
+- With a triangle budget, eyes, brows, lashes and clothes of under 1,500 triangles are
+  kept whole; hair loses the inner sides of its
   locks first, but no lock. About 20,000 holds up close; at 8,000 skin comes through the collar.
 - What must be credited is in the file (`asset.copyright`) and a `.credits.txt` beside it; the
   settings are in `asset.extras.character`.
@@ -155,5 +186,13 @@ don't let the files be handed on. A person's own GLB of them still works.
 
 ## Later, in order
 
-FBX export (for Unity's Humanoid rig); an outer layer (coats, hats); more hair, short natural curls
+FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
+(hem, sleeves, neckline, width, a picture printed on them); chunky drawn hair; an outer layer (coats, hats); more hair, short natural curls
 and fades first; expressions; a man's body and facial hair.
+
+After animations that fit the body: 2D sprite sheets from a character, so one works in a 2D game.
+Chosen clips drawn from fixed cameras (side-on, top-down, three-quarter, isometric in 4 or 8
+directions) at a chosen frame rate, every frame the same size with the feet at the same pivot, on
+nothing, loops closing, in the sheet-plus-JSON layout `pack_sprites` writes. It needs the drawn
+style (realistic skin turns to noise at 64 to 128 pixels) and clips without flaws, which sprites
+would inherit. The outline's width is to be set in pixels there, so it stays readable when small.
