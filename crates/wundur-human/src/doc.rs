@@ -44,7 +44,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 50;
+const COUNT: usize = 54;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -103,6 +103,11 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Skin details", "moles", "Moles", 0.0, 1.0, 0.0),
     scale("Skin details", "blush", "Blush", 0.0, 1.0, 0.0),
     scale("Skin details", "tired", "Tired eyes", 0.0, 1.0, 0.0),
+    // Style
+    scale("Style", "painted", "Painted", 0.0, 1.0, 0.0),
+    scale("Style", "ink", "Ink", 0.0, 1.0, 0.0),
+    scale("Style", "outline", "Outline", 0.0, 1.0, 0.0),
+    scale("Style", "bold", "Bold features", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -226,9 +231,82 @@ pub fn is_clothes(slot: &str) -> bool {
     matches!(slot, "top" | "bottom" | "whole" | "shoes")
 }
 
+/// Whether how something sits there can be changed ([`Fit`]).
+pub fn has_fit(slot: &str) -> bool {
+    matches!(slot, "top" | "bottom" | "whole")
+}
+
+/// Looks to start from: each a name, and the sliders of the group "Style" in their order.
+pub const STYLES: [(&str, [f32; 4]); 4] = [("Realistic", [0.0; 4]), ("Soft", [0.35, 0.3, 0.15, 0.3]), ("Comic", [0.6, 0.6, 0.3, 0.6]), ("Bold comic", [1.0, 1.0, 0.5, 1.0])];
+
+impl Settings {
+    /// The same person in another of [`STYLES`].
+    pub fn styled(mut self, style: [f32; 4]) -> Settings {
+        for (s, v) in SLIDERS.iter().filter(|s| s.group == "Style").zip(style) {
+            self.set(s.id, v);
+        }
+        self
+    }
+}
+
 /// Whether what goes in a slot comes in colours of its own: one chosen is laid over them.
 pub fn own_colors(slot: &str) -> bool {
     slot == "eyes" || is_clothes(slot)
+}
+
+/// How clothes sit, each from -1 to 1, with 0 as they come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fit {
+    /// Closer to the body, or further off it.
+    #[serde(skip_serializing_if = "none")]
+    pub loose: f32,
+    /// A shorter or longer hem.
+    #[serde(skip_serializing_if = "none")]
+    pub length: f32,
+    /// Lower or higher on the body.
+    #[serde(skip_serializing_if = "none")]
+    pub raise: f32,
+}
+
+fn none(x: &f32) -> bool {
+    *x == 0.0
+}
+
+impl Fit {
+    pub const NAMES: [&str; 3] = ["loose", "length", "raise"];
+
+    pub fn get(&self, name: &str) -> Option<f32> {
+        Some(match name {
+            "loose" => self.loose,
+            "length" => self.length,
+            "raise" => self.raise,
+            _ => return None,
+        })
+    }
+
+    /// Whether there is such a thing to set.
+    pub fn set(&mut self, name: &str, value: f32) -> bool {
+        let at = match name {
+            "loose" => &mut self.loose,
+            "length" => &mut self.length,
+            "raise" => &mut self.raise,
+            _ => return false,
+        };
+        *at = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
+        true
+    }
+
+    fn within(mut self) -> Fit {
+        for n in Fit::NAMES {
+            self.set(n, self.get(n).unwrap());
+        }
+        self
+    }
+
+    fn usual(&self) -> bool {
+        *self == Fit::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -237,6 +315,8 @@ struct Put {
     /// None: the slot's usual one, or for clothes and eyes as they were made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Fit::usual")]
+    fit: Fit,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -252,6 +332,7 @@ pub struct Worn {
     pub id: String,
     /// None: as it was made (clothes and eyes only).
     pub color: Option<Color>,
+    pub fit: Fit,
 }
 
 impl Wear {
@@ -271,14 +352,14 @@ impl Wear {
         if matches!(slot, "top" | "bottom") && self.0.get("whole").is_some_and(|p| p.is_some()) {
             return None;
         }
-        let (id, color) = match self.0.get(slot) {
+        let (id, color, fit) = match self.0.get(slot) {
             None if usual.is_empty() => return None,
-            None => (usual.to_string(), None),
+            None => (usual.to_string(), None, Fit::default()),
             // Nobody is without eyes.
-            Some(None) if slot == "eyes" => (usual.to_string(), None),
-            Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color))?,
+            Some(None) if slot == "eyes" => (usual.to_string(), None, Fit::default()),
+            Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color, if has_fit(slot) { p.fit.within() } else { Fit::default() }))?,
         };
-        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))) })
+        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))), fit })
     }
 
     /// Brows go with the hair, even when it is off.
@@ -309,7 +390,7 @@ impl Wear {
             _ => {}
         }
         let color = if own_colors(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
-        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, other: Map::new() }));
+        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, fit: Fit::default(), other: Map::new() }));
     }
 
     pub fn with(mut self, slot: &str, id: &str) -> Wear {
@@ -317,10 +398,17 @@ impl Wear {
         self
     }
 
+    /// Have the clothes in a slot sit another way.
+    pub fn refit(&mut self, slot: &str, fit: Fit) {
+        if let Some(Some(p)) = self.0.get_mut(slot).filter(|_| has_fit(slot)) {
+            p.fit = fit.within();
+        }
+    }
+
     /// Give what is in a slot another colour (None: the one it comes in).
     pub fn paint(&mut self, slot: &str, color: Option<Color>) {
         let Some(worn) = self.get(slot) else { return };
-        if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, color: None, other: Map::new() })) {
+        if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, color: None, fit: Fit::default(), other: Map::new() })) {
             p.color = color;
         }
     }

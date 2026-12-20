@@ -252,13 +252,13 @@ fn tools() -> Value {
         },
         {
             "name": "character_new",
-            "description": "Make a realistic human for a game: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage and skin, and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. Answers with the facts and pictures.",
+            "description": "Make a human for a game, realistic or drawn like a comic: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage, skin and style (painted, ink, outline, bold: 0.6, 0.6, 0.3, 0.6 looks like a comic), and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. Answers with the facts and pictures.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "The character's name (\"Ada\" makes ada.character.json in the project; \"characters/Ada\" in a folder), or a .character.json path." },
                     "settings": { "type": "object", "description": "Sliders by id, like { \"age\": 40, \"waist\": -0.3 }; those left out have their usual value." },
-                    "wear": { "type": "object", "description": "What goes in each slot (eyes, brows, lashes, hair, top, bottom, whole, shoes): an item's id, { id, color: \"#rrggbb\" }, or null for nothing. whole takes the place of top and bottom." },
+                    "wear": { "type": "object", "description": "What goes in each slot (eyes, brows, lashes, hair, top, bottom, whole, shoes): an item's id, { id, color: \"#rrggbb\", fit: { loose, length, raise } } (top, bottom and whole; each -1 to 1, 0 as it comes), or null for nothing. whole takes the place of top and bottom." },
                     "replace": { "type": "boolean", "description": "Start again a character that is already there." },
                     "show": { "type": "boolean", "description": "Open it in the person's tab (default true)." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view; none for no picture." },
@@ -275,7 +275,7 @@ fn tools() -> Value {
                 "properties": {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "settings": { "type": "object", "description": "Sliders to set, by id, like { \"jaw\": 0.4, \"freckles\": 0.6 }: the new value, not how much to add. null: back to usual." },
-                    "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color }, { color } to recolour what is there (\"original\": the colours it was made in), or null for nothing." },
+                    "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color, fit }, { color } to recolour what is there (\"original\": the colours it was made in), { fit: { loose: -1 tight to 1 loose, length: -1 short to 1 long, raise: -1 lower to 1 higher } } for how a top, bottom or whole sits, or null for nothing." },
                     "animations": { "type": "string", "description": "A GLB with animations of your own (a skeleton with Mixamo's bone names, or Unreal's), besides those that come with Wundur." },
                     "reset": { "type": "boolean", "description": "Start from the usual sliders, hair and clothes, then apply the rest." },
                     "undo": { "type": "boolean", "description": "Take back your last change instead. Refused if the person has changed something since." },
@@ -304,7 +304,7 @@ fn tools() -> Value {
         },
         {
             "name": "character_export",
-            "description": "Write a character as a GLB for a game engine: one skeleton with Mixamo's bone names (mixamorig:Hips...), a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom and shoes, plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), and the animations you name. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid.",
+            "description": "Write a character as a GLB for a game engine: one skeleton with Mixamo's bone names (mixamorig:Hips...) resting in a T-pose, as tools that carry animations over expect, a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom and shoes, plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), and the animations you name. A drawn style's paint and ink are in the pictures; its outline is not in the file, as a game's toon shader draws its own. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

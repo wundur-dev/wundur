@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use wundur_render::glam::{IVec3, Quat, Vec3, Vec4};
+use wundur_render::glam::{IVec3, Mat4, Quat, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, Path3, Prim, Skin, Texture};
 use wundur_render::glb;
 
@@ -42,9 +42,13 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
     let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, SLOTS.iter().find(|x| x.0 == s).map_or(s, |x| x.1)))).collect();
-    let mut prims = from.meshes[0].prims.clone();
+    // Not the outline: an engine draws its own, as wide on the screen from near and far.
+    let things = names.len();
+    let mut prims = from.meshes[0].prims[..things].to_vec();
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
-    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes");
+    // So do clothes made of few triangles already: with fewer, skin comes through them.
+    let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 1500).map(|x| x.0.0).collect();
+    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes") || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
         for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair") {
             one_sided(p);
@@ -63,7 +67,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
     }
     prims.iter_mut().for_each(glb::compact);
 
-    let mut materials = from.materials.clone();
+    let mut materials = from.materials[..things].to_vec();
     let mut images = from.images.clone();
     images.iter_mut().flatten().for_each(|t| t.cap(o.texture.max(64)));
     for (m, (slot, label)) in materials.iter_mut().zip(&names) {
@@ -138,7 +142,84 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
         p.material = Some(i);
         Mesh { prims: vec![p] }
     });
-    Model { nodes, roots: vec![0], meshes: meshes.collect(), skins: vec![skin], materials, images, animations, facts: Default::default() }
+    let mut m = Model { nodes, roots: vec![0], meshes: meshes.collect(), skins: vec![skin], materials, images, animations, facts: Default::default() };
+    t_pose(&mut m);
+    m
+}
+
+/// Have it rest in a T-pose: arms straight out, palms down, legs straight down and soles flat.
+/// The body is made in a relaxed stance, but engines that carry animations over from other
+/// skeletons (Unity's Humanoid) measure how far a bone has turned from its rest, and the
+/// animations people have were made from a T. Each bone's own axes turn with it, so the
+/// animations in the file stay as they are.
+fn t_pose(m: &mut Model) {
+    let joints = m.skins[0].joints.clone();
+    let mut parent = vec![None; m.nodes.len()];
+    m.nodes.iter().enumerate().for_each(|(i, n)| n.children.iter().for_each(|c| parent[*c] = Some(i)));
+    // Parents come first among the joints.
+    let mut at: Vec<(Vec3, Quat)> = vec![(Vec3::ZERO, Quat::IDENTITY); m.nodes.len()];
+    let place = |nodes: &[Node], at: &mut Vec<(Vec3, Quat)>| {
+        for &j in &joints {
+            let (p, q) = parent[j].map_or((Vec3::ZERO, Quat::IDENTITY), |p| at[p]);
+            at[j] = (p + q * nodes[j].translation, (q * nodes[j].rotation).normalize());
+        }
+    };
+    place(&m.nodes, &mut at);
+    let was = at.clone();
+    let find = |nodes: &[Node], name: &str| nodes.iter().position(|n| n.name.strip_prefix("mixamorig:") == Some(name));
+    for (side, x) in [("Left", 1.0), ("Right", -1.0)] {
+        let mut aims: Vec<(String, String, Vec3)> = [("UpLeg", "Leg", Vec3::NEG_Y), ("Leg", "Foot", Vec3::NEG_Y), ("Arm", "ForeArm", Vec3::X * x), ("ForeArm", "Hand", Vec3::X * x), ("Hand", "HandMiddle1", Vec3::X * x)]
+            .map(|(a, b, d)| (format!("{side}{a}"), format!("{side}{b}"), d))
+            .into();
+        for finger in ["Index", "Middle", "Ring", "Pinky"] {
+            aims.extend((1..4).map(|k| (format!("{side}Hand{finger}{k}"), format!("{side}Hand{finger}{}", k + 1), Vec3::ZERO)));
+        }
+        let mut spread = 0.0;
+        for (a, b, to) in aims {
+            let (Some(i), Some(next)) = (find(&m.nodes, &a), find(&m.nodes, &b)) else { continue };
+            let d = (at[next].0 - at[i].0).normalize_or_zero();
+            // Fingers lie level, each spread as it was at its root.
+            let to = if to == Vec3::ZERO {
+                if a.ends_with('1') {
+                    spread = d.z;
+                }
+                Vec3::new((1.0f32 - spread * spread).sqrt() * x, 0.0, spread)
+            } else {
+                to
+            };
+            let turn = Quat::from_rotation_arc(d, to);
+            let up = parent[i].map_or(Quat::IDENTITY, |p| at[p].1);
+            m.nodes[i].rotation = (up.inverse() * turn * at[i].1).normalize();
+            place(&m.nodes, &mut at);
+        }
+        if let Some(i) = find(&m.nodes, &format!("{side}Foot")) {
+            let up = parent[i].map_or(Quat::IDENTITY, |p| at[p].1);
+            m.nodes[i].rotation = (up.inverse() * was[i].1).normalize();
+            place(&m.nodes, &mut at);
+        }
+    }
+    // The mesh, as those bones now hold it.
+    let by = |at: &[(Vec3, Quat)], inverse: &[Mat4]| -> Vec<Mat4> { joints.iter().zip(inverse).map(|(j, i)| Mat4::from_rotation_translation(at[*j].1, at[*j].0) * *i).collect() };
+    let turned = by(&at, &m.skins[0].inverse_bind);
+    let mut floor = f32::MAX;
+    for p in m.meshes.iter_mut().flat_map(|m| &mut m.prims) {
+        let (Some(of), Some(w)) = (&p.joints, &p.weights) else { continue };
+        for (i, (of, w)) in of.iter().zip(w).enumerate() {
+            let t = of.iter().zip(w.to_array()).fold(Mat4::ZERO, |t, (j, w)| t + turned[*j as usize] * w);
+            p.positions[i] = t.transform_point3(p.positions[i]);
+            floor = floor.min(p.positions[i].y);
+            if let Some(n) = &mut p.normals {
+                n[i] = t.transform_vector3(n[i]).normalize_or(Vec3::Y);
+            }
+        }
+    }
+    // Straight legs reach further down or less far: it stands on the floor again.
+    m.meshes.iter_mut().flat_map(|m| &mut m.prims).flat_map(|p| &mut p.positions).for_each(|p| p.y -= floor);
+    for &j in joints.iter().filter(|j| parent[**j].is_none_or(|p| !joints.contains(&p))) {
+        m.nodes[j].translation.y -= floor;
+    }
+    place(&m.nodes, &mut at);
+    m.skins[0].inverse_bind = joints.iter().map(|j| Mat4::from_rotation_translation(at[*j].1, at[*j].0).inverse()).collect();
 }
 
 /// Locks of hair are thin shells. Brought down to few triangles, their inner sides come through
@@ -269,6 +350,19 @@ mod tests {
         assert!((ends.radius() - here.radius()).abs() < 0.02, "{} {}", ends.radius(), here.radius());
         assert!((ends.center() - here.center()).length() < 0.02);
         assert_eq!(there.len(), m.nodes.len());
+        // And so is the skin: resting in another pose changes nothing once it moves.
+        let off = |p: &Vec3| here.pos.iter().map(|q| q.distance_squared(*p)).fold(f32::MAX, f32::min).sqrt();
+        let worst = ends.pos.iter().step_by(40).map(off).fold(0.0, f32::max);
+        assert!(worst < 0.015, "{worst}");
+
+        // It rests in a T, its soles on the floor.
+        let rest = wundur_render::pose::world_at(&m, usize::MAX, 0.0);
+        let at = |n: &str| rest[m.node(&format!("mixamorig:{n}")).unwrap()].w_axis.truncate();
+        for (a, b, to) in [("LeftArm", "LeftForeArm", Vec3::X), ("LeftForeArm", "LeftHand", Vec3::X), ("RightArm", "RightHand", Vec3::NEG_X), ("LeftUpLeg", "LeftFoot", Vec3::NEG_Y), ("RightLeg", "RightFoot", Vec3::NEG_Y), ("LeftHandIndex2", "LeftHandIndex3", Vec3::X)] {
+            assert!((at(b) - at(a)).normalize().dot(to) > 0.97, "{a}: {}", (at(b) - at(a)).normalize());
+        }
+        let low = m.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.positions).map(|p| p.y).fold(f32::MAX, f32::min);
+        assert!(low.abs() < 1e-3, "{low}");
 
         let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![] }).unwrap();
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
