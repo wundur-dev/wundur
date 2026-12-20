@@ -52,6 +52,11 @@ fn parts() -> &'static [[f32; 4]] {
     })
 }
 
+/// How much a position of the body is an arm's.
+pub(crate) fn on_arm(v: usize) -> f32 {
+    parts()[v][0]
+}
+
 impl Figure {
     /// From the body's positions and which way is out at each.
     pub(crate) fn new(at: &[Vec3], out: Vec<Vec3>) -> Figure {
@@ -238,11 +243,64 @@ pub(crate) struct Garment {
 }
 
 /// The bottom a top is tucked into.
+#[derive(Default)]
 pub(crate) struct Tuck {
-    /// How high it goes where that is lowest and highest.
-    pub low: f32,
-    pub high: f32,
+    pub rim: Rim,
+    /// How far under that it goes.
+    pub deep: f32,
     pub into: crate::wear::Under,
+}
+
+const WAYS: usize = 32;
+
+/// How high a bottom goes, each way round from behind. Not all are level.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Rim {
+    high: [f32; WAYS],
+    /// The middle it is seen from.
+    z: f32,
+}
+
+impl Rim {
+    pub(crate) fn of(tris: impl Iterator<Item = [Vec3; 3]>) -> Rim {
+        let all: Vec<Vec3> = tris.flat_map(|[a, b, c]| [a, b, c, (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0]).collect();
+        let top = all.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        let (lo, hi) = all.iter().filter(|p| p.y > top - 0.06).fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
+        let mut rim = Rim { high: [f32::MIN; WAYS], z: (lo + hi) / 2.0 };
+        for p in &all {
+            let k = rim.way(p.x.atan2(p.z - rim.z)).round() as usize % WAYS;
+            rim.high[k] = rim.high[k].max(p.y);
+        }
+        // Belt loops and labels stand up from it.
+        let was = rim.high;
+        for k in 0..WAYS {
+            let mut near = [WAYS - 2, WAYS - 1, 0, 1, 2].map(|d| was[(k + d) % WAYS]);
+            near.sort_by(f32::total_cmp);
+            rim.high[k] = near[2];
+        }
+        let was = rim.high;
+        (0..WAYS).for_each(|k| rim.high[k] = (was[(k + WAYS - 1) % WAYS] + was[k] * 2.0 + was[(k + 1) % WAYS]) / 4.0);
+        rim
+    }
+
+    fn way(&self, angle: f32) -> f32 {
+        (angle / TAU + 0.5).rem_euclid(1.0) * WAYS as f32
+    }
+
+    /// How high it is to this side, 0 being the front and a quarter the left.
+    fn towards(&self, angle: f32) -> f32 {
+        let k = self.way(angle);
+        mix(self.high[k as usize % WAYS], self.high[(k as usize + 1) % WAYS], k.fract())
+    }
+
+    /// How high it is where `p` is.
+    pub(crate) fn at(&self, p: Vec3) -> f32 {
+        self.towards(p.x.atan2(p.z - self.z))
+    }
+
+    fn top(&self) -> f32 {
+        self.high.iter().copied().fold(f32::MIN, f32::max)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -665,7 +723,7 @@ impl Garment {
 
     /// Below the top of what it is tucked into, keep it inside that.
     fn tuck(&mut self, t: &Tuck) {
-        for p in self.at.iter_mut().filter(|p| p.y < t.high + 0.01) {
+        for p in self.at.iter_mut().filter(|p| p.y < t.rim.at(**p) + 0.01) {
             if let Some((_, n, far)) = t.into.nearest(*p) {
                 *p -= n * (far + 0.003).max(0.0);
             }
@@ -1067,8 +1125,10 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
     if let Some(t) = tuck {
         // Held in by the waistband, it comes out over it.
         for (i, (to, bare)) in body.reach.iter_mut().zip(&bare.reach).enumerate() {
-            let k = ((top - i as f32 * STEP - t.high - 0.005) / 0.07).clamp(0.0, 1.0).powf(0.6);
-            to.iter_mut().zip(bare).for_each(|(to, bare)| *to = mix(bare + 0.003, *to, k));
+            for (way, (to, bare)) in to.iter_mut().zip(bare).enumerate() {
+                let over = top - i as f32 * STEP - t.rim.towards(way as f32 / ROUND as f32 * TAU);
+                *to = mix(bare + 0.003, *to, ((over - 0.005) / 0.07).clamp(0.0, 1.0).powf(0.6));
+            }
         }
     }
 
@@ -1077,18 +1137,11 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
     let hem = three(c.length, [mix(hips, pit, 0.62), hem, hips - 0.2]).min(pit - 0.1);
     let even = |from: f32, n: usize, r: usize| mix(from, hole, r as f32 / n as f32);
     // How high each row is: even ones, or closer where it goes into the waistband.
-    let heights: Vec<f32> = match tuck {
-        Some(t) => {
-            let out = t.high + 0.03;
-            let n = ((pit - out) / 0.028).round().max(2.0) as usize;
-            [t.low - 0.04, t.high - 0.006, t.high + 0.006].into_iter().chain((0..=n).map(|r| even(out, n, r))).collect()
-        }
-        None => {
-            let n = ((pit - hem) / 0.028).round().max(3.0) as usize;
-            (0..=n).map(|r| even(hem, n, r)).collect()
-        }
+    let n = match tuck {
+        Some(t) => ((pit - t.rim.top() - 0.03) / 0.028).round().max(2.0) as usize,
+        None => ((pit - hem) / 0.028).round().max(3.0) as usize,
     };
-    let down = heights.len() - 1;
+    let down = if tuck.is_some() { n + 3 } else { n };
 
     // The chest, back and shoulders over that, between the armholes.
     let edge = tip + room.drop;
@@ -1179,7 +1232,16 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
                     continue;
                 }
                 let at = if r <= down {
-                    ring(heights[r], around(j, side))
+                    {
+                    let y = match tuck {
+                        None => even(hem, n, r),
+                        Some(t) => {
+                            let rim = t.rim.at(ring(t.rim.top(), around(j, side)));
+                            [rim - t.deep, rim - 0.006, rim + 0.006].get(r).copied().unwrap_or_else(|| even(rim + 0.03, n, r - 3))
+                        }
+                    };
+                    ring(y, around(j, side))
+                }
                 } else {
                     let t = (r - down) as f32 / YOKE as f32;
                     let p0 = ring(hole, around(j, side));
@@ -1764,6 +1826,22 @@ pub(crate) mod tests {
                     assert!(p.xz().dot(way) < most, "{neck} at {fit}: {p} is outside the waist, {most}");
                 }
             }
+        }
+    }
+
+    /// Into every bottom there is, level or not and as close as the skin: the shirt's end is under
+    /// the rim all the way round.
+    #[test]
+    fn a_shirt_goes_into_any_bottom() {
+        for item in crate::wear::items().iter().filter(|i| i.slot == "bottom") {
+            let mut h = Human::new(Settings::default());
+            h.dress(&serde_json::from_str(&format!(r#"{{"top":{{"id":"base_top"{IN}}},"bottom":{{"id":"{}"}}}}"#, item.id)).unwrap());
+            let k = h.worn.iter().position(|p| p.slot() == "bottom").unwrap();
+            let b = &h.model.meshes[0].prims[1 + k];
+            let rim = Rim::of(b.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| b.positions[i as usize])));
+            let g = h.worn.iter().find(|p| p.slot() == "top").unwrap().sewn.as_ref().unwrap();
+            let ends: Vec<f32> = g.verts[..=WIDE].iter().map(|v| g.at[v.0]).map(|p| rim.at(p) - p.y).collect();
+            assert!(ends.iter().all(|d| (0.005..0.06).contains(d)), "{}: {ends:?}", item.id);
         }
     }
 

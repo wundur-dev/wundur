@@ -11,7 +11,7 @@ use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
 use crate::doc::{Color, Finish, SLIDERS, Settings, Wear, is_under};
 use crate::skin::{Look, Skins};
-use crate::tailor::{Figure, Tuck};
+use crate::tailor::{Figure, Rim, Tuck};
 use crate::under::Layer;
 use crate::wear::{Piece, Under, pieces};
 
@@ -328,6 +328,8 @@ pub struct Human {
     pub(crate) worn: Vec<Piece>,
     /// The positions nobody sees under what is worn.
     pub(crate) hidden: Vec<bool>,
+    /// The rim of a bottom with a top tucked into it, and how far that goes in.
+    waist: Option<(Rim, f32)>,
     /// The positions before the suit smooths them: what is worn sits on these.
     pub(crate) bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
@@ -421,7 +423,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -506,6 +508,13 @@ impl Human {
         let out = self.ways_out();
         for g in self.worn.iter().filter_map(|p| p.sewn.as_ref()) {
             g.covers(&self.bare, &out).into_iter().for_each(|v| self.hidden[v] = true);
+        }
+        if let Some((rim, deep)) = &self.waist {
+            // Between a shirt and a waistband as close as the skin there is no room for that.
+            for (v, p) in self.bare.iter().enumerate().filter(|x| crate::tailor::on_arm(x.0) < 0.3) {
+                let over = p.y - rim.at(*p);
+                self.hidden[v] |= over > -deep - 0.02 && over < 0.035;
+            }
         }
         let (body, hidden) = (self.body, &self.hidden);
         let skin = &body.parts[0];
@@ -595,17 +604,11 @@ impl Human {
             if p.slot() == "bottom" {
                 let n = prim.normals.as_ref().unwrap();
                 let outer = p.sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
-                let into = if tucked { &mut tuck.insert(Tuck { low: 0.0, high: 0.0, into: Under::default() }).into } else { &mut under };
+                let into = if tucked { &mut tuck.insert(Tuck::default()).into } else { &mut under };
                 into.add(prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
                 if let Some(t) = &mut tuck {
-                    // How high it goes each way round.
-                    let mut tops = [f32::MIN; 16];
-                    for p in prim.indices.iter().map(|i| prim.positions[*i as usize]) {
-                        let k = (p.x.atan2(p.z) / std::f32::consts::TAU + 0.5) * 16.0;
-                        let top = &mut tops[(k as usize).min(15)];
-                        *top = top.max(p.y);
-                    }
-                    (t.low, t.high) = tops.iter().fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+                    t.rim = Rim::of(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| prim.positions[i as usize])));
+                    t.deep = if p.sewn.is_some() { 0.04 } else { 0.02 };
                 }
             }
             if p.slot() == "eyes" {
@@ -614,6 +617,7 @@ impl Human {
                 prim.positions.iter_mut().for_each(|q| q.z -= shut * 0.0016);
             }
         }
+        self.waist = tuck.map(|t| (t.rim, t.deep));
     }
 
     /// Whether its top is tucked into its bottom: only one Wundur cuts can be.

@@ -163,9 +163,10 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   open polo on a v, a flat round one on a scoop, a turned-over roll-neck on a high one. A bottom's
   `cuff` is a turn-up, its pale side out when it is denim.
 - `tucked` turns the order round: the bottom is cut first with a little more room at the waist, then
-  the top without it in the way, drawn in to the body at the waistband, kept inside it, and ended 4 cm
-  under it. `length` then does nothing, and the bottom gets a waistband. Any bottom will do; only
-  Wundur's own top can be tucked.
+  the top without it in the way, drawn in to the body at the waistband, kept inside it, and ended
+  under its rim (4 cm, or 2 in a community bottom), followed all the way round, as many are cut
+  higher or lower behind. The skin there is left out. `length` then does nothing, and Wundur's own
+  bottom gets a waistband. Any bottom will do; only Wundur's own top can be tucked.
 - With everything on, a garment is up to 4,500 triangles.
 - Not yet: a jacket, shoes, logos and tattoos. Buttons and plackets neither. Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
