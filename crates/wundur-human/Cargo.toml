@@ -1,0 +1,19 @@
+[package]
+name = "wundur-human"
+description = "A parametric human: MakeHuman's CC0 body blended from shape targets, its joints, animation retargeting, and the .character.json file. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+wundur-render = { workspace = true }
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[dev-dependencies]
+wundur-render = { workspace = true, features = ["gpu"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

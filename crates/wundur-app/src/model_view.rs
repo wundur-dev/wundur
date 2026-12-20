@@ -822,7 +822,7 @@ impl ModelView {
 }
 
 /// The look last chosen in any model tab (the default before there was one).
-fn last_look(cx: &App) -> Look {
+pub(crate) fn last_look(cx: &App) -> Look {
     let saved = cx.try_global::<crate::AppSettings>().map(|s| s.0.borrow().model_viewer.clone()).unwrap_or_default();
     Look {
         dark: saved.dark,
@@ -892,7 +892,7 @@ fn load(path: &Path) -> Result<Loaded, String> {
     Ok(Loaded { model: Arc::new(model), summary, warnings, clips, rest: Arc::new(rest), home })
 }
 
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {

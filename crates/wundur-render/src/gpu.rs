@@ -147,7 +147,8 @@ struct Gpu {
 }
 
 struct Loaded {
-    key: (usize, usize, usize),
+    /// The model, its materials, and its textures.
+    key: (usize, usize, Vec<Option<u64>>),
     /// Per material (and one more: glTF's default material).
     mats: Vec<wgpu::BindGroup>,
 }
@@ -299,7 +300,7 @@ impl Shared {
 impl Gpu {
     /// Upload `model`'s textures and materials, unless it's the one already uploaded.
     fn load(&mut self, model: &Model) {
-        let key = (model as *const Model as usize, model.materials.len(), model.images.len());
+        let key = (model as *const Model as usize, model.materials.len(), model.images.iter().map(|t| t.as_ref().map(|t| t.id)).collect());
         if self.loaded.as_ref().is_some_and(|l| l.key == key) {
             return;
         }

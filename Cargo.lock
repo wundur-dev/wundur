@@ -10012,6 +10012,7 @@ dependencies = [
  "wry",
  "wundur-cards",
  "wundur-core",
+ "wundur-human",
  "wundur-pose",
  "wundur-render",
 ]
@@ -10050,6 +10051,17 @@ dependencies = [
  "ureq",
  "wundur-render",
  "wundur-voxel",
+]
+
+[[package]]
+name = "wundur-human"
+version = "0.17.0"
+dependencies = [
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+ "wundur-render",
 ]
 
 [[package]]

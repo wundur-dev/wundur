@@ -120,6 +120,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-z", PageRedo, Some("WebPanel")),
         KeyBinding::new("cmd-z", PoseUndo, Some("PoseEditor")),
         KeyBinding::new("cmd-shift-z", PoseRedo, Some("PoseEditor")),
+        KeyBinding::new("cmd-z", PoseUndo, Some("CharacterView")),
+        KeyBinding::new("cmd-shift-z", PoseRedo, Some("CharacterView")),
     ]);
 }
 
