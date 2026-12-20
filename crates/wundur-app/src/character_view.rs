@@ -1519,7 +1519,7 @@ impl CharacterView {
     /// What something Wundur made is made of: its cloth, its pattern, and how worn it is.
     fn finish_rows(&self, slot: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(f) = self.doc.wear.get(slot).and_then(|w| w.finish) else { return vec![] };
-        let row = |label: &'static str| div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child(label));
+        let row = |label: &'static str| div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(div().flex_none().map(|d| if self.narrow { d.w_full() } else { d.w(px(112.)) }).child(label));
         let fabrics = Fabric::ALL.iter().map(|(id, label, m)| {
             Button::new(format!("cv-fabric-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.material == *m).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.material = *m, window, cx)))
         });
@@ -1617,9 +1617,9 @@ impl CharacterView {
             .h(px(26.))
             .flex()
             .items_center()
-            .gap_2()
+            .map(|d| if self.narrow { d.gap_0p5() } else { d.gap_2() })
             .child(div().flex_none().w(px(if self.narrow { 80. } else { 112. })).truncate().child(label))
-            .child(div().flex_1().min_w_0().flex().child(pick))
+            .child(div().flex_1().min_w_0().flex().overflow_hidden().child(pick))
             .when(has_fit(slot) && known.flatten().is_some(), |d| {
                 let open = self.fitting.contains(&slot);
                 let made = worn.as_ref().is_some_and(|w| w.finish.is_some());

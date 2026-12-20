@@ -606,7 +606,8 @@ mod tests {
         known.extend(wundur_human::SLOTS.iter().map(|s| s.0.to_string()));
         known.extend(wundur_human::wear::items().iter().map(|i| i.id.clone()));
         // Said of a wardrobe item, inside `wear`.
-        known.insert("fit".into());
+        known.extend(["fit", "material", "pattern"].map(String::from));
+        known.extend(wundur_human::Finish::NUMBERS.iter().map(|n| n.0.to_string()));
         for t in tools().as_array().unwrap().iter().chain(pack["tools"].as_array().unwrap()) {
             known.insert(t["name"].as_str().unwrap().into());
             known.extend(t["inputSchema"]["properties"].as_object().into_iter().flat_map(|p| p.keys().cloned()));
