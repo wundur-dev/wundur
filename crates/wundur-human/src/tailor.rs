@@ -670,6 +670,7 @@ impl Garment {
     }
 
     /// A collar: it stands up from inside the opening, folds over and lies on the cloth.
+    #[allow(clippy::needless_range_loop)]
     fn collar(&mut self, neck: Neck, under: &crate::wear::Under, out: &[Vec3]) {
         let open = std::mem::take(&mut self.open);
         let last = open.len() - 1;
