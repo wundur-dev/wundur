@@ -128,6 +128,33 @@ MakeHuman's own clothes and its site's asset packs.
 - Known: a polo shirt's own hem, a band by itself, is ragged unless cut; long hems over loose
   trousers can bunch at the sides; bent far over, trousers come through the back of a shirt.
 
+## Clothes Wundur cuts
+
+Added 2026-12-20: a T-shirt (`base_top`) and trousers (`base_bottom`), the first offered in each
+slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh is stored.
+
+- The body is cut in slices a centimetre apart, each as far as it reaches every way. Cloth goes
+  straight over the hollows, with room, and down the body it comes in only as fast as its fit
+  lets it. Tight, regular and baggy each have their own room, fall, shoulder drop and armhole or
+  crotch depth; both neighbours of the fit asked for are cut in full, with the same rows, and
+  what is worn lies between them.
+- Controls, -1 to 1: `fit`, `length`, `sleeve` and the `neck` (crew, scoop, v, high) of a top;
+  `fit`, `length`, `rise` and `leg` (tapered to wide) of a bottom. A length is where the cloth
+  ends, with its edge folded in, not a mask. In a file they are beside the id:
+  `{ "id": "base_top", "fit": 0.4, "sleeve": -1, "neck": "scoop" }`.
+- One layout each, 2 m of cloth on the picture's side, nothing mirrored: front, back, sleeves or
+  legs apart. 1,000 (sleeveless and cropped, shorts) to 4,000 triangles.
+- Each place moves with the skin it hangs over, not with what is nearest, or a wide sleeve would
+  be held by the ribs. Skin is left out where no ray from it gets past the cloth.
+- `nothing_comes_through_as_it_moves` measures it: in the T an export rests in, Crouch, Sit
+  down, Sitting, Jog, Sprint and Reach up, what was under cloth and is seen through it, at each end of the fit.
+  `measure_through` prints the same for a heavy and a light body.
+- Known: with the arms straight up, a few millimetres of collar bone can come through beside a
+  scoop neck, or a baggy V.
+- Not yet: collar, cuffs, tucking in, a jacket, shoes, what is worn underneath in place of the
+  painted suit, logos and tattoos, weaves and patterns. Sleeves hung wide flare when arms go up:
+  cloth that falls with gravity needs simulation, which is the game's to do.
+
 ## Style
 
 Four sliders, all in the model itself, so they go out with it:

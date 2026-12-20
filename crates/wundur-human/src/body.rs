@@ -11,6 +11,7 @@ use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
 use crate::doc::{SLIDERS, Settings, Wear};
 use crate::skin::{Look, Skins};
+use crate::tailor::Figure;
 use crate::wear::{Piece, Under, pieces};
 
 /// The mesh's decimetres to metres.
@@ -313,11 +314,11 @@ pub struct Human {
     settings: Settings,
     /// What it wears, and each piece: the mesh's parts after the body's own.
     wear: Wear,
-    worn: Vec<Piece>,
+    pub(crate) worn: Vec<Piece>,
     /// The positions nobody sees under what is worn.
-    hidden: Vec<bool>,
+    pub(crate) hidden: Vec<bool>,
     /// The positions before the suit smooths them: what is worn sits on these.
-    bare: Vec<Vec3>,
+    pub(crate) bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     rest: Vec<Rest>,
@@ -423,8 +424,8 @@ impl Human {
             let mut moved = false;
             for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| crate::wear::item(w.slot, &w.id).is_some())) {
                 p.color = w.color;
-                moved |= p.sits != w.fit;
-                p.sits = w.fit;
+                moved |= p.sits != w.fit || p.cut != w.cut;
+                (p.sits, p.cut) = (w.fit, w.cut);
             }
             if moved {
                 self.cover();
@@ -455,14 +456,23 @@ impl Human {
         for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]) {
             prim.indices = p.seen(&self.worn);
         }
+        self.reshape();
+    }
+
+    /// Leave out the skin nobody sees: what is known to be under each piece, and for what was cut
+    /// for this body, what it lies over well away from its edges.
+    fn bare_skin(&mut self) {
         self.hidden = vec![false; self.body.base.len()];
         self.worn.iter().flat_map(|p| p.hides()).for_each(|v| self.hidden[v] = true);
+        let out = self.ways_out();
+        for g in self.worn.iter().filter_map(|p| p.sewn.as_ref()) {
+            g.covers(&self.bare, &out).into_iter().for_each(|v| self.hidden[v] = true);
+        }
         let (body, hidden) = (self.body, &self.hidden);
         let skin = &body.parts[0];
         let run = &body.indices[skin.start..skin.start + skin.len];
         let lo = run.iter().min().copied().unwrap_or(0);
         self.model.meshes[0].prims[0].indices = run.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| hidden[body.verts[*i as usize] as usize])).flatten().map(|i| i - lo).collect();
-        self.reshape();
     }
 
     /// Painted things show less of their weave.
@@ -524,14 +534,25 @@ impl Human {
             nrm.iter_mut().for_each(|n| *n = n.normalize_or_zero());
             under.add(self.body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| self.body.verts[i as usize] as usize)).map(|t| (t.map(|v| self.bare[v]), t.map(|v| nrm[v]))));
         }
+        let mut figure = None;
+        if self.worn.iter().any(|p| p.cut.is_some()) {
+            figure = Some(Figure::new(&self.bare, self.ways_out()));
+        }
         let mut order: Vec<usize> = (0..self.worn.len()).collect();
         order.sort_by_key(|i| self.worn[*i].slot() == "top");
         for i in order {
-            let (p, prim) = (&self.worn[i], &mut self.model.meshes[0].prims[own + i]);
-            p.fit(&self.bare, SCALE, &under, prim);
+            let (p, prim) = (&mut self.worn[i], &mut self.model.meshes[0].prims[own + i]);
+            if p.cut.is_some() {
+                let f = figure.as_mut().unwrap();
+                p.sew(f, &under, prim);
+                f.add(p.sewn.as_ref().unwrap());
+            } else {
+                p.fit(&self.bare, SCALE, &under, prim);
+            }
             if p.slot() == "bottom" {
                 let n = prim.normals.as_ref().unwrap();
-                under.add(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
+                let outer = p.sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
+                under.add(prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
             }
             if p.slot() == "eyes" {
                 // Lids nearly shut are flatter than the eyes: those go back a little.
@@ -539,6 +560,19 @@ impl Human {
                 prim.positions.iter_mut().for_each(|q| q.z -= shut * 0.0016);
             }
         }
+    }
+
+    /// The way out of the skin at each position (none where there is no skin).
+    fn ways_out(&self) -> Vec<Vec3> {
+        let skin = &self.body.parts[0];
+        let mut out = vec![Vec3::ZERO; self.bare.len()];
+        for t in self.body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let t = t.map(|i| self.body.verts[i as usize] as usize);
+            let x = (self.bare[t[1]] - self.bare[t[0]]).cross(self.bare[t[2]] - self.bare[t[0]]);
+            t.iter().for_each(|v| out[*v] += x);
+        }
+        out.iter_mut().for_each(|n| *n = n.normalize_or_zero());
+        out
     }
 
     /// Which halves of the suit clothes take the place of: above the waist, and below.
@@ -769,6 +803,7 @@ impl Human {
         }
         self.bare.clone_from(&pos);
         self.fit();
+        self.bare_skin();
         // It stands on its soles.
         let own = OWN;
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");

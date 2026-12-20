@@ -20,9 +20,10 @@ use wundur_render::glam::{Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Material, Prim, TexRef, Texture};
 
 use crate::data::Body;
-use crate::doc::{Color, Wear, is_clothes, Fit};
+use crate::doc::{Color, Cut, Wear, is_clothes, Fit};
 use crate::paint;
 use crate::skin::{grain, normals};
+use crate::tailor::{self, Figure, Garment};
 
 static WEAR: &[u8] = include_bytes!("../data/wear.bin");
 
@@ -78,7 +79,9 @@ pub fn items() -> &'static [Item] {
             i.at = at;
             at += i.mesh + i.picture + i.solid + i.bumps;
         }
-        items
+        // Wundur's own first: cut for the body, they need no mesh here.
+        let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
+        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers")].into_iter().chain(items).collect()
     })
 }
 
@@ -87,6 +90,11 @@ pub fn item(slot: &str, id: &str) -> Option<&'static Item> {
 }
 
 impl Item {
+    /// Whether Wundur cuts it ([`crate::tailor`]).
+    pub fn is_cut(&self) -> bool {
+        Cut::usual(&self.id).is_some()
+    }
+
     /// Whether a game (or anything else) with it in must name its author.
     pub fn needs_credit(&self) -> bool {
         self.licence != "CC0"
@@ -174,6 +182,11 @@ impl Under {
 
     /// The way out of it near `p`, and how far out it already is.
     fn near(&self, p: Vec3) -> Option<(Vec3, f32)> {
+        self.nearest(p).map(|(_, n, out)| (n, out))
+    }
+
+    /// The same, with how far the nearest of it is.
+    fn nearest(&self, p: Vec3) -> Option<(f32, Vec3, f32)> {
         let c = self.cell(p);
         let run = |k: usize| (c[k] - 1).max(0) as usize..(c[k] + 2).clamp(0, self.size[k] as i32) as usize;
         let mut best = (f32::MAX, Vec3::ZERO, Vec3::ZERO);
@@ -192,7 +205,12 @@ impl Under {
                 }
             }
         }
-        (best.0 < f32::MAX).then(|| (best.2, (p - best.1).dot(best.2)))
+        (best.0 < f32::MAX).then(|| (best.0.sqrt(), best.2, (p - best.1).dot(best.2)))
+    }
+
+    /// [`Under::push`] for what may be near something it is nowhere inside of.
+    pub(crate) fn push_close(&self, p: Vec3, off: f32, within: f32) -> Option<Vec3> {
+        self.nearest(p).filter(|n| n.0 < within && n.2 < off).map(|(_, n, there)| n * (off - there))
     }
 
     /// How `p` is to move to be `off` outside it, if it isn't.
@@ -352,10 +370,13 @@ pub(crate) struct Piece {
     trunk: Vec<f32>,
     /// Each place's height as it was made, in the packed body's lengths.
     made: Vec<f32>,
+    /// For what Wundur cuts: how, and as it was last cut.
+    pub(crate) cut: Option<Cut>,
+    pub(crate) sewn: Option<Garment>,
 }
 
 /// Cloth cut off below a line.
-struct Cut {
+struct Cropped {
     /// For each corner of a triangle below the line that is kept: those above it there, and
     /// how far it goes towards each.
     up: std::collections::HashMap<u32, Vec<(u32, f32)>>,
@@ -365,6 +386,9 @@ struct Cut {
 
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
+        if item.is_cut() {
+            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None };
+        }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
         let mut rest = raw.as_slice();
@@ -393,7 +417,7 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![] };
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None };
         while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
             piece.split();
         }
@@ -421,7 +445,7 @@ impl Piece {
 
     /// Cut at the height its fit asks (None: it is whole). Squeezed up instead, its hem would
     /// bunch.
-    fn cut(&self) -> Option<Cut> {
+    fn cropped(&self) -> Option<Cropped> {
         let crop = self.crop();
         if crop <= 0.0 {
             return None;
@@ -430,7 +454,7 @@ impl Piece {
         let line = lo + (hi - lo) * crop;
         // Not sleeves, which hang lower than some hems.
         let below = |i: u32| self.trunk[self.verts[i as usize]] > 0.5 && self.made[self.verts[i as usize]] < line;
-        let mut cut = Cut { up: Default::default(), left: vec![] };
+        let mut cut = Cropped { up: Default::default(), left: vec![] };
         for t in self.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| below(*i))) {
             cut.left.extend(t);
             for v in t.iter().filter(|v| below(**v)) {
@@ -553,7 +577,7 @@ impl Piece {
         let gone: Vec<bool> = self.near.iter().map(|n| under[n.0]).collect();
         // Those split go by what they were, or a waistband would be gone right up to the hem.
         let seen = self.indices.chunks(self.group).filter(|t| !t.iter().all(|i| gone[self.verts[*i as usize]])).flatten().copied();
-        let Some(cut) = self.cut() else { return seen.collect() };
+        let Some(cut) = self.cropped() else { return seen.collect() };
         let left: std::collections::HashSet<[u32; 3]> = cut.left.as_chunks::<3>().0.iter().copied().collect();
         seen.collect::<Vec<u32>>().as_chunks::<3>().0.iter().filter(|t| left.contains(*t)).flatten().copied().collect()
     }
@@ -583,7 +607,7 @@ impl Piece {
             return Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
         }
         // Where each vertex's place is, one for all that share it.
-        let mut at = vec![Vec3::ZERO; self.places.len()];
+        let mut at = vec![Vec3::ZERO; self.sewn.as_ref().map_or(self.places.len(), |g| g.at.len())];
         self.verts.iter().zip(&prim.positions).for_each(|(v, p)| at[*v] = *p);
         if painted > 0.0 {
             let soft = paint::brushed(&px, n, 5, 34.0);
@@ -710,7 +734,7 @@ impl Piece {
     /// `image`: its picture; the one after is its relief, if it has any.
     pub(crate) fn material(&self, image: usize) -> Material {
         let clothes = is_clothes(&self.item.slot);
-        let tint = self.color.filter(|_| self.slot() != "eyes");
+        let tint = self.color.or(self.usual_color()).filter(|_| self.slot() != "eyes");
         let tex = TexRef { image: Some(image), tex_coord: 0, wrap: [if clothes { 10497 } else { 33071 }; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 };
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
@@ -725,7 +749,16 @@ impl Piece {
         }
     }
 
+    /// What Wundur cuts has no colours of its own: these, unless another is chosen.
+    fn usual_color(&self) -> Option<Color> {
+        self.cut.map(|_| if self.slot() == "bottom" { Color([62, 66, 72]) } else { Color([214, 212, 206]) })
+    }
+
     pub(crate) fn picture(&self) -> Texture {
+        if self.cut.is_some() {
+            let g = (255.0 / LIGHTEST).round() as u8;
+            return Texture::new(image::RgbaImage::from_pixel(1024, 1024, image::Rgba([g, g, g, 255])));
+        }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture");
         if is_clothes(&self.item.slot) {
@@ -773,6 +806,10 @@ impl Piece {
     pub(crate) fn relief(&self) -> Option<Texture> {
         if !self.has_relief() {
             return None;
+        }
+        if self.cut.is_some() {
+            const N: usize = 1024;
+            return Some(normals(&(0..N * N).map(|i| grain(i % N, i / N) * 0.3).collect::<Vec<_>>(), N, 1.0));
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_luma8();
@@ -903,6 +940,24 @@ impl Piece {
         self.hides.iter().copied().filter(|v| arms[*v] > 0.5 || (Body::get().base[*v].y > lo + hem.max(0.0) + 0.3 && Body::get().base[*v].y < hi + neck.min(0.0) * 2.0 - if neck < 0.0 { 0.3 } else { 0.0 })).collect()
     }
 
+    /// Cut it for the body `f`, and make it ready to draw.
+    pub(crate) fn sew(&mut self, f: &Figure, under: &Under, prim: &mut Prim) {
+        let Some(cut) = self.cut else { return };
+        let g = tailor::cut(&self.item.id, &cut, f, under);
+        let n = g.normals();
+        self.verts = g.verts.iter().map(|v| v.0).collect();
+        // The picture's rows go down.
+        self.uv = g.verts.iter().map(|v| Vec2::new(v.1.x, tailor::PICTURE - v.1.y) / tailor::PICTURE).collect();
+        self.indices = g.tris.iter().flatten().copied().collect();
+        prim.positions = self.verts.iter().map(|v| g.at[*v]).collect();
+        prim.normals = Some(self.verts.iter().map(|v| n[*v]).collect());
+        prim.uv0 = Some(self.uv.clone());
+        prim.joints = Some(self.verts.iter().map(|v| g.bones[*v]).collect());
+        prim.weights = Some(self.verts.iter().map(|v| g.weights[*v]).collect());
+        prim.indices = self.indices.clone();
+        self.sewn = Some(g);
+    }
+
     /// Lay it on the body: `pos` its positions, `unit` the length there of one of the packed
     /// body's.
     pub(crate) fn fit(&self, pos: &[Vec3], unit: f32, under: &Under, prim: &mut Prim) {
@@ -929,7 +984,7 @@ impl Piece {
                 (0..3).map(|i| pos[p.on[i]] * p.shares[i]).sum::<Vec3>() + off
             })
             .collect();
-        let cut = self.cut();
+        let cut = self.cropped();
         if let Some(cut) = &cut {
             let mut moved = std::collections::HashMap::<usize, (Vec3, f32)>::new();
             for (v, on) in &cut.up {
@@ -1004,7 +1059,11 @@ impl Piece {
 
 /// Everything in `wear` there is, in the order it is drawn.
 pub(crate) fn pieces(wear: &Wear) -> Vec<Piece> {
-    wear.all().filter_map(|w| Some(Piece::new(item(w.slot, &w.id)?, w.color, w.fit))).collect()
+    wear.all().filter_map(|w| {
+        let mut p = Piece::new(item(w.slot, &w.id)?, w.color, w.fit);
+        p.cut = w.cut;
+        Some(p)
+    }).collect()
 }
 
 #[cfg(test)]
@@ -1075,7 +1134,7 @@ mod tests {
         let p = Piece::new(item("bottom", "cortu_cargo_pants").unwrap(), None, Fit::default());
         assert_eq!((p.indices.len() / 3, p.item.indices / 3, p.group), (1568, 392, 12));
         assert!(p.near.len() == p.places.len() && p.trunk.len() == p.places.len() && p.uv.len() == p.verts.len());
-        assert!(items().iter().filter(|i| matches!(i.slot.as_str(), "top" | "bottom" | "whole")).all(|i| Piece::new(i, None, Fit::default()).indices.len() / 3 >= COARSE));
+        assert!(items().iter().filter(|i| !i.is_cut() && matches!(i.slot.as_str(), "top" | "bottom" | "whole")).all(|i| Piece::new(i, None, Fit::default()).indices.len() / 3 >= COARSE));
     }
 
     /// Tops hide the waistband under them; of trousers and boots, the outer hide the inner.
@@ -1097,7 +1156,7 @@ mod tests {
     #[test]
     fn every_item_says_who_made_it_and_asks_for_credit_when_it_must() {
         for i in items() {
-            assert!(!i.name.is_empty() && !i.author.is_empty() && i.source.starts_with("http"), "{}", i.id);
+            assert!(!i.name.is_empty() && !i.author.is_empty() && (i.source.starts_with("http") || i.is_cut() && i.author == "Wundur"), "{}", i.id);
             assert!(i.licence == "CC0" || i.licence.starts_with("CC BY"), "{}: {}", i.id, i.licence);
             assert!(!i.needs_credit() || i.credit().contains(&i.author) && i.credit().contains(&i.licence));
         }
@@ -1127,6 +1186,10 @@ mod tests {
                     ((px[((y * w + x) * 4) as usize] as f32 / 255.0).powf(2.2) * k).powf(1.0 / 2.2) * 255.0
                 })
                 .collect();
+            // What Wundur cuts has a plain picture, and no triangles before it is on somebody.
+            if i.is_cut() {
+                shown = px.as_chunks::<4>().0.iter().map(|p| ((p[0] as f32 / 255.0).powf(2.2) * k).powf(1.0 / 2.2) * 255.0).collect();
+            }
             shown.sort_by(f32::total_cmp);
             let mid = shown[shown.len() / 2];
             assert!((mid - 110.0).abs() < 34.0, "{} shows {mid}", i.id);

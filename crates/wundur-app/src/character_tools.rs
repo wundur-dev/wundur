@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, export, Clips, Color, Fit, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes};
+use wundur_human::{CharacterDoc, export, Clips, Color, Cut, Fit, Neck, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
 use wundur_render::pose::Scene;
@@ -462,7 +462,27 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
         } else if !v.is_object() {
             return Err(format!("{slot} needs an id, {{ id, color, fit }}, or null for nothing."));
         }
-        if let Some(given) = v.get("fit") {
+        let cut = doc.wear.get(slot).and_then(|w| w.cut);
+        if let Some(mut cut) = cut {
+            let id = doc.wear.get(slot).map(|w| w.id).unwrap_or_default();
+            let usual = Cut::usual(&id).unwrap_or_default();
+            let has = Cut::controls(&id);
+            for (name, value) in v.as_object().into_iter().flatten().filter(|x| !matches!(x.0.as_str(), "id" | "color")) {
+                if name == "neck" && slot == "top" {
+                    let neck = if value.is_null() { Some(usual.neck) } else { value.as_str().and_then(Neck::parse) };
+                    cut.neck = neck.ok_or_else(|| format!("neck is one of {}.", Neck::ALL.map(|n| n.0).join(", ")))?;
+                    continue;
+                }
+                if !has.iter().any(|c| c.0 == name) {
+                    return Err(format!("{id} has no \"{name}\". It has: {}{}, color.", has.iter().map(|c| c.0).collect::<Vec<_>>().join(", "), if slot == "top" { ", neck" } else { "" }));
+                }
+                let value = if value.is_null() { usual.get(name) } else { number(value).filter(|x| (-1.0..=1.0).contains(x)) };
+                cut.set(name, value.ok_or_else(|| format!("{slot}'s {name} is a number from -1 to 1 (null: its usual {})", self::value(usual.get(name).unwrap_or_default())))?);
+            }
+            doc.wear.recut(slot, cut);
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "length"))) {
+            return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut()).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
+        } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
             if !has_fit(slot) {
                 return Err(format!("The fit of {slot} can't be changed, only of a top, a bottom or a whole-body piece."));
@@ -645,7 +665,13 @@ fn worn(w: &wundur_human::doc::Worn) -> String {
     if let Some(c) = w.color {
         said.push_str(&format!(" {c}"));
     }
-    let fit: Vec<String> = Fit::NAMES.iter().filter_map(|n| Some((n, w.fit.get(n)?))).filter(|f| f.1 != 0.0).map(|(n, v)| format!("{n} {}", value(v))).collect();
+    let fit: Vec<String> = match w.cut {
+        Some(c) => {
+            let neck = (w.slot == "top").then(|| format!("neck {}", c.neck.name()));
+            Cut::controls(&w.id).iter().filter_map(|(n, _)| Some(format!("{n} {}", value(c.get(n)?)))).chain(neck).collect()
+        }
+        None => Fit::NAMES.iter().filter_map(|n| Some((n, w.fit.get(n)?))).filter(|f| f.1 != 0.0).map(|(n, v)| format!("{n} {}", value(v))).collect(),
+    };
     if !fit.is_empty() {
         said.push_str(&format!(" ({})", fit.join(", ")));
     }
@@ -877,7 +903,13 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
             _ => "color: a hair colour, brows follow the hair",
         };
         out.push_str(&format!("\n{label}: wear.{slot} ({note})\n"));
-        for i in items().iter().filter(|i| i.slot == *slot) {
+        for i in items().iter().filter(|i| i.slot == *slot && i.is_cut()) {
+            let usual = Cut::usual(&i.id).unwrap_or_default();
+            let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| format!("{n} ({label}; usual {})", value(usual.get(n).unwrap_or(0.0)))).collect();
+            let neck = if *slot == "top" { format!(", neck: {}", Neck::ALL.map(|n| n.0).join(", ")) } else { String::new() };
+            out.push_str(&format!("{}: {}. START HERE: Wundur cuts it to the body, so it fits any shape and moves cleanly. Beside its id and color, each -1 to 1: {}{neck}\n", i.id, i.name, controls.join(", ")));
+        }
+        for i in items().iter().filter(|i| i.slot == *slot && !i.is_cut()) {
             out.push_str(&format!("{}: {}{}{}\n", i.id, i.name, if i.id == *usual { " (usual)" } else { "" }, if i.needs_credit() { format!(" [must credit {}, {}]", i.author, i.licence) } else { String::new() }));
         }
     }
@@ -967,6 +999,11 @@ mod tests {
         let f = try_change(&f, json!({ "wear": { "top": { "fit": { "loose": null } } } })).unwrap();
         assert_eq!(differences(&b, &f), ["top janexx_old_female_sweater #102030 → janexx_old_female_sweater #102030 (length -0.5)"]);
         assert_eq!(try_change(&f, json!({ "wear": { "top": { "fit": null } } })).unwrap(), b);
+        // What Wundur cuts: its controls beside its id, told back in full.
+        let t = try_change(&d, json!({ "wear": { "top": { "id": "base_top", "fit": 0.4, "sleeve": -1, "neck": "scoop", "color": "#55585c" } } })).unwrap();
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0, sleeve -1, neck scoop)"]);
+        let t = try_change(&t, json!({ "wear": { "top": { "fit": null, "neck": null } } })).unwrap();
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0, sleeve -1, neck crew)"]);
         let c = try_change(&b, json!({ "wear": { "whole": "male_worksuit01", "top": null } })).unwrap();
         assert!(c.wear.get("top").is_none() && c.wear.get("whole").is_some());
         // As text, the usual value again, and back to the start.
@@ -982,6 +1019,10 @@ mod tests {
             (json!({ "wear": { "shoes": { "color": "#102030" } } }), "Nothing is worn"),
             (json!({ "wear": { "bottom": { "id": "cortu_cargo_pants", "fit": { "length": 3 } } } }), "-1 to 1"),
             (json!({ "wear": { "bottom": { "id": "cortu_cargo_pants", "fit": { "width": 1 } } } }), "loose, length, raise"),
+            (json!({ "wear": { "top": { "id": "base_top", "neck": "boat" } } }), "scoop"),
+            (json!({ "wear": { "bottom": { "id": "base_bottom", "sleeve": 1 } } }), "rise, leg"),
+            (json!({ "wear": { "top": { "id": "base_top", "fit": { "loose": 1 } } } }), "a number from -1 to 1"),
+            (json!({ "wear": { "top": { "id": "janexx_old_female_sweater", "sleeve": 1 } } }), "base_top"),
             (json!({ "wear": { "whole": "male_worksuit01", "top": "janexx_old_female_sweater" } }), "one or the other"),
             (json!({ "animations": "gone.glb" }), "no such file"),
             (json!({ "settings": [1] }), "object"),

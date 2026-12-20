@@ -315,22 +315,159 @@ impl Fit {
         }
         self
     }
+}
 
-    fn usual(&self) -> bool {
-        *self == Fit::default()
+/// The opening of a top Wundur cuts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Neck {
+    #[default]
+    Crew,
+    Scoop,
+    V,
+    High,
+}
+
+impl Neck {
+    pub const ALL: [(&str, &str, Neck); 4] = [("crew", "Crew", Neck::Crew), ("scoop", "Scoop", Neck::Scoop), ("v", "V", Neck::V), ("high", "High", Neck::High)];
+
+    pub fn parse(name: &str) -> Option<Neck> {
+        Neck::ALL.iter().find(|n| n.0.eq_ignore_ascii_case(name.trim())).map(|n| n.2)
+    }
+
+    /// Its name in a file.
+    pub fn name(self) -> &'static str {
+        Neck::ALL.iter().find(|n| n.2 == self).map_or("crew", |n| n.0)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// How clothes are to be that Wundur cuts itself ([`crate::tailor`]), each from -1 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cut {
+    /// Tight, regular, baggy.
+    pub fit: f32,
+    /// Where it ends: tops from the ribs over the hips to the thighs, bottoms from shorts to
+    /// the ankle.
+    pub length: f32,
+    /// From none to the wrist.
+    pub sleeve: f32,
+    pub neck: Neck,
+    /// How high bottoms go: low on the hips to over the waist.
+    pub rise: f32,
+    /// How wide legs end: tapered, straight, wide.
+    pub leg: f32,
+}
+
+impl Cut {
+    /// As it is cut unless the file says.
+    pub fn usual(id: &str) -> Option<Cut> {
+        match id {
+            "base_top" => Some(Cut { sleeve: -0.32, ..Default::default() }),
+            "base_bottom" => Some(Cut { length: 1.0, ..Default::default() }),
+            _ => None,
+        }
+    }
+
+    /// What can be set from -1 to 1: its name in the file, and in words.
+    pub fn controls(id: &str) -> &'static [(&'static str, &'static str)] {
+        match id {
+            "base_top" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves")],
+            "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs")],
+            _ => &[],
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<f32> {
+        Some(match name {
+            "fit" => self.fit,
+            "length" => self.length,
+            "sleeve" => self.sleeve,
+            "rise" => self.rise,
+            "leg" => self.leg,
+            _ => return None,
+        })
+    }
+
+    pub fn set(&mut self, name: &str, value: f32) -> bool {
+        let at = match name {
+            "fit" => &mut self.fit,
+            "length" => &mut self.length,
+            "sleeve" => &mut self.sleeve,
+            "rise" => &mut self.rise,
+            "leg" => &mut self.leg,
+            _ => return false,
+        };
+        if value.is_finite() {
+            *at = value.clamp(-1.0, 1.0);
+        }
+        true
+    }
+}
+
+/// In a file: how clothes sit, or for those Wundur cuts, how tight.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Sits {
+    Cut(f32),
+    Fit(Fit),
+}
+
+impl Default for Sits {
+    fn default() -> Self {
+        Sits::Fit(Fit::default())
+    }
+}
+
+impl Sits {
+    fn usual(&self) -> bool {
+        *self == Sits::default()
+    }
+
+    fn fit(&self) -> Fit {
+        match self {
+            Sits::Fit(f) => f.within(),
+            Sits::Cut(_) => Fit::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Put {
     id: String,
     /// None: the slot's usual one, or for clothes and eyes as they were made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<Color>,
-    #[serde(default, skip_serializing_if = "Fit::usual")]
-    fit: Fit,
+    #[serde(default, skip_serializing_if = "Sits::usual")]
+    fit: Sits,
+    // The rest of a `Cut`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    length: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sleeve: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    neck: Option<Neck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rise: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    leg: Option<f32>,
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+impl Put {
+    fn cut(&self) -> Option<Cut> {
+        let mut c = Cut::usual(&self.id)?;
+        if let Sits::Cut(fit) = self.fit {
+            c.set("fit", fit);
+        }
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg)] {
+            if let Some(v) = v {
+                c.set(name, v);
+            }
+        }
+        c.neck = self.neck.unwrap_or_default();
+        Some(c)
+    }
 }
 
 /// What is worn, by slot. Slots this version doesn't know are kept.
@@ -345,6 +482,8 @@ pub struct Worn {
     /// None: as it was made (clothes and eyes only).
     pub color: Option<Color>,
     pub fit: Fit,
+    /// For what Wundur cuts itself.
+    pub cut: Option<Cut>,
 }
 
 impl Wear {
@@ -364,14 +503,15 @@ impl Wear {
         if matches!(slot, "top" | "bottom") && self.0.get("whole").is_some_and(|p| p.is_some()) {
             return None;
         }
+        let cut = self.0.get(slot).and_then(|p| p.as_ref()?.cut());
         let (id, color, fit) = match self.0.get(slot) {
             None if usual.is_empty() => return None,
             None => (usual.to_string(), None, Fit::default()),
             // Nobody is without eyes.
             Some(None) if slot == "eyes" => (usual.to_string(), None, Fit::default()),
-            Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color, if has_fit(slot) { p.fit.within() } else { Fit::default() }))?,
+            Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color, if has_fit(slot) { p.fit.fit() } else { Fit::default() }))?,
         };
-        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))), fit })
+        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))), fit, cut })
     }
 
     /// Brows go with the hair, even when it is off.
@@ -402,7 +542,7 @@ impl Wear {
             _ => {}
         }
         let color = if own_colors(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
-        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, fit: Fit::default(), other: Map::new() }));
+        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, ..Default::default() }));
     }
 
     pub fn with(mut self, slot: &str, id: &str) -> Wear {
@@ -413,14 +553,52 @@ impl Wear {
     /// Have the clothes in a slot sit another way.
     pub fn refit(&mut self, slot: &str, fit: Fit) {
         if let Some(Some(p)) = self.0.get_mut(slot).filter(|_| has_fit(slot)) {
-            p.fit = fit.within();
+            p.fit = Sits::Fit(fit.within());
         }
+    }
+
+    /// Have what Wundur cut in a slot cut another way.
+    pub fn recut(&mut self, slot: &str, cut: Cut) {
+        let Some(Some(p)) = self.0.get_mut(slot) else { return };
+        let Some(usual) = Cut::usual(&p.id) else { return };
+        let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
+        p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
+        (p.length, p.sleeve, p.rise, p.leg) = (of("length"), of("sleeve"), of("rise"), of("leg"));
+        p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
+    }
+
+    /// How what is in a slot sits, whoever cut it: each control's name, its words and its value.
+    pub fn sits(&self, slot: &str) -> Vec<(&'static str, &'static str, f32)> {
+        let Some(w) = self.get(slot).filter(|w| has_fit(w.slot)) else { return vec![] };
+        match w.cut {
+            Some(c) => Cut::controls(&w.id).iter().map(|(n, label)| (*n, *label, c.get(n).unwrap_or(0.0))).collect(),
+            None => Fit::NAMES.iter().zip(["Tight / loose", "Short / long", "Lower / higher"]).map(|(n, label)| (*n, label, w.fit.get(n).unwrap_or(0.0))).collect(),
+        }
+    }
+
+    /// Set one of those. False when what is there has no such control.
+    pub fn sit(&mut self, slot: &str, name: &str, value: f32) -> bool {
+        if !self.sits(slot).iter().any(|s| s.0 == name) {
+            return false;
+        }
+        let Some(mut w) = self.get(slot) else { return false };
+        match &mut w.cut {
+            Some(c) => {
+                c.set(name, value);
+                self.recut(slot, *c);
+            }
+            None => {
+                w.fit.set(name, value);
+                self.refit(slot, w.fit);
+            }
+        }
+        true
     }
 
     /// Give what is in a slot another colour (None: the one it comes in).
     pub fn paint(&mut self, slot: &str, color: Option<Color>) {
         let Some(worn) = self.get(slot) else { return };
-        if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, color: None, fit: Fit::default(), other: Map::new() })) {
+        if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, ..Default::default() })) {
             p.color = color;
         }
     }
@@ -532,6 +710,23 @@ mod tests {
         assert!(text.contains(r##""color":"#c08040""##) && text.contains(r#""hat":{"id":"cap"}"#) && text.contains(r#""lashes":null"#), "{text}");
         assert_eq!(CharacterDoc::parse(&text).unwrap(), d);
         assert!(parse(r#"{"hair":{"id":"a","color":"red"}}"#).unwrap_err().contains("red"));
+    }
+
+    #[test]
+    fn what_wundur_cuts_keeps_how_it_is_cut() {
+        let text = r#"{"format":"wundur-character","version":1,"wear":{"top":{"id":"base_top","fit":0.4,"sleeve":-1.0,"neck":"scoop","pocket":true}}}"#;
+        let mut d = CharacterDoc::parse(text).unwrap();
+        let usual = Cut::usual("base_top").unwrap();
+        assert_eq!(d.wear.get("top").unwrap().cut, Some(Cut { fit: 0.4, sleeve: -1.0, neck: Neck::Scoop, ..usual }));
+        assert_eq!(CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        // Set, and kept only where it isn't as usual; what isn't known stays.
+        assert!(d.wear.sit("top", "length", 3.0) && d.wear.sit("top", "sleeve", usual.sleeve) && !d.wear.sit("top", "leg", 1.0));
+        let text = serde_json::to_string(&d.wear).unwrap();
+        assert!(text.contains(r#""length":1.0"#) && !text.contains("sleeve") && text.contains("pocket"), "{text}");
+        // Others have their own fit, and no cut.
+        let mut w = Wear::default().with("top", "elvs_crude_t-shirt_male");
+        assert!(w.sit("top", "loose", -0.5) && !w.sit("top", "sleeve", 0.5) && w.get("top").unwrap().cut.is_none());
+        assert_eq!(w.get("top").unwrap().fit.loose, -0.5);
     }
 
     #[test]
