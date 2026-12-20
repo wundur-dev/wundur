@@ -551,6 +551,16 @@ impl CharacterView {
         self.change(doc, window, cx);
     }
 
+    /// What Wundur cut in a slot gets a collar, cuffs and so on, or loses it.
+    fn switch(&mut self, slot: &str, name: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        let Some(mut cut) = doc.wear.get(slot).and_then(|w| w.cut) else { return };
+        cut.switch(name, on);
+        doc.wear.recut(slot, cut);
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
     /// What Wundur made in a slot is made of something else.
     fn refinish(&mut self, slot: &str, change: impl FnOnce(&mut Finish), window: &mut Window, cx: &mut Context<Self>) {
         let mut doc = self.doc.clone();
@@ -1099,7 +1109,7 @@ impl CharacterView {
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
-    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`,
+    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked on|off`,
     /// `paint <slot> <#rrggbb>|none`, `fabric <slot> <name>`, `pattern <slot> <name>`,
     /// `second <slot> <#rrggbb>` (the pattern's other colour), `colors <slot>` (open or close its picker), `credits`,
     /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
@@ -1130,6 +1140,14 @@ impl CharacterView {
                 Some(n) => self.neck(n, window, cx),
                 None => return format!("no neck {arg}"),
             },
+            "has" => {
+                let (name, on) = two.1.trim().split_once(' ').unwrap_or_default();
+                let known = self.doc.wear.get(two.0).is_some_and(|w| Cut::switches(&w.id).iter().any(|s| s.0 == name));
+                if !known || !matches!(on, "on" | "off") {
+                    return format!("nothing like {arg}");
+                }
+                self.switch(two.0, name, on == "on", window, cx);
+            }
             "fabric" | "pattern" | "second" => {
                 let what = two.1.trim();
                 match cmd {
@@ -1500,7 +1518,9 @@ impl CharacterView {
         }
         let mut rows: Vec<AnyElement> = vec![];
         let of_finish = |name: &str| Finish::NUMBERS.iter().any(|n| n.0 == name);
-        for (name, label, value) in self.doc.wear.sits(slot).into_iter().filter(|s| !of_finish(s.0)) {
+        // Tucked in, it is as long as that takes.
+        let tucked = slot == "top" && self.doc.wear.tucked();
+        for (name, label, value) in self.doc.wear.sits(slot).into_iter().filter(|s| !of_finish(s.0) && !(tucked && s.0 == "length")) {
             if let Some((.., state)) = self.fits.iter().find(|f| f.0 == slot && f.1 == name) {
                 rows.push(self.slider_row(&format!("   {label}"), state, format!("{:+.0}", value * 100.0), cx).into_any_element());
             }
@@ -1511,6 +1531,17 @@ impl CharacterView {
             });
             let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Neck");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(necks).into_any_element());
+        }
+        if let Some((id, cut)) = self.doc.wear.get(slot).and_then(|w| Some((w.id, w.cut?))).filter(|w| !Cut::switches(&w.0).is_empty()) {
+            let has = Cut::switches(&id).iter().map(|(name, label)| {
+                let on = cut.has(name);
+                // Into nothing it can't go.
+                let idle = *name == "tucked" && self.doc.wear.get("bottom").is_none();
+                let button = Button::new(format!("cv-has-{slot}-{name}")).ghost().xsmall().label(*label).selected(on).when(idle, |b| b.tooltip("Once there is a bottom to tuck it into"));
+                button.on_click(cx.listener(move |v, _, window, cx| v.switch(slot, name, !on, window, cx)))
+            });
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Details");
+            rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(has).into_any_element());
         }
         rows.extend(self.finish_rows(slot, cx));
         rows
@@ -2028,6 +2059,13 @@ mod tests {
         assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::V));
         run(&v, "undo", cx);
         assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::Crew));
+        ["has top collar on", "has top tucked on"].iter().for_each(|c| drop(run(&v, c, cx)));
+        assert!(cut(cx).is_some_and(|c| c.collar && c.tucked && !c.cuff && c.sleeve == 0.5));
+        assert!(run(&v, "has bottom collar on", cx).contains("nothing like"));
+        run(&v, "has top collar off", cx);
+        assert!(cut(cx).is_some_and(|c| !c.collar && c.tucked));
+        (0..3).for_each(|_| drop(run(&v, "undo", cx)));
+        assert!(cut(cx).is_some_and(|c| !c.collar && !c.tucked));
         // And what it is made of.
         let made = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get("top").and_then(|w| w.finish).unwrap());
         ["fabric top denim", "pattern top plaid", "second top #102030", "fit top worn 0.5", "fit top pattern_scale -1"].iter().for_each(|c| drop(run(&v, c, cx)));

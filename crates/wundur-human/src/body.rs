@@ -11,7 +11,7 @@ use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
 use crate::doc::{Color, Finish, SLIDERS, Settings, Wear, is_under};
 use crate::skin::{Look, Skins};
-use crate::tailor::Figure;
+use crate::tailor::{Figure, Tuck};
 use crate::under::Layer;
 use crate::wear::{Piece, Under, pieces};
 
@@ -579,19 +579,34 @@ impl Human {
         }
         let mut order: Vec<usize> = (0..self.worn.len()).collect();
         order.sort_by_key(|i| self.worn[*i].slot() == "top");
+        let tucked = self.tucked();
+        let mut tuck = None;
         for i in order {
             let (p, prim) = (&mut self.worn[i], &mut self.model.meshes[0].prims[own + i]);
             if p.cut.is_some() {
                 let f = figure.as_mut().unwrap();
-                p.sew(f, &under, prim);
-                f.add(p.sewn.as_ref().unwrap());
+                p.sew(f, &under, tucked, tuck.as_ref().filter(|_| p.slot() == "top"), prim);
+                if !tucked {
+                    f.add(p.sewn.as_ref().unwrap());
+                }
             } else {
                 p.fit(&self.bare, SCALE, &under, prim);
             }
             if p.slot() == "bottom" {
                 let n = prim.normals.as_ref().unwrap();
                 let outer = p.sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
-                under.add(prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
+                let into = if tucked { &mut tuck.insert(Tuck { low: 0.0, high: 0.0, into: Under::default() }).into } else { &mut under };
+                into.add(prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
+                if let Some(t) = &mut tuck {
+                    // How high it goes each way round.
+                    let mut tops = [f32::MIN; 16];
+                    for p in prim.indices.iter().map(|i| prim.positions[*i as usize]) {
+                        let k = (p.x.atan2(p.z) / std::f32::consts::TAU + 0.5) * 16.0;
+                        let top = &mut tops[(k as usize).min(15)];
+                        *top = top.max(p.y);
+                    }
+                    (t.low, t.high) = tops.iter().fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+                }
             }
             if p.slot() == "eyes" {
                 // Lids nearly shut are flatter than the eyes: those go back a little.
@@ -599,6 +614,11 @@ impl Human {
                 prim.positions.iter_mut().for_each(|q| q.z -= shut * 0.0016);
             }
         }
+    }
+
+    /// Whether its top is tucked into its bottom: only one Wundur cuts can be.
+    pub(crate) fn tucked(&self) -> bool {
+        self.worn.iter().any(|p| p.slot() == "top" && p.cut.is_some_and(|c| c.tucked)) && self.worn.iter().any(|p| p.slot() == "bottom")
     }
 
     /// The way out of the skin at each position (none where there is no skin).

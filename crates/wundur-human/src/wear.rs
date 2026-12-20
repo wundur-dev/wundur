@@ -24,7 +24,7 @@ use crate::doc::{Color, Cut, Finish, Fit, Wear, is_clothes, is_under};
 use crate::fabric;
 use crate::paint;
 use crate::skin::{grain, normals};
-use crate::tailor::{self, Figure, Garment};
+use crate::tailor::{self, Figure, Garment, Tuck};
 
 static WEAR: &[u8] = include_bytes!("../data/wear.bin");
 
@@ -187,7 +187,7 @@ impl Under {
     }
 
     /// The same, with how far the nearest of it is.
-    fn nearest(&self, p: Vec3) -> Option<(f32, Vec3, f32)> {
+    pub(crate) fn nearest(&self, p: Vec3) -> Option<(f32, Vec3, f32)> {
         let c = self.cell(p);
         let run = |k: usize| (c[k] - 1).max(0) as usize..(c[k] + 2).clamp(0, self.size[k] as i32) as usize;
         let mut best = (f32::MAX, Vec3::ZERO, Vec3::ZERO);
@@ -960,9 +960,10 @@ impl Piece {
     }
 
     /// Cut it for the body `f`, and make it ready to draw.
-    pub(crate) fn sew(&mut self, f: &Figure, under: &Under, prim: &mut Prim) {
+    /// `tucked`: whether a top goes inside a bottom; `tuck`: for that top, into what.
+    pub(crate) fn sew(&mut self, f: &Figure, under: &Under, tucked: bool, tuck: Option<&Tuck>, prim: &mut Prim) {
         let Some(cut) = self.cut else { return };
-        let g = tailor::cut(&self.item.id, &cut, f, under);
+        let g = tailor::cut(&self.item.id, &Cut { tucked, ..cut }, f, under, tuck);
         let n = g.normals();
         self.verts = g.verts.iter().map(|v| v.0).collect();
         // The picture's rows go down.

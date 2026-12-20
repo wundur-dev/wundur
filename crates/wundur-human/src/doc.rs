@@ -365,6 +365,12 @@ pub struct Cut {
     pub leg: f32,
     /// Of what goes under the clothes: small to full.
     pub size: f32,
+    /// A collar that folds over the neckline.
+    pub collar: bool,
+    /// Sleeves end in a cuff, and legs are turned up.
+    pub cuff: bool,
+    /// A top goes inside the bottom, when there is one, and is as long as that needs.
+    pub tucked: bool,
 }
 
 impl Cut {
@@ -388,6 +394,34 @@ impl Cut {
             "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
             _ => &[],
         }
+    }
+
+    /// What it has or hasn't: its name in the file, and in words.
+    pub fn switches(id: &str) -> &'static [(&'static str, &'static str)] {
+        match id {
+            "base_top" => &[("collar", "Collar"), ("cuff", "Cuffs"), ("tucked", "Tucked in")],
+            "base_bottom" => &[("cuff", "Turned up")],
+            _ => &[],
+        }
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        match name {
+            "collar" => self.collar,
+            "cuff" => self.cuff,
+            "tucked" => self.tucked,
+            _ => false,
+        }
+    }
+
+    pub fn switch(&mut self, name: &str, on: bool) -> bool {
+        match name {
+            "collar" => self.collar = on,
+            "cuff" => self.cuff = on,
+            "tucked" => self.tucked = on,
+            _ => return false,
+        }
+        true
     }
 
     pub fn get(&self, name: &str) -> Option<f32> {
@@ -558,6 +592,12 @@ struct Put {
     leg: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collar: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cuff: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tucked: Option<bool>,
     // A `Finish`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     material: Option<Fabric>,
@@ -592,6 +632,12 @@ impl Put {
             }
         }
         c.neck = self.neck.unwrap_or_default();
+        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked)] {
+            // Only what there is on this.
+            if Cut::switches(&self.id).iter().any(|s| s.0 == name) {
+                c.switch(name, on.unwrap_or(false));
+            }
+        }
         Some(c)
     }
 }
@@ -694,6 +740,13 @@ impl Wear {
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
         (p.length, p.sleeve, p.rise, p.leg, p.size) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
+        let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name)).then_some(true);
+        (p.collar, p.cuff, p.tucked) = (has("collar"), has("cuff"), has("tucked"));
+    }
+
+    /// Whether the top is in the bottom: that takes one to be in.
+    pub fn tucked(&self) -> bool {
+        self.get("top").and_then(|w| w.cut).is_some_and(|c| c.tucked) && self.get("bottom").is_some()
     }
 
     /// Make what Wundur cut in a slot of something else.
@@ -877,6 +930,26 @@ mod tests {
         let mut w = Wear::default().with("top", "elvs_crude_t-shirt_male");
         assert!(w.sit("top", "loose", -0.5) && !w.sit("top", "sleeve", 0.5) && w.get("top").unwrap().cut.is_none());
         assert_eq!(w.get("top").unwrap().fit.loose, -0.5);
+    }
+
+    #[test]
+    fn what_wundur_cuts_keeps_its_collar_cuffs_and_tuck() {
+        let text = r#"{"format":"wundur-character","version":1,"wear":{"top":{"id":"base_top","collar":true,"tucked":true,"cuff":false},"bottom":{"id":"base_bottom","cuff":true,"collar":true}}}"#;
+        let mut d = CharacterDoc::parse(text).unwrap();
+        let usual = |id: &str| Cut::usual(id).unwrap();
+        assert_eq!(d.wear.get("top").unwrap().cut, Some(Cut { collar: true, tucked: true, ..usual("base_top") }));
+        // Trousers have no collar, whatever the file says.
+        assert_eq!(d.wear.get("bottom").unwrap().cut, Some(Cut { cuff: true, ..usual("base_bottom") }));
+        assert!(d.wear.tucked());
+        assert_eq!(CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        // Off is as usual, and isn't written.
+        d.wear.recut("top", Cut { cuff: true, ..usual("base_top") });
+        let text = serde_json::to_string(&d.wear.0["top"]).unwrap();
+        assert!(text.contains(r#""cuff":true"#) && !text.contains("collar") && !text.contains("tucked"), "{text}");
+        // Into nothing there is no tucking.
+        let mut w = Wear::default().with("top", "base_top");
+        w.recut("top", Cut { tucked: true, ..usual("base_top") });
+        assert!(!w.tucked() && w.with("bottom", "base_bottom").tucked());
     }
 
     #[test]
