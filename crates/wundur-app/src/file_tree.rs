@@ -48,6 +48,8 @@ struct Creating {
     /// The folder it goes in.
     dir: PathBuf,
     folder: bool,
+    /// What the name ends in whether or not it is typed (`.character.json`).
+    ending: &'static str,
     input: Entity<InputState>,
     problem: Option<String>,
     _sub: Subscription,
@@ -272,6 +274,15 @@ impl FileTree {
     /// Start making a new file (or folder) in `dir`: a name field opens there in the tree.
     pub fn start_create(&mut self, dir: PathBuf, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if folder { "Folder name" } else { "File name (a/b.rs makes folders)" };
+        self.start_naming(dir, folder, "", placeholder, window, cx);
+    }
+
+    /// Start making a new character in `dir`: once named, it opens in the character builder.
+    pub fn start_character(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_naming(dir, false, ".character.json", "Character's name", window, cx);
+    }
+
+    fn start_naming(&mut self, dir: PathBuf, folder: bool, ending: &'static str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |s, cx| s.focus(window, cx));
         let sub = cx.subscribe_in(&input, window, |tree, input, ev: &InputEvent, _, cx| match ev {
@@ -290,7 +301,7 @@ impl FileTree {
         if dir != self.root {
             self.expanded.insert(dir.clone());
         }
-        self.creating = Some(Creating { dir, folder, input, problem: None, _sub: sub });
+        self.creating = Some(Creating { dir, folder, ending, input, problem: None, _sub: sub });
         self.rebuild_rows();
         if let Some(ix) = self.rows.iter().position(|r| r.kind == RowKind::Name) {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
@@ -305,11 +316,22 @@ impl FileTree {
         }
     }
 
+    /// Tests and scripting: type `name` in the name field and press Enter.
+    pub fn name_it(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = &self.creating {
+            c.input.update(cx, |s, cx| s.set_value(name.to_string(), window, cx));
+        }
+        self.finish_create(cx);
+    }
+
     /// Make what the name field names; a new file opens.
     fn finish_create(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.creating else { return };
         let (dir, folder) = (c.dir.clone(), c.folder);
-        let name = c.input.read(cx).value().to_string();
+        let mut name = c.input.read(cx).value().trim().to_string();
+        if !name.is_empty() && !name.to_lowercase().ends_with(c.ending) {
+            name.push_str(c.ending);
+        }
         let host = self.host.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let made = cx.background_spawn(async move { files::create(host.as_ref(), &dir, &name, folder) }).await;
@@ -493,7 +515,7 @@ impl FileTree {
     }
 }
 
-/// "New File…" and "New Folder…", made in `dir`.
+/// "New File…", "New Folder…" and "New Character…", made in `dir`.
 fn new_menu(menu: PopupMenu, tree: WeakEntity<FileTree>, dir: PathBuf) -> PopupMenu {
     let item = |label: &'static str, icon, folder: bool| {
         let (tree, dir) = (tree.clone(), dir.clone());
@@ -503,6 +525,9 @@ fn new_menu(menu: PopupMenu, tree: WeakEntity<FileTree>, dir: PathBuf) -> PopupM
     };
     menu.item(item("New File…", gpui_kit::assets::IconName::FilePlus, false))
         .item(item("New Folder…", gpui_kit::assets::IconName::FolderPlus, true))
+        .item(PopupMenuItem::new("New Character…").icon(Icon::new(gpui_kit::assets::IconName::PersonStanding)).on_click(move |_, window, cx| {
+            let _ = tree.update(cx, |t, cx| t.start_character(dir.clone(), window, cx));
+        }))
 }
 
 impl Focusable for FileTree {

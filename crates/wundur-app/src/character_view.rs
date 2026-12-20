@@ -22,9 +22,9 @@ use wundur_human::body::limited;
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, Settings, Wear, is_clothes};
 use wundur_render::Look;
-use wundur_render::glam::Vec3;
 use wundur_render::view::{FrameSpec, Orbit};
 
+use crate::character_tools::{Panel as Seen, find_clip};
 use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{last_look, renderer, thousands};
 use crate::panels::{LIST_SMALL, section_header};
@@ -43,7 +43,18 @@ impl EventEmitter<CharacterEvent> for CharacterView {}
 impl EventEmitter<PanelEvent> for CharacterView {}
 
 /// Where the view starts: turned a little, from just above.
-const HOME: (f32, f32) = (25.0, 6.0);
+pub const HOME: (f32, f32) = (25.0, 6.0);
+
+/// What to look closely at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Body,
+    Face,
+    Upper,
+    Legs,
+    Hand,
+    Feet,
+}
 
 struct Frame {
     settings: Settings,
@@ -51,8 +62,10 @@ struct Frame {
     clip: Option<(usize, f32)>,
     /// None: frame the whole body.
     orbit: Option<Orbit>,
-    /// The camera goes along with the head, not the whole body.
-    face: bool,
+    /// Where it is framed from, then.
+    from: (f32, f32),
+    /// What the camera goes along with.
+    part: Part,
     look: Look,
     width: u32,
     height: u32,
@@ -64,7 +77,8 @@ enum Ask {
 }
 
 enum Answer {
-    Frame { image: Arc<RenderImage>, orbit: Orbit, ms: f32, triangles: usize, height: f32 },
+    /// `fitted`: where it was framed from, if that was left to it.
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32 },
     Clips(Result<Vec<(String, f32)>, String>),
 }
 
@@ -135,15 +149,23 @@ pub struct CharacterView {
     before: Option<CharacterDoc>,
     undo: Vec<CharacterDoc>,
     redo: Vec<CharacterDoc>,
+    /// The character as an agent last changed or looked at it.
+    agent_saw: Option<CharacterDoc>,
+    /// What each of an agent's changes left: it can undo only those.
+    agent_made: Vec<CharacterDoc>,
     ask: mpsc::Sender<Ask>,
     clips: Vec<(String, f32)>,
     clip: Option<usize>,
+    /// An animation to show (and where in it to stop) once they are read.
+    wanted: Option<(String, Option<f32>)>,
     time: f32,
     playing: bool,
     scrub: Entity<SliderState>,
     orbit: Option<Orbit>,
-    /// Looking at the face.
-    face: bool,
+    /// Where the body is framed from, while `orbit` is none.
+    from: (f32, f32),
+    /// What is being looked at.
+    part: Part,
     look: Look,
     frame: Option<Arc<RenderImage>>,
     size: (u32, u32),
@@ -198,16 +220,12 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         human.paint();
         let clip = clips.as_ref().and_then(|c| f.clip.filter(|(i, _)| *i < c.list().len()).map(|(i, t)| (c, i, t)));
         let scene = human.pose(clip);
-        let home = || Orbit::fit(&human.pose(None), HOME.0, HOME.1, f.width as f32 / f.height as f32);
+        let home = || Orbit::fit(&human.pose(None), f.from.0, f.from.1, f.width as f32 / f.height as f32);
         let orbit = f.orbit.unwrap_or_else(home);
         // The camera goes along with a body that walks off.
         let mut seen = orbit;
         if clip.is_some() {
-            let head = human.joint("mixamorig:Head").filter(|_| f.face);
-            seen.target += match head {
-                Some(j) => scene.world[j + 1].w_axis.truncate() - human.rest()[j].at,
-                None => Vec3::new(scene.center().x, 0.0, scene.center().z),
-            };
+            seen.target += f.part.moved(human, &scene);
         }
         let mut img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -216,7 +234,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, ms, triangles: human.triangles(), height: human.height() }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height() }).is_err() {
             return;
         }
     }
@@ -299,14 +317,18 @@ impl CharacterView {
             before: None,
             undo: vec![],
             redo: vec![],
+            agent_saw: None,
+            agent_made: vec![],
             ask,
             clips: vec![],
             clip: None,
+            wanted: None,
             time: 0.0,
             playing: false,
             scrub,
             orbit: None,
-            face: false,
+            from: HOME,
+            part: Part::Body,
             look: Look { floor: true, ..last_look(cx) },
             frame: None,
             size: (0, 0),
@@ -544,12 +566,12 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, face: self.face, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, from: self.from, part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, ms, triangles, height } => {
+            Answer::Frame { image, orbit, fitted, ms, triangles, height } => {
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas: this window's too, which gpui
                     // passes over while it is being updated unless it is given.
@@ -564,18 +586,26 @@ impl CharacterView {
                         self.request(cx);
                     }
                     Some(_) => {}
-                    None => self.orbit = Some(orbit),
+                    // Not from a frame asked for before the camera was turned.
+                    None if fitted == Some(self.from) => self.orbit = Some(orbit),
+                    None => {}
                 }
                 (self.ms, self.triangles, self.height) = (ms, triangles, height);
                 self.drawn += 1;
             }
             Answer::Clips(Ok(list)) => {
                 self.clips = list;
+                if let Some((name, time)) = self.wanted.take() {
+                    if let Err(e) = self.play_named(&name, time, window, cx) {
+                        self.note = Some(e);
+                    }
+                    return cx.notify();
+                }
                 let walk = self.clips.iter().position(|c| c.0.to_lowercase().contains("walk")).unwrap_or(0);
                 self.choose(Some(walk), window, cx);
             }
             Answer::Clips(Err(e)) => {
-                (self.clips, self.clip) = (vec![], None);
+                (self.clips, self.clip, self.wanted) = (vec![], None, None);
                 self.pause(cx);
                 self.note = Some(e);
             }
@@ -591,13 +621,112 @@ impl CharacterView {
     }
 
     fn look_from(&mut self, yaw: f32, pitch: f32, close: bool, cx: &mut Context<Self>) {
-        self.face = close;
-        // The face of a body whose height the sliders set: from the last frame's framing.
-        self.orbit = close.then(|| Orbit { yaw, pitch, distance: 0.95, target: Vec3::new(0.0, self.height - 0.12, 0.03) });
-        if !close && let Some(o) = self.orbit.as_mut() {
-            (o.yaw, o.pitch) = (yaw, pitch);
-        }
+        self.look_at(if close { Part::Face } else { Part::Body }, yaw, pitch, cx);
+    }
+
+    /// Look at a part of them from an angle (0 is from the front, 90 from their left).
+    pub fn look_at(&mut self, part: Part, yaw: f32, pitch: f32, cx: &mut Context<Self>) {
+        (self.part, self.from) = (part, (yaw, pitch));
+        // On a body whose height the sliders set: from the last frame's.
+        self.orbit = part.orbit(self.height, yaw, pitch);
         self.request(cx);
+    }
+
+    // ------------------------------------------------------------------ the agent's
+
+    pub fn doc(&self) -> &CharacterDoc {
+        &self.doc
+    }
+
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
+    /// What the person is looking at.
+    pub fn panel_view(&self) -> Seen {
+        let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, look: self.look, size: self.size }
+    }
+
+    pub fn agent_saw(&self) -> Option<&CharacterDoc> {
+        self.agent_saw.as_ref()
+    }
+
+    pub fn seen_by_agent(&mut self) {
+        self.agent_saw = Some(self.doc.clone());
+    }
+
+    /// An agent's change: shown at once, one step to undo, and saved.
+    pub fn agent_change(&mut self, doc: CharacterDoc, what: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let before = self.undo.len() + usize::from(self.before.is_some());
+        self.change(doc, window, cx);
+        if self.undo.len() > before {
+            self.agent_made.push(self.doc.clone());
+        }
+        self.agent_saved(cx)?;
+        self.note = (!what.is_empty()).then(|| format!("The agent changed {}", what.join(", ")));
+        Ok(())
+    }
+
+    /// Undo an agent's last change. Whether there was one, with nothing of the person's since.
+    pub fn agent_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<bool, String> {
+        self.let_go(cx);
+        if self.undo.is_empty() || self.agent_made.last() != Some(&self.doc) {
+            return Ok(false);
+        }
+        self.agent_made.pop();
+        self.undo(window, cx);
+        self.agent_saved(cx)?;
+        self.note = Some("The agent undid the last change".into());
+        Ok(true)
+    }
+
+    fn agent_saved(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.save(cx);
+        if self.dirty() { Err(self.note.clone().unwrap_or_default()) } else { Ok(()) }
+    }
+
+    /// Play an animation, or stop at `time` in it. While they are being read it waits.
+    pub fn play_named(&mut self, name: &str, time: Option<f32>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if name.eq_ignore_ascii_case("none") {
+            self.choose(None, window, cx);
+            return Ok(());
+        }
+        if self.doc.clips.is_none() {
+            return Err("The character has no animations: give it some with character_edit's animations (a GLB).".into());
+        }
+        if self.clips.is_empty() {
+            self.wanted = Some((name.into(), time));
+            return Ok(());
+        }
+        let i = find_clip(&self.clips, name)?;
+        self.choose(Some(i), window, cx);
+        if let Some(t) = time {
+            self.stop_at(t, window, cx);
+        }
+        Ok(())
+    }
+
+    fn stop_at(&mut self, time: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause(cx);
+        self.time = time.clamp(0.0, self.clip_len());
+        let at = self.time / self.clip_len().max(1e-3);
+        self.scrub.update(cx, |s, cx| s.set_value(at, window, cx));
+        self.request(cx);
+    }
+
+    /// Take what something else wrote to the file: a step to undo, so what was here and not
+    /// saved isn't lost. A file that can't be read (half written, say) changes nothing.
+    pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(disk) = CharacterDoc::read(&self.path) else { return };
+        if self.failed.take().is_none() && disk == self.saved {
+            return;
+        }
+        let unsaved = self.dirty() && self.doc != disk;
+        self.saved = disk.clone();
+        self.change(disk, window, cx);
+        self.note = Some(if unsaved { "The file was changed: undo brings back what you hadn't saved" } else { "The file was changed" }.into());
+        cx.notify();
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
@@ -649,11 +778,7 @@ impl CharacterView {
             "play" => self.play(window, cx),
             "pause" => self.pause(cx),
             "time" => {
-                self.pause(cx);
-                self.time = arg.parse::<f32>().unwrap_or(0.0).clamp(0.0, self.clip_len());
-                let at = self.time / self.clip_len().max(1e-3);
-                self.scrub.update(cx, |s, cx| s.set_value(at, window, cx));
-                self.request(cx);
+                self.stop_at(arg.parse::<f32>().unwrap_or(0.0), window, cx);
             }
             "view" => {
                 if let (Some(o), Ok(yaw), Ok(pitch)) = (self.orbit.as_mut(), two.0.parse(), two.1.parse()) {
@@ -1012,7 +1137,12 @@ impl Render for CharacterView {
             .gap_2()
             .text_xs()
             .text_color(over)
-            .child(div().flex_1().min_w_0().truncate().child(self.note.clone().unwrap_or_else(|| "Drag: turn · Shift-drag: pan · Scroll: zoom".into())))
+            // No room for both on one line in the side column: what happened goes above.
+            .when(self.narrow, |d| d.flex_col().gap_0())
+            .when(!self.narrow || self.note.is_some(), |d| {
+                let said = div().min_w_0().child(self.note.clone().unwrap_or_else(|| "Drag: turn · Shift-drag: pan · Scroll: zoom".into()));
+                d.child(if self.narrow { said.line_clamp(3) } else { said.flex_1().truncate() })
+            })
             .child(div().flex_none().child(format!("{:.2} m · {} triangles · {:.0} ms", self.height, thousands(self.triangles), self.ms)));
         let (bar, panel, stage) = (self.toolbar(cx), self.panel(cx), self.stage(cx));
         let body = div().flex_1().min_h_0().flex();
@@ -1028,8 +1158,9 @@ impl BasePanel for CharacterView {
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(CharacterEvent::Closed);
     }
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if active {
+            self.sync(window, cx);
             cx.emit(CharacterEvent::Activated);
         } else {
             // Behind another tab, nothing needs drawing.
@@ -1061,7 +1192,7 @@ mod tests {
     use gpui_kit::{AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size};
     use wundur_human::{CharacterDoc, Settings};
 
-    use super::{Answer, Ask, CharacterView, Frame, Look, Path, draw, is_character};
+    use super::{Answer, Ask, CharacterView, Frame, HOME, Look, Part, Path, draw, is_character};
 
     #[test]
     fn only_character_files_open_here() {
@@ -1074,7 +1205,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), orbit: None, face: true, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), orbit: None, from: HOME, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips("/nowhere/walks.glb".into())).unwrap();
         ask.send(frame(50)).unwrap();
@@ -1161,6 +1292,37 @@ mod tests {
         assert_eq!(run(&v, "credits", cx), "");
         run(&v, "undo", cx);
         assert_eq!(wears(cx).len(), 5);
+        // An agent's change is a step of its own, saved with what the person had moved; what
+        // else writes the file is taken in, and undo has what wasn't saved.
+        run(&v, "set age 33", cx);
+        let edit = |id: &'static str, to: f32, cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| {
+                let doc = CharacterDoc { settings: v.doc.settings.with(id, to), ..v.doc.clone() };
+                v.agent_change(doc, vec!["it".into()], window, cx).unwrap();
+            })).unwrap()
+        };
+        edit("jaw", 0.5, cx);
+        let disk = CharacterDoc::read(&path).unwrap();
+        assert_eq!((disk.settings.of("age"), disk.settings.of("jaw")), (33.0, 0.5));
+        cx.update(|cx| assert!(!v.read(cx).dirty() && v.read(cx).note.as_deref() == Some("The agent changed it")));
+        // An agent undoes its own changes, never the person's.
+        let agent_undo = |cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.agent_undo(window, cx).unwrap())).unwrap();
+        edit("jaw", 0.7, cx);
+        assert!(agent_undo(cx));
+        run(&v, "set chin_width 0.5", cx);
+        assert!(!agent_undo(cx));
+        run(&v, "undo", cx);
+        assert!(agent_undo(cx) && !agent_undo(cx));
+        cx.update(|cx| assert_eq!((v.read(cx).doc.settings.of("age"), v.read(cx).doc.settings.of("jaw")), (33.0, 0.0)));
+        run(&v, "set age 44", cx);
+        CharacterDoc { settings: Settings::default().with("age", 70.0), ..disk }.write(&path).unwrap();
+        cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.sync(window, cx))).unwrap();
+        cx.update(|cx| assert_eq!((v.read(cx).doc.settings.of("age"), v.read(cx).dirty()), (70.0, false)));
+        run(&v, "undo", cx);
+        cx.update(|cx| assert_eq!((v.read(cx).doc.settings.of("age"), v.read(cx).dirty()), (44.0, true)));
+        std::fs::write(&path, "{ half").unwrap();
+        cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.sync(window, cx))).unwrap();
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("age"), 44.0));
         run(&broken, "set age 50", cx);
         run(&broken, "save", cx);
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");

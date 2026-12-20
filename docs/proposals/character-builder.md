@@ -106,6 +106,21 @@ MakeHuman's own clothes and its site's asset packs.
 - Skirts and long gowns follow the legs: a floor-length hem tears into points in a long stride.
   Cloth needs its own bones or simulation for that, which is the game's to do.
 
+## Making one, and the agent's tools
+
+- New Character… in the Files menus asks for a name and opens it in the builder.
+- `character_new`, `character_edit`, `character_view`, `character_options` and `show_character`
+  (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
+- The tab is where the work happens. A change by the agent goes into the open tab (opened if
+  need be, never taking the keyboard), shows there at once, is one step the person can undo,
+  and is saved together with what the person had moved. The agent's pictures are drawn from
+  what the tab holds; `panel` is the person's own view.
+- Every answer tells what the person changed since the agent last looked. The agent can undo
+  its own changes only.
+- A change is made whole or not at all; errors name what there is to choose from.
+- A character file written by something else is taken in when the tab is shown, when the agent
+  edits it, and at the next tool call, as a step to undo.
+
 ## Later, in order
 
-An outer layer (coats, hats); a man's body; GLB export with the credits beside it; FBX export (tested in Unity); agent tools.
+An outer layer (coats, hats); a man's body; GLB export with the credits beside it; FBX export (tested in Unity).

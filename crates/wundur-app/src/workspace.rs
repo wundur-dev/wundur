@@ -383,6 +383,11 @@ impl Workspace {
                     }
                 }
                 SessionEvent::ShowSprites(path) => ws.open_sprites(path.clone(), window, cx),
+                // Not focused: the person may be typing.
+                SessionEvent::ShowCharacter(path) => {
+                    ws.show_character(path.clone(), window, cx);
+                    ws.files.update(cx, |t, cx| t.refresh(cx));
+                }
                 SessionEvent::ShowPage(path) => ws.open_web(wundur_core::web::file_url(path), window, cx),
                 // The undone message goes back in the box, to change and send again.
                 SessionEvent::Undone(text) => {
@@ -1018,6 +1023,9 @@ impl Workspace {
     }
 
     fn file_changed(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        for view in self.characters.iter().filter(|v| v.read(cx).path == path).cloned().collect::<Vec<_>>() {
+            view.update(cx, |v, cx| v.sync(window, cx));
+        }
         for doc in self.docs.clone() {
             if doc.read(cx).path == path {
                 let changes = self.session.read(cx).chat.file_changes(path);
@@ -1331,15 +1339,22 @@ impl Workspace {
     /// Open the character file at `path` in the character builder (the tab it's already in, if
     /// any).
     pub fn open_character(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.show_character(path, window, cx) {
+            let handle = view.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// Show a character's tab, the keyboard left where it is. The tab, if it is new.
+    fn show_character(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<crate::character_view::CharacterView>> {
         if let Some(view) = self.characters.iter().find(|m| m.read(cx).path == path).cloned() {
             self.show_panel(PanelId::from(view.entity_id()), window, cx);
-            return;
+            return None;
         }
         let view = cx.new(|cx| crate::character_view::CharacterView::new(path, window, cx));
         self.adopt_character(view.clone(), window, cx);
         self.place_code(panel_handle(view.clone()), window, cx);
-        let handle = view.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
+        Some(view)
     }
 
     fn adopt_character(&mut self, view: Entity<crate::character_view::CharacterView>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1355,6 +1370,7 @@ impl Workspace {
         });
         self.panel_subs.insert(id, vec![sub]);
         self.touch_code(id);
+        crate::character_tools::opened(view.downgrade(), self.session.entity_id(), window.window_handle(), cx);
         self.characters.push(view);
     }
 
@@ -1711,6 +1727,9 @@ impl Workspace {
                     t.start_create(dir, cmd == "new-folder", window, cx)
                 });
             }
+            // `new-character [folder]`, then `new-name <name>`: typed in the name field and Enter.
+            "new-character" => self.files.update(cx, |t, cx| t.start_character(t.root().join(arg), window, cx)),
+            "new-name" => self.files.update(cx, |t, cx| t.name_it(arg, window, cx)),
             "retry" => {
                 // Tests: what Retry does (the person's last message sent again).
                 self.session.update(cx, |s, cx| s.send_again(cx));

@@ -3108,9 +3108,12 @@ impl Shell {
                         });
                     })
                 };
-                let t = tree.clone();
+                let (t, c) = (tree.clone(), tree.clone());
                 menu.item(item("New File…", gpui_kit::assets::IconName::FilePlus, false))
                     .item(item("New Folder…", gpui_kit::assets::IconName::FolderPlus, true))
+                    .item(PopupMenuItem::new("New Character…").icon(Icon::new(gpui_kit::assets::IconName::PersonStanding)).on_click(move |_, window, cx| {
+                        let _ = c.update(cx, |t, cx| t.start_character(t.root().to_path_buf(), window, cx));
+                    }))
                     .separator()
                     .item(PopupMenuItem::new("Refresh").icon(Icon::new(IconName::RefreshCw)).on_click(move |_, _, cx| {
                         let _ = t.update(cx, |t, cx| t.refresh(cx));
