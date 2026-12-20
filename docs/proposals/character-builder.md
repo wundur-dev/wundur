@@ -167,8 +167,22 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   under its rim (4 cm, or 2 in a community bottom), followed all the way round, as many are cut
   higher or lower behind. The skin there is left out. `length` then does nothing, and Wundur's own
   bottom gets a waistband. Any bottom will do; only Wundur's own top can be tucked.
-- With everything on, a garment is up to 4,500 triangles.
-- Not yet: a jacket, shoes, logos and tattoos. Buttons and plackets neither. Sleeves hung wide flare when arms go up:
+- `front`: plain, `zip` or `buttons`, a strip laid down the middle of a top or a jacket. Its rows are
+  the cloth's, so it bends with it.
+- `outer`: a jacket, an overshirt or a hoodie, worn over a top or a whole-body piece, cut like a top
+  with more room and over what is under it. `open` cuts its front in two and slides each half aside;
+  `cuff` ribs a jacket's and a hoodie's cuffs and hem. A `collar` or a `hood` lies down; a hood can't
+  go up, as hair would have to go with it.
+  - What is under it is drawn in to a closer fit than its own, its cuffs aren't turned up inside a
+    sleeve, and what one can't see isn't drawn, so it can't come through. It stays near the neck, the
+    sleeves' ends and an open front, where one sees in.
+  - It bends with the body, like a top. Only its sleeves below the shoulder and the edges of its front
+    go with the cloth they lie on: all of it doing so tore the collar and creased the armpits.
+  - `nothing_comes_through_a_jacket_as_it_moves` allows 2 mm, behind the zip at the hem.
+    `measure_jackets` prints it for heavy and slim bodies and over every top there is. Community tops
+    show a few millimetres in places; a polo's own collar and a hooded sweater's hood do more.
+- With everything on, a garment is up to 5,300 triangles (a long overshirt with buttons).
+- Not yet: shoes, logos and tattoos. Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
 
 ### What they are made of
