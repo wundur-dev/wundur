@@ -12,7 +12,7 @@ use wundur_render::gltf::Texture;
 
 use crate::data::Body;
 use crate::doc::{Color, Fabric, Finish, Pattern};
-use crate::tailor::{Garment, PICTURE};
+use crate::tailor::{Garment, PICTURE, TRIMS, TURNED};
 
 /// How wide a garment's pictures are.
 const N: usize = 2048;
@@ -209,8 +209,11 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
     let print = |x: usize, y: usize, at: Option<&At>| -> Vec3 {
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
         let u = (u / apart).fract() * apart - apart / 2.0;
-        // The band round the neck is cut from plain cloth.
-        let band = slot != "bottom" && (0.93..1.08).contains(&v);
+        // The band round the neck is cut from plain cloth, and with stripes so are a collar and cuffs.
+        let trim = v > TRIMS - 0.03;
+        let band = slot != "bottom" && ((0.93..1.08).contains(&v) || trim && f.pattern == Pattern::Stripes);
+        // What is turned up shows the cloth's other side, where denim is hardly dyed.
+        let first = if slot == "bottom" && f.material == Fabric::Denim && !trim && v > TURNED - 0.03 { mix(first, Vec3::new(206.0, 210.0, 214.0), 0.5) } else { first };
         match f.pattern {
             Pattern::Solid => first,
             Pattern::Stripes | Pattern::Pinstripes | Pattern::Plaid if band => first,

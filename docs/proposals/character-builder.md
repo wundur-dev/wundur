@@ -157,7 +157,18 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
 - Each panel is laid flat as its pattern would be cut: every triangle as near its own shape as can
   be, the hem level (`flatten`). So weaves and stripes run straight; front and back stripes can
   miss each other by a centimetre or two at the side seam, as on most shirts.
-- Not yet: collar, cuffs, tucking in, a jacket, shoes, logos and tattoos. Sleeves hung wide flare when arms go up:
+- `collar`, `cuff` and `tucked`, true or false, beside them. They are sewn on once the cloth has
+  settled, or smoothing would take their folds out, and each place of them goes with the cloth it
+  lies on. A collar stands up inside the opening and folds over: a shirt collar on a crew neck, an
+  open polo on a v, a flat round one on a scoop, a turned-over roll-neck on a high one. A bottom's
+  `cuff` is a turn-up, its pale side out when it is denim.
+- `tucked` turns the order round: the bottom is cut first with a little more room at the waist, then
+  the top without it in the way, drawn in to the body at the waistband, kept inside it, and ended
+  under its rim (4 cm, or 2 in a community bottom), followed all the way round, as many are cut
+  higher or lower behind. The skin there is left out. `length` then does nothing, and Wundur's own
+  bottom gets a waistband. Any bottom will do; only Wundur's own top can be tucked.
+- With everything on, a garment is up to 4,500 triangles.
+- Not yet: a jacket, shoes, logos and tattoos. Buttons and plackets neither. Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
 
 ### What they are made of
@@ -170,8 +181,8 @@ engine's plain material shows it and an export carries it.
   cotton_jersey, denim_fabric_03, knitted_fleece, leather_red_02, rough_linen, terlenka), packed by
   `examples/pack_fabric.rs` without their own light and dark patches, 5 MB in all. They are drawn
   about twice their real size: a texel is a millimetre, and real threads are finer.
-- `pattern`: solid, stripes, pinstripes, plaid, camo or two-tone (sleeves and neckband; a band down
-  each leg), with `pattern_color` and `pattern_scale`. Camo is worked out in space, so it has no seams.
+- `pattern`: solid, stripes, pinstripes, plaid, camo or two-tone (sleeves, neckband, collar and cuffs; a band down
+  each leg), with `pattern_color` and `pattern_scale`. Collar and cuffs are plain beside stripes. Camo is worked out in space, so it has no seams.
 - `worn`, 0 to 1: fades where it rubs (thighs, knees, seat, elbows, shoulders, edges) and gathers
   grime at hems and knees. Joints are found by which bones hold the cloth.
 - A painted look leaves most of the weave out and keeps the pattern.
