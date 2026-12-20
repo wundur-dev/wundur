@@ -854,7 +854,8 @@ impl Piece {
             return Some(fabric::relief(f.material));
         }
         if self.item.is_made() {
-            return Some(normals(&crate::hairdo::relief(), 512, 3.0));
+            // Its shape is in the locks themselves.
+            return Some(normals(&[0.0; 16], 4, 1.0));
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_luma8();
