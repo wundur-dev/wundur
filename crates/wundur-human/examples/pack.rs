@@ -196,8 +196,7 @@ fn main() {
     std::fs::create_dir_all(out).unwrap();
     std::fs::write(out.join("body.bin"), z).unwrap();
 
-    // Under clothes the suit gives way to a band and shorts, which are always there: they are
-    // painted into the skins themselves.
+    // Where the skins are left plain, whatever they have there: no detail is ever under clothes.
     let chest = tips[0].y;
     let crotch = body.iter().flatten().map(|c| obj.pos[c.0]).filter(|p| p.x.abs() < 0.04 && p.y > -3.0).map(|p| p.y).fold(f32::MAX, f32::min);
     println!("chest {chest}, crotch {crotch}, shoulder {shoulder}");
@@ -213,6 +212,7 @@ fn main() {
     // Each texel's place on the body says which it is.
     const N: usize = 2048;
     let mut depth = vec![None; N * N];
+    let mut place = vec![([0usize; 3], [0f32; 3]); N * N];
     for f in body {
         for i in 1..f.len() - 1 {
             let c = [f[0], f[i], f[i + 1]];
@@ -232,21 +232,72 @@ fn main() {
                     if past <= 0.0 || (past < 4.0 && at.is_none()) {
                         let p: Vec3 = c.iter().zip(w).map(|(c, w)| obj.pos[c.0] * w).sum();
                         let whole = inside(p);
+                        place[y * N + x] = (c.map(|c| c.0), w);
                         *at = Some([whole.min(p.y - WAIST), whole.min(WAIST - p.y), under(p), whole]);
                     }
                 }
             }
         }
     }
+    // Each position there takes the colour of the skin around it, evened out over the mesh, so
+    // that no seam of the picture shows.
+    let mut near: Vec<Vec<usize>> = vec![vec![]; obj.pos.len()];
+    let mut at = vec![None; obj.pos.len()];
+    for f in body {
+        for i in 0..f.len() {
+            let (a, b) = (f[i], f[(i + 1) % f.len()]);
+            near[a.0].push(b.0);
+            near[b.0].push(a.0);
+            at[a.0] = Some(Vec2::new(obj.uv[a.1].x, 1.0 - obj.uv[a.1].y) * N as f32);
+        }
+    }
+    let inner: Vec<usize> = (0..near.len()).filter(|v| at[*v].is_some() && under(obj.pos[*v]) > -0.03).collect();
+    let plain = |img: &image::RgbImage| -> Vec<Vec3> {
+        let mut of: Vec<Vec3> = at
+            .iter()
+            .map(|t| {
+                let Some(t) = t else { return Vec3::ZERO };
+                let px = (0..81).map(|i| ((t.x as i32 + i % 9 - 4).clamp(0, N as i32 - 1), (t.y as i32 + i / 9 - 4).clamp(0, N as i32 - 1))).filter(|(x, y)| depth[*y as usize * N + *x as usize].is_some());
+                let (sum, many) = px.fold((Vec3::ZERO, 0.0), |(s, n), (x, y)| (s + Vec3::from(img.get_pixel(x as u32, y as u32).0.map(|c| c as f32)), n + 1.0));
+                sum / f32::max(many, 1.0)
+            })
+            .collect();
+        let outer: Vec<bool> = { let mut o = vec![true; of.len()]; inner.iter().for_each(|v| o[*v] = false); o };
+        let rim: Vec<Vec3> = inner.iter().flat_map(|v| &near[*v]).filter(|v| outer[**v]).map(|v| of[*v]).collect();
+        let mean = rim.iter().sum::<Vec3>() / rim.len() as f32;
+        inner.iter().for_each(|v| of[*v] = mean);
+        for _ in 0..3000 {
+            inner.iter().for_each(|&v| of[v] = near[v].iter().map(|n| of[*n]).sum::<Vec3>() / near[v].len() as f32);
+        }
+        of
+    };
+    // The faint unevenness any skin has: from -1 to 1.
+    let uneven = |x: usize, y: usize, size: usize| -> f32 {
+        let roll = |x: usize, y: usize| {
+            let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
+            h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+            ((h ^ (h >> 13)) & 0xffff) as f32 / 32767.5 - 1.0
+        };
+        let (cx, cy) = (x / size, y / size);
+        let ease = |i: usize| { let t = (i % size) as f32 / size as f32; t * t * (3.0 - 2.0 * t) };
+        let (a, b) = (ease(x), ease(y));
+        (roll(cx, cy) * (1.0 - a) + roll(cx + 1, cy) * a) * (1.0 - b) + (roll(cx, cy + 1) * (1.0 - a) + roll(cx + 1, cy + 1) * a) * b
+    };
     for (name, file) in [
         ("african", "young_african_female/young_darkskinned_female_diffuse.png"),
         ("asian", "young_asian_female/young_lightskinned_female_diffuse3.png"),
         ("caucasian", "young_caucasian_female/young_lightskinned_female_diffuse.png"),
     ] {
         let mut img = image::open(skins.join(file)).expect("skin").resize_exact(N as u32, N as u32, image::imageops::FilterType::Lanczos3).to_rgb8();
-        for (p, d) in img.pixels_mut().zip(&depth) {
-            let k = d.map_or(0.0, |d| (d[2] / 0.02 + 0.5).clamp(0.0, 1.0));
-            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - k) + [62.0, 72.0, 88.0][c] * k).round() as u8);
+        let of = plain(&img);
+        for (i, (p, d)) in img.pixels_mut().zip(&depth).enumerate() {
+            let k = d.map_or(0.0, |d| (d[2] / 0.12).clamp(0.0, 1.0));
+            if k > 0.0 {
+                let (v, w) = place[i];
+                let (x, y) = (i % N, i / N);
+                let c = (0..3).map(|k| of[v[k]] * w[k]).sum::<Vec3>() * (1.0 + 0.012 * uneven(x, y, 3) + 0.01 * uneven(x, y, 17));
+                (0..3).for_each(|j| p[j] = (p[j] as f32 * (1.0 - k) + c[j] * k).round().clamp(0.0, 255.0) as u8);
+            }
         }
         let mut jpg = vec![];
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 86).encode_image(&img).unwrap();
@@ -254,6 +305,6 @@ fn main() {
         std::fs::write(out.join(format!("skin-{name}.jpg")), jpg).unwrap();
     }
     // How far inside each a texel is, from 0.02 outside to 0.235 in: above the waist, below
-    // it, the band and shorts, and the suit as one.
+    // it, where the skins are plain, and the suit as one. Only the packing reads it.
     image::RgbaImage::from_fn(N as u32, N as u32, |x, y| image::Rgba(depth[y as usize * N + x as usize].map_or([0; 4], |d| d.map(|d| ((d + 0.02) * 1000.0).clamp(0.0, 255.0) as u8)))).save(out.join("suit.png")).unwrap();
 }

@@ -24,8 +24,12 @@ about 3 seconds per change; the goal is to see every change at once.
 - The tab (`character_view` in `wundur-app`) draws on its own thread with the GPU renderer.
 - Joints are defined by body vertices, so the skeleton follows the shape. Clips are retargeted
   as they play, so a slider moved mid-animation shows at once.
-- Always clothed: a suit is painted on the body's texture (so it can't clip), and the body is
-  smoothed under it. No genital targets. No bust sliders for ages under 18 (the first slice starts at 18).
+- Never undressed. What goes under the clothes (`src/under.rs`) is an upper and a lower layer, none
+  unless chosen, each from small to full. It is painted on the skin, so it can't clip. With none
+  chosen, a plain charcoal cover is drawn wherever nothing is worn, and a small one where clothes
+  leave a gap; under clothes that cover the body nothing is drawn. The skin pictures are plain
+  there and the body is smoothed. No genital targets. No bust sliders for ages under 18 (the
+  first slice starts at 18).
 - Sliders are limited together where several at once distort the body.
 
 ## Licences
@@ -60,7 +64,7 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
   made stooped (its neck 23 degrees forward, where the animations' own skeleton has 11), so everyone
   is first brought upright by as much.
 - Adults: age starts at 18, and near it neither the face nor the height can be made younger.
-- Three CC0 skins are mixed by heritage; the skin tone leaves the suit alone.
+- Three CC0 skins are mixed by heritage; the skin tone leaves the underwear alone.
 - The body is a woman's. A man's needs its targets and skins packed and a slider.
 
 ## Hair, brows and lashes
@@ -78,7 +82,7 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
 ## Skin details
 
 Added 2026-12-20: wrinkles, freckles and how dark they are, moles, blush and tired eyes
-(`examples/pack_skin.rs`, `src/skin.rs`), laid on the mixed skin and never on the suit.
+(`examples/pack_skin.rs`, `src/skin.rs`), laid on the mixed skin and never on the underwear.
 
 - Wrinkles are what MakeHuman's CC0 old skins have that the young ones haven't, kept as light
   and dark so they suit any skin. They come with age from 35; the slider adds or takes away.
@@ -99,8 +103,7 @@ MakeHuman's own clothes and its site's asset packs.
   go over bottoms, and of trousers and boots the one further from the leg is the outer.
 - They come in the colours they were made in. A colour chosen is laid on the picture's light
   and dark, so a patterned piece becomes shades of one colour.
-- Where no clothes are, the suit stays; under clothes that leave skin bare there is a plain band
-  and shorts.
+- Where no clothes are, and under those that leave skin bare, there is a plain band and shorts.
 - Shoes lift the character so their soles are on the floor.
 - Credits: each item has its author, licence, page and, where it was made after somebody's
   work, whose. The licence is the stricter of what its own file and the pack say; the packer

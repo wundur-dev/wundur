@@ -1,5 +1,5 @@
 //! A parametric human, for Wundur's character builder: one fixed mesh whose shape is blended
-//! from targets, with its joints, its suit, and animations from other skeletons played on it.
+//! from targets, with its joints, its clothes, and animations from other skeletons played on it.
 //!
 //! - [`data`]: the packed body (MakeHuman's CC0 mesh, targets, joints and weights).
 //! - [`doc`]: the `.character.json` file: the settings, and their limits.
@@ -20,8 +20,9 @@ pub mod export;
 mod paint;
 mod skin;
 mod tailor;
+mod under;
 pub mod wear;
 
 pub use body::Human;
 pub use clips::Clips;
-pub use doc::{CharacterDoc, Color, Cut, Fit, Neck, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, own_colors};
+pub use doc::{CharacterDoc, Color, Cut, Fit, Neck, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_under, own_colors};

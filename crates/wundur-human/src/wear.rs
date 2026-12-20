@@ -20,7 +20,7 @@ use wundur_render::glam::{Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Material, Prim, TexRef, Texture};
 
 use crate::data::Body;
-use crate::doc::{Color, Cut, Wear, is_clothes, Fit};
+use crate::doc::{Color, Cut, Fit, Wear, is_clothes, is_under};
 use crate::paint;
 use crate::skin::{grain, normals};
 use crate::tailor::{self, Figure, Garment};
@@ -81,7 +81,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers")].into_iter().chain(items).collect()
+        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
     })
 }
 
@@ -1059,7 +1059,8 @@ impl Piece {
 
 /// Everything in `wear` there is, in the order it is drawn.
 pub(crate) fn pieces(wear: &Wear) -> Vec<Piece> {
-    wear.all().filter_map(|w| {
+    // What goes under the clothes is in the skin's picture.
+    wear.all().filter(|w| !is_under(w.slot)).filter_map(|w| {
         let mut p = Piece::new(item(w.slot, &w.id)?, w.color, w.fit);
         p.cut = w.cut;
         Some(p)
@@ -1170,7 +1171,7 @@ mod tests {
     #[test]
     fn clothes_come_out_in_the_colour_chosen() {
         let want = Color([110, 110, 112]);
-        for i in items().iter().filter(|i| is_clothes(&i.slot)) {
+        for i in items().iter().filter(|i| is_clothes(&i.slot) && !is_under(&i.slot)) {
             let p = Piece::new(i, Some(want), Fit::default());
             let (pic, k) = (p.picture(), p.material(0).base.x);
             let (w, h, px) = &pic.levels[0];
@@ -1214,7 +1215,7 @@ mod tests {
         let body = Body::get();
         assert!(items().len() >= 26);
         let ends = SLIDERS.iter().enumerate().fold(Settings::default(), |s, (i, x)| s.with(x.id, if i % 2 == 0 { x.min } else { x.max })).with("outline", 0.0);
-        for i in items() {
+        for i in items().iter().filter(|i| !is_under(&i.slot)) {
             let p = Piece::new(i, None, Fit::default());
             assert!(p.places.iter().all(|x| x.on.iter().all(|v| *v < body.base.len()) && (x.shares.element_sum() - 1.0).abs() < 0.02), "{}", i.id);
             assert!(p.verts.iter().all(|v| *v < p.places.len()) && p.indices.iter().all(|v| (*v as usize) < p.verts.len()));

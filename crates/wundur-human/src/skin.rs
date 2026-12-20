@@ -1,7 +1,6 @@
 //! The skin: MakeHuman's three (one per heritage) mixed by the settings' shares and made
 //! lighter or darker, with lines, a flush, shadows under the eyes, freckles and moles laid on.
-//! They share one layout. The suit goes over it all; where clothes are worn it gives way to a
-//! band and shorts.
+//! They share one layout. What is worn under the clothes ([`crate::under`]) goes over it all.
 
 use wundur_render::gltf::Texture;
 
@@ -10,13 +9,10 @@ use std::sync::OnceLock;
 use crate::data::Body;
 use crate::doc::Settings;
 use crate::paint;
+use crate::under::{self, Layer};
 
 /// In the settings' order.
 static SKINS: [&[u8]; 3] = [include_bytes!("../data/skin-african.jpg"), include_bytes!("../data/skin-asian.jpg"), include_bytes!("../data/skin-caucasian.jpg")];
-/// How far inside the suit each texel is, in thousandths of a decimetre from 20 outside it: in
-/// R its part above the waist, in G below, in A as one; in B the band and shorts painted into
-/// the skins, which are there under any clothes.
-static SUIT: &[u8] = include_bytes!("../data/suit.png");
 /// What old skin has that young skin hasn't, as 200ths of a logarithm around 128.
 static LINES: &[u8] = include_bytes!("../data/skin-lines.jpg");
 /// Red: where the cheeks flush. Green: where eyes look tired.
@@ -41,35 +37,26 @@ pub struct Look {
     painted: f32,
     /// How dark the line along the lashes is.
     pub ink: f32,
-    /// Whether clothes take the suit's place above the waist, and below.
-    dressed: [bool; 2],
+    /// What is worn under the clothes, above and below.
+    under: [Option<Layer>; 2],
 }
 
 impl Look {
-    pub fn of(s: &Settings, dressed: [bool; 2]) -> Look {
+    pub fn of(s: &Settings, under: [Option<Layer>; 2]) -> Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), ink: s.of("ink"), dressed }
+        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), ink: s.of("ink"), under }
     }
 
-    /// Whether the light catches both alike, and whether cloth covers the same of both.
+    /// Whether the light catches both alike.
     pub fn same_relief(&self, other: &Look) -> bool {
         self.lined == other.lined && self.painted == other.painted && self.same_cover(other)
     }
 
+    /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        self.dressed == other.dressed
-    }
-
-    /// How far inside what is left of the suit a texel is.
-    fn depth(&self, at: &[u8; 4]) -> u8 {
-        match self.dressed {
-            [false, false] => at[3],
-            [true, false] => at[1],
-            [false, true] => at[0],
-            [true, true] => 0,
-        }
+        Layer::same_shape(&self.under, &other.under)
     }
 }
 
@@ -81,7 +68,9 @@ type Levels = Vec<(u32, u32, Vec<u8>)>;
 pub struct Skins {
     /// Each skin at every size, RGBA (nothing in A).
     skins: [Levels; 3],
-    suit: Levels,
+    /// What is worn under the clothes ([`under::depths`]), and what it was laid for.
+    cover: Levels,
+    laid: Option<[Option<Layer>; 2]>,
     /// Lines, flush, tiredness and openness in R, G, B and A.
     details: Levels,
     /// Relief around a half, as wide as the skins.
@@ -102,7 +91,6 @@ impl Skins {
     pub fn read() -> Skins {
         let read = |b: &'static [u8]| Texture::new(image::load_from_memory(b).expect("a packed skin").to_rgba8()).levels;
         std::thread::scope(|s| {
-            let suit = s.spawn(|| read(SUIT));
             let surface = image::load_from_memory(SURFACE).expect("the packed surface").into_luma8();
             let n = surface.width();
             let relief = image::imageops::crop_imm(&surface, 0, 0, n, n).to_image();
@@ -116,8 +104,16 @@ impl Skins {
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
             let skins = SKINS.map(|b| s.spawn(move || read(b)));
-            Skins { skins: skins.map(|t| t.join().unwrap()), suit: suit.join().unwrap(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new() }
+            Skins { skins: skins.map(|t| t.join().unwrap()), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new() }
         })
+    }
+
+    /// Lay out what this look has under the clothes: before painting it.
+    pub fn lay(&mut self, look: &Look) {
+        if self.laid.is_none_or(|l| !Layer::same_shape(&l, &look.under)) {
+            self.cover = under::depths(&look.under, self.relief.width() as usize);
+            self.laid = Some(look.under);
+        }
     }
 
     fn brushed(&self) -> &[Levels; 3] {
@@ -136,17 +132,18 @@ impl Skins {
             let body = Body::get();
             let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
             let tris: Vec<[usize; 3]> = run.as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).collect();
-            let metres: Vec<_> = body.base.iter().map(|p| *p * 0.1).collect();
+            // As it lies under cloth there, so nothing more than that is drawn.
+            let metres: Vec<_> = crate::body::usual().iter().map(|p| *p * 0.1).collect();
             let form = paint::form(&metres, &tris);
             let values: Vec<f32> = body.verts.iter().map(|v| form[*v as usize]).collect();
             paint::spread(&body.uv, run, &values, self.relief.width() as usize)
         })
     }
 
-    /// Lay the painter's shadows, lights and stronger colour on the skin, and not on the suit.
+    /// Lay the painter's shadows and lights on the skin and the cloth, and stronger colour on the skin.
     fn painted(&self, look: &Look, px: &mut [u8], n: usize) {
         let form = self.form();
-        let depth = self.suit[0].2.as_chunks::<4>().0;
+        let depth = self.cover[0].2.as_chunks::<4>().0;
         let k = look.painted;
         let run = n.div_ceil(8);
         std::thread::scope(|s| {
@@ -154,13 +151,11 @@ impl Skins {
                 s.spawn(move || {
                     for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         let i = part * run * n + i;
-                        if look.depth(&depth[i]).max(depth[i][2]) > 20 {
-                            continue;
-                        }
+                        let more = if inside(&depth[i]) > 20 { 0.0 } else { 0.2 * k };
                         let left = paint::shaded(form[i], k);
                         let c: [f32; 3] = std::array::from_fn(|c| p[c] as f32 * left[c]);
                         let grey = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
-                        (0..3).for_each(|j| p[j] = (grey + (c[j] - grey) * (1.0 + 0.2 * k)).clamp(0.0, 255.0) as u8);
+                        (0..3).for_each(|j| p[j] = (grey + (c[j] - grey) * (1.0 + more)).clamp(0.0, 255.0) as u8);
                     }
                 });
             }
@@ -184,18 +179,22 @@ impl Skins {
         // through skin: what is left of it is warm.
         let warm: Vec<[u32; 3]> = (0..256).map(|i| [0.12, 0.3, 0.34].map(|l| ((1.0 - l * (1.0 - i as f32 / 255.0)) * 4096.0) as u32)).collect();
         let detailed = look.lined > 0.0 || look.blush > 0.0 || look.tired > 0.0;
-        // The suit by how far inside it a texel is: how much of it shows, and its colour.
-        let suit: Vec<[u32; 4]> = (0..256)
-            .map(|i| {
-                let d = i as f32 / 1000.0 - 0.02;
-                let (shows, hem) = ((d / 0.02 + 0.5).clamp(0.0, 1.0), (d / 0.02 - 5.5).clamp(0.0, 1.0));
-                let c = [0, 1, 2].map(|c| ([38.0, 44.0, 54.0][c] * (1.0 - hem) + [62.0, 72.0, 88.0][c] * hem) as u32);
-                [c[0], c[1], c[2], (shows * 256.0) as u32]
-            })
-            .collect();
-        let levels = (0..self.suit.len())
+        // The cloth by how far inside it a texel is: how much of it shows, and its colour, darker
+        // along its edge.
+        let cloth = look.under.map(|u| -> Vec<[u32; 4]> {
+            let color = u.map_or([0; 3], |u| u.color.0);
+            (0..256)
+                .map(|i| {
+                    let d = i as f32 / 1000.0 - 0.02;
+                    let (shows, hem) = (if u.is_some() { (d / 0.02 + 0.5).clamp(0.0, 1.0) } else { 0.0 }, (d / 0.02 - 5.5).clamp(0.0, 1.0));
+                    let [r, g, b] = color.map(|c| (c as f32 * (0.78 + 0.22 * hem)) as u32);
+                    [r, g, b, (shows * 256.0) as u32]
+                })
+                .collect()
+        });
+        let levels = (0..self.cover.len())
             .map(|l| {
-                let (w, h, depth) = &self.suit[l];
+                let (w, h, depth) = &self.cover[l];
                 let details = &self.details[l].2;
                 let from = [0, 1, 2].map(|i| &self.skins[i][l].2);
                 let soft = (look.painted > 0.0).then(|| [0, 1, 2].map(|i| &self.brushed()[i][l].2));
@@ -208,12 +207,11 @@ impl Skins {
                         let [a, b, c] = from.map(|f| f[at.clone()].as_chunks::<4>().0);
                         let soft = soft.map(|s| s.map(|f| f[at.clone()].as_chunks::<4>().0));
                         let (depth, details) = (depth[at.clone()].as_chunks::<4>().0, details[at].as_chunks::<4>().0);
-                        let (flush, tired, lines, suit, toned, warm) = (&flush, &tired, &lines, &suit, &toned, &warm);
+                        let (flush, tired, lines, cloth, toned, warm) = (&flush, &tired, &lines, &cloth, &toned, &warm);
                         let mut work = move || {
                             for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                                let cloth = suit[look.depth(&depth[i]) as usize];
-                                // The band and shorts are in the skins, and stay as they are.
-                                let kept = suit[depth[i][2] as usize][3];
+                                // The top goes over the bottom.
+                                let (upper, lower) = (cloth[0][depth[i][0] as usize], cloth[1][depth[i][1] as usize]);
                                 let d = &details[i];
                                 for c3 in 0..3 {
                                     let mut x = ((a[i][c3] as u32 * k[0] + b[i][c3] as u32 * k[1] + c[i][c3] as u32 * k[2] + 128) >> 8).min(255);
@@ -227,8 +225,10 @@ impl Skins {
                                         let left = (((lines[d[0] as usize] * flush[d[1] as usize][c3]) >> 12) * tired[d[2] as usize][c3]) >> 12;
                                         t = ((t * left) >> 12).min(255);
                                     }
-                                    let t = t * (256 - kept) + x * kept;
-                                    o[c3] = (((t >> 8) * (256 - cloth[3]) + cloth[c3] * cloth[3]) >> 8) as u8;
+                                    for cloth in [lower, upper] {
+                                        t = (t * (256 - cloth[3]) + cloth[c3] * cloth[3]) >> 8;
+                                    }
+                                    o[c3] = t as u8;
                                 }
                             }
                         };
@@ -246,15 +246,15 @@ impl Skins {
         Texture::of(levels.collect())
     }
 
-    /// What catches the light: pores and creases, the lines, and the weave of the suit, as a
+    /// What catches the light: pores and creases, the lines, and the weave of the cloth, as a
     /// normal map.
     pub fn relief(&self, look: &Look) -> Texture {
         let n = self.relief.width() as usize;
-        let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.suit[0].2);
+        let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.cover[0].2);
         let height: Vec<f32> = (0..n * n)
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
-                let cloth = ((look.depth(at).max(at[2]) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
+                let cloth = ((inside(at) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
                 let skin = (1.0 - look.painted) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
                 skin * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
@@ -263,18 +263,23 @@ impl Skins {
     }
 
     /// Occlusion in red, roughness in green, metal (none) in blue.
-    pub fn touch(&self, look: &Look) -> Texture {
+    pub fn touch(&self) -> Texture {
         let n = self.touch.height();
-        let (w, _, depth) = &self.suit[1];
+        let (w, _, depth) = &self.cover[1];
         assert_eq!(*w, n);
         Texture::new(image::RgbaImage::from_fn(n, n, |x, y| {
             let i = (y * n + x) as usize * 4;
             let at: &[u8; 4] = depth[i..i + 4].try_into().unwrap();
-            let cloth = look.depth(at).max(at[2]) > 20;
+            let cloth = inside(at) > 20;
             let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
             image::Rgba([self.touch.get_pixel(n + x, y)[0], rough, 0, 255])
         }))
     }
+}
+
+/// How far inside either a texel is.
+fn inside(depth: &[u8; 4]) -> u8 {
+    depth[0].max(depth[1])
 }
 
 /// An uneven weave: a height for each texel, the same every time.
@@ -323,7 +328,7 @@ fn spot(px: &mut [u8], w: u32, look: &Look, depth: &[[u8; 4]]) {
         if here <= 0.0 {
             continue;
         }
-        // Under a texel wide, it is fainter instead of smaller.
+        // Layer a texel wide, it is fainter instead of smaller.
         let (wide, faint) = (r.max(0.6), (r / 0.6).min(1.0).powi(2));
         let reach = wide + 0.7;
         for ty in (y - reach).max(0.0) as u32..=((y + reach) as u32).min(w - 1) {
@@ -331,7 +336,7 @@ fn spot(px: &mut [u8], w: u32, look: &Look, depth: &[[u8; 4]]) {
                 let far = ((tx as f32 + 0.5 - x).powi(2) + (ty as f32 + 0.5 - y).powi(2)).sqrt();
                 let a = ((wide + 0.7 - far) / 1.4).clamp(0.0, 1.0) * here * faint;
                 let at = (ty * w + tx) as usize;
-                if look.depth(&depth[at]).max(depth[at][2]) > 8 {
+                if inside(&depth[at]) > 8 {
                     continue;
                 }
                 let at = at * 4;
@@ -347,14 +352,16 @@ fn spot(px: &mut [u8], w: u32, look: &Look, depth: &[[u8; 4]]) {
 mod tests {
     use super::*;
 
-    /// Every detail only darkens skin, more of it darkens more places, and the suit stays.
+    /// Every detail only darkens skin, more of it darkens more places, and the cloth stays.
     #[test]
-    fn details_are_laid_on_the_skin_and_never_on_the_suit() {
-        let skins = Skins::read();
+    fn details_are_laid_on_the_skin_and_never_on_the_cloth() {
+        let mut skins = Skins::read();
+        let under = [0, 1].map(|half| Some(under::cover(half, true)));
+        skins.lay(&Look::of(&Settings::default(), under));
         let d = Settings::default();
-        let of = |s: Settings| skins.mix(&Look::of(&s, [false; 2])).levels[0].2.clone();
+        let of = |s: Settings| skins.mix(&Look::of(&s, under)).levels[0].2.clone();
         let plain = of(d);
-        let suit = &skins.suit[0].2;
+        let cloth = &skins.cover[0].2;
         let mut before = 0;
         for at in [0.3, 0.6, 1.0] {
             let px = of(d.with("freckles", at));
@@ -366,8 +373,8 @@ mod tests {
         for (id, at) in [("wrinkles", 1.0), ("freckles", 1.0), ("moles", 1.0), ("blush", 1.0), ("tired", 1.0)] {
             let px = of(d.with(id, at));
             assert!(px != plain, "{id}");
-            let on_suit = px.iter().zip(&plain).enumerate().map(|(i, p)| (p, &suit.as_chunks::<4>().0[i / 4])).filter(|((a, b), s)| s[3] > 40 && a.abs_diff(**b) > 0).count();
-            assert_eq!(on_suit, 0, "{id}");
+            let on_cloth = px.iter().zip(&plain).enumerate().map(|(i, p)| (p, &cloth.as_chunks::<4>().0[i / 4])).filter(|((a, b), s)| inside(s) > 40 && a.abs_diff(**b) > 0).count();
+            assert_eq!(on_cloth, 0, "{id}");
         }
     }
 

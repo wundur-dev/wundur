@@ -323,10 +323,14 @@ impl Garment {
 
     pub(crate) fn normals(&self) -> Vec<Vec3> {
         let mut n = vec![Vec3::ZERO; self.at.len()];
-        for t in &self.tris {
+        let mut lip = vec![false; self.at.len()];
+        self.lips.iter().for_each(|l| lip[l.0] = true);
+        for (i, t) in self.tris.iter().enumerate() {
             let t = t.map(|v| self.verts[v as usize].0);
             let x = (self.at[t[1]] - self.at[t[0]]).cross(self.at[t[2]] - self.at[t[0]]);
-            t.iter().for_each(|v| n[*v] += x);
+            // What is folded in faces the other way: an edge is lit as the cloth outside it is.
+            let folded = !self.lips.is_empty() && i >= self.outer;
+            t.iter().filter(|v| !folded || lip[**v]).for_each(|v| n[*v] += x);
         }
         n.iter_mut().for_each(|n| *n = n.normalize_or(Vec3::Y));
         n
@@ -569,7 +573,7 @@ fn hit([a, b, c]: [Vec3; 3], from: Vec3, way: Vec3) -> bool {
 
 /// Whether anything can be seen of a place from outside `cloth`, looking at it more or less
 /// straight.
-fn bared(cloth: &[[Vec3; 3]], p: Vec3, n: Vec3) -> bool {
+pub(crate) fn bared(cloth: &[[Vec3; 3]], p: Vec3, n: Vec3) -> bool {
     let side = n.any_orthonormal_vector();
     let up = n.cross(side);
     [n, n + side * 0.7, n - side * 0.7, n + up * 0.7, n - up * 0.7].iter().any(|d| !cloth.iter().any(|t| hit(*t, p + n * 5e-4, *d)))
