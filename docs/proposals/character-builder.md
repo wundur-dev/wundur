@@ -181,6 +181,10 @@ light menu has toon shading, to see it as a comic game would draw it.
 
 ## Animations
 
+Fingers are lined up to their last joint, so they bend as much as they do in the animation. The
+library's hands are tight fists wherever nobody set them, even standing and walking: the packer
+lets those go, and closes the ones that hit into real fists with the thumb outside.
+
 46 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
 Animation Library (CC0), and three made here: a reach overhead, a relaxed idle (weight on both
 feet, arms hanging) and sitting upright. Mixamo's are not bundled: its terms

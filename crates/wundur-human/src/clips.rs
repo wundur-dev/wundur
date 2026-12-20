@@ -61,8 +61,11 @@ struct Source {
     node: usize,
     inverse_bind: Mat4,
     at: Vec3,
-    /// Our next joint of the same limb, and the direction to theirs in their rest pose.
-    aim: Option<(usize, Vec3)>,
+    /// Our next joint of the same limb (none: the end of a finger, along its own bone), and the
+    /// direction to theirs in their rest pose.
+    aim: Option<(Option<usize>, Vec3)>,
+    /// The end of a finger nothing says the direction of: lined up as the bone before it is.
+    follows: bool,
 }
 
 /// A bone's name as Mixamo has it, without its prefix. Unreal's names are understood too.
@@ -99,6 +102,13 @@ fn plain(name: &str) -> String {
         }
     };
     format!("{side}{to}")
+}
+
+/// For the last bone of a finger or thumb: the one before it, and its end if they have one.
+fn finger_end(name: &str) -> Option<[String; 2]> {
+    let n = plain(name);
+    let finger = n.strip_suffix('3').filter(|f| f.contains("Hand"))?;
+    Some([format!("{finger}2"), format!("{finger}4")])
 }
 
 /// The joint a limb's bone points at: these are lined up between rest poses. Others (spine,
@@ -288,17 +298,28 @@ impl Set {
         let find = |name: &str| -> Option<Source> {
             let i = skin.joints.iter().position(|&n| plain(&model.nodes[n].name) == plain(name))?;
             let inverse_bind = skin.inverse_bind.get(i).copied().unwrap_or(Mat4::IDENTITY);
-            Some(Source { node: skin.joints[i], inverse_bind, at: inverse_bind.inverse().w_axis.truncate(), aim: None })
+            Some(Source { node: skin.joints[i], inverse_bind, at: inverse_bind.inverse().w_axis.truncate(), aim: None, follows: false })
         };
         let bones: Vec<Option<Source>> = body
             .joints
             .iter()
             .map(|j| {
                 let mut s = find(&j.name)?;
-                s.aim = limb_end(&j.name).and_then(|e| {
-                    let ours = body.joints.iter().position(|j| plain(&j.name) == e)?;
-                    Some((ours, (find(&e)?.at - s.at).try_normalize()?))
-                });
+                s.aim = if let Some([before, end]) = finger_end(&j.name) {
+                    // Without its end, a finger that is straight that far goes on so. Left as it
+                    // is, it would keep the turn of the whole arm between the rest poses.
+                    let way = find(&end).map(|e| e.at - s.at).or_else(|| {
+                        let (mid, first) = (find(&before)?.at, find(&before.replace('2', "1"))?.at);
+                        Some(s.at - mid).filter(|d| d.angle_between(mid - first) < 0.1)
+                    });
+                    s.follows = true;
+                    way.and_then(Vec3::try_normalize).map(|d| (None, d))
+                } else {
+                    limb_end(&j.name).and_then(|e| {
+                        let ours = body.joints.iter().position(|j| plain(&j.name) == e)?;
+                        Some((Some(ours), (find(&e)?.at - s.at).try_normalize()?))
+                    })
+                };
                 Some(s)
             })
             .collect();
@@ -326,9 +347,12 @@ impl Set {
                     // From its rest pose to now, in the world.
                     let m = world[s.node] * s.inverse_bind;
                     let moved = turn_of(&m);
+                    if s.follows && let Some(p) = parent {
+                        lined[i] = lined[p];
+                    }
                     if let Some((end, dir)) = s.aim {
                         let above = parent.map_or(Quat::IDENTITY, |p| lined[p]);
-                        lined[i] = Quat::from_rotation_arc((above * (rest[end].at - r.at)).normalize_or(dir), dir) * above;
+                        lined[i] = Quat::from_rotation_arc((above * end.map_or(r.dir, |e| rest[e].at - r.at)).normalize_or(dir), dir) * above;
                     }
                     moved * lined[i] * r.turn
                 }
@@ -359,7 +383,7 @@ impl Set {
         let rest = human.rest();
         let gap = |(i, (n, b)): (usize, (&'static str, &Option<Source>))| {
             let (end, dir) = b.as_ref()?.aim?;
-            Some((n, dir.angle_between(rest[end].at - rest[i].at).to_degrees()))
+            Some((n, dir.angle_between(end.map_or(rest[i].dir, |e| rest[e].at - rest[i].at)).to_degrees()))
         };
         human.joint_names().zip(&self.bones).enumerate().filter_map(gap).collect()
     }
@@ -503,5 +527,39 @@ mod tests {
         assert_eq!(limb_end("RightUpLeg").as_deref(), Some("RightLeg"));
         assert_eq!(limb_end("mixamorig:Spine1"), None);
         assert_eq!(limb_end("mixamorig:LeftFoot"), None);
+    }
+
+    /// Each finger is bent as it is in the animation, its last joint too; and hands are flat,
+    /// loose or closed where they should be.
+    #[test]
+    fn fingers_bend_as_they_do_in_the_animation() {
+        assert_eq!(finger_end("mixamorig:RightHandThumb3"), Some(["RightHandThumb2".into(), "RightHandThumb4".into()]));
+        assert_eq!(finger_end("mixamorig:LeftHandIndex2"), None);
+        let clips = Clips::built_in();
+        let set = &clips.0[0];
+        for s in [Settings::default(), Settings::default().with("weight", 1.0).with("age", 80.0).with("upper_back", 1.0)] {
+            let h = Human::new(s);
+            for (clip, (least, most)) in [("T-pose", (0.0, 3.0)), ("Idle, relaxed", (30.0, 80.0)), ("Idle", (30.0, 80.0)), ("Walk", (30.0, 80.0)), ("Jab", (200.0, 270.0)), ("Pistol aim", (0.0, 270.0))] {
+                let n = clips.list().iter().position(|c| c.0 == clip).unwrap();
+                let t = clips.list()[n].1 * 0.4;
+                let (ours, theirs) = (h.world(&clips.pose(&h, n, t)), world_at(&set.model, n, t));
+                for side in ["Left", "Right"] {
+                    for finger in ["Thumb", "Index", "Middle", "Ring", "Pinky"] {
+                        let j = [1, 2, 3].map(|k| h.joint(&format!("mixamorig:{side}Hand{finger}{k}")).unwrap());
+                        let ways = j.map(|i| ours[i].1 * h.rest()[i].turn.inverse() * h.rest()[i].dir);
+                        // Their rest is straight, so how a bone has turned is where it points.
+                        let was = j.map(|i| set.bones[i].unwrap()).map(|s| turn_of(&(theirs[s.node] * s.inverse_bind)) * set.bones[j[2]].unwrap().aim.unwrap().1);
+                        let last = |w: [Vec3; 3]| w[1].angle_between(w[2]).to_degrees();
+                        assert!((last(ways) - last(was)).abs() < 8.0, "{clip} {side} {finger}: {} for {}", last(ways), last(was));
+                        if finger == "Middle" {
+                            let hand = h.joint(&format!("mixamorig:{side}Hand")).unwrap();
+                            let along = (ours[j[0]].0 - ours[hand].0).normalize();
+                            let all = along.angle_between(ways[0]) + ways[0].angle_between(ways[1]) + ways[1].angle_between(ways[2]);
+                            assert!((least..most + 8.0).contains(&all.to_degrees()), "{clip} {side}: {}", all.to_degrees());
+                        }
+                    }
+                }
+            }
+        }
     }
 }
