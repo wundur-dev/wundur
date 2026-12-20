@@ -76,6 +76,19 @@ fn main() {
         sheet.save(if slot == "hair" { 10 } else { 8 }, out.join(name));
     }
     h.dress(&Wear::default());
+    // Skin details, close up: ages and heritages across, what is laid on down.
+    let only = |id: &str| ["african", "asian", "caucasian"].iter().fold(d, |s, x| s.with(x, if *x == id { 1.0 } else { 0.0 }));
+    let looks: [&[(&str, f32)]; 4] = [&[], &[("wrinkles", 1.0)], &[("freckles", 0.6), ("moles", 0.5)], &[("freckles", 1.0), ("freckle_shade", 1.0), ("blush", 1.0), ("tired", 1.0), ("moles", 1.0)]];
+    for look in looks {
+        for (base, age) in [("caucasian", 25.0), ("asian", 25.0), ("african", 25.0), ("caucasian", 60.0), ("caucasian", 85.0), ("african", 85.0)] {
+            h.set(look.iter().fold(only(base).with("age", age), |s, (id, v)| s.with(id, *v)));
+            let s = h.pose(None);
+            let o = close(&s, 20.0);
+            sheet.add(&mut h, &s, Orbit { distance: 0.5, ..o });
+        }
+    }
+    sheet.save(6, out.join("skin.png"));
+    h.set(d);
     // Each slider at its ends, by group: the body, or the face.
     let mut groups: Vec<&str> = SLIDERS.iter().map(|s| s.group).collect();
     groups.dedup();

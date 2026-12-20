@@ -10,7 +10,7 @@ use wundur_render::pose::{Scene, Trs, pose_with};
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
 use crate::doc::{SLIDERS, Settings, Wear};
-use crate::skin::Skins;
+use crate::skin::{Look, Skins};
 use crate::wear::{Piece, pieces};
 
 /// The mesh's decimetres to metres.
@@ -199,8 +199,8 @@ pub struct Human {
     pub model: Model,
     rest: Vec<Rest>,
     skins: Option<Skins>,
-    /// What the skin was last painted from: the heritage shares and the tone.
-    painted: Option<([f32; 3], f32)>,
+    /// What the skin was last painted from.
+    painted: Option<Look>,
 }
 
 /// A joint's node.
@@ -313,9 +313,9 @@ impl Human {
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
-        let want = (self.settings.heritage(), self.settings.of("tone"));
+        let want = Look::of(&self.settings);
         if self.painted != Some(want) {
-            self.model.images[0] = Some(self.skins.get_or_insert_with(Skins::read).mix(want.0, want.1));
+            self.model.images[0] = Some(self.skins.get_or_insert_with(Skins::read).mix(&want));
             self.painted = Some(want);
         }
     }
@@ -589,6 +589,12 @@ mod tests {
         for sl in &SLIDERS {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
+                if sl.group == "Skin details" {
+                    // At an age, and with freckles, for those that are about them.
+                    let on = d.with("age", 60.0).with("freckles", 0.5);
+                    assert!(at == sl.usual || Look::of(&on.with(sl.id, at)) != Look::of(&on), "{} at {at}", sl.id);
+                    continue;
+                }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
                 assert!(far > 0.001 || sl.id == "tone", "{} at {at} moves {far}", sl.id);
             }
