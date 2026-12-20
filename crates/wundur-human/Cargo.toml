@@ -12,7 +12,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 wundur-render = { workspace = true }
 flate2 = "1"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [dev-dependencies]
 wundur-render = { workspace = true, features = ["gpu"] }

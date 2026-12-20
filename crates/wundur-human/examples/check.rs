@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use wundur_human::body::{Macro, blend, macro_targets};
+use wundur_human::body::{asked, blend, limited};
 use wundur_human::data::Body;
-use wundur_human::{Clips, Human, Settings};
+use wundur_human::{Clips, Human, SLIDERS, Settings};
 use wundur_render::Look;
 use wundur_render::glam::Vec3;
 use wundur_render::gpu::GpuRenderer;
@@ -22,7 +22,8 @@ struct Sheet {
 }
 
 impl Sheet {
-    fn add(&mut self, h: &Human, s: &Scene, orbit: Orbit) {
+    fn add(&mut self, h: &mut Human, s: &Scene, orbit: Orbit) {
+        h.paint();
         self.cells.push(self.r.render(&h.model, s, &orbit.camera(), &FrameSpec { width: CELL.0, height: CELL.1, look: Look { floor: true, ..Default::default() }, best: true }));
     }
     fn save(&mut self, cols: u32, path: PathBuf) {
@@ -49,32 +50,44 @@ fn main() {
 
     for yaw in [0.0, 35.0, 90.0, 180.0] {
         let s = h.pose(None);
-        sheet.add(&h, &s, body(&s, yaw));
+        sheet.add(&mut h, &s, body(&s, yaw));
     }
+    let close = |s: &Scene, yaw| Orbit { yaw, pitch: 3.0, distance: 0.8, target: Vec3::new(0.0, s.max.y - 0.12, 0.03) };
     let face = h.pose(None);
     for yaw in [0.0, 40.0] {
-        sheet.add(&h, &face, Orbit { yaw, pitch: 3.0, distance: 0.8, target: Vec3::new(0.0, face.max.y - 0.12, 0.03) });
+        sheet.add(&mut h, &face, close(&face, yaw));
     }
     sheet.save(6, out.join("base.png"));
-    for s in [
-        Settings { age: 90.0, ..d },
-        Settings { weight: 0.0, ..d },
-        Settings { weight: 1.0, ..d },
-        Settings { muscle: 0.0, ..d },
-        Settings { muscle: 1.0, ..d },
-        Settings { waist: -1.0, ..d },
-        Settings { waist: 1.0, ..d },
-        Settings { head: -1.0, ..d },
-        Settings { head: 1.0, ..d },
-        Settings { weight: 0.0, muscle: 0.0, waist: -1.0, head: 1.0, ..d },
-        Settings { weight: 1.0, muscle: 1.0, waist: 1.0, head: -1.0, ..d },
-        Settings { weight: 0.0, muscle: 1.0, waist: -1.0, head: 1.0, age: 90.0 },
-    ] {
-        h.set(s);
-        let s = h.pose(None);
-        sheet.add(&h, &s, body(&s, 20.0));
+    // Each slider at its ends, by group: the body, or the face.
+    let mut groups: Vec<&str> = SLIDERS.iter().map(|s| s.group).collect();
+    groups.dedup();
+    for (n, g) in groups.iter().enumerate() {
+        for sl in SLIDERS.iter().filter(|s| s.group == *g) {
+            for at in [sl.min, sl.max] {
+                h.set(d.with(sl.id, at));
+                let s = h.pose(None);
+                let o = if n < 2 { body(&s, 30.0) } else { close(&s, 25.0) };
+                sheet.add(&mut h, &s, o);
+            }
+        }
+        sheet.save(8, out.join(format!("sliders-{n}.png")));
     }
-    sheet.save(6, out.join("extremes.png"));
+    // Everything at once: sliders far from the middle together, body and face.
+    let mut x = 88172645u32;
+    for k in 0..12 {
+        let s = SLIDERS.iter().fold(d, |s, sl| {
+            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            let u = (x >> 8) as f32 / (u32::MAX >> 8) as f32;
+            // Half of them moderate, half as far as they go.
+            let u = if k < 6 { 0.5 + (u - 0.5) * 0.6 } else { u.round() };
+            s.with(sl.id, sl.min + u * (sl.max - sl.min))
+        });
+        h.set(s);
+        let p = h.pose(None);
+        sheet.add(&mut h, &p, body(&p, 25.0));
+        sheet.add(&mut h, &p, close(&p, 25.0));
+    }
+    sheet.save(8, out.join("mixed.png"));
 
     if let Some(path) = args.get(2) {
         h.set(d);
@@ -84,13 +97,13 @@ fn main() {
             println!("rest gap {n}: {gap:.0} deg");
         }
         let find = |name: &str| list.iter().position(|c| c.0 == name).unwrap_or(0);
-        let shapes = [d, Settings { weight: 1.0, age: 70.0, ..d }];
+        let shapes = [d, d.with("weight", 1.0).with("age", 70.0)];
         for s in shapes {
             h.set(s);
             for (name, at) in [("Walk", 0.2), ("Walk", 0.7), ("Crouching", 0.5), ("Jab", 0.4), ("Hook", 0.5), ("SittingIdle", 0.5)] {
                 let i = find(name);
                 let p = h.pose(Some((&clips, i, list[i].1 * at)));
-                sheet.add(&h, &p, body(&p, 40.0));
+                sheet.add(&mut h, &p, body(&p, 40.0));
             }
         }
         sheet.save(6, out.join("clips.png"));
@@ -106,7 +119,7 @@ fn main() {
             let i = find(name);
             let p = h.pose(Some((&clips, i, list[i].1 * at)));
             let j = h.joint(&format!("mixamorig:{joint}")).unwrap();
-            sheet.add(&h, &p, Orbit { yaw, pitch: 10.0, distance: 0.9, target: p.world[j + 1].w_axis.truncate() });
+            sheet.add(&mut h, &p, Orbit { yaw, pitch: 10.0, distance: 0.9, target: p.world[j + 1].w_axis.truncate() });
         }
         sheet.save(6, out.join("joints.png"));
         // A slider dragged while a clip plays, at a Retina tab's size.
@@ -116,7 +129,9 @@ fn main() {
         for k in 0..n {
             let u = k as f32 / n as f32;
             let t = Instant::now();
-            h.set(Settings { age: 18.0 + 70.0 * u, weight: u, muscle: 1.0 - u, waist: u - 0.5, head: 0.5 - u });
+            // Every one of them, so every target is blended and the skin is mixed again.
+            h.set(SLIDERS.iter().enumerate().fold(d, |s, (i, sl)| s.with(sl.id, sl.min + (sl.max - sl.min) * (u + i as f32 * 0.13).fract())));
+            h.paint();
             let a = t.elapsed().as_secs_f64();
             let p = h.pose(Some((&clips, i, list[i].1 * u)));
             let b = t.elapsed().as_secs_f64();
@@ -132,9 +147,14 @@ fn main() {
     if let Some(path) = args.get(3) {
         let cases: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         for c in cases.as_array().unwrap() {
-            let f = |k: &str| c[k].as_f64().unwrap() as f32;
-            let mut t = macro_targets(&Macro { gender: f("gender"), age: f("age"), muscle: f("muscle"), weight: f("weight") });
-            t.extend(c["details"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_f64().unwrap() as f32)));
+            let set: Settings = serde_json::from_value(c["settings"].clone()).unwrap();
+            let t = asked(&set);
+            h.set(set);
+            let p = h.pose(None);
+            sheet.add(&mut h, &p, body(&p, 0.0));
+            sheet.add(&mut h, &p, body(&p, 90.0));
+            sheet.add(&mut h, &p, close(&p, 0.0));
+            println!("{}: held back {:?}", c["name"], limited(&set).held);
             let ours = blend(Body::get(), &t);
             let theirs = c["pos"].as_array().unwrap();
             assert_eq!(ours.len(), theirs.len());
@@ -148,5 +168,6 @@ fn main() {
                 .collect();
             println!("against Blender: mean {:.3} mm, worst {:.3} mm", off.iter().sum::<f32>() / off.len() as f32, off.iter().fold(0.0f32, |a, b| a.max(*b)));
         }
+        sheet.save(6, out.join("compared.png"));
     }
 }

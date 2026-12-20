@@ -73,7 +73,6 @@ pub struct Body {
 }
 
 static BODY: &[u8] = include_bytes!("../data/body.bin");
-pub(crate) static SKIN: &[u8] = include_bytes!("../data/skin.jpg");
 
 impl Body {
     /// The body, read once for the whole app.

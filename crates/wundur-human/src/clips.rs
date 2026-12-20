@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn on_another_shape_bones_keep_their_length_and_it_stays_on_the_floor() {
         let clips = Clips::new(other_rig(&Human::new(Settings::default()))).unwrap();
-        let h = Human::new(Settings { age: 90.0, weight: 1.0, ..Settings::default() });
+        let h = Human::new(Settings::default().with("age", 90.0).with("weight", 1.0));
         let (rest, s) = (h.pose(None), h.pose(Some((&clips, 0, 0.5))));
         for i in 0..h.rest().len() {
             let Some(p) = h.parent(i) else { continue };

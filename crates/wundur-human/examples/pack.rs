@@ -1,5 +1,5 @@
-//! `cargo run -p wundur-human --release --example pack -- <mpfb data dir> <skin.png> <out dir>`:
-//! makes `body.bin` and `skin.jpg` from MakeHuman's CC0 files (as MPFB ships them). Only
+//! `cargo run -p wundur-human --release --example pack -- <mpfb data dir> <skins dir> <out dir>`:
+//! makes `body.bin`, the skins and `suit.png` from MakeHuman's CC0 files (as MPFB ships them). Only
 //! needed when the targets or the suit change. The layout is in `src/data.rs`.
 
 use std::collections::{BTreeMap, HashMap};
@@ -7,19 +7,9 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use serde_json::{Value, json};
+use wundur_human::SLIDERS;
+use wundur_human::body::sides;
 use wundur_render::glam::{Vec2, Vec3};
-
-/// The detail targets packed besides the macro ones.
-const DETAILS: &[&str] = &[
-    "torso/measure-waist-circ-decr",
-    "torso/measure-waist-circ-incr",
-    "head/head-scale-vert-decr",
-    "head/head-scale-vert-incr",
-    "head/head-scale-horiz-decr",
-    "head/head-scale-horiz-incr",
-    "head/head-scale-depth-decr",
-    "head/head-scale-depth-incr",
-];
 
 struct Obj {
     pos: Vec<Vec3>,
@@ -56,7 +46,7 @@ fn read_obj(path: &Path) -> Obj {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let (data, skin, out) = (Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]));
+    let (data, skins, out) = (Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]));
     let obj = read_obj(&data.join("3dobjs/base.obj"));
     let n = obj.pos.len();
     let json = |p: &str| -> Value { serde_json::from_slice(&std::fs::read(data.join(p)).unwrap()).unwrap() };
@@ -120,7 +110,7 @@ fn main() {
         let collar = -(p - neck - Vec3::new(0.0, 0.05, 0.0)).dot(Vec3::new(0.0, 1.0, 0.45).normalize()) + (q.x - 0.7).max(0.0);
         // The sleeve's plane cuts only the arm, not the hips and thighs below it.
         let sleeve = if q.x > shoulder.x && (q.y > 2.0 || q.x > 2.4) { sleeve } else { f32::MAX };
-        sleeve.min(hem).min(collar)
+        sleeve.min(hem).min(collar * 2.5)
     };
     let body = &obj.groups["body"];
     let mut suit: Vec<usize> = body.iter().flatten().map(|c| c.0).filter(|&v| inside(obj.pos[v]) > 0.25).collect();
@@ -165,13 +155,22 @@ fn main() {
     }
 
     // Targets.
-    let mut files: Vec<(String, std::path::PathBuf)> = DETAILS.iter().map(|d| (d.rsplit('/').next().unwrap().to_string(), data.join(format!("targets/{d}.target.gz")))).collect();
-    for e in std::fs::read_dir(data.join("targets/macrodetails")).unwrap().flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if let Some(stem) = name.strip_suffix(".target.gz")
-            && !stem.contains("baby")
-        {
-            files.push((stem.to_string(), e.path()));
+    let mut files: Vec<(String, std::path::PathBuf)> = SLIDERS
+        .iter()
+        .flat_map(|s| s.pos.iter().chain(s.neg))
+        .flat_map(|d| sides(d))
+        .map(|d| (d.rsplit('/').next().unwrap().to_string(), data.join(format!("targets/{d}.target.gz"))))
+        .collect();
+    for dir in ["macrodetails", "macrodetails/height", "macrodetails/proportions", "breast"] {
+        for e in std::fs::read_dir(data.join("targets").join(dir)).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            // The whole-body ones, for a woman (there is no slider for a man's body yet).
+            if let Some(stem) = name.strip_suffix(".target.gz")
+                && stem.split('-').any(|w| w == "female")
+                && !stem.contains("baby")
+            {
+                files.push((stem.to_string(), e.path()));
+            }
         }
     }
     files.sort();
@@ -226,9 +225,8 @@ fn main() {
     std::fs::create_dir_all(out).unwrap();
     std::fs::write(out.join("body.bin"), z).unwrap();
 
-    // The skin with the suit painted on: each texel's place on the body says which it is.
+    // The skins with the suit painted on: each texel's place on the body says which it is.
     const N: usize = 2048;
-    let mut img = image::open(skin).expect("skin").resize_exact(N as u32, N as u32, image::imageops::FilterType::Lanczos3).to_rgb8();
     let mut depth = vec![f32::NAN; N * N];
     for f in body {
         for i in 1..f.len() - 1 {
@@ -253,14 +251,22 @@ fn main() {
             }
         }
     }
-    for (p, d) in img.pixels_mut().zip(&depth) {
-        // Half a millimetre of soft edge, and a darker hem.
-        let k = if d.is_nan() { 0.0 } else { (d / 0.02 + 0.5).clamp(0.0, 1.0) };
-        let cloth = if *d < 0.12 { [38.0, 44.0, 54.0] } else { [62.0, 72.0, 88.0] };
-        (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - k) + cloth[c] * k).round() as u8);
+    // Half a millimetre of soft edge, and a darker hem.
+    let cloth = |d: &f32| if d.is_nan() { 0.0 } else { (d / 0.02 + 0.5).clamp(0.0, 1.0) };
+    for (name, file) in [
+        ("african", "young_african_female/young_darkskinned_female_diffuse.png"),
+        ("asian", "young_asian_female/young_lightskinned_female_diffuse3.png"),
+        ("caucasian", "young_caucasian_female/young_lightskinned_female_diffuse.png"),
+    ] {
+        let mut img = image::open(skins.join(file)).expect("skin").resize_exact(N as u32, N as u32, image::imageops::FilterType::Lanczos3).to_rgb8();
+        for (p, d) in img.pixels_mut().zip(&depth) {
+            let (k, suit) = (cloth(d), if *d < 0.12 { [38.0, 44.0, 54.0] } else { [62.0, 72.0, 88.0] });
+            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - k) + suit[c] * k).round() as u8);
+        }
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 86).encode_image(&img).unwrap();
+        println!("{name} skin {} bytes", jpg.len());
+        std::fs::write(out.join(format!("skin-{name}.jpg")), jpg).unwrap();
     }
-    let mut jpg = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 86).encode_image(&img).unwrap();
-    println!("skin {} bytes", jpg.len());
-    std::fs::write(out.join("skin.jpg"), jpg).unwrap();
+    image::GrayImage::from_fn(N as u32, N as u32, |x, y| image::Luma([(cloth(&depth[y as usize * N + x as usize]) * 255.0) as u8])).save(out.join("suit.png")).unwrap();
 }

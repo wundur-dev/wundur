@@ -1,6 +1,6 @@
 # Character builder
 
-Status: first slice approved 2026-12-19. Branch `character-builder`.
+Status: first slice approved 2026-12-19; the other sliders added 2026-12-20. Branch `character-builder`.
 
 ## Why
 
@@ -42,9 +42,21 @@ about 3 seconds per change; the goal is to see every change at once.
 3. The tab: age, weight, muscle, waist, head size; play and scrub clips from a GLB.
 4. Frame times and close-ups of elbows, wrists and hips.
 
-Not in it: clothes, hair, export, agent tools, other sliders, children.
+Not in it: clothes, hair, export, agent tools, children.
+
+## The sliders
+
+44, in four groups, all in one table (`SLIDERS` in `doc.rs`) that the packer, the body, the tab
+and the file read. A new detail slider is a line there and a run of `examples/pack.rs`.
+
+- Alone, every slider has its whole range. What others are set to can stop one (a waist on a
+  thin body, legs on a tall one), and a group is eased off when many of its sliders are far
+  out. The tab says which, and the file keeps what was asked for.
+- Adults: age starts at 18, and near it neither the face nor the height can be made younger.
+- Three CC0 skins are mixed by heritage; the skin tone leaves the suit alone.
+- The body is a woman's. A man's needs its targets and skins packed and a slider.
 
 ## Later, in order
 
-More sliders; hair and clothes with credits; GLB export; FBX export (tested in Unity); agent
+A man's body; brows and lashes; hair and clothes with credits; GLB export; FBX export (tested in Unity); agent
 tools.

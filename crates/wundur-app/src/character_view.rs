@@ -25,6 +25,7 @@ use wundur_render::view::{FrameSpec, Orbit};
 
 use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{last_look, renderer, thousands};
+use crate::panels::{LIST_SMALL, section_header};
 
 /// Whether `path` is a character file.
 pub fn is_character(path: &Path) -> bool {
@@ -47,23 +48,25 @@ struct Frame {
     clip: Option<(usize, f32)>,
     /// None: frame the whole body.
     orbit: Option<Orbit>,
+    /// The camera goes along with the head, not the whole body.
+    face: bool,
     look: Look,
     width: u32,
     height: u32,
 }
 
 enum Ask {
-    Frame(Frame),
+    Frame(Box<Frame>),
     Clips(PathBuf),
 }
 
 enum Answer {
-    Frame { image: Arc<RenderImage>, orbit: Orbit, ms: f32, triangles: usize },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, ms: f32, triangles: usize, height: f32 },
     Clips(Result<Vec<(String, f32)>, String>),
 }
 
 /// The sliders' width beside the body.
-const PANEL: Pixels = px(220.);
+const PANEL: Pixels = px(290.);
 
 /// Whether a tab this wide has no room for the sliders beside the body (the side column at its
 /// usual width hasn't).
@@ -90,6 +93,8 @@ pub struct CharacterView {
     playing: bool,
     scrub: Entity<SliderState>,
     orbit: Option<Orbit>,
+    /// Looking at the face.
+    face: bool,
     look: Look,
     frame: Option<Arc<RenderImage>>,
     size: (u32, u32),
@@ -100,6 +105,10 @@ pub struct CharacterView {
     ms: f32,
     drawn: u64,
     triangles: usize,
+    /// Standing, in metres.
+    height: f32,
+    /// Groups of sliders folded away.
+    folded: Vec<&'static str>,
     note: Option<String>,
     player: Option<Task<()>>,
     _draw: Task<()>,
@@ -115,7 +124,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         let mut newest = None;
         for ask in std::iter::once(first).chain(asks.try_iter()) {
             match ask {
-                Ask::Frame(f) => newest = Some(f),
+                Ask::Frame(f) => newest = Some(*f),
                 Ask::Clips(path) => {
                     let read = Clips::load(&path);
                     let said = read.as_ref().map(Clips::list).map_err(|e| format!("Couldn't use {}: {e}", path.display()));
@@ -134,6 +143,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         let t = Instant::now();
         let human = human.get_or_insert_with(|| Human::new(f.settings));
         human.set(f.settings);
+        human.paint();
         let clip = clips.as_ref().and_then(|c| f.clip.filter(|(i, _)| *i < c.list().len()).map(|(i, t)| (c, i, t)));
         let scene = human.pose(clip);
         let home = || Orbit::fit(&human.pose(None), HOME.0, HOME.1, f.width as f32 / f.height as f32);
@@ -141,8 +151,11 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         // The camera goes along with a body that walks off.
         let mut seen = orbit;
         if clip.is_some() {
-            let c = scene.center();
-            seen.target += Vec3::new(c.x, 0.0, c.z);
+            let head = human.joint("mixamorig:Head").filter(|_| f.face);
+            seen.target += match head {
+                Some(j) => scene.world[j + 1].w_axis.truncate() - human.rest()[j].at,
+                None => Vec3::new(scene.center().x, 0.0, scene.center().z),
+            };
         }
         let mut img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -151,7 +164,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, ms, triangles: human.triangles() }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, ms, triangles: human.triangles(), height: human.height() }).is_err() {
             return;
         }
     }
@@ -216,6 +229,7 @@ impl CharacterView {
             playing: false,
             scrub,
             orbit: None,
+            face: false,
             look: Look { floor: true, ..last_look(cx) },
             frame: None,
             size: (0, 0),
@@ -225,6 +239,8 @@ impl CharacterView {
             ms: 0.0,
             drawn: 0,
             triangles: 0,
+            height: 1.65,
+            folded: vec![],
             note: None,
             player: None,
             _draw,
@@ -258,6 +274,7 @@ impl CharacterView {
             return;
         }
         self.before.get_or_insert(now);
+        self.note = None;
         self.request(cx);
         cx.notify();
     }
@@ -401,18 +418,28 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Frame { settings: self.doc.settings, clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, look: self.look, width, height }));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, clip: self.clip.map(|c| (c, self.time)), orbit: self.orbit, face: self.face, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, ms, triangles } => {
+            Answer::Frame { image, orbit, ms, triangles, height } => {
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas.
                     cx.drop_image(old, None);
                 }
-                self.orbit.get_or_insert(orbit);
-                (self.ms, self.triangles) = (ms, triangles);
+                // The camera keeps its framing as the body grows or shrinks.
+                let grew = height / self.height;
+                match self.orbit.as_mut() {
+                    Some(o) if (grew - 1.0).abs() > 1e-4 => {
+                        o.target.y *= grew;
+                        o.distance *= grew;
+                        self.request(cx);
+                    }
+                    Some(_) => {}
+                    None => self.orbit = Some(orbit),
+                }
+                (self.ms, self.triangles, self.height) = (ms, triangles, height);
                 self.drawn += 1;
             }
             Answer::Clips(Ok(list)) => {
@@ -437,17 +464,13 @@ impl CharacterView {
     }
 
     fn look_from(&mut self, yaw: f32, pitch: f32, close: bool, cx: &mut Context<Self>) {
+        self.face = close;
         // The face of a body whose height the sliders set: from the last frame's framing.
-        self.orbit = close.then(|| Orbit { yaw, pitch, distance: 0.95, target: Vec3::new(0.0, self.eye_height(), 0.03) });
+        self.orbit = close.then(|| Orbit { yaw, pitch, distance: 0.95, target: Vec3::new(0.0, self.height - 0.12, 0.03) });
         if !close && let Some(o) = self.orbit.as_mut() {
             (o.yaw, o.pitch) = (yaw, pitch);
         }
         self.request(cx);
-    }
-
-    fn eye_height(&self) -> f32 {
-        let h = Human::new(self.doc.settings);
-        h.joint("mixamorig:Head").map_or(1.5, |j| h.rest()[j].at.y + 0.07)
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
@@ -479,6 +502,8 @@ impl CharacterView {
             "time" => {
                 self.pause(cx);
                 self.time = arg.parse::<f32>().unwrap_or(0.0).clamp(0.0, self.clip_len());
+                let at = self.time / self.clip_len().max(1e-3);
+                self.scrub.update(cx, |s, cx| s.set_value(at, window, cx));
                 self.request(cx);
             }
             "view" => {
@@ -568,36 +593,76 @@ impl CharacterView {
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let s = &self.doc.settings;
-        let (_, held) = limited(s);
-        let rows = SLIDERS.iter().zip(&self.sliders).map(|(sl, state)| {
-            let value = s.get(sl.id).unwrap_or(sl.usual);
-            let shown = match sl.id {
-                "age" => format!("{value:.0}"),
-                _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
-                _ => format!("{:.0}", value * 100.0),
-            };
-            let why = if sl.id == "waist" { "Held back: narrower isn't possible on a body this thin" } else { "Held back: it wouldn't fit a body this size" };
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().flex().justify_between().child(sl.label).child(div().text_color(muted).child(shown)))
-                .child(Slider::new(state))
-                .when(held.contains(&sl.id), |d| d.child(div().text_xs().text_color(muted).child(why)))
-        });
+        let limits = limited(s);
+        let small = |text: String| div().text_xs().text_color(muted).child(text);
+        let mut groups: Vec<&'static str> = SLIDERS.iter().map(|x| x.group).collect();
+        groups.dedup();
+        let mut rows: Vec<AnyElement> = vec![];
+        for (n, group) in groups.into_iter().enumerate() {
+            let open = !self.folded.contains(&group);
+            let fold = cx.listener(move |v, _: &ClickEvent, _, cx| {
+                let before = v.folded.len();
+                v.folded.retain(|g| *g != group);
+                if v.folded.len() == before {
+                    v.folded.push(group);
+                }
+                cx.notify();
+            });
+            rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), n == 0, cx).flex_none().on_click(fold).into_any_element());
+            if !open {
+                continue;
+            }
+            if limits.eased.contains(&group) {
+                rows.push(small("Eased off: so many of these this far out don't make a person".into()).px(px(6.)).into_any_element());
+            }
+            for (sl, state) in SLIDERS.iter().zip(&self.sliders).filter(|x| x.0.group == group) {
+                let value = s.of(sl.id);
+                let shown = match sl.id {
+                    "age" => format!("{value:.0}"),
+                    "height" => format!("{:.2}m", self.height),
+                    _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
+                    _ => format!("{:.0}", value * 100.0),
+                };
+                let why = match sl.id {
+                    "face_age" | "height" => "Held back: these are adults",
+                    "waist" => "Held back: no narrower on a body this thin",
+                    "legs" => "Held back by the height",
+                    _ => "Held back: it wouldn't fit this body",
+                };
+                rows.push(
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .map(|d| {
+                            let label = div().flex_none().truncate().child(sl.label);
+                            let shown = div().flex_none().w(px(40.)).text_right().text_color(muted).child(shown);
+                            let line = div().flex().items_center().gap_2();
+                            let slider = Slider::new(state);
+                            // No room for all three on one line in the side column.
+                            if self.narrow {
+                                d.pb_2().child(line.justify_between().child(label).child(shown)).child(slider)
+                            } else {
+                                d.child(line.h(px(24.)).child(label.w(px(112.))).child(div().flex_1().min_w_0().child(slider)).child(shown))
+                            }
+                        })
+                        .when(limits.held.contains(&sl.id), |d| d.child(small(why.into())))
+                        .into_any_element(),
+                );
+            }
+        }
         let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), ..v.doc.clone() }, window, cx));
         div()
             .id("cv-panel")
             .flex_none()
-            .map(|d| if self.narrow { d.w_full().h(relative(0.45)).border_t_1().gap_2() } else { d.w(PANEL).h_full().border_r_1().gap_4() })
+            .map(|d| if self.narrow { d.w_full().h(relative(0.45)).border_t_1() } else { d.w(PANEL).h_full().border_r_1() })
             .overflow_y_scroll()
             .border_color(border)
-            .p_3()
+            .p_2()
             .flex()
             .flex_col()
-            .text_sm()
+            .text_size(px(LIST_SMALL))
             .children(rows)
-            .child(div().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").disabled(*s == Settings::default()).on_click(usual)))
+            .child(div().flex_none().pt_2().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").disabled(*s == Settings::default()).on_click(usual)))
     }
 
     fn stage(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -723,7 +788,7 @@ impl Render for CharacterView {
             .text_xs()
             .text_color(over)
             .child(div().flex_1().min_w_0().truncate().child(self.note.clone().unwrap_or_else(|| "Drag: turn · Shift-drag: pan · Scroll: zoom".into())))
-            .child(div().flex_none().child(format!("{} triangles · {:.0} ms", thousands(self.triangles), self.ms)));
+            .child(div().flex_none().child(format!("{:.2} m · {} triangles · {:.0} ms", self.height, thousands(self.triangles), self.ms)));
         let (bar, panel, stage) = (self.toolbar(cx), self.panel(cx), self.stage(cx));
         let body = div().flex_1().min_h_0().flex();
         let stage = stage.child(foot);
@@ -784,7 +849,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Frame { settings: Settings::default(), clip: Some((3, 0.5)), orbit: None, look: Look::default(), width, height: 40 });
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), clip: Some((3, 0.5)), orbit: None, face: true, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips("/nowhere/walks.glb".into())).unwrap();
         ask.send(frame(50)).unwrap();
@@ -830,12 +895,12 @@ mod tests {
         cx.update(|cx| assert_eq!((v.read(cx).undo.len(), v.read(cx).dirty()), (2, true)));
         run(&v, "save", cx);
         let saved = CharacterDoc::read(&path).unwrap().settings;
-        assert_eq!((saved.age, saved.waist), (61.0, -0.5));
+        assert_eq!((saved.of("age"), saved.of("waist")), (61.0, -0.5));
         run(&v, "undo", cx);
         run(&v, "undo", cx);
         cx.update(|cx| assert_eq!(v.read(cx).doc.settings, Settings::default()));
         run(&v, "redo", cx);
-        cx.update(|cx| assert_eq!(v.read(cx).doc.settings.age, 61.0));
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("age"), 61.0));
         run(&broken, "set age 50", cx);
         run(&broken, "save", cx);
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");

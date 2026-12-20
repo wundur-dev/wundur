@@ -12,6 +12,7 @@ pub mod body;
 pub mod clips;
 pub mod data;
 pub mod doc;
+mod skin;
 
 pub use body::Human;
 pub use clips::Clips;

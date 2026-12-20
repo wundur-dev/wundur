@@ -4,25 +4,30 @@
 use std::collections::HashMap;
 
 use wundur_render::glam::{Mat3, Mat4, Quat, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef, Texture};
+use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef};
 use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
-use crate::data::{Body, SKIN, TARGET_UNIT};
-use crate::doc::Settings;
+use crate::data::{Body, TARGET_UNIT};
+use crate::doc::{SLIDERS, Settings};
+use crate::skin::Skins;
 
 /// The mesh's decimetres to metres.
 const SCALE: f32 = 0.1;
 
-/// The macro settings (MakeHuman's 0 to 1 scales).
+/// The whole-body settings (MakeHuman's 0 to 1 scales).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Macro {
-    /// 0 female, 1 male.
-    pub gender: f32,
     /// 0 newborn, 0.1875 ten, 0.5 twenty-five, 1 ninety.
     pub age: f32,
     pub muscle: f32,
     pub weight: f32,
+    pub height: f32,
+    pub proportions: f32,
+    pub bust: f32,
+    pub firmness: f32,
+    /// Shares of African, Asian and Caucasian.
+    pub heritage: [f32; 3],
 }
 
 /// MakeHuman's age scale for `years` (10 and up).
@@ -32,31 +37,39 @@ pub fn age_scale(years: f32) -> f32 {
 
 /// A three-step scale as two shares: below the middle between the first two, above it the
 /// last two.
-fn steps(v: f32, mid_at: f32, names: [&str; 3], from: f32) -> [(&str, f32); 2] {
-    if v < mid_at {
-        let u = ((v - from) / (mid_at - from)).clamp(0.0, 1.0);
+fn steps(v: f32, names: [&'static str; 3], from: f32) -> [(&'static str, f32); 2] {
+    if v < 0.5 {
+        let u = ((v - from) / (0.5 - from)).clamp(0.0, 1.0);
         [(names[0], 1.0 - u), (names[1], u)]
     } else {
-        let u = ((v - mid_at) / (1.0 - mid_at)).clamp(0.0, 1.0);
+        let u = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
         [(names[1], 1.0 - u), (names[2], u)]
     }
 }
 
-/// The macro targets for `m`, each with its strength.
+/// The whole-body targets for `m`, each with its strength.
 pub fn macro_targets(m: &Macro) -> Vec<(String, f32)> {
-    let ages = steps(m.age, 0.5, ["child", "young", "old"], 0.1875);
-    let muscles = steps(m.muscle, 0.5, ["minmuscle", "averagemuscle", "maxmuscle"], 0.0);
-    let weights = steps(m.weight, 0.5, ["minweight", "averageweight", "maxweight"], 0.0);
     let mut out = vec![];
-    for (gender, g) in [("female", 1.0 - m.gender), ("male", m.gender)] {
-        for (age, a) in ages {
-            // The heritage mix: even, until it has sliders.
-            for race in ["african", "asian", "caucasian"] {
-                out.push((format!("{race}-{gender}-{age}"), g * a / 3.0));
-            }
-            for (muscle, mu) in muscles {
-                for (weight, w) in weights {
-                    out.push((format!("universal-{gender}-{age}-{muscle}-{weight}"), g * a * mu * w));
+    let heights = steps(m.height, ["minheight", "", "maxheight"], 0.0);
+    let proportions = steps(m.proportions, ["uncommonproportions", "", "idealproportions"], 0.0);
+    let cups = steps(m.bust, ["mincup", "averagecup", "maxcup"], 0.0);
+    let firms = steps(m.firmness, ["minfirmness", "averagefirmness", "maxfirmness"], 0.0);
+    for (age, a) in steps(m.age, ["child", "young", "old"], 0.1875) {
+        for (race, r) in ["african", "asian", "caucasian"].iter().zip(m.heritage) {
+            out.push((format!("{race}-female-{age}"), a * r));
+        }
+        for (muscle, mu) in steps(m.muscle, ["minmuscle", "averagemuscle", "maxmuscle"], 0.0) {
+            for (weight, w) in steps(m.weight, ["minweight", "averageweight", "maxweight"], 0.0) {
+                let (build, k) = (format!("female-{age}-{muscle}-{weight}"), a * mu * w);
+                out.push((format!("universal-{build}"), k));
+                // The middle of these scales is the body as it is: no target.
+                out.extend(heights.iter().chain(&proportions).filter(|x| !x.0.is_empty()).map(|(n, x)| (format!("{build}-{n}"), k * x)));
+                for (cup, c) in cups {
+                    for (firm, f) in firms {
+                        if (cup, firm) != ("averagecup", "averagefirmness") {
+                            out.push((format!("{build}-{cup}-{firm}"), k * c * f));
+                        }
+                    }
                 }
             }
         }
@@ -65,38 +78,81 @@ pub fn macro_targets(m: &Macro) -> Vec<(String, f32)> {
     out
 }
 
-/// The settings as they can be used together, and the sliders held back for it. On an average
-/// body every slider has its whole range; a narrow waist on a thin body, a large head on a
-/// slight one or a small head on a heavy one add up to something that isn't a person.
-pub fn limited(s: &Settings) -> (Settings, Vec<&'static str>) {
-    let mut out = *s;
-    let thin = (1.0 - 2.0 * s.weight).max(0.0);
-    let bulk = s.weight + s.muscle - 1.0;
-    if s.waist < 0.0 {
-        out.waist *= 1.0 - thin * (0.75 + 0.25 * (1.0 - 2.0 * s.muscle).max(0.0));
-    }
-    out.head *= 1.0 - 0.5 * if s.head > 0.0 { (-bulk).max(0.0) } else { bulk.max(0.0) };
-    let mut held = vec![];
-    for (id, a, b) in [("waist", s.waist, out.waist), ("head", s.head, out.head)] {
-        if (a - b).abs() > 0.1 {
-            held.push(id);
-        }
-    }
-    (out, held)
+/// The settings as they can be used together, and what was held back for it.
+pub struct Limited {
+    pub settings: Settings,
+    /// Sliders stopped by what others are set to.
+    pub held: Vec<&'static str>,
+    /// Groups eased off as a whole: too many of their sliders are far from the middle.
+    pub eased: Vec<&'static str>,
 }
 
-/// Every target the settings ask for, each with its strength.
-pub fn targets(s: &Settings) -> Vec<(String, f32)> {
-    let (s, _) = limited(s);
-    let mut t = macro_targets(&Macro { gender: 0.0, age: age_scale(s.age), muscle: s.muscle, weight: s.weight });
-    let mut pair = |name: &str, v: f32| {
-        if v.abs() > 1e-4 {
-            t.push((format!("{name}-{}", if v < 0.0 { "decr" } else { "incr" }), v.abs()));
+/// How far a group's sliders can go together: the root of their squares' sum. Any two at
+/// their ends fit, or all of them about halfway; every one at its end isn't a person.
+fn room(group: &str) -> f32 {
+    if group == "Body shape" { 1.6 } else { 2.0 }
+}
+
+/// On an average body every slider has its whole range; a narrow waist on a thin body, a large
+/// head on a slight one or a small head on a heavy one add up to something that isn't a
+/// person, and so do long legs on a very tall one.
+pub fn limited(s: &Settings) -> Limited {
+    let mut out = *s;
+    let mut eased: Vec<&'static str> = vec![];
+    let far = |group: &str| SLIDERS.iter().filter(|x| x.group == group && !x.pos.is_empty()).map(|x| s.of(x.id).powi(2)).sum::<f32>().sqrt();
+    for x in SLIDERS.iter().filter(|x| !x.pos.is_empty()) {
+        let k = room(x.group) / far(x.group).max(1e-3);
+        if k < 1.0 {
+            out.set(x.id, s.of(x.id) * k);
+            if eased.last() != Some(&x.group) {
+                eased.push(x.group);
+            }
         }
-    };
-    pair("measure-waist-circ", s.waist);
-    for way in ["vert", "horiz", "depth"] {
-        pair(&format!("head-scale-{way}"), s.head);
+    }
+    let before = out;
+    let (weight, muscle, height) = (s.of("weight"), s.of("muscle"), 2.0 * s.of("height") - 1.0);
+    let thin = (1.0 - 2.0 * weight).max(0.0);
+    let bulk = weight + muscle - 1.0;
+    let mut within = |id: &str, lo: f32, hi: f32| out.set(id, before.of(id).clamp(lo, hi));
+    within("waist", -(1.0 - thin * (0.55 + 0.45 * (1.0 - 2.0 * muscle).max(0.0))), 1.0);
+    within("head", -(1.0 - 0.5 * bulk.max(0.0)), 1.0 - 0.5 * (-bulk).max(0.0));
+    within("legs", -(1.0 - 0.7 * (-height).max(0.0)), 1.0 - 0.7 * height.max(0.0));
+    // A young adult is made no younger by the face or by being small: these are adults.
+    let grown = ((s.of("age") - 18.0) / 7.0).clamp(0.0, 1.0);
+    within("face_age", -grown, 1.0);
+    within("height", 0.45 - 0.2 * grown, 1.0);
+    let held = SLIDERS.iter().map(|x| x.id).filter(|id| (before.of(id) - out.of(id)).abs() > 0.1).collect();
+    Limited { settings: out, held, eased }
+}
+
+/// A slider's target as the names in the packed body: both sides' for one with `?-`.
+pub fn sides(target: &str) -> Vec<String> {
+    if target.contains("?-") { ["l-", "r-"].map(|s| target.replace("?-", s)).to_vec() } else { vec![target.to_string()] }
+}
+
+/// Every target for the settings as they can be used together, each with its strength.
+pub fn targets(s: &Settings) -> Vec<(String, f32)> {
+    asked(&limited(s).settings)
+}
+
+/// Every target the settings ask for, with no limit on how they add up.
+pub fn asked(s: &Settings) -> Vec<(String, f32)> {
+    let mut t = macro_targets(&Macro {
+        age: age_scale(s.of("age")),
+        muscle: s.of("muscle"),
+        weight: s.of("weight"),
+        height: s.of("height"),
+        proportions: s.of("proportions"),
+        bust: s.of("bust"),
+        firmness: s.of("firmness"),
+        heritage: s.heritage(),
+    });
+    for sl in &SLIDERS {
+        let v = s.of(sl.id);
+        if v.abs() > 1e-4 {
+            let names = if v > 0.0 { sl.pos } else { sl.neg };
+            t.extend(names.iter().flat_map(|n| sides(n)).map(|n| (n.rsplit('/').next().unwrap().to_string(), v.abs())));
+        }
     }
     t
 }
@@ -130,12 +186,15 @@ pub struct Human {
     body: &'static Body,
     /// Each position under the suit with its neighbours, to smooth it as cloth would lie.
     cloth: Vec<(usize, Vec<usize>)>,
-    /// Each position where cloth lies flat, as shares of those around that patch.
+    /// Each position cloth smooths over, as shares of those around that patch.
     flat: Vec<(usize, Vec<(usize, f32)>)>,
     settings: Settings,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     rest: Vec<Rest>,
+    skins: Option<Skins>,
+    /// What the skin was last painted from: the heritage shares and the tone.
+    painted: Option<([f32; 3], f32)>,
 }
 
 /// A joint's node.
@@ -153,7 +212,6 @@ impl Human {
             plain("eyes", Vec4::ONE, 0.25),
         ];
         debug_assert!(materials.iter().all(|m| m.alpha == Alpha::Opaque));
-        let image = image::load_from_memory(SKIN).ok().map(|i| Texture::new(i.to_rgba8()));
         let n = body.verts.len();
         let by = |v: &u16| *v as usize;
         let colors = eye_colors(body);
@@ -191,8 +249,8 @@ impl Human {
         }
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
-        let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![image], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(&neighbours(body, &body.flat)), settings, model, rest: vec![] };
+        let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None], animations: vec![], facts: Facts::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, model, rest: vec![], skins: None, painted: None };
         h.reshape();
         h
     }
@@ -209,6 +267,21 @@ impl Human {
         self.settings = settings;
         self.reshape();
         true
+    }
+
+    /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
+    /// changed.
+    pub fn paint(&mut self) {
+        let want = (self.settings.heritage(), self.settings.of("tone"));
+        if self.painted != Some(want) {
+            self.model.images[0] = Some(self.skins.get_or_insert_with(Skins::read).mix(want.0, want.1));
+            self.painted = Some(want);
+        }
+    }
+
+    /// From the floor to the top of the head, standing (metres).
+    pub fn height(&self) -> f32 {
+        self.model.meshes[0].prims[0].positions.iter().map(|p| p.y).fold(0.0, f32::max)
     }
 
     pub fn triangles(&self) -> usize {
@@ -322,28 +395,76 @@ fn neighbours(body: &Body, of: &[usize]) -> Vec<(usize, Vec<usize>)> {
     of.iter().map(with).filter(|n| !n.1.is_empty()).collect()
 }
 
-/// Each position in a patch as shares of the positions round it, stretched across like cloth
-/// (worked out once: the patch's own shape is never used).
-fn filled(patch: &[(usize, Vec<usize>)]) -> Vec<(usize, Vec<(usize, f32)>)> {
-    let at: HashMap<usize, usize> = patch.iter().enumerate().map(|(i, p)| (p.0, i)).collect();
-    let mut rim: Vec<usize> = patch.iter().flat_map(|p| &p.1).copied().filter(|v| !at.contains_key(v)).collect();
-    rim.sort();
-    rim.dedup();
-    let mut shares = vec![vec![1.0 / rim.len().max(1) as f32; rim.len()]; patch.len()];
-    for _ in 0..600 {
-        for (i, (_, near)) in patch.iter().enumerate() {
-            let mut sum = vec![0.0; rim.len()];
-            for n in near {
-                match at.get(n) {
-                    Some(&j) => sum.iter_mut().zip(&shares[j]).for_each(|(s, x)| *s += x),
-                    None => sum[rim.binary_search(n).expect("on the rim")] += 1.0,
-                }
-            }
-            sum.iter_mut().for_each(|s| *s /= near.len() as f32);
-            shares[i] = sum;
+/// Each of `body.flat`'s positions as shares of those round the patch, carrying the curve
+/// there across it as cloth would (a thin plate: the bend, not only the height, meets at the
+/// edge). Worked out once: the patch's own shape is never used.
+fn filled(body: &Body) -> Vec<(usize, Vec<(usize, f32)>)> {
+    let at: HashMap<usize, usize> = body.flat.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+    // How strongly each position is tied to those next to it, and its area: from the
+    // triangles' shapes (cotangents), as the mesh is far denser in places.
+    let mut ties: HashMap<usize, HashMap<usize, f64>> = HashMap::new();
+    let mut area: HashMap<usize, f64> = HashMap::new();
+    let skin = &body.parts[0];
+    for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+        let t = t.map(|i| body.verts[i as usize] as usize);
+        for i in 0..3 {
+            let (v, a, b) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+            let (x, y) = (body.base[a] - body.base[v], body.base[b] - body.base[v]);
+            let twice = x.cross(y).length().max(1e-9);
+            let k = (x.dot(y) / twice) as f64 * 0.5;
+            *ties.entry(a).or_default().entry(b).or_insert(0.0) += k;
+            *ties.entry(b).or_default().entry(a).or_insert(0.0) += k;
+            *area.entry(v).or_insert(0.0) += twice as f64 / 6.0;
         }
     }
-    patch.iter().zip(shares).map(|(p, s)| (p.0, rim.iter().copied().zip(s).filter(|x| x.1 > 1e-5).collect())).collect()
+    // The bend at `v`, as shares of it and those next to it.
+    let bend = |v: usize| {
+        let (next, size) = (&ties[&v], area[&v]);
+        next.iter().map(move |(&n, k)| (n, k / size)).chain([(v, -next.values().sum::<f64>() / size)])
+    };
+    let n = body.flat.len();
+    let mut round: Vec<usize> = vec![];
+    // One row for each position: its bend's own bend is nothing.
+    let rows: Vec<HashMap<usize, f64>> = body
+        .flat
+        .iter()
+        .map(|&v| {
+            let mut row = HashMap::new();
+            for (a, x) in bend(v) {
+                bend(a).for_each(|(b, y)| *row.entry(b).or_insert(0.0) += x * y);
+            }
+            round.extend(row.keys().filter(|k| !at.contains_key(k)));
+            row
+        })
+        .collect();
+    round.sort();
+    round.dedup();
+    let width = n + round.len();
+    let mut m: Vec<Vec<f64>> = rows
+        .iter()
+        .map(|row| {
+            let mut out = vec![0.0; width];
+            for (v, x) in row {
+                match at.get(v) {
+                    Some(&j) => out[j] = *x,
+                    None => out[n + round.binary_search(v).expect("round the patch")] = -x,
+                }
+            }
+            out
+        })
+        .collect();
+    for i in 0..n {
+        let best = (i..n).max_by(|&a, &b| m[a][i].abs().total_cmp(&m[b][i].abs())).unwrap();
+        m.swap(i, best);
+        let pivot = m[i].clone();
+        for (_, row) in m.iter_mut().enumerate().filter(|(j, _)| *j != i) {
+            let k = row[i] / pivot[i];
+            if k != 0.0 {
+                row[i..].iter_mut().zip(&pivot[i..]).for_each(|(a, b)| *a -= k * b);
+            }
+        }
+    }
+    (0..n).map(|i| (body.flat[i], round.iter().enumerate().map(|(k, v)| (*v, (m[i][n + k] / m[i][i]) as f32)).filter(|x| x.1.abs() > 1e-5).collect())).collect()
 }
 
 /// The eyes' colours, by drawn vertex: white, with an iris and a pupil at the front.
@@ -373,33 +494,91 @@ fn eye_colors(body: &Body) -> Vec<Vec4> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::SLIDERS;
+
+    /// Settings picked by a fixed sequence, each slider at an end or somewhere between.
+    fn mixed(seed: u32) -> Settings {
+        let mut x = seed.wrapping_mul(2654435761) | 1;
+        SLIDERS.iter().fold(Settings::default(), |s, sl| {
+            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            let u = match x % 4 {
+                0 => 0.0,
+                1 => 1.0,
+                _ => (x >> 8) as f32 / (u32::MAX >> 8) as f32,
+            };
+            s.with(sl.id, sl.min + u * (sl.max - sl.min))
+        })
+    }
 
     #[test]
     fn strengths_add_up_and_every_target_is_there() {
         let body = Body::get();
-        for age in [18.0, 25.0, 47.0, 90.0] {
-            for m in [0.0, 0.3, 0.5, 1.0] {
-                let t = macro_targets(&Macro { gender: 0.25, age: age_scale(age), muscle: m, weight: 1.0 - m });
-                let sum = |p: &str| t.iter().filter(|x| x.0.starts_with(p) == (p == "universal")).map(|x| x.1).sum::<f32>();
-                assert!((sum("universal") - 1.0).abs() < 2e-3);
-                assert!(t.iter().all(|x| body.targets.contains_key(&x.0)), "{t:?}");
+        for n in 0..200 {
+            let t = targets(&mixed(n));
+            let sum = |p: &str| t.iter().filter(|x| x.0.starts_with(p)).map(|x| x.1).sum::<f32>();
+            assert!((sum("universal") - 1.0).abs() < 4e-3);
+            assert!((["african", "asian", "caucasian"].map(sum).iter().sum::<f32>() - 1.0).abs() < 4e-3);
+            assert!(t.iter().all(|x| body.targets.contains_key(&x.0)), "{t:?}");
+        }
+        for sl in &SLIDERS {
+            for n in sl.pos.iter().chain(sl.neg).flat_map(|n| sides(n)) {
+                assert!(body.targets.contains_key(n.rsplit('/').next().unwrap()), "{n}");
             }
         }
         assert!((age_scale(10.0) - 0.1875).abs() < 1e-6 && (age_scale(25.0) - 0.5).abs() < 1e-6 && (age_scale(90.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]
-    fn at_every_extreme_it_stands_on_the_floor_whole_and_human_sized() {
-        for n in 0..32u32 {
-            let mut s = Settings::default();
-            for (i, sl) in SLIDERS.iter().enumerate() {
-                s.set(sl.id, if n >> i & 1 == 1 { sl.max } else { sl.min });
-            }
+    fn however_the_sliders_are_set_it_stands_on_the_floor_whole_and_human_sized() {
+        for n in 0..64 {
+            let s = mixed(n);
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
-            assert!(scene.min.y.abs() < 0.01 && (1.3..2.2).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            assert!(scene.min.y.abs() < 0.01 && (1.25..2.35).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
+    }
+
+    #[test]
+    fn every_slider_changes_the_body_or_the_skin() {
+        let d = Settings::default();
+        let usual = Human::new(d).pose(None).pos;
+        for sl in &SLIDERS {
+            for at in [sl.min, sl.max] {
+                let s = d.with(sl.id, at);
+                let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
+                assert!(far > 0.001 || sl.id == "tone", "{} at {at} moves {far}", sl.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_skin_follows_heritage_and_tone_and_the_suit_does_not() {
+        let mut h = Human::new(Settings::default());
+        let mut at = |s: Settings| {
+            h.set(s);
+            h.paint();
+            let (w, hi, px) = &h.model.images[0].as_ref().unwrap().levels[3];
+            let of = |u: f32, v: f32| px[((v * *hi as f32) as usize * *w as usize + (u * *w as f32) as usize) * 4] as i32;
+            // A cheek, and the belly under the suit: from the body itself.
+            let b = Body::get();
+            let uv = |x: f32, y: f32| {
+                let near = |i: &usize| (b.base[b.verts[*i] as usize] - Vec3::new(x, y, 2.0)).length();
+                b.uv[(0..b.verts.len()).filter(|i| b.parts[0].len > 0 && b.base[b.verts[*i] as usize].z > 0.3).min_by(|a, c| near(a).total_cmp(&near(c))).unwrap()]
+            };
+            let (cheek, belly) = (uv(0.35, 6.9), uv(0.3, 1.0));
+            (of(cheek.x, cheek.y), of(belly.x, belly.y))
+        };
+        let d = Settings::default();
+        let (dark, usual, light) = (at(d.with("tone", 0.6)), at(d), at(d.with("tone", 1.3)));
+        assert!(dark.0 + 10 < usual.0 && usual.0 < light.0, "{dark:?} {usual:?} {light:?}");
+        assert!((dark.1 - light.1).abs() < 6, "{dark:?} {light:?}");
+        let only = |id: &str| ["african", "asian", "caucasian"].iter().fold(d, |s, x| s.with(x, if *x == id { 1.0 } else { 0.0 }));
+        assert!(at(only("african")).0 + 10 < at(only("caucasian")).0);
+    }
+
+    #[test]
+    fn the_shares_of_a_patch_add_up_to_one() {
+        let f = filled(Body::get());
+        assert!(f.len() > 100 && f.iter().all(|(_, s)| (s.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-3));
     }
 
     #[test]
@@ -412,7 +591,7 @@ mod tests {
         assert_eq!(h.rest().len(), 52);
         let head = h.joint("mixamorig:Head").unwrap();
         let before = h.rest()[head].at;
-        assert!(h.set(Settings { age: 90.0, ..Settings::default() }) && !h.set(*h.settings()));
+        assert!(h.set(Settings::default().with("age", 90.0)) && !h.set(*h.settings()));
         assert!((h.rest()[head].at - before).length() > 0.01);
         // Its left is +X.
         assert!(h.rest()[h.joint("mixamorig:LeftArm").unwrap()].at.x > 0.1);
@@ -421,14 +600,32 @@ mod tests {
     #[test]
     fn sliders_hold_each_other_back_only_away_from_the_average() {
         let d = Settings::default();
-        for (waist, head) in [(-1.0, 1.0), (1.0, -1.0)] {
-            let s = Settings { waist, head, ..d };
-            assert_eq!(limited(&s), (s, vec![]));
+        let held = |s: &Settings| limited(s).held;
+        // Alone every slider has its whole range.
+        for sl in &SLIDERS {
+            for v in [sl.min, sl.max] {
+                let s = d.with(sl.id, v);
+                assert!(limited(&s).settings == s && held(&s).is_empty(), "{} {v}", sl.id);
+            }
         }
-        let (s, held) = limited(&Settings { weight: 0.0, muscle: 0.0, waist: -1.0, head: 1.0, ..d });
-        assert_eq!(held, ["waist", "head"]);
-        assert!(s.waist.abs() < 1e-6 && (s.head - 0.5).abs() < 1e-6);
-        assert_eq!(limited(&Settings { weight: 1.0, muscle: 1.0, waist: 1.0, head: -1.0, ..d }).1, ["head"]);
+        let s = d.with("waist", -1.0).with("hips", 1.0).with("head", 1.0);
+        assert_eq!(limited(&s).settings, s);
+        let l = limited(&d.with("weight", 0.0).with("muscle", 0.0).with("waist", -1.0).with("head", 1.0));
+        assert_eq!(l.held, ["waist", "head"]);
+        assert!(l.settings.of("waist").abs() < 1e-6 && (l.settings.of("head") - 0.5).abs() < 1e-6);
+        assert_eq!(held(&d.with("weight", 1.0).with("muscle", 1.0).with("waist", 1.0).with("head", -1.0)), ["head"]);
+        assert_eq!(held(&d.with("height", 0.85).with("legs", 1.0)), ["legs"]);
+        assert_eq!(held(&d.with("age", 18.0).with("face_age", -1.0)), ["face_age"]);
+        assert_eq!(held(&d.with("age", 18.0).with("height", 0.25)), ["height"]);
+    }
+
+    #[test]
+    fn a_group_is_eased_off_when_many_of_its_sliders_are_far_out() {
+        let all = |v: f32| SLIDERS.iter().filter(|s| s.group == "Head and face").fold(Settings::default(), |s, x| s.with(x.id, v));
+        assert!(limited(&all(0.4)).eased.is_empty());
+        let l = limited(&all(1.0));
+        assert_eq!((l.eased, l.held.len()), (vec!["Head and face"], 0));
+        assert!((0.4..0.5).contains(&l.settings.of("nose_width")));
     }
 
     #[test]
@@ -439,7 +636,7 @@ mod tests {
             sc.pos.iter().filter(ys).map(|p| p.x).fold(0.0, f32::max)
         };
         let d = Settings::default();
-        assert!(width(Settings { waist: -1.0, ..d }, 0.60, 0.64) < width(Settings { waist: 1.0, ..d }, 0.60, 0.64));
-        assert!(width(Settings { head: -1.0, ..d }, 0.92, 1.0) < width(Settings { head: 1.0, ..d }, 0.92, 1.0));
+        assert!(width(d.with("waist", -1.0), 0.60, 0.64) < width(d.with("waist", 1.0), 0.60, 0.64));
+        assert!(width(d.with("head", -1.0), 0.92, 1.0) < width(d.with("head", 1.0), 0.92, 1.0));
     }
 }

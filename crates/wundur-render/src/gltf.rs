@@ -132,6 +132,8 @@ impl Default for Material {
 #[derive(Clone)]
 pub struct Texture {
     pub levels: Vec<(u32, u32, Vec<u8>)>,
+    /// No other texture has it, so a renderer can tell when a model's changed.
+    pub(crate) id: u64,
 }
 
 impl Texture {
@@ -158,7 +160,13 @@ impl Texture {
             levels.push((nw, nh, out));
             (w, h) = (nw, nh);
         }
-        Texture { levels }
+        Texture::of(levels)
+    }
+
+    /// From every size it needs, the largest first, each half the one before.
+    pub fn of(levels: Vec<(u32, u32, Vec<u8>)>) -> Texture {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Texture { levels, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     /// Keep at most `max` pixels on the longer side: the larger levels are dropped (the smaller
