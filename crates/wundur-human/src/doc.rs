@@ -227,11 +227,13 @@ impl<'de> Deserialize<'de> for Color {
 
 /// Where something is worn: its id, its label, and what is there unless the file says ("" for
 /// nothing).
-pub const SLOTS: [(&str, &str, &str); 8] = [
+pub const SLOTS: [(&str, &str, &str); 10] = [
     ("eyes", "Eyes", "brown"),
     ("brows", "Brows", "eyebrow001"),
     ("lashes", "Lashes", "eyelashes01"),
     ("hair", "Hair", "ponytail01"),
+    ("under_top", "Under top", ""),
+    ("under_bottom", "Under bottom", ""),
     ("top", "Top", ""),
     ("bottom", "Bottom", ""),
     ("whole", "Whole body", ""),
@@ -240,12 +242,17 @@ pub const SLOTS: [(&str, &str, &str); 8] = [
 
 /// Whether a slot is for clothes: those come in colours of their own.
 pub fn is_clothes(slot: &str) -> bool {
-    matches!(slot, "top" | "bottom" | "whole" | "shoes")
+    matches!(slot, "top" | "bottom" | "whole" | "shoes") || is_under(slot)
+}
+
+/// Whether a slot is for what goes under the clothes, which is painted on the skin ([`crate::under`]).
+pub fn is_under(slot: &str) -> bool {
+    matches!(slot, "under_top" | "under_bottom")
 }
 
 /// Whether how something sits there can be changed ([`Fit`]).
 pub fn has_fit(slot: &str) -> bool {
-    matches!(slot, "top" | "bottom" | "whole")
+    matches!(slot, "top" | "bottom" | "whole") || is_under(slot)
 }
 
 /// Looks to start from: each a name, and the sliders of the group "Style" in their order.
@@ -341,7 +348,7 @@ impl Neck {
     }
 }
 
-/// How clothes are to be that Wundur cuts itself ([`crate::tailor`]), each from -1 to 1.
+/// How clothes are to be that Wundur cuts itself ([`crate::tailor`], [`crate::under`]), each from -1 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cut {
     /// Tight, regular, baggy.
@@ -356,6 +363,8 @@ pub struct Cut {
     pub rise: f32,
     /// How wide legs end: tapered, straight, wide.
     pub leg: f32,
+    /// Of what goes under the clothes: small to full.
+    pub size: f32,
 }
 
 impl Cut {
@@ -364,6 +373,8 @@ impl Cut {
         match id {
             "base_top" => Some(Cut { sleeve: -0.32, ..Default::default() }),
             "base_bottom" => Some(Cut { length: 1.0, ..Default::default() }),
+            "base_under_top" => Some(Cut { length: -0.75, ..Default::default() }),
+            "base_under_bottom" => Some(Cut { size: -0.5, ..Default::default() }),
             _ => None,
         }
     }
@@ -373,6 +384,8 @@ impl Cut {
         match id {
             "base_top" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves")],
             "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs")],
+            "base_under_top" => &[("size", "Small / full"), ("length", "Short / long")],
+            "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
             _ => &[],
         }
     }
@@ -384,6 +397,7 @@ impl Cut {
             "sleeve" => self.sleeve,
             "rise" => self.rise,
             "leg" => self.leg,
+            "size" => self.size,
             _ => return None,
         })
     }
@@ -395,6 +409,7 @@ impl Cut {
             "sleeve" => &mut self.sleeve,
             "rise" => &mut self.rise,
             "leg" => &mut self.leg,
+            "size" => &mut self.size,
             _ => return false,
         };
         if value.is_finite() {
@@ -450,6 +465,8 @@ struct Put {
     rise: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     leg: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<f32>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -460,7 +477,7 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
@@ -563,7 +580,7 @@ impl Wear {
         let Some(usual) = Cut::usual(&p.id) else { return };
         let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
-        (p.length, p.sleeve, p.rise, p.leg) = (of("length"), of("sleeve"), of("rise"), of("leg"));
+        (p.length, p.sleeve, p.rise, p.leg, p.size) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
     }
 

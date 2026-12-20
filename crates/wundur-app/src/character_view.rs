@@ -22,7 +22,7 @@ use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Cut, Fit, Human, Neck, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, own_colors};
+use wundur_human::{CharacterDoc, Clips, Color, Cut, Fit, Human, Neck, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
@@ -120,7 +120,7 @@ struct Kept {
 type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 7] = ["fit", "loose", "length", "raise", "sleeve", "rise", "leg"];
+const SITS: [&str; 8] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg"];
 
 fn sits(wear: &Wear, slot: &str, name: &str) -> f32 {
     wear.sits(slot).iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
@@ -1448,6 +1448,8 @@ impl CharacterView {
         let known = worn.as_ref().map(|w| item(slot, &w.id));
         let name = match (&worn, known) {
             (None, _) if self.doc.wear.get("whole").is_some() && matches!(slot, "top" | "bottom") => "In whole body".to_string(),
+            // What is drawn there all the same.
+            (None, _) if is_under(slot) && ["whole", &slot["under_".len()..]].iter().all(|s| self.doc.wear.get(s).is_none()) => "None (plain cover)".to_string(),
             (None, _) => "None".to_string(),
             (_, Some(Some(x))) => x.name.clone(),
             (Some(w), _) => format!("{} (missing)", w.id),
@@ -1474,11 +1476,13 @@ impl CharacterView {
             menu = menu.separator();
             let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.is_cut());
             if !own.is_empty() {
-                menu = menu.label("Cut to fit, with every control");
+                menu = menu.label(if is_under(slot) { "Painted on, small to full" } else { "Cut to fit, with every control" });
                 for x in own {
                     menu = menu.item(choice(x.name.clone(), Some(&x.id)));
                 }
-                menu = menu.separator().label("As they were made");
+                if !rest.is_empty() {
+                    menu = menu.separator().label("As they were made");
+                }
             }
             let (owed, free): (Vec<_>, Vec<_>) = rest.into_iter().partition(|x| x.needs_credit());
             for x in free {
@@ -1507,7 +1511,7 @@ impl CharacterView {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_none().w(px(if self.narrow { 50. } else { 112. })).truncate().child(label))
+            .child(div().flex_none().w(px(if self.narrow { 80. } else { 112. })).truncate().child(label))
             .child(div().flex_1().min_w_0().flex().child(pick))
             .when(has_fit(slot) && known.flatten().is_some(), |d| {
                 let open = self.fitting.contains(&slot);

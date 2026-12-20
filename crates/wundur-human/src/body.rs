@@ -9,9 +9,10 @@ use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
-use crate::doc::{SLIDERS, Settings, Wear};
+use crate::doc::{SLIDERS, Settings, Wear, is_under};
 use crate::skin::{Look, Skins};
 use crate::tailor::Figure;
+use crate::under::Layer;
 use crate::wear::{Piece, Under, pieces};
 
 /// The mesh's decimetres to metres.
@@ -323,6 +324,8 @@ pub struct Human {
     pub model: Model,
     rest: Vec<Rest>,
     skins: Option<Skins>,
+    /// What is worn under the clothes, once it is known for this shape and these clothes.
+    under: Option<[Option<Layer>; 2]>,
     /// What the skin was last painted from.
     painted: Option<Look>,
     /// How far what is worn was made to look drawn: painted, and inked.
@@ -340,6 +343,24 @@ const OWN: usize = 1;
 /// A joint's node.
 pub(crate) fn node_of(joint: usize) -> usize {
     joint + 1
+}
+
+/// Where heights on the [`usual`] body are measured from: a little over the crotch.
+const LOW: f32 = 7.785;
+
+/// Everyone's shape as it usually is, as it lies under cloth: each of the body's positions, in
+/// decimetres up from [`LOW`].
+pub(crate) fn usual() -> &'static [Vec3] {
+    static USUAL: std::sync::OnceLock<Vec<Vec3>> = std::sync::OnceLock::new();
+    USUAL.get_or_init(|| {
+        let h = Human::new(Settings::default());
+        let (body, mut at) = (h.body, vec![Vec3::ZERO; h.body.base.len()]);
+        let skin = &body.parts[0];
+        let run = &body.indices[skin.start..skin.start + skin.len];
+        let lo = run.iter().min().copied().unwrap_or(0) as usize;
+        h.model.meshes[0].prims[0].positions.iter().enumerate().for_each(|(i, p)| at[body.verts[lo + i] as usize] = *p * 10.0 - Vec3::Y * LOW);
+        at
+    })
 }
 
 impl Human {
@@ -386,7 +407,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None, drawn: None, eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -405,7 +426,7 @@ impl Human {
         true
     }
 
-    /// Wear this (a new human wears nothing but the suit).
+    /// Wear this (a new human wears nothing but the underwear in its skin).
     pub fn dress(&mut self, wear: &Wear) {
         if *wear != self.wear {
             self.put_on(wear);
@@ -415,14 +436,15 @@ impl Human {
     fn put_on(&mut self, wear: &Wear) {
         // Clothes in their own colours and in one chosen have different pictures, and eyes
         // have the colour in theirs.
-        let ids = |w: &Wear| w.all().map(|x| (x.color.filter(|_| x.slot == "eyes"), x.slot, x.id, x.color.is_some())).collect::<Vec<_>>();
+        let ids = |w: &Wear| w.all().filter(|x| !is_under(x.slot)).map(|x| (x.color.filter(|_| x.slot == "eyes"), x.slot, x.id, x.color.is_some())).collect::<Vec<_>>();
         let same = !self.worn.is_empty() && ids(wear) == ids(&self.wear);
         self.wear = wear.clone();
+        self.under = None;
         let own = OWN;
         if same {
             // Only colours, or how they sit: the pictures stay.
             let mut moved = false;
-            for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| crate::wear::item(w.slot, &w.id).is_some())) {
+            for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| !is_under(w.slot) && crate::wear::item(w.slot, &w.id).is_some())) {
                 p.color = w.color;
                 moved |= p.sits != w.fit || p.cut != w.cut;
                 (p.sits, p.cut) = (w.fit, w.cut);
@@ -462,6 +484,7 @@ impl Human {
     /// Leave out the skin nobody sees: what is known to be under each piece, and for what was cut
     /// for this body, what it lies over well away from its edges.
     fn bare_skin(&mut self) {
+        self.under = None;
         self.hidden = vec![false; self.body.base.len()];
         self.worn.iter().flat_map(|p| p.hides()).for_each(|v| self.hidden[v] = true);
         let out = self.ways_out();
@@ -575,18 +598,52 @@ impl Human {
         out
     }
 
-    /// Which halves of the suit clothes take the place of: above the waist, and below.
-    fn dressed(&self) -> [bool; 2] {
-        let on = |slot: &str| self.worn.iter().any(|p| p.slot() == slot || p.slot() == "whole");
-        [on("top"), on("bottom")]
+    /// What is painted on the skin, above and below: what is worn under the clothes; else nothing
+    /// while clothes hide the skin there, and where they don't, a plain cover. Nobody is ever
+    /// undressed.
+    fn find_under(&self) -> [Option<Layer>; 2] {
+        std::array::from_fn(|half| {
+            if let Some(w) = self.wear.get(["under_top", "under_bottom"][half])
+                && let Some(cut) = w.cut
+            {
+                return Some(Layer::of(half, &cut, w.color));
+            }
+            let over: Vec<usize> = (0..self.worn.len()).filter(|i| self.worn[*i].slot() == ["top", "bottom"][half] || self.worn[*i].slot() == "whole").collect();
+            if over.is_empty() {
+                return Some(crate::under::cover(half, true));
+            }
+            // What isn't known to be under it may still not be seen.
+            let open: Vec<usize> = crate::under::core()[half].iter().copied().filter(|v| !self.hidden[*v]).collect();
+            if open.is_empty() {
+                return None;
+            }
+            let (lo, hi) = open.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(self.bare[*v]), hi.max(self.bare[*v])));
+            let cloth: Vec<[Vec3; 3]> = over
+                .iter()
+                .map(|i| &self.model.meshes[0].prims[OWN + i])
+                .flat_map(|p| p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| p.positions[i as usize])))
+                .filter(|t| t.iter().copied().reduce(Vec3::max).unwrap().cmpgt(lo - 0.15).all() && t.iter().copied().reduce(Vec3::min).unwrap().cmplt(hi + 0.15).all())
+                .collect();
+            let out = self.ways_out();
+            open.iter().any(|v| crate::tailor::bared(&cloth, self.bare[*v], out[*v])).then(|| crate::under::cover(half, false))
+        })
+    }
+
+    pub(crate) fn under(&mut self) -> [Option<Layer>; 2] {
+        if self.under.is_none() {
+            self.under = Some(self.find_under());
+        }
+        self.under.unwrap()
     }
 
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
-        let want = Look::of(&self.settings, self.dressed());
+        let under = self.under();
+        let want = Look::of(&self.settings, under);
         if self.painted != Some(want) {
             let skins = self.skins.get_or_insert_with(Skins::read);
+            skins.lay(&want);
             let was = self.painted;
             let mut skin = skins.mix(&want);
             if want.ink > 0.0 {
@@ -597,7 +654,7 @@ impl Human {
                 self.model.images[1] = Some(skins.relief(&want));
             }
             if was.is_none_or(|w| !w.same_cover(&want)) {
-                self.model.images[2] = Some(skins.touch(&want));
+                self.model.images[2] = Some(skins.touch());
             }
             self.painted = Some(want);
         }
@@ -1102,7 +1159,7 @@ mod tests {
                 if sl.group == "Skin details" {
                     // At an age, and with freckles, for those that are about them.
                     let on = d.with("age", 60.0).with("freckles", 0.5);
-                    assert!(at == sl.usual || Look::of(&on.with(sl.id, at), [false; 2]) != Look::of(&on, [false; 2]), "{} at {at}", sl.id);
+                    assert!(at == sl.usual || Look::of(&on.with(sl.id, at), [None; 2]) != Look::of(&on, [None; 2]), "{} at {at}", sl.id);
                     continue;
                 }
                 if at == sl.usual {
@@ -1115,21 +1172,21 @@ mod tests {
     }
 
     #[test]
-    fn the_skin_follows_heritage_and_tone_and_the_suit_does_not() {
+    fn the_skin_follows_heritage_and_tone_and_the_underwear_does_not() {
         let mut h = Human::new(Settings::default());
         let mut at = |s: Settings| {
             h.set(s);
             h.paint();
             let (w, hi, px) = &h.model.images[0].as_ref().unwrap().levels[3];
             let of = |u: f32, v: f32| px[((v * *hi as f32) as usize * *w as usize + (u * *w as f32) as usize) * 4] as i32;
-            // A cheek, and the belly under the suit: from the body itself.
+            // A cheek, and the front of the shorts: from the body itself.
             let b = Body::get();
             let uv = |x: f32, y: f32| {
                 let near = |i: &usize| (b.base[b.verts[*i] as usize] - Vec3::new(x, y, 2.0)).length();
                 b.uv[(0..b.verts.len()).filter(|i| b.parts[0].len > 0 && b.base[b.verts[*i] as usize].z > 0.3).min_by(|a, c| near(a).total_cmp(&near(c))).unwrap()]
             };
-            let (cheek, belly) = (uv(0.35, 6.9), uv(0.3, 1.0));
-            (of(cheek.x, cheek.y), of(belly.x, belly.y))
+            let (cheek, shorts) = (uv(0.35, 6.9), uv(0.3, 0.0));
+            (of(cheek.x, cheek.y), of(shorts.x, shorts.y))
         };
         let d = Settings::default();
         let (dark, usual, light) = (at(d.with("tone", 0.6)), at(d), at(d.with("tone", 1.3)));

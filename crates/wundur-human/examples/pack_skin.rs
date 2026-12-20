@@ -54,7 +54,7 @@ fn detail(img: &image::RgbImage) -> Vec<f32> {
 /// `skin-surface.jpg`: what the skin is like to the touch, as three grey pictures one under
 /// the other. Its relief (pores, knuckles, the lips' lines) at full size; then, at half size
 /// side by side, how rough it is and how little of what is around reaches it.
-fn surface(body: &Body, places: &[Option<Vec3>], plain: &image::RgbImage, eye: Vec3, out: &Path) {
+fn surface(body: &Body, places: &[Option<Vec3>], plain: &image::RgbImage, kept: &[f32], eye: Vec3, out: &Path) {
     let skin = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
     let at = |v: u32| body.base[body.verts[v as usize] as usize];
     // How far into the open each position looks: rays that go 3.5 cm without meeting anything.
@@ -164,7 +164,7 @@ fn surface(body: &Body, places: &[Option<Vec3>], plain: &image::RgbImage, eye: V
         let lid = patch(q, eye, Vec3::new(0.2, 0.12, 0.6));
         let pores = (if face { 0.55 + 0.6 * coarse } else { 0.5 }) * (1.0 - 0.85 * lips) * (1.0 - 0.8 * lid);
         // What the skin was painted with: dark where it goes in.
-        pits[i] * 0.13 * pores + painted[i].clamp(-0.35, 0.2) * (1.0 - scalp) * (1.0 + lips) * 0.5
+        pits[i] * 0.13 * pores + painted[i].clamp(-0.35, 0.2) * kept[i] * (1.0 - scalp) * (1.0 + lips) * 0.5
     };
     let mut grey = image::GrayImage::new(N as u32, (N + half) as u32);
     for y in 0..N {
@@ -230,6 +230,10 @@ fn main() {
         }
     }
 
+    // How much of a skin's detail is kept: none where `pack` leaves the skins plain.
+    let suit = image::open(out.join("suit.png")).expect("suit.png").to_rgba8();
+    let kept: Vec<f32> = suit.pixels().map(|p| 1.0 - (p[2] as f32 / 100.0).min(1.0)).collect();
+
     // What the old skins have that the young ones of the same face don't: lines.
     let pairs = [
         ("young_asian_female/young_lightskinned_female_diffuse3.png", "old_asian_female/old_lightskinned_female_diffuse2.png"),
@@ -247,7 +251,7 @@ fn main() {
             let scalp = (p.y > eye.y - 0.7) as u8 as f32 * smooth(eye.y + 0.5, eye.y + 0.75, p.y).max(1.0 - smooth(eye.z - 1.0, eye.z - 0.75, p.z));
             1.0 - scalp
         });
-        image::Luma([(128.0 + (lines[i] * keep).clamp(-0.6, 0.12) * 200.0).round() as u8])
+        image::Luma([(128.0 + (lines[i] * keep * kept[i]).clamp(-0.6, 0.12) * 200.0).round() as u8])
     });
     let mut jpg = vec![];
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 86).encode_image(&grey).unwrap();
@@ -272,8 +276,7 @@ fn main() {
     // Spots, each with a rank: a slider shows those ranked under it, so moving it adds to
     // what is there. Kind, x, y (texels), radius (32nds of a texel), rank, shade.
     let plain = open(skins, pairs[1].0);
-    surface(body, &places, &plain, eye, out);
-    let suit = image::open(out.join("suit.png")).expect("suit.png").to_rgba8();
+    surface(body, &places, &plain, &kept, eye, out);
     let mut dice = Dice(0x02f6_e2b1);
     let mut spots: Vec<(u8, Vec2, f32, f32, f32)> = vec![];
     // Per square centimetre with the slider at its end.
