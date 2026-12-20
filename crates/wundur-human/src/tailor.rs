@@ -209,6 +209,12 @@ pub(crate) struct Garment {
     part: Vec<Part>,
     /// How far each place is from the nearest edge of the cloth, along it.
     pub edge: Vec<f32>,
+    /// How far each corner is from the outside of its leg, along the cloth (1: it is on none).
+    pub across: Vec<f32>,
+    /// Of each corner's place on the picture: 0 free, 1 as high as it is (a hem), 2 all of it.
+    held: Vec<u8>,
+    /// Each sheet's first corner.
+    sheets: Vec<usize>,
     /// Places folded in under a hem: how far they are kept from what they are folded in from.
     lips: Vec<(usize, usize)>,
     /// How far off the body each must stay.
@@ -241,28 +247,64 @@ impl Garment {
     /// A sheet of places by row and column, sewn into the cloth and given a part of the picture:
     /// `from` is where its first row's middle is, in metres on it. Seen from outside, columns go
     /// to the right and rows up; `flip` turns it over.
-    fn sheet(&mut self, rows: &[Vec<usize>], from: Vec2, flip: bool) {
+    ///
+    /// `leg`: for half a leg's, whether its columns start at its outside. Its rows are level, and
+    /// are laid out so: at the fork the way up the cloth goes sideways.
+    fn sheet(&mut self, rows: &[Vec<usize>], from: Vec2, flip: bool, leg: Option<bool>) {
         let (nr, nc) = (rows.len(), rows[0].len());
         let gap = |a: usize, b: usize| self.at[a].distance(self.at[b]);
         // How far along its row each is from the middle, and up its column from the first row.
         let mut uv = vec![Vec2::ZERO; nr * nc];
+        let mut across = vec![1.0; nr * nc];
+        let mut half = vec![0.0; nr];
+        let (mut up, mut level) = (0.0, 0.0);
         for (r, row) in rows.iter().enumerate() {
             let mut x = vec![0.0; nc];
             (1..nc).for_each(|c| x[c] = x[c - 1] + gap(row[c - 1], row[c]));
-            let half = x[nc - 1] / 2.0;
+            half[r] = x[nc - 1] / 2.0;
+            if leg.is_some() {
+                let high = row.iter().map(|p| self.at[*p].y).sum::<f32>() / nc as f32;
+                if r > 0 {
+                    let mut gaps: Vec<f32> = (0..nc).map(|c| gap(rows[r - 1][c], row[c])).collect();
+                    gaps.sort_by(f32::total_cmp);
+                    up += gaps[nc / 2];
+                }
+                level = high;
+            }
             for c in 0..nc {
-                let y = if r == 0 { 0.0 } else { uv[(r - 1) * nc + c].y + gap(rows[r - 1][c], row[c]) };
-                uv[r * nc + c] = Vec2::new(x[c] - half, y);
+                let y = match leg {
+                    Some(_) => up + self.at[row[c]].y - level,
+                    None if r == 0 => 0.0,
+                    None => uv[(r - 1) * nc + c].y + gap(rows[r - 1][c], row[c]),
+                };
+                uv[r * nc + c] = Vec2::new(x[c], y);
+                if let Some(first) = leg {
+                    across[r * nc + c] = if first { x[c] } else { x[nc - 1] - x[c] };
+                }
             }
         }
+        if leg.is_some() {
+            // Wider all at once at the fork: what runs up the leg goes on up.
+            for _ in 0..12 {
+                half = (0..nr).map(|r| (half[r.saturating_sub(1)] + half[r] * 2.0 + half[(r + 1).min(nr - 1)]) / 4.0).collect();
+            }
+        }
+        for (r, uv) in uv.chunks_mut(nc).enumerate() {
+            // From the outside of a leg, whichever end that is.
+            let from = if leg == Some(false) { uv[nc - 1].x - half[r] } else { half[r] };
+            uv.iter_mut().for_each(|v| v.x -= from);
+        }
         // As tall everywhere as it is on the whole, where its rows are level.
-        for r in 1..nr {
+        for r in 1..if leg.is_some() { 0 } else { nr } {
             let mean = (0..nc).map(|c| uv[r * nc + c].y).sum::<f32>() / nc as f32;
             for c in 0..nc {
                 let y = &mut uv[r * nc + c].y;
                 *y = *y * 0.5 + mean * 0.5;
             }
         }
+        self.across.extend(across);
+        self.sheets.push(self.verts.len());
+        self.held.extend((0..nr * nc).map(|i| if nr < 4 { 2 } else { (i < nc) as u8 }));
         let first = self.verts.len() as u32;
         for (r, row) in rows.iter().enumerate() {
             for (c, p) in row.iter().enumerate() {
@@ -368,6 +410,7 @@ impl Garment {
                 *corner.entry(v).or_insert_with(|| {
                     let (p, uv) = self.verts[v as usize];
                     self.verts.push((lip[&p], uv));
+                    self.across.push(self.across[v as usize]);
                     self.verts.len() as u32 - 1
                 })
             });
@@ -452,6 +495,51 @@ impl Garment {
                 best.1.is_some_and(|i| self.edge[i] > 0.008 + best.0.sqrt() && ((p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
             })
             .collect()
+    }
+
+    /// Lay each sheet flat on the picture as its pattern would be cut: every triangle as near as
+    /// can be to its own shape and size, so that a weave or a stripe runs straight. A hem stays
+    /// level, and a sheet of one or two rows as it is.
+    fn flatten(&mut self) {
+        // Which way round each sheet's triangles go there, whatever a folded sliver says.
+        let sheet = |t: &[u32; 3]| self.sheets.partition_point(|s| *s <= t[0] as usize) - 1;
+        let mut way = vec![0.0f32; self.sheets.len()];
+        for t in &self.tris {
+            let [u, v, w] = t.map(|v| self.verts[v as usize].1);
+            way[sheet(t)] += (v - u).perp_dot(w - u);
+        }
+        // Each triangle flat: its second and third corner from its first, turned as on the picture.
+        let flat: Vec<[Vec2; 3]> = (self.tris.iter())
+            .map(|t| {
+                let [a, b, c] = t.map(|v| self.at[self.verts[v as usize].0]);
+                let (e, f) = (b - a, c - a);
+                let x = e.normalize_or_zero();
+                let tall = e.cross(f).length() / e.length().max(1e-6);
+                [Vec2::ZERO, Vec2::new(e.length(), 0.0), Vec2::new(f.dot(x), tall * way[sheet(t)].signum())]
+            })
+            .collect();
+        let mut to = vec![(Vec2::ZERO, 0.0f32); self.verts.len()];
+        for _ in 0..80 {
+            to.fill((Vec2::ZERO, 0.0));
+            for (t, q) in self.tris.iter().zip(&flat) {
+                let p = t.map(|v| self.verts[v as usize].1);
+                let (mp, mq) = ((p[0] + p[1] + p[2]) / 3.0, (q[0] + q[1] + q[2]) / 3.0);
+                // Turned to lie as it does now.
+                let (cos, sin) = (0..3).fold((0.0, 0.0), |(c, s), i| (c + (q[i] - mq).dot(p[i] - mp), s + (q[i] - mq).perp_dot(p[i] - mp)));
+                let turn = Vec2::new(cos, sin).normalize_or(Vec2::X);
+                for i in 0..3 {
+                    let at = &mut to[t[i] as usize];
+                    at.0 += mp + turn.rotate(q[i] - mq);
+                    at.1 += 1.0;
+                }
+            }
+            for ((v, (at, n)), held) in self.verts.iter_mut().zip(&to).zip(&self.held) {
+                if *n > 0.0 && *held < 2 {
+                    let at = *at / *n;
+                    v.1 = if *held == 1 { Vec2::new(at.x, v.1.y) } else { at };
+                }
+            }
+        }
     }
 
     /// How far each place is from an edge, along the cloth.
@@ -626,6 +714,7 @@ fn blend(fit: f32, cut: impl Fn(Room) -> Garment + Sync) -> Garment {
     assert_eq!((one.at.len(), one.verts.len()), (two.at.len(), two.verts.len()), "two fits of one cut are laid out alike");
     one.at.iter_mut().zip(&two.at).for_each(|(p, q)| *p = p.lerp(*q, k));
     one.on.iter_mut().zip(&two.on).for_each(|(p, q)| *p = p.lerp(*q, k));
+    one.across.iter_mut().zip(&two.across).for_each(|(p, q)| *p += (q - *p) * k);
     one.verts.iter_mut().zip(&two.verts).for_each(|(p, q)| p.1 = p.1.lerp(q.1, k));
     one
 }
@@ -633,6 +722,7 @@ fn blend(fit: f32, cut: impl Fn(Room) -> Garment + Sync) -> Garment {
 fn finish(mut g: Garment, f: &Figure, under: &crate::wear::Under) -> Garment {
     g.clear(under);
     g.settle(4, under);
+    g.flatten();
     g.measure();
     g.fold();
     g.edge.resize(g.at.len(), 0.0);
@@ -1000,16 +1090,16 @@ fn shirt(c: &Cut, f: &Figure, room: Room) -> Garment {
     }
 
     // On the picture, in metres: front, back, then sleeves and the opening's band over them.
-    g.sheet(&panels[0].iter().map(|r| r.iter().rev().copied().collect()).collect::<Vec<_>>(), Vec2::new(0.5, 0.02), false);
-    g.sheet(&panels[1], Vec2::new(1.5, 0.02), false);
+    g.sheet(&panels[0].iter().map(|r| r.iter().rev().copied().collect()).collect::<Vec<_>>(), Vec2::new(0.5, 0.02), false, None);
+    g.sheet(&panels[1], Vec2::new(1.5, 0.02), false, None);
     for side in 0..2 {
         let rows: Vec<Vec<usize>> = collar[side].iter().map(|r| if side == 0 { r.iter().rev().copied().collect() } else { r.clone() }).collect();
-        g.sheet(&rows, Vec2::new([0.5, 1.5][side], 0.95), false);
+        g.sheet(&rows, Vec2::new([0.5, 1.5][side], 0.95), false, None);
     }
     for (side, rings) in sleeves {
         // Opened under the arm, the cuff down.
         let rows: Vec<Vec<usize>> = rings.iter().rev().map(|r| r.iter().chain(&r[..1]).copied().collect()).collect();
-        g.sheet(&rows, Vec2::new(if side > 0.0 { 0.5 } else { 1.5 }, 1.1), side < 0.0);
+        g.sheet(&rows, Vec2::new(if side > 0.0 { 0.5 } else { 1.5 }, 1.1), side < 0.0, None);
     }
     g
 }
@@ -1175,7 +1265,7 @@ fn trousers(c: &Cut, f: &Figure, room: Room) -> Garment {
                 all.iter_mut().for_each(|r| r.reverse());
             }
             let x = match (half, side > 0.0) { (0, false) => 0.25, (0, true) => 0.75, (1, true) => 1.25, _ => 1.75 };
-            g.sheet(&all, Vec2::new(x, 0.02), false);
+            g.sheet(&all, Vec2::new(x, 0.02), false, Some((half == 0) != (side > 0.0)));
         }
     }
     g
@@ -1333,6 +1423,35 @@ pub(crate) mod tests {
                         (0..3).for_each(|k| assert!(edges.insert((t[k], t[(k + 1) % 3])), "{slot} {wear}: {:?}", g.at[t[k]]));
                     }
                 }
+            }
+        }
+    }
+
+    /// Every triangle is nearly its own size and shape on the picture, and none is turned over.
+    #[test]
+    fn its_sheets_lie_flat() {
+        for wear in [r#"{"top":{"id":"base_top","sleeve":1.0},"bottom":{"id":"base_bottom"}}"#, r#"{"top":{"id":"base_top","fit":1.0,"length":1.0,"sleeve":1.0},"bottom":{"id":"base_bottom","fit":1.0,"leg":1.0}}"#, r#"{"top":{"id":"base_top","fit":-1.0,"neck":"high"},"bottom":{"id":"base_bottom","fit":-1.0,"length":-1.0}}"#] {
+            let mut h = Human::new(Settings::default());
+            h.dress(&serde_json::from_str(wear).unwrap());
+            for g in h.sewn() {
+                let (mut off, mut all, mut over) = (0.0, 0.0, 0.0);
+                let (mut area, mut way) = (0.0, vec![0.0f32; g.sheets.len()]);
+                let sheet = |t: &[u32; 3]| g.sheets.partition_point(|s| *s <= t[0] as usize) - 1;
+                let flat = |t: &[u32; 3]| { let [u, v, w] = t.map(|v| g.verts[v as usize].1); (v - u).perp_dot(w - u) };
+                g.tris[..g.outer].iter().for_each(|t| way[sheet(t)] += flat(t));
+                for t in &g.tris[..g.outer] {
+                    let v = t.map(|v| g.verts[v as usize]);
+                    assert!(v.iter().all(|v| v.1.cmpgt(Vec2::ZERO).all() && v.1.cmplt(Vec2::splat(PICTURE)).all()), "off the picture");
+                    for k in 0..3 {
+                        let (a, b) = (v[k], v[(k + 1) % 3]);
+                        let long = g.at[a.0].distance(g.at[b.0]);
+                        off += (a.1.distance(b.1) - long).abs();
+                        all += long;
+                    }
+                    area += flat(t).abs();
+                    over += (-flat(t) * way[sheet(t)].signum()).max(0.0);
+                }
+                assert!(off / all < 0.09 && over / area < 0.002, "{wear}: {} off, {} folded", off / all, over / area);
             }
         }
     }

@@ -166,6 +166,11 @@ impl Texture {
         Texture::of(levels)
     }
 
+    /// Its own number: a picture made again has another.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// From every size it needs, the largest first, each half the one before.
     pub fn of(levels: Vec<(u32, u32, Vec<u8>)>) -> Texture {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

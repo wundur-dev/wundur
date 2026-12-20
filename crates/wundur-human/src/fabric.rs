@@ -1,0 +1,386 @@
+//! What Wundur's own clothes are made of: a weave from a CC0 scan (`data/fabric-*.jpg`, made by
+//! `examples/pack_fabric.rs` from Poly Haven's) under the colour chosen, a pattern, and wear.
+//!
+//! All of it is drawn into the garment's own pictures, which are laid out in metres, so a weave
+//! is as large on every body and any engine's plain material shows it.
+
+use std::sync::OnceLock;
+
+use image::RgbaImage;
+use wundur_render::glam::{Vec2, Vec3};
+use wundur_render::gltf::Texture;
+
+use crate::data::Body;
+use crate::doc::{Color, Fabric, Finish, Pattern};
+use crate::tailor::{Garment, PICTURE};
+
+/// How wide a garment's pictures are.
+const N: usize = 2048;
+/// A scan covers a quarter of a garment's picture: half a metre, about twice its real size, or
+/// its threads would be finer than the picture's.
+const TILES: usize = 4;
+const TILE: usize = N / TILES;
+/// A texel in metres.
+const TEXEL: f32 = PICTURE / N as f32;
+
+struct Kind {
+    packed: &'static [u8],
+    rough: f32,
+    /// How deep its weave is, beside the scan's, and how much of its light and dark shows.
+    deep: f32,
+    shows: f32,
+    /// How far its light threads go to white: they were never dyed.
+    undyed: f32,
+    /// How pale it gets with wear.
+    fades: f32,
+    top: [u8; 3],
+    bottom: [u8; 3],
+}
+
+fn kind(f: Fabric) -> &'static Kind {
+    macro_rules! kinds {
+        ($($name:literal $rough:literal $deep:literal $shows:literal $undyed:literal $fades:literal $top:expr, $bottom:expr;)*) => {
+            [$(Kind { packed: include_bytes!(concat!("../data/fabric-", $name, ".jpg")), rough: $rough, deep: $deep, shows: $shows, undyed: $undyed, fades: $fades, top: $top, bottom: $bottom }),*]
+        };
+    }
+    // In `Fabric::ALL`'s order: rough, deep, shows, undyed, fades, then its usual colour above and below.
+    static KINDS: [Kind; 6] = kinds! {
+        "cotton" 0.94 2.2 2.0 0.0 0.7 [214, 212, 206], [62, 66, 72];
+        "denim" 0.88 1.6 1.0 0.55 1.0 [74, 96, 130], [50, 68, 98];
+        "knit" 0.96 1.8 1.1 0.0 0.5 [176, 164, 146], [92, 90, 92];
+        "leather" 0.5 1.3 1.0 0.0 0.45 [70, 44, 32], [44, 36, 34];
+        "canvas" 0.92 1.7 1.8 0.0 0.8 [158, 144, 112], [112, 102, 78];
+        "shell" 0.56 1.0 1.0 0.0 0.3 [62, 84, 92], [44, 50, 56];
+    };
+    &KINDS[f as usize]
+}
+
+/// The colour of what is made of it, unless another is chosen.
+pub fn usual_color(f: Fabric, slot: &str) -> Color {
+    Color(if slot == "bottom" { kind(f).bottom } else { kind(f).top })
+}
+
+/// What a pattern's other colour is, unless one is chosen: one that stands out.
+pub fn second(finish: &Finish, first: Color) -> Color {
+    let [r, g, b] = first.0.map(|c| c as f32);
+    finish.second.unwrap_or(if 0.3 * r + 0.59 * g + 0.11 * b > 120.0 { Color([40, 48, 70]) } else { Color([222, 216, 202]) })
+}
+
+/// The scan, at the size it has on a garment: lighter or darker, its normal across and up, and
+/// rougher or smoother, each from -1 to 1.
+fn tile(f: Fabric) -> &'static [[f32; 4]] {
+    static READ: [OnceLock<Vec<[f32; 4]>>; 6] = [const { OnceLock::new() }; 6];
+    READ[f as usize].get_or_init(|| {
+        let img = image::load_from_memory(kind(f).packed).expect("a packed weave").into_luma8();
+        let n = img.width() as usize;
+        let k = n / TILE;
+        let px = img.as_raw();
+        (0..TILE * TILE)
+            .map(|i| {
+                std::array::from_fn(|map| {
+                    let sum: u32 = (0..k * k).map(|j| px[(map * n + i / TILE * k + j / k) * n + i % TILE * k + j % k] as u32).sum();
+                    let v = (sum as f32 / (k * k) as f32 - 128.0) / 127.0;
+                    if f == Fabric::Shell { v + ripstop(i % TILE, i / TILE, map) } else { v }
+                })
+            })
+            .collect()
+    })
+}
+
+/// The thicker threads that cross a shell's cloth every 8 mm, so that a tear stops there.
+fn ripstop(x: usize, y: usize, map: usize) -> f32 {
+    // The side that faces left or down, then the one that faces right or up.
+    let side = |at: usize| [-0.3, 0.3].get(at % 8).copied().unwrap_or(0.0);
+    match map {
+        0 => if x % 8 < 2 || y % 8 < 2 { 0.07 } else { 0.0 },
+        1 => side(x),
+        2 => -side(y),
+        _ => 0.0,
+    }
+}
+
+/// Its normal map.
+pub(crate) fn relief(f: Fabric) -> Texture {
+    let (tile, deep) = (tile(f), kind(f).deep);
+    let one: Vec<[u8; 4]> = tile
+        .iter()
+        .map(|t| {
+            let v = Vec3::new(t[1] * deep, t[2] * deep, 1.0).normalize();
+            let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+            [byte(v.x), byte(v.y), byte(v.z), 255]
+        })
+        .collect();
+    let px = (0..N * N).flat_map(|i| one[i / N % TILE * TILE + i % N % TILE]).collect();
+    Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap())
+}
+
+/// What is known of a place on a garment: where it is, how far from an edge, how much it fades
+/// and gets grimy with wear, and how far it is from the side of the leg.
+type At = [f32; 7];
+
+/// A garment laid out on its picture.
+pub(crate) struct Sheet<'a> {
+    pub uv: &'a [Vec2],
+    pub indices: &'a [u32],
+    pub at: Vec<At>,
+}
+
+/// Whether a finish depends on more than where it is on the picture.
+pub(crate) fn placed(f: &Finish, slot: &str) -> bool {
+    f.worn > 0.0 || f.pattern == Pattern::Camo || f.pattern == Pattern::TwoTone && slot == "bottom"
+}
+
+/// Each of a garment's corners.
+pub(crate) fn places(g: &Garment, slot: &str) -> Vec<At> {
+    let joints = &Body::get().joints;
+    let held = |i: usize, name: &str| (0..4).filter(|k| joints[g.bones[i][*k] as usize].name.ends_with(name)).map(|k| g.weights[i][k]).sum::<f32>();
+    let n = g.normals();
+    let (lo, hi) = g.at.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+    let places: Vec<At> = (0..g.at.len())
+        .map(|i| {
+            let (p, n, edge) = (g.at[i], n[i], g.edge[i]);
+            // Where both of a joint's bones hold it, it bends and rubs.
+            let bend = |side: &str, a: &str, b: &str| 4.0 * held(i, &format!("{side}{a}")) * held(i, &format!("{side}{b}"));
+            let rim = (-edge / 0.007).exp();
+            let (fade, grime) = if slot == "bottom" {
+                let knee = (bend("Left", "UpLeg", "Leg") + bend("Right", "UpLeg", "Leg")) * n.z.max(0.0);
+                let up = (p.y - lo) / (hi - lo).max(0.01);
+                // The front of the thighs, and the seat.
+                let thigh = n.z.max(0.0) * (1.0 - ((up - 0.66) / 0.22).abs()).max(0.0);
+                let seat = (-n.z).max(0.0) * (1.0 - ((up - 0.84) / 0.12).abs()).max(0.0);
+                (0.22 + 0.8 * knee + 0.75 * thigh + 0.5 * seat + 0.9 * rim, if up < 0.5 { (-edge / 0.09).exp() } else { 0.0 } + 0.45 * knee)
+            } else {
+                let elbow = bend("Left", "Arm", "ForeArm") + bend("Right", "Arm", "ForeArm");
+                (0.3 + 0.5 * n.y.max(0.0) + 0.5 * elbow + 0.9 * rim, 0.85 * (-edge / 0.05).exp() + 0.3 * elbow)
+            };
+            [p.x, p.y, p.z, edge, fade, grime, 1.0]
+        })
+        .collect();
+    g.verts.iter().zip(&g.across).map(|(v, across)| { let mut at = places[v.0]; at[6] = *across; at }).collect()
+}
+
+fn hash(x: i32, y: i32, z: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ (z as u32).wrapping_mul(0xc2b2_ae3d);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+    ((h ^ (h >> 15)) & 0xffff) as f32 / 65535.0
+}
+
+/// Soft noise from 0 to 1, a unit across.
+fn noise(p: Vec3) -> f32 {
+    let f = p.floor();
+    let t = p - f;
+    let t = t * t * (Vec3::splat(3.0) - 2.0 * t);
+    let c = f.as_ivec3();
+    let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    let along = |y: i32, z: i32| mix(hash(c.x, c.y + y, c.z + z), hash(c.x + 1, c.y + y, c.z + z), t.x);
+    mix(mix(along(0, 0), along(1, 0), t.y), mix(along(0, 1), along(1, 1), t.y), t.z)
+}
+
+fn cloudy(p: Vec3) -> f32 {
+    noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.28 + noise(p * 4.3 + 19.0) * 0.17
+}
+
+fn mix(a: Vec3, b: Vec3, k: f32) -> Vec3 {
+    a.lerp(b, k.clamp(0.0, 1.0))
+}
+
+/// One within `half` of the middle of each `every`, with an edge a texel wide.
+fn bar(x: f32, every: f32, half: f32) -> f32 {
+    let off = (x - (x / every).round() * every).abs();
+    ((half - off) / TEXEL + 0.5).clamp(0.0, 1.0)
+}
+
+/// How dark and light the cloth's threads make a colour.
+fn woven(c: Vec3, light: f32, undyed: f32) -> Vec3 {
+    if light > 0.0 && undyed > 0.0 { mix(c * (1.0 + light * (1.0 - undyed)), Vec3::new(206.0, 210.0, 214.0), light * undyed) } else { c * (1.0 + light) }
+}
+
+/// Its picture, and how rough it is (in green, as glTF has it), for a look this painted.
+pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>, painted: f32) -> [Texture; 2] {
+    let (kind, tile) = (kind(f.material), tile(f.material));
+    let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
+    let (first, other) = (vec(color), vec(second(f, color)));
+    // A brush leaves most of the weave out.
+    let shows = kind.shows * (1.0 - 0.85 * painted);
+    let size = 2f32.powf(f.scale * 1.4);
+    // The middles of the panels.
+    let apart = if slot == "bottom" { 0.5 } else { 1.0 };
+    let print = |x: usize, y: usize, at: Option<&At>| -> Vec3 {
+        let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
+        let u = (u / apart).fract() * apart - apart / 2.0;
+        // The band round the neck is cut from plain cloth.
+        let band = slot != "bottom" && (0.93..1.08).contains(&v);
+        match f.pattern {
+            Pattern::Solid => first,
+            Pattern::Stripes | Pattern::Pinstripes | Pattern::Plaid if band => first,
+            Pattern::Stripes => mix(first, other, bar(v, 0.05 * size, 0.0105 * size)),
+            Pattern::Pinstripes => mix(first, other, bar(u, 0.028 * size, 0.0011 * size.max(0.7)) * 0.85),
+            Pattern::Plaid => {
+                let every = 0.11 * size;
+                let band = |x: f32| bar(x, every, every * 0.2);
+                let line = |x: f32| bar(x + every / 2.0, every, every * 0.022).max(bar(x, every, every * 0.016));
+                let c = mix(first, other, (band(u) + band(v)) * 0.42);
+                mix(c, mix(other, Vec3::splat(255.0), 0.25), (line(u) + line(v)) * 0.4)
+            }
+            Pattern::Camo => {
+                let Some(a) = at else { return first };
+                let p = Vec3::new(a[0], a[1] * 1.5, a[2]) / (0.085 * size);
+                let bent = p + Vec3::new(noise(p * 1.7 + 3.0), noise(p * 1.7 + 31.0), 0.0) * 0.9;
+                let patch = |by: f32, more: f32| ((cloudy(bent + by) - more) * 0.085 * size / TEXEL * 0.6 + 0.5).clamp(0.0, 1.0);
+                let c = mix(first, first * 0.62, patch(0.0, 0.53));
+                let c = mix(c, other, patch(50.0, 0.57));
+                mix(c, first.min(other) * 0.34, patch(90.0, 0.63))
+            }
+            // Sleeves and the band are laid out over the front and back.
+            Pattern::TwoTone if slot != "bottom" => if v > 0.93 { other } else { first },
+            Pattern::TwoTone => mix(first, other, at.map_or(0.0, |a| ((0.026 * size - a[6]) / TEXEL + 0.5).clamp(0.0, 1.0))),
+        }
+    };
+    let dyed = |x: usize, y: usize, at: Option<&At>| -> ([u8; 4], [u8; 4]) {
+        let t = tile[y % TILE * TILE + x % TILE];
+        let mut c = print(x, y, at);
+        let mut rough = kind.rough + t[3] * 0.3;
+        let mut undyed = kind.undyed;
+        if let Some(a) = at.filter(|_| f.worn > 0.0) {
+            let p = Vec3::new(a[0], a[1], a[2]);
+            let (broad, fine) = (cloudy(p * 22.0), noise(p * 420.0));
+            let fade = (f.worn * a[4] * (0.35 + 1.1 * broad) * (0.8 + 0.4 * fine) * kind.fades).min(0.85);
+            let grey = Vec3::splat(c.dot(Vec3::new(0.3, 0.59, 0.11)));
+            c = mix(c, mix(mix(c, grey, 0.3), Vec3::new(214.0, 212.0, 206.0), 0.6), fade);
+            undyed *= 1.0 - fade * 0.5;
+            let grime = f.worn * a[5] * ((broad - 0.28) * 2.4).clamp(0.0, 1.0) * 0.8;
+            c *= mix(Vec3::ONE, Vec3::new(0.52, 0.43, 0.34), grime);
+            rough += (0.75 - rough).max(0.0) * (fade + grime).min(1.0);
+        }
+        let c = woven(c, t[0] * shows, undyed);
+        // Less shine when painted, but leather is still leather.
+        let dull = painted * 0.45;
+        let rough = rough * (1.0 - dull) + 0.95 * dull;
+        let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        ([byte(c.x), byte(c.y), byte(c.z), 255], [255, byte(rough * 255.0), 0, 255])
+    };
+
+    let (mut px, mut touch) = (vec![0u8; N * N * 4], vec![0u8; N * N * 4]);
+    let rows = N.div_ceil(16);
+    std::thread::scope(|s| {
+        for (part, (px, touch)) in px.chunks_mut(rows * N * 4).zip(touch.chunks_mut(rows * N * 4)).enumerate() {
+            let dyed = &dyed;
+            s.spawn(move || {
+                let from = part * rows;
+                let on = sheet.map(|s| lay(s, from, px.len() / N / 4));
+                for (i, (c, r)) in px.as_chunks_mut::<4>().0.iter_mut().zip(touch.as_chunks_mut::<4>().0).enumerate() {
+                    let at = on.as_ref().map(|o| &o[i]).filter(|o| o.0 > 0).map(|o| &o.1);
+                    (*c, *r) = dyed(i % N, from + i / N, at);
+                }
+            });
+        }
+    });
+    [px, touch].map(|px| Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap()))
+}
+
+/// What is known of each texel of `many` rows: 2 on the cloth, 1 just past its edge, so that
+/// nothing else shows there from afar, 0 where there is nothing.
+fn lay(s: &Sheet, from: usize, many: usize) -> Vec<(u8, At)> {
+    const OVER: f32 = 4.0;
+    let mut out = vec![(0, [0.0; 7]); N * many];
+    for t in s.indices.as_chunks::<3>().0 {
+        let t = t.map(|i| i as usize);
+        let p = t.map(|i| s.uv[i] * N as f32);
+        let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]) - OVER, p[0].max(p[1]).max(p[2]) + OVER);
+        if area.abs() < 1e-4 || hi.y < from as f32 || lo.y >= (from + many) as f32 {
+            continue;
+        }
+        // How far past each side a texel may be, as a share.
+        let past = [0, 1, 2].map(|k| OVER * p[(k + 1) % 3].distance(p[(k + 2) % 3]) / area.abs());
+        for y in (lo.y.max(from as f32) as usize)..=(hi.y.max(0.0) as usize).min(from + many - 1) {
+            for x in (lo.x.max(0.0) as usize)..=(hi.x.max(0.0) as usize).min(N - 1) {
+                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+                let here = if k.iter().all(|v| *v >= -0.001) { 2 } else { 1 };
+                let o = &mut out[(y - from) * N + x];
+                if here > o.0 && k.iter().zip(past).all(|(v, past)| *v >= -past) {
+                    // Past the edge it is as at the edge.
+                    let k = k.map(|v| v.clamp(0.0, 1.0));
+                    let all: f32 = k.iter().sum();
+                    *o = (here, std::array::from_fn(|c| (0..3).map(|i| s.at[t[i]][c] * k[i]).sum::<f32>() / all));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Human, Settings, Wear};
+
+    /// What a top and a bottom made of this are drawn with: each its colour, relief and touch.
+    fn made(f: Finish, settings: Settings) -> [[Vec<u8>; 3]; 2] {
+        let mut wear = Wear::default().with("top", "base_top").with("bottom", "base_bottom");
+        ["top", "bottom"].iter().for_each(|s| wear.refinish(s, f));
+        let mut h = Human::new(settings);
+        h.dress(&wear);
+        h.paint();
+        let m = &h.model.materials;
+        std::array::from_fn(|i| {
+            let m = &m[m.len() - 2 + i];
+            [&m.base_tex, &m.normal_tex, &m.mr_tex].map(|t| h.model.images[t.as_ref().unwrap().image.unwrap()].as_ref().unwrap().levels[3].2.clone())
+        })
+    }
+
+    #[test]
+    fn each_fabric_and_pattern_is_its_own_and_each_weave_tiles() {
+        let of = |material, pattern| made(Finish { material, pattern, ..Default::default() }, Settings::default());
+        let all: Vec<_> = Fabric::ALL.iter().map(|f| of(f.2, Pattern::Solid)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[..i].iter().all(|b| (0..2).all(|g| (0..3).all(|map| a[g][map] != b[g][map]))), "{:?}", Fabric::ALL[i].2);
+        }
+        let all: Vec<_> = Pattern::ALL.iter().map(|p| of(Fabric::Cotton, p.2)).collect();
+        for (i, a) in all.iter().enumerate() {
+            // Printed on: the cloth's relief is the same.
+            assert!(all[..i].iter().all(|b| (0..2).all(|g| a[g][0] != b[g][0] && a[g][1] == b[g][1])), "{:?}", Pattern::ALL[i].2);
+        }
+        for (_, name, f) in Fabric::ALL {
+            let t = tile(f);
+            let step = |a: usize, b: usize| (0..TILE).map(|y| (t[y * TILE + a][1] - t[y * TILE + b][1]).abs()).sum::<f32>() / TILE as f32;
+            let inside = (0..TILE - 1).map(|x| step(x, x + 1)).fold(0.0, f32::max);
+            assert!(step(TILE - 1, 0) <= inside * 1.3, "{name}: {} beside {inside}", step(TILE - 1, 0));
+            let mean = t.iter().map(|t| t[0]).sum::<f32>() / t.len() as f32;
+            assert!(mean.abs() < 0.03, "{name} would change the colour chosen: {mean}");
+        }
+    }
+
+    #[test]
+    fn wear_fades_it_and_a_drawn_look_takes_the_weave_out() {
+        let denim = Finish { material: Fabric::Denim, ..Default::default() };
+        let light = |m: &[[Vec<u8>; 3]; 2]| m[1][0].iter().map(|c| *c as f64).sum::<f64>();
+        let [new, half, old] = [0.0, 0.5, 1.0].map(|worn| light(&made(Finish { worn, ..denim }, Settings::default())));
+        assert!(new < half && half < old, "{new} {half} {old}");
+        // What a corner shows where there is no cloth is the weave alone.
+        let rough = |s: Settings| { let m = made(denim, s); let px = &m[1][0][..4 * 4000]; let of = px.iter().step_by(4).map(|c| *c as f32).collect::<Vec<_>>(); let mean = of.iter().sum::<f32>() / of.len() as f32; of.iter().map(|c| (c - mean).abs()).sum::<f32>() };
+        assert!(rough(Settings::default().with("painted", 1.0)) < rough(Settings::default()) * 0.4);
+    }
+
+    /// The same body and clothes again are the same pictures; another hem moves what depends on it.
+    #[test]
+    fn it_is_painted_again_only_when_something_changed() {
+        let mut wear = Wear::default().with("bottom", "base_bottom");
+        wear.refinish("bottom", Finish { worn: 1.0, ..Default::default() });
+        let mut h = Human::new(Settings::default());
+        let ids = |h: &mut Human, w: &Wear| {
+            h.dress(w);
+            h.paint();
+            h.model.images[h.model.images.len() - 3..].iter().map(|t| t.as_ref().unwrap().id()).collect::<Vec<_>>()
+        };
+        let first = ids(&mut h, &wear);
+        assert_eq!(ids(&mut h, &wear), first);
+        wear.sit("bottom", "length", -1.0);
+        let short = ids(&mut h, &wear);
+        assert!(short[0] != first[0] && short[1] == first[1]);
+        wear.paint("bottom", Some(Color([120, 20, 20])));
+        assert!(ids(&mut h, &wear)[0] != short[0]);
+    }
+}

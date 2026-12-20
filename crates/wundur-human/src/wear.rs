@@ -20,7 +20,8 @@ use wundur_render::glam::{Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Material, Prim, TexRef, Texture};
 
 use crate::data::Body;
-use crate::doc::{Color, Cut, Fit, Wear, is_clothes, is_under};
+use crate::doc::{Color, Cut, Finish, Fit, Wear, is_clothes, is_under};
+use crate::fabric;
 use crate::paint;
 use crate::skin::{grain, normals};
 use crate::tailor::{self, Figure, Garment};
@@ -373,6 +374,8 @@ pub(crate) struct Piece {
     /// For what Wundur cuts: how, and as it was last cut.
     pub(crate) cut: Option<Cut>,
     pub(crate) sewn: Option<Garment>,
+    /// For that: what it is made of.
+    pub(crate) finish: Option<Finish>,
 }
 
 /// Cloth cut off below a line.
@@ -387,7 +390,7 @@ struct Cropped {
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         if item.is_cut() {
-            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None };
+            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::default()) };
         }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
@@ -417,7 +420,7 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None };
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None };
         while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
             piece.split();
         }
@@ -610,7 +613,8 @@ impl Piece {
         let mut at = vec![Vec3::ZERO; self.sewn.as_ref().map_or(self.places.len(), |g| g.at.len())];
         self.verts.iter().zip(&prim.positions).for_each(|(v, p)| at[*v] = *p);
         if painted > 0.0 {
-            let soft = paint::brushed(&px, n, 5, 34.0);
+            // What Wundur makes has its weave left out already.
+            let soft = if self.finish.is_some() { px.clone() } else { paint::brushed(&px, n, 5, 34.0) };
             let tris: Vec<[usize; 3]> = self.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| self.verts[i as usize])).collect();
             let form = paint::form(&at, &tris);
             // Cloth lies over the body's small hollows: they show less than on skin.
@@ -725,22 +729,47 @@ impl Piece {
 
     pub(crate) fn roughness(&self) -> f32 {
         match self.slot() {
+            // In its picture.
+            _ if self.finish.is_some() => 1.0,
             "eyes" => 0.12,
             "hair" | "shoes" => 0.62,
             _ => 0.94,
         }
     }
 
-    /// `image`: its picture; the one after is its relief, if it has any.
+    /// Its pictures when Wundur makes them, for a look this painted: its colour and how rough
+    /// it is.
+    pub(crate) fn finished(&self, finish: &Finish, painted: f32) -> [Texture; 2] {
+        let color = self.color.unwrap_or_else(|| fabric::usual_color(finish.material, self.slot()));
+        let sheet = self.sewn.as_ref().filter(|_| fabric::placed(finish, self.slot())).map(|g| {
+            fabric::Sheet { uv: &self.uv, indices: &self.indices, at: fabric::places(g, self.slot()) }
+        });
+        fabric::finish(finish, color, self.slot(), sheet.as_ref(), painted)
+    }
+
+    /// What those depend on beside its finish, its colour and the look.
+    pub(crate) fn laid(&self, finish: &Finish, drawn: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        if drawn || fabric::placed(finish, self.slot()) {
+            self.uv.iter().for_each(|v| v.to_array().map(f32::to_bits).hash(&mut h));
+            self.sewn.iter().flat_map(|g| &g.at).for_each(|v| v.to_array().map(f32::to_bits).hash(&mut h));
+        }
+        h.finish()
+    }
+
+    /// `image`: its picture; after it its relief and how rough it is, if it has any.
     pub(crate) fn material(&self, image: usize) -> Material {
         let clothes = is_clothes(&self.item.slot);
-        let tint = self.color.or(self.usual_color()).filter(|_| self.slot() != "eyes");
+        // What Wundur makes has its colour in its picture.
+        let tint = self.color.filter(|_| self.slot() != "eyes" && self.finish.is_none());
         let tex = TexRef { image: Some(image), tex_coord: 0, wrap: [if clothes { 10497 } else { 33071 }; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 };
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
             base: tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
+            mr_tex: self.finish.map(|_| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
             alpha: if self.slot() == "eyes" || clothes && self.item.solid == 0 { Alpha::Opaque } else { Alpha::Soft },
@@ -749,16 +778,7 @@ impl Piece {
         }
     }
 
-    /// What Wundur cuts has no colours of its own: these, unless another is chosen.
-    fn usual_color(&self) -> Option<Color> {
-        self.cut.map(|_| if self.slot() == "bottom" { Color([62, 66, 72]) } else { Color([214, 212, 206]) })
-    }
-
     pub(crate) fn picture(&self) -> Texture {
-        if self.cut.is_some() {
-            let g = (255.0 / LIGHTEST).round() as u8;
-            return Texture::new(image::RgbaImage::from_pixel(1024, 1024, image::Rgba([g, g, g, 255])));
-        }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture");
         if is_clothes(&self.item.slot) {
@@ -807,9 +827,8 @@ impl Piece {
         if !self.has_relief() {
             return None;
         }
-        if self.cut.is_some() {
-            const N: usize = 1024;
-            return Some(normals(&(0..N * N).map(|i| grain(i % N, i / N) * 0.3).collect::<Vec<_>>(), N, 1.0));
+        if let Some(f) = &self.finish {
+            return Some(fabric::relief(f.material));
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_luma8();
@@ -1062,7 +1081,7 @@ pub(crate) fn pieces(wear: &Wear) -> Vec<Piece> {
     // What goes under the clothes is in the skin's picture.
     wear.all().filter(|w| !is_under(w.slot)).filter_map(|w| {
         let mut p = Piece::new(item(w.slot, &w.id)?, w.color, w.fit);
-        p.cut = w.cut;
+        (p.cut, p.finish) = (w.cut, w.finish);
         Some(p)
     }).collect()
 }
@@ -1173,6 +1192,15 @@ mod tests {
         let want = Color([110, 110, 112]);
         for i in items().iter().filter(|i| is_clothes(&i.slot) && !is_under(&i.slot)) {
             let p = Piece::new(i, Some(want), Fit::default());
+            if i.is_cut() {
+                for (name, _, material) in crate::Fabric::ALL {
+                    let [pic, _] = p.finished(&Finish { material, ..Default::default() }, 0.0);
+                    let px = pic.levels[0].2.as_chunks::<4>().0;
+                    let mean = px.iter().map(|p| p[0] as f32).sum::<f32>() / px.len() as f32;
+                    assert!((mean - 110.0).abs() < 8.0, "{} of {name} shows {mean}", i.id);
+                }
+                continue;
+            }
             let (pic, k) = (p.picture(), p.material(0).base.x);
             let (w, h, px) = &pic.levels[0];
             // Where its triangles' middles are on it.
@@ -1187,10 +1215,6 @@ mod tests {
                     ((px[((y * w + x) * 4) as usize] as f32 / 255.0).powf(2.2) * k).powf(1.0 / 2.2) * 255.0
                 })
                 .collect();
-            // What Wundur cuts has a plain picture, and no triangles before it is on somebody.
-            if i.is_cut() {
-                shown = px.as_chunks::<4>().0.iter().map(|p| ((p[0] as f32 / 255.0).powf(2.2) * k).powf(1.0 / 2.2) * 255.0).collect();
-            }
             shown.sort_by(f32::total_cmp);
             let mid = shown[shown.len() / 2];
             assert!((mid - 110.0).abs() < 34.0, "{} shows {mid}", i.id);

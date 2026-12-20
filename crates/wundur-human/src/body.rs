@@ -9,7 +9,7 @@ use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
-use crate::doc::{SLIDERS, Settings, Wear, is_under};
+use crate::doc::{Color, Finish, SLIDERS, Settings, Wear, is_under};
 use crate::skin::{Look, Skins};
 use crate::tailor::Figure;
 use crate::under::Layer;
@@ -306,6 +306,16 @@ pub struct Rest {
     pub dir: Vec3,
 }
 
+/// What a garment Wundur makes is painted for.
+#[derive(Clone, Copy, PartialEq)]
+struct Finished {
+    finish: Finish,
+    color: Option<Color>,
+    painted: f32,
+    ink: f32,
+    laid: u64,
+}
+
 pub struct Human {
     body: &'static Body,
     /// Each position under the suit with its neighbours, to smooth it as cloth would lie.
@@ -330,6 +340,8 @@ pub struct Human {
     painted: Option<Look>,
     /// How far what is worn was made to look drawn: painted, and inked.
     drawn: Option<(f32, f32)>,
+    /// What each thing Wundur makes was last painted for.
+    finished: Vec<Option<Finished>>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
     eyes: (image::RgbaImage, Vec<Vec3>),
 }
@@ -337,6 +349,8 @@ pub struct Human {
 /// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
 /// comes after, two each: colour and relief.
 const PICTURES: usize = 3;
+/// And how many each thing worn has: colour, relief, and how rough it is.
+const EACH: usize = 3;
 /// The body's own parts of the mesh: the skin. The eyes are worn.
 const OWN: usize = 1;
 
@@ -407,7 +421,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -447,7 +461,7 @@ impl Human {
             for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| !is_under(w.slot) && crate::wear::item(w.slot, &w.id).is_some())) {
                 p.color = w.color;
                 moved |= p.sits != w.fit || p.cut != w.cut;
-                (p.sits, p.cut) = (w.fit, w.cut);
+                (p.sits, p.cut, p.finish) = (w.fit, w.cut, w.finish);
             }
             if moved {
                 self.cover();
@@ -455,12 +469,14 @@ impl Human {
         } else {
             self.worn = pieces(wear);
             self.drawn = None;
+            self.finished = vec![None; self.worn.len()];
             self.model.meshes[0].prims.truncate(own);
             self.model.images.truncate(PICTURES);
             for (i, p) in self.worn.iter().enumerate() {
                 self.model.meshes[0].prims.push(p.prim(own + i));
-                self.model.images.push(Some(p.picture()));
-                self.model.images.push(p.relief());
+                // Wundur's own are painted when they are to be drawn.
+                let made = p.finish.is_none();
+                self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), None]);
                 if p.slot() == "eyes" {
                     self.eyes = (p.eyes(), vec![]);
                 }
@@ -468,7 +484,7 @@ impl Human {
             self.cover();
         }
         self.model.materials.truncate(own);
-        self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(PICTURES + 2 * i)));
+        self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(PICTURES + EACH * i)));
         self.soften();
         self.outline();
     }
@@ -503,7 +519,7 @@ impl Human {
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
         for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() != "eyes") {
-            m.roughness = p.roughness() * (1.0 - dull) + 0.95 * dull;
+            m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
             if let Some(t) = &mut m.normal_tex {
                 t.amount = left;
             }
@@ -662,13 +678,49 @@ impl Human {
         if self.drawn != Some(drawn) && (self.drawn.is_some() || drawn != (0.0, 0.0)) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes").map(|(i, p)| s.spawn(move || (i, p.drawn(p.picture(), &prims[OWN + i], drawn.0, drawn.1)))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.drawn(p.picture(), &prims[OWN + i], drawn.0, drawn.1)))).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
-            made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + 2 * i] = Some(t));
+            made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
         }
         self.drawn = Some(drawn);
+        self.finish(drawn);
         self.shade_eyes();
+    }
+
+    /// Paint the clothes Wundur makes, those that changed.
+    fn finish(&mut self, (painted, ink): (f32, f32)) {
+        let prims = &self.model.meshes[0].prims;
+        let made: Vec<_> = std::thread::scope(|s| {
+            let finished = &self.finished;
+            let all: Vec<_> = (self.worn.iter().enumerate())
+                .filter_map(|(i, p)| {
+                    let f = p.finish?;
+                    let want = Finished { finish: f, color: p.color, painted, ink, laid: p.laid(&f, painted > 0.0 || ink > 0.0) };
+                    let was = finished[i];
+                    (was != Some(want)).then(|| {
+                        s.spawn(move || {
+                            let [mut color, rough] = p.finished(&f, painted);
+                            if painted > 0.0 || ink > 0.0 {
+                                color = p.drawn(color, &prims[OWN + i], painted, ink);
+                            }
+                            let relief = was.is_none_or(|w| w.finish.material != f.material).then(|| p.relief()).flatten();
+                            (i, want, color, relief, rough)
+                        })
+                    })
+                })
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        for (i, want, color, relief, rough) in made {
+            let at = PICTURES + EACH * i;
+            self.finished[i] = Some(want);
+            self.model.images[at] = Some(color);
+            self.model.images[at + 2] = Some(rough);
+            if relief.is_some() {
+                self.model.images[at + 1] = relief;
+            }
+        }
     }
 
     /// The lids shade the eyes: under the upper one, and in the corners. Worked out again when
@@ -760,8 +812,13 @@ impl Human {
                 }
             }
         }
-        self.model.images[PICTURES + 2 * i] = Some(Texture::new(img));
+        self.model.images[PICTURES + EACH * i] = Some(Texture::new(img));
         self.eyes.1 = shape;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sewn(&self) -> impl Iterator<Item = &crate::tailor::Garment> {
+        self.worn.iter().filter_map(|p| p.sewn.as_ref())
     }
 
     /// What is worn, in the order it is drawn.
