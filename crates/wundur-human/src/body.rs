@@ -195,6 +195,106 @@ pub fn blend(body: &Body, targets: &[(String, f32)]) -> Vec<Vec3> {
     pos
 }
 
+/// How far everyone is brought upright from how the mesh was made (degrees): the chest, the
+/// neck, and the shoulders back. It was made stooped, its neck 23 degrees forward, where those
+/// animations are made on have it at about 11; what an animation adds to that is kept.
+const CHEST: f32 = 7.0;
+const NECK: f32 = 18.0;
+const SHOULDERS: f32 = 8.0;
+
+/// Hold the body as the posture sliders say, the face level throughout. The spine bends as one
+/// curve, from the small of the back to the skull, and the shoulders ride on it. It is the rest
+/// pose that changes, so clothes sit on it and every animation, made by anyone, starts from it.
+fn stand(body: &Body, s: &Settings, pos: &mut [Vec3]) {
+    let (neck, glide, shoulders, back) = (s.of("neck_angle"), s.of("head_forward") * 0.025 / SCALE, s.of("shoulder_roll"), s.of("upper_back"));
+    let find = |n: &str| body.joints.iter().position(|j| j.name.trim_start_matches("mixamorig:") == n).expect("the body has a spine");
+    let spine = ["Spine", "Spine1", "Spine2", "Neck", "Head"].map(find);
+    let at: Vec<Vec3> = body.joints.iter().map(|j| j.head.iter().map(|&i| pos[i]).sum::<Vec3>() / j.head.len().max(1) as f32).collect();
+    // Along it, 0 to 4: one for each joint. How far it leans back there, between these.
+    let chest = CHEST + back * 10.0 + neck * 4.0;
+    let lean = [(0.0, 0.0), (1.0, chest * 0.4), (2.2, chest), (3.0, chest * 0.45 + (NECK + neck * 14.0) * 0.55), (3.5, NECK + neck * 14.0), (4.0, 0.0)];
+    let leans = |t: f32| {
+        let k = lean.windows(2).find(|w| t <= w[1].0).map_or(0.0, |w| {
+            let f = ((t - w[0].0) / (w[1].0 - w[0].0)).clamp(0.0, 1.0);
+            w[0].1 + (w[1].1 - w[0].1) * f * f * (3.0 - 2.0 * f)
+        });
+        Quat::from_rotation_x(-k.to_radians())
+    };
+    let was = |t: f32| {
+        let k = (t.max(0.0) as usize).min(3);
+        at[spine[k]].lerp(at[spine[k + 1]], (t - k as f32).clamp(0.0, 1.0))
+    };
+    const FINE: usize = 32;
+    let mut curve = vec![at[spine[0]]];
+    for i in 0..4 * FINE {
+        let t = |i: usize| i as f32 / FINE as f32;
+        curve.push(curve[i] + leans(t(i) + 0.5 / FINE as f32) * (was(t(i + 1)) - was(t(i))));
+    }
+    let now = |t: f32| {
+        let x = (t * FINE as f32).clamp(0.0, (4 * FINE) as f32);
+        let k = (x as usize).min(4 * FINE - 1);
+        // The head glides from between the shoulders up, or the neck would step.
+        let up = ((t - 2.2) / 1.8).clamp(0.0, 1.0);
+        let up = up * up * (3.0 - 2.0 * up);
+        curve[k].lerp(curve[k + 1], x - k as f32) + Vec3::Z * glide * up
+    };
+    // Where the spine carries something at `t` along it.
+    let carry = |t: f32, p: Vec3| now(t) + leans(t) * (p - was(t));
+    /// What a joint belongs to.
+    #[derive(Clone, Copy)]
+    enum Of {
+        Still,
+        Spine(usize),
+        /// A shoulder, or what hangs from it: its arm.
+        Side { shoulder: usize, arm: usize, hangs: bool },
+    }
+    let mut of: Vec<Of> = vec![];
+    for (i, j) in body.joints.iter().enumerate() {
+        let name = j.name.trim_start_matches("mixamorig:");
+        let above = j.parent.map(|p| of[p]);
+        of.push(match (spine.iter().position(|s| *s == i), above) {
+            (Some(k), _) => Of::Spine(k),
+            (None, Some(Of::Side { shoulder, arm, .. })) => Of::Side { shoulder, arm, hangs: true },
+            (None, _) if name.ends_with("Shoulder") => Of::Side { shoulder: i, arm: find(&name.replace("Shoulder", "Arm")), hangs: false },
+            // The head's end, the eyes.
+            (None, Some(Of::Spine(4))) => Of::Spine(4),
+            _ => Of::Still,
+        });
+    }
+    const COLLAR: f32 = 2.6;
+    let roll = (SHOULDERS + shoulders * 15.0).to_radians();
+    let shoulder = |i: usize, p: Vec3| carry(COLLAR, at[i]) + leans(COLLAR) * Quat::from_rotation_y(roll * at[i].x.signum()) * (p - at[i]);
+    for (i, p) in pos.iter_mut().enumerate() {
+        let weights = || (0..4).map(|k| (body.bones[i][k] as usize, body.weights[i][k])).filter(|x| x.1 > 0.0);
+        // How far up the spine it is: between its bones' parts of it, so it changes evenly.
+        let (mut t, mut sum) = (0.0, 0.0);
+        for (b, w) in weights() {
+            if let Of::Spine(k) = of[b] {
+                let here = if k == 4 {
+                    4.0
+                } else {
+                    let d = at[spine[k + 1]] - at[spine[k]];
+                    k as f32 + ((*p - at[spine[k]]).dot(d) / d.length_squared()).clamp(0.0, 1.0)
+                };
+                (t, sum) = (t + here * w, sum + w);
+            }
+        }
+        let t = if sum > 0.0 { t / sum } else { 0.0 };
+        let from = *p;
+        *p = weights()
+            .map(|(b, w)| {
+                w * match of[b] {
+                    Of::Still => from,
+                    Of::Spine(_) => carry(t, from),
+                    Of::Side { shoulder: s, hangs: false, .. } => shoulder(s, from),
+                    // The arms hang as they did.
+                    Of::Side { shoulder: s, arm, hangs: true } => shoulder(s, at[arm]) + from - at[arm],
+                }
+            })
+            .sum();
+    }
+}
+
 /// A joint's place and turn in the rest pose: Y along the bone.
 #[derive(Clone, Copy, Debug)]
 pub struct Rest {
@@ -661,6 +761,7 @@ impl Human {
     fn reshape(&mut self) {
         let body = self.body;
         let mut pos = blend(body, &targets(&self.settings));
+        stand(body, &self.settings, &mut pos);
         let skin = &body.parts[0];
         let floor = body.indices[skin.start..skin.start + skin.len].iter().map(|&i| pos[body.verts[i as usize] as usize].y).fold(f32::MAX, f32::min);
         for p in &mut pos {
@@ -1001,6 +1102,38 @@ mod tests {
         assert!((dark.1 - light.1).abs() < 6, "{dark:?} {light:?}");
         let only = |id: &str| ["african", "asian", "caucasian"].iter().fold(d, |s, x| s.with(x, if *x == id { 1.0 } else { 0.0 }));
         assert!(at(only("african")).0 + 10 < at(only("caucasian")).0);
+    }
+
+    #[test]
+    fn posture_moves_the_bones_and_the_skin_and_keeps_the_face_level() {
+        let of = |id: &str, v: f32| Human::new(Settings::default().with(id, v));
+        let at = |h: &Human, n: &str| h.rest()[h.joint(&format!("mixamorig:{n}")).unwrap()].at;
+        // How far the neck leans forward, in degrees.
+        let lean = |h: &Human| { let d = at(h, "Head") - at(h, "Neck"); d.z.atan2(d.y).to_degrees() };
+        let usual = of("neck_angle", 0.0);
+        assert!((8.0..14.0).contains(&lean(&usual)), "{}", lean(&usual));
+        assert!(lean(&of("neck_angle", 1.0)) < 3.0 && lean(&of("neck_angle", -1.0)) > 20.0);
+        let ahead = |h: &Human, n: &str| at(h, n).z - at(h, "Hips").z;
+        let moved = |id: &str, v: f32, n: &str| ahead(&of(id, v), n) - ahead(&usual, n);
+        assert!(moved("head_forward", 1.0, "Head") > 0.018 && moved("head_forward", 1.0, "Neck") < 0.013);
+        assert!(moved("shoulder_roll", 1.0, "LeftArm") < -0.01 && moved("shoulder_roll", -1.0, "RightArm") > 0.01);
+        assert!(moved("shoulder_roll", 1.0, "Head").abs() < 1e-3);
+        assert!(moved("upper_back", 1.0, "Neck") < -0.01 && moved("upper_back", -1.0, "Neck") > 0.01);
+        // The face goes with the head and isn't turned: the nose stays as high and as far out of it.
+        let nose = |h: &Human| {
+            let skin = &h.model.meshes[0].prims[0].positions;
+            let head = at(h, "Head");
+            skin.iter().filter(|p| p.y > head.y).map(|p| *p - head).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap()
+        };
+        for (id, v) in [("neck_angle", 1.0), ("neck_angle", -1.0), ("head_forward", 1.0), ("upper_back", -1.0)] {
+            let d = nose(&of(id, v)) - nose(&usual);
+            assert!(d.length() < 0.004, "{id} {v}: {d}");
+        }
+        // Only under the jaw.
+        let full = of("under_chin", 1.0);
+        let most = |h: &Human| h.model.meshes[0].prims[0].positions.iter().zip(&usual.model.meshes[0].prims[0].positions).map(|(a, b)| (a.distance(*b), *b)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let (far, there) = most(&full);
+        assert!(far > 0.008 && (there.y - at(&usual, "Head").y).abs() < 0.08, "{far} {there}");
     }
 
     #[test]

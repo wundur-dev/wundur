@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, export, Clips, Color, Fit, Human, SLIDERS, SLOTS, STYLES, has_fit, is_clothes};
+use wundur_human::{CharacterDoc, export, Clips, Color, Fit, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
 use wundur_render::pose::Scene;
@@ -856,15 +856,17 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
     }
     if matches!(what, "all" | "animations") {
-        let file = match text(args, "character") {
+        let (file, settings) = match text(args, "character") {
             Some(_) => {
                 let path = named(cwd, args)?;
-                CharacterDoc::read(&path)?.clips_path(path.parent().unwrap_or(cwd))
+                let doc = CharacterDoc::read(&path)?;
+                (doc.clips_path(path.parent().unwrap_or(cwd)), doc.settings)
             }
-            None => None,
+            None => (None, Settings::default()),
         };
-        out.push_str("\nAnimations (name: seconds)\n");
-        out.extend(clips_of(file.as_deref())?.list().iter().map(|(n, s)| format!("{n}: {s:.2}\n")));
+        out.push_str(&format!("\nAnimations (name: seconds, and how fast the feet go over the ground for {}: move them at that speed in a game, or they skate)\n", if text(args, "character").is_some() { "this character" } else { "someone average; name a character for theirs" }));
+        let (clips, human) = (clips_of(file.as_deref())?, Human::new(settings));
+        out.extend(clips.list().iter().enumerate().map(|(i, (n, s))| format!("{n}: {s:.2}{}\n", clips.speed(&human, i).map(|v| format!(", {v:.2} m/s")).unwrap_or_default())));
         out.push_str(&format!("What a hand ({}) can touch in one, in character_edit's motion: {}.\n", HANDS.join(", "), PLACES.join(", ")));
     }
     for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {

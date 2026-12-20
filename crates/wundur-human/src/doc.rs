@@ -49,7 +49,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 54;
+const COUNT: usize = 60;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -71,9 +71,16 @@ pub const SLIDERS: [Slider; COUNT] = [
     moves("Body shape", "calves", "Calf muscle", &["legs/?-lowerleg-muscle-incr"], &["legs/?-lowerleg-muscle-decr"]),
     moves("Body shape", "legs", "Leg length", &["legs/measure-upperleg-height-incr", "legs/measure-lowerleg-height-incr"], &["legs/measure-upperleg-height-decr", "legs/measure-lowerleg-height-decr"]),
     moves("Body shape", "arms", "Arm muscle", &["arms/?-upperarm-muscle-incr"], &["arms/?-upperarm-muscle-decr"]),
+    moves("Body shape", "forearms", "Forearm muscle", &["arms/?-lowerarm-muscle-incr"], &["arms/?-lowerarm-muscle-decr"]),
     moves("Body shape", "deltoids", "Shoulder muscle", &["arms/?-upperarm-shoulder-muscle-incr"], &["arms/?-upperarm-shoulder-muscle-decr"]),
     moves("Body shape", "neck_length", "Neck length", &["neck/neck-scale-vert-incr"], &["neck/neck-scale-vert-decr"]),
     moves("Body shape", "neck_width", "Neck thickness", &["neck/neck-scale-horiz-incr", "neck/neck-scale-depth-incr"], &["neck/neck-scale-horiz-decr", "neck/neck-scale-depth-decr"]),
+    // How they hold themselves, standing and in every animation (`body::stand`).
+    scale("Body shape", "neck_angle", "Neck sloped / upright", -1.0, 1.0, 0.0),
+    scale("Body shape", "head_forward", "Head back / forward", -1.0, 1.0, 0.0),
+    scale("Body shape", "shoulder_roll", "Shoulders rolled / back", -1.0, 1.0, 0.0),
+    scale("Body shape", "upper_back", "Upper back round / straight", -1.0, 1.0, 0.0),
+    moves("Body shape", "under_chin", "Under the chin", &["neck/neck-double-incr"], &["neck/neck-double-decr"]),
     // Head and face
     moves("Head and face", "head", "Head size", &["head/head-scale-vert-incr", "head/head-scale-horiz-incr", "head/head-scale-depth-incr"], &["head/head-scale-vert-decr", "head/head-scale-horiz-decr", "head/head-scale-depth-decr"]),
     moves("Head and face", "face_age", "Face age", &["head/head-age-incr"], &["head/head-age-decr"]),

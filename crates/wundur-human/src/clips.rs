@@ -7,7 +7,7 @@
 //! length of the legs. It's worked out for each frame as it is drawn, so it follows the shape.
 //!
 //! Some come with Wundur (`data/clips.bin`, made by `examples/pack_clips.rs`): Quaternius's
-//! Universal Animation Library, CC0, and a reach overhead made here.
+//! Universal Animation Library, CC0, and a few made here.
 
 use std::io::Read;
 use std::path::Path;
@@ -24,6 +24,21 @@ static BUILT_IN: &[u8] = include_bytes!("../data/clips.bin");
 
 /// Who made the animations that come with Wundur.
 pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https://quaternius.com/packs/universalanimationlibrary.html, CC0";
+
+/// How fast those that go somewhere go, in metres a second on their own skeleton: from the
+/// same library's files in which they do (these stay in place).
+const MOVES: [(&str, f32); 10] = [
+    ("Walk", 0.97),
+    ("Walk, formal", 0.97),
+    ("Jog", 5.36),
+    ("Sprint", 8.25),
+    ("Crouch walk", 0.75),
+    ("Push", 0.3),
+    ("Roll", 3.4),
+    ("Swim", 2.18),
+    ("Sword attack", 0.98),
+    ("Fall dead", 0.27),
+];
 
 /// Animations: a file's, then those that come with Wundur.
 #[derive(Clone)]
@@ -142,6 +157,64 @@ impl Clips {
     /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
     pub(crate) fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
         self.find(clip).map(|(s, i)| s.pose(human, i, time)).unwrap_or_default()
+    }
+
+    /// How fast `human` goes over the ground in an animation, in metres a second, for a game to
+    /// move it by: what its maker says ([`MOVES`]), as long as these legs are, or else what its
+    /// feet say. None for one that goes nowhere.
+    pub fn speed(&self, human: &Human, clip: usize) -> Option<f32> {
+        let (set, i) = self.find(clip)?;
+        if !Arc::ptr_eq(&Clips::built_in().0[0], self.set_of(clip)?) {
+            return self.by_feet(human, clip);
+        }
+        let made = MOVES.iter().find(|m| m.0 == set.model.animations[i].name)?.1;
+        let at = |n: &str| human.joint(n).map_or(0.0, |j| human.rest()[j].at.y);
+        Some(made * (at("mixamorig:Hips") - at("mixamorig:LeftFoot")) / set.leg)
+    }
+
+    fn set_of(&self, mut clip: usize) -> Option<&Arc<Set>> {
+        self.0.iter().find(|s| {
+            let n = s.model.animations.len();
+            let here = clip < n;
+            clip = clip.wrapping_sub(n);
+            here
+        })
+    }
+
+    /// The same from the feet on the floor, which an animation that stays in place slides back,
+    /// and from how far one that doesn't carries it.
+    fn by_feet(&self, human: &Human, clip: usize) -> Option<f32> {
+        const FPS: f32 = 60.0;
+        let long = self.list().get(clip)?.1;
+        let frames = (long * FPS) as usize;
+        if frames < 10 {
+            return None;
+        }
+        let feet = ["LeftFoot", "LeftToeBase", "RightFoot", "RightToeBase"].map(|n| human.joint(&format!("mixamorig:{n}")).expect("the body has feet"));
+        let hips = human.joint("mixamorig:Hips")?;
+        let at: Vec<([Vec3; 4], Vec3)> = (0..=frames)
+            .map(|f| {
+                let world = human.world(&self.pose(human, clip, f as f32 / FPS));
+                (feet.map(|j| world[j].0), world[hips].0)
+            })
+            .collect();
+        let high = |f: usize, k: usize| at[f].0[k].y - human.rest()[feet[k]].at.y;
+        // The part of a foot that bears it is the lowest for its height at rest.
+        let slides: Vec<Vec3> = (1..at.len())
+            .filter_map(|f| {
+                let k = (0..4).min_by(|a, b| high(f, *a).total_cmp(&high(f, *b)))?;
+                (high(f, k) < 0.025 && high(f - 1, k) < 0.025).then(|| (at[f - 1].0[k] - at[f].0[k]).with_y(0.0) * FPS)
+            })
+            .collect();
+        let way = slides.iter().sum::<Vec3>().normalize_or_zero();
+        // Feet coming down and leaving are slower than the ground: not those.
+        let mut along: Vec<f32> = slides.iter().map(|v| v.dot(way)).collect();
+        along.sort_by(f32::total_cmp);
+        let slid = along.get(along.len() * 7 / 10).copied().unwrap_or(0.0);
+        // Shuffling about goes both ways.
+        let slid = if slides.iter().sum::<Vec3>().length() < 0.5 * slides.iter().map(|v| v.length()).sum::<f32>() { 0.0 } else { slid };
+        let carried = (at[at.len() - 1].1 - at[0].1).with_y(0.0).length() / long;
+        Some(slid + carried).filter(|s| *s > 0.25)
     }
 
     /// How far each limb's rest direction is from `human`'s in the first file, in degrees.
@@ -368,6 +441,48 @@ mod tests {
             assert!((len(&rest) - len(&s)).abs() < 1e-4);
         }
         assert!(s.min.y.abs() < 0.03, "{}", s.min.y);
+    }
+
+    #[test]
+    fn speeds_are_those_of_the_feet_on_the_floor() {
+        let clips = Clips::built_in();
+        let h = Human::new(Settings::default());
+        let of = |n: &str| clips.list().iter().position(|c| c.0 == n).unwrap_or_else(|| panic!("{n}"));
+        assert!(MOVES.iter().all(|m| clips.speed(&h, of(m.0)).is_some()));
+        for n in ["Walk", "Walk, formal", "Jog", "Sprint", "Crouch walk"] {
+            let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap());
+            assert!((seen / said - 1.0).abs() < 0.2, "{n}: {said} {seen}");
+        }
+        for n in ["Idle", "Idle, relaxed", "Sitting", "Sitting, upright", "Talking", "Dance"] {
+            assert!(clips.speed(&h, of(n)).is_none() && clips.by_feet(&h, of(n)).is_none(), "{n}");
+        }
+        // Longer legs go further with each step.
+        let tall = Human::new(Settings::default().with("height", 0.85));
+        assert!(clips.speed(&tall, of("Walk")) > clips.speed(&h, of("Walk")));
+    }
+
+    #[test]
+    fn those_made_here_stand_and_sit_upright_and_come_round() {
+        let clips = Clips::built_in();
+        let h = Human::new(Settings::default());
+        for n in ["Idle, relaxed", "Sitting, upright"] {
+            let i = clips.list().iter().position(|c| c.0 == n).unwrap();
+            let long = clips.list()[i].1;
+            let at = |s: &wundur_render::pose::Scene, j: &str| s.world[node_of(h.joint(&format!("mixamorig:{j}")).unwrap())].w_axis.truncate();
+            let (first, last) = (h.pose(Some((&clips, i, 0.0))), h.pose(Some((&clips, i, long))));
+            let gap = first.pos.iter().zip(&last.pos).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(gap < 0.01, "{n}: {gap}");
+            for k in 0..8 {
+                let s = h.pose(Some((&clips, i, long * k as f32 / 8.0)));
+                let d = at(&s, "Head") - at(&s, "Hips");
+                assert!(d.z.abs() < d.y * 0.1, "{n} leans: {d}");
+                if n == "Idle, relaxed" {
+                    for j in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"] {
+                        assert!(at(&s, j).distance(at(&first, j)) < 0.006, "{j} slides");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

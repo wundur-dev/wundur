@@ -79,9 +79,10 @@ impl ClipRules {
 pub type Motion = BTreeMap<String, ClipRules>;
 
 /// What hands touch in the clips that come with Wundur: the left one, then the right.
-const MADE: [(&str, [Option<&str>; 2]); 3] = [
+const MADE: [(&str, [Option<&str>; 2]); 4] = [
     ("Sit down", [Some("left thigh when near"), Some("right thigh when near")]),
     ("Sitting", [Some("left thigh"), Some("right thigh")]),
+    ("Sitting, upright", [Some("left thigh"), Some("right thigh")]),
     ("Get up", [Some("left thigh when near"), Some("right thigh when near")]),
 ];
 
@@ -248,7 +249,7 @@ impl Held {
 }
 
 /// Where and how each joint is in the world.
-type World = Vec<(Vec3, Quat)>;
+pub(crate) type World = Vec<(Vec3, Quat)>;
 
 /// A point of the body and what it moves with.
 #[derive(Clone, Copy)]
@@ -627,7 +628,7 @@ fn all<T: Send>(n: usize, each: impl Fn(usize) -> T + Sync) -> Vec<T> {
 }
 
 impl Human {
-    fn world(&self, set: &[Option<Trs>]) -> World {
+    pub(crate) fn world(&self, set: &[Option<Trs>]) -> World {
         let mut w: World = vec![];
         for i in 0..self.rest().len() {
             let nd = &self.model.nodes[node_of(i)];

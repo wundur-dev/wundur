@@ -278,7 +278,7 @@ fn tools() -> Value {
                 "properties": {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "settings": { "type": "object", "description": "Sliders to set, by id, like { \"jaw\": 0.4, \"freckles\": 0.6 }: the new value, not how much to add. null: back to usual." },
-                    "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color, fit }, { color } to recolour what is there (\"original\": the colours it was made in), { fit: { loose: -1 tight to 1 loose, length: -1 short to 1 long, raise: -1 lower to 1 higher } } for how a top, bottom or whole sits, or null for nothing." },
+                    "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color, fit }, { color } to recolour what is there (\"original\": the colours it was made in), { fit: { loose: -1 tight to 1 loose, length: -1 short (cut off, like a cropped shirt) to 1 long, raise: -1 lower to 1 higher } } for how a top, bottom or whole sits, or null for nothing." },
                     "animations": { "type": "string", "description": "A GLB with animations of your own (a skeleton with Mixamo's bone names, or Unreal's), besides those that come with Wundur." },
                     "motion": { "type": "object", "description": "What hands do in animations, by animation: { \"Sitting\": { \"touch\": { \"left hand\": \"left thigh\" }, \"move\": { \"right hand\": [0, 0.02, 0] } } }. touch: left or right thigh or lower leg, hips, belly, chest or head (add \" when near\" to touch it only while the animation brings the hand there), nothing, or automatic. move: [out from the body, up, forward] in metres on a body 1.7 m tall, through the whole animation. null for an animation: automatic again. Hands are kept out of the body and feet on the floor without any of this; see character_motion for what is left." },
                     "reset": { "type": "boolean", "description": "Start from the usual sliders, hair, clothes and motion, then apply the rest." },
@@ -343,8 +343,8 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "what": { "type": "string", "description": "all (default), sliders, wear, one slot (hair, top, shoes...), or animations (with a character: its own too)." },
-                    "character": { "type": "string", "description": "For animations: the .character.json path." },
+                    "what": { "type": "string", "description": "all (default), sliders, wear, one slot (hair, top, shoes...), or animations (each one's length and its speed over the ground, to move a character by in a game)." },
+                    "character": { "type": "string", "description": "For animations: the .character.json path, for its own clips and its own speeds." },
                 },
             },
         },
