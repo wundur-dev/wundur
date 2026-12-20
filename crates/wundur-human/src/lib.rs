@@ -19,8 +19,9 @@ pub mod doc;
 pub mod export;
 mod paint;
 mod skin;
+mod tailor;
 pub mod wear;
 
 pub use body::Human;
 pub use clips::Clips;
-pub use doc::{CharacterDoc, Color, Fit, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, own_colors};
+pub use doc::{CharacterDoc, Color, Cut, Fit, Neck, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, own_colors};

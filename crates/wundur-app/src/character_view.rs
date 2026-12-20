@@ -22,7 +22,7 @@ use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Fit, Human, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, own_colors};
+use wundur_human::{CharacterDoc, Clips, Color, Cut, Fit, Human, Neck, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
@@ -117,11 +117,18 @@ struct Kept {
 }
 
 /// What a body's surface depends on; the colours of what is worn don't count.
-type Shape = (Settings, Vec<(&'static str, String, Fit)>);
+type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
+
+/// Every control of how something sits, whoever cut it.
+const SITS: [&str; 7] = ["fit", "loose", "length", "raise", "sleeve", "rise", "leg"];
+
+fn sits(wear: &Wear, slot: &str, name: &str) -> f32 {
+    wear.sits(slot).iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
+}
 
 impl Kept {
     fn fit(&mut self, human: &Human, f: &Frame, clips: &Clips, clip: usize, rules: &ClipRules) -> Arc<Fitted> {
-        let shape: Shape = (f.settings, f.wear.all().map(|w| (w.slot, w.id, w.fit)).collect());
+        let shape: Shape = (f.settings, f.wear.all().map(|w| (w.slot, w.id, w.fit, w.cut)).collect());
         if self.body.as_ref().is_none_or(|b| b.0 != shape) {
             *self = Kept { body: Some((shape, human.solid())), clip: None };
         }
@@ -214,7 +221,7 @@ pub struct CharacterView {
     sliders: Vec<Entity<SliderState>>,
     /// The colour of what is in each of `SLOTS`.
     colors: Vec<Entity<ColorPickerState>>,
-    /// How what is in a slot sits: the slot, which of `Fit`'s, and its slider.
+    /// How what is in a slot sits: the slot, which of its controls (`Wear::sits`), and its slider.
     fits: Vec<(&'static str, &'static str, Entity<SliderState>)>,
     /// Slots whose fit is shown.
     fitting: Vec<&'static str>,
@@ -360,9 +367,9 @@ impl CharacterView {
                 state
             })
             .collect();
-        let fits = (SLOTS.iter().map(|s| s.0).filter(|s| has_fit(s)).flat_map(|s| Fit::NAMES.map(|n| (s, n))))
+        let fits = (SLOTS.iter().map(|s| s.0).filter(|s| has_fit(s)).flat_map(|s| SITS.map(|n| (s, n))))
             .map(|(slot, name)| {
-                let at = doc.wear.get(slot).and_then(|w| w.fit.get(name)).unwrap_or_default();
+                let at = sits(&doc.wear, slot, name);
                 let state = cx.new(|_| SliderState::new().min(-1.0).max(1.0).step(0.01).default_value(at));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
                     SliderEvent::Change(x) => v.refit(slot, name, x.end(), cx),
@@ -501,9 +508,7 @@ impl CharacterView {
     /// What is in a slot sits another way.
     fn refit(&mut self, slot: &str, name: &str, value: f32, cx: &mut Context<Self>) {
         let now = self.doc.clone();
-        let Some(mut fit) = now.wear.get(slot).map(|w| w.fit) else { return };
-        fit.set(name, value);
-        self.doc.wear.refit(slot, fit);
+        self.doc.wear.sit(slot, name, value);
         if self.doc == now {
             return;
         }
@@ -513,10 +518,19 @@ impl CharacterView {
         cx.notify();
     }
 
+    /// The top gets another opening.
+    fn neck(&mut self, neck: Neck, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        let Some(cut) = doc.wear.get("top").and_then(|w| w.cut) else { return };
+        doc.wear.recut("top", Cut { neck, ..cut });
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
     /// The fit's sliders show the character's.
     fn show_fits(&self, window: &mut Window, cx: &mut Context<Self>) {
         for (slot, name, state) in &self.fits {
-            let value = self.doc.wear.get(slot).and_then(|w| w.fit.get(name)).unwrap_or_default();
+            let value = sits(&self.doc.wear, slot, name);
             state.update(cx, |x, cx| x.set_value(value, window, cx));
         }
     }
@@ -1056,6 +1070,10 @@ impl CharacterView {
                 self.refit(two.0, name, value, cx);
                 self.let_go(cx);
             }
+            "neck" => match Neck::parse(arg) {
+                Some(n) => self.neck(n, window, cx),
+                None => return format!("no neck {arg}"),
+            },
             "fitting" => self.open_fit(SLOTS.iter().find(|s| s.0 == arg).map_or("top", |s| s.0), cx),
             "style" => match STYLES.iter().find(|s| s.0.eq_ignore_ascii_case(arg)) {
                 Some(s) => self.change(CharacterDoc { settings: self.doc.settings.styled(s.1), ..self.doc.clone() }, window, cx),
@@ -1403,14 +1421,24 @@ impl CharacterView {
     }
 
     /// How what is in a slot sits, while it is shown.
-    fn fit_rows(&self, slot: &'static str, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(worn) = self.doc.wear.get(slot).filter(|_| self.fitting.contains(&slot)) else { return vec![] };
-        let label = |name: &str| match name {
-            "loose" => "   Tight / loose",
-            "length" => "   Short / long",
-            _ => "   Lower / higher",
-        };
-        self.fits.iter().filter(|f| f.0 == slot).map(|(_, name, state)| self.slider_row(label(name), state, format!("{:+.0}", worn.fit.get(name).unwrap_or(0.0) * 100.0), cx).into_any_element()).collect()
+    fn fit_rows(&self, slot: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.fitting.contains(&slot) {
+            return vec![];
+        }
+        let mut rows: Vec<AnyElement> = vec![];
+        for (name, label, value) in self.doc.wear.sits(slot) {
+            if let Some((.., state)) = self.fits.iter().find(|f| f.0 == slot && f.1 == name) {
+                rows.push(self.slider_row(&format!("   {label}"), state, format!("{:+.0}", value * 100.0), cx).into_any_element());
+            }
+        }
+        if let Some(cut) = self.doc.wear.get(slot).and_then(|w| w.cut).filter(|_| slot == "top") {
+            let necks = Neck::ALL.iter().enumerate().map(|(i, (_, label, neck))| {
+                Button::new(("cv-neck", i)).ghost().xsmall().label(*label).selected(cut.neck == *neck).on_click(cx.listener(move |v, _, window, cx| v.neck(*neck, window, cx)))
+            });
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Neck");
+            rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(necks).into_any_element());
+        }
+        rows
     }
 
     /// A slot: what is in it, and its colour.
@@ -1444,7 +1472,15 @@ impl CharacterView {
                 }));
             }
             menu = menu.separator();
-            let (owed, free): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.needs_credit());
+            let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.is_cut());
+            if !own.is_empty() {
+                menu = menu.label("Cut to fit, with every control");
+                for x in own {
+                    menu = menu.item(choice(x.name.clone(), Some(&x.id)));
+                }
+                menu = menu.separator().label("As they were made");
+            }
+            let (owed, free): (Vec<_>, Vec<_>) = rest.into_iter().partition(|x| x.needs_credit());
             for x in free {
                 menu = menu.item(choice(x.name.clone(), Some(&x.id)));
             }
@@ -1872,6 +1908,17 @@ mod tests {
         assert_eq!(run(&v, "credits", cx), "");
         run(&v, "undo", cx);
         assert_eq!(wears(cx).len(), 6);
+        // What Wundur cuts has its own controls, and each is a step to undo.
+        run(&v, "wear top base_top", cx);
+        run(&v, "fit top sleeve 0.5", cx);
+        run(&v, "neck v", cx);
+        let cut = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get("top").and_then(|w| w.cut));
+        assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::V));
+        run(&v, "undo", cx);
+        assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::Crew));
+        run(&v, "undo", cx);
+        run(&v, "undo", cx);
+        assert_eq!(cut(cx), None);
         // An agent's change is a step of its own, saved with what the person had moved; what
         // else writes the file is taken in, and undo has what wasn't saved.
         run(&v, "set age 33", cx);

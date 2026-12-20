@@ -152,7 +152,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
 /// skeletons (Unity's Humanoid) measure how far a bone has turned from its rest, and the
 /// animations people have were made from a T. Each bone's own axes turn with it, so the
 /// animations in the file stay as they are.
-fn t_pose(m: &mut Model) {
+pub(crate) fn t_pose(m: &mut Model) {
     let joints = m.skins[0].joints.clone();
     let mut parent = vec![None; m.nodes.len()];
     m.nodes.iter().enumerate().for_each(|(i, n)| n.children.iter().for_each(|c| parent[*c] = Some(i)));
