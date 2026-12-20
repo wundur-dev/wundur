@@ -1,0 +1,704 @@
+//! The agent's hands on the character builder: `character_new`, `character_edit`,
+//! `character_view`, `character_options` and `show_character`.
+//!
+//! An agent and the person work on one character together. A change goes into the character's
+//! open tab (opened if need be), as a step the person can undo, and is saved; pictures are
+//! drawn from what the tab holds, sliders moved and not yet saved included. What the person
+//! changed since the agent last looked is told in every answer.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, EntityId, Global, WeakEntity, Window};
+use serde_json::{Map, Value, json};
+use wundur_human::body::limited;
+use wundur_human::wear::{credit_lines, credits, item, items};
+use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, is_clothes};
+use wundur_render::glam::Vec3;
+use wundur_render::view::{FrameSpec, Orbit};
+use wundur_render::{Look, View};
+
+use crate::agent_session::{AgentSession, SessionEvent};
+use crate::character_view::{CharacterView, Part, is_character};
+use crate::hooks::Reply;
+
+/// Pictures in one sheet, and across it.
+const MOST: usize = 8;
+const ACROSS: usize = 4;
+
+/// A tab with a character in it, the session it is beside, and its window.
+struct Open(WeakEntity<CharacterView>, EntityId, AnyWindowHandle);
+
+#[derive(Default)]
+struct OpenTabs(Vec<Open>);
+
+impl Global for OpenTabs {}
+
+/// A character's tab is made: the tools can find it.
+pub fn opened(view: WeakEntity<CharacterView>, session: EntityId, window: AnyWindowHandle, cx: &mut App) {
+    let tabs = &mut cx.default_global::<OpenTabs>().0;
+    tabs.retain(|t| t.0.upgrade().is_some());
+    tabs.push(Open(view, session, window));
+}
+
+/// The tabs `path` is open in, those beside `session` first; and whether there are such.
+fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>, AnyWindowHandle)>, bool) {
+    let all = cx.try_global::<OpenTabs>().map(|t| t.0.as_slice()).unwrap_or_default();
+    let mut found: Vec<_> = all.iter().filter_map(|t| Some((t.0.upgrade()?, t.1 == session, t.2))).filter(|t| t.0.read(cx).path == path).collect();
+    found.sort_by_key(|t| !t.1);
+    let own = found.first().is_some_and(|t| t.1);
+    (found.into_iter().map(|t| (t.0, t.2)).collect(), own)
+}
+
+/// Run one of the tools for a session's agent, and answer.
+pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Option<Reply>, cx: &mut App) {
+    let cwd = session.read(cx).cwd().to_path_buf();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // Opening the tab takes a turn of the window's, so what it is told comes after.
+        let begun = cx.update(|cx| begin(&session, &cwd, &tool, &args, cx));
+        let job = match begun {
+            Ok(path) => cx.update(|cx| act(&cwd, &tool, &args, path, session.entity_id(), cx)),
+            Err(e) => Err(e),
+        };
+        std::thread::spawn(move || {
+            let done = job.and_then(|job| finish(&cwd, &args, tool != "show_character", job));
+            let (text, error, picture) = match done {
+                Ok((text, picture)) => (text, false, picture),
+                Err(e) => (e, true, None),
+            };
+            let images = crate::tool_runs::images_as_content(picture.as_slice());
+            if let Some(reply) = reply {
+                reply.send(&json!({ "text": text, "error": error, "images": images }).to_string());
+            }
+        });
+    })
+    .detach();
+}
+
+/// What is left to do away from the window: facts and pictures.
+enum Job {
+    Say(String),
+    Tell { path: PathBuf, doc: Box<CharacterDoc>, panel: Option<Panel>, said: String },
+}
+
+/// What the person's tab is looking at.
+#[derive(Clone)]
+pub struct Panel {
+    pub orbit: Option<Orbit>,
+    pub face: bool,
+    pub clip: Option<(String, f32)>,
+    pub look: Look,
+    pub size: (u32, u32),
+}
+
+fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn flag(args: &Value, key: &str) -> Option<bool> {
+    args.get(key).and_then(|v| v.as_bool().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+}
+
+fn number(v: &Value) -> Option<f32> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).map(|x| x as f32).filter(|x| x.is_finite())
+}
+
+/// An object, or one written out as text (some agents send those).
+fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
+    let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(o)) => Ok(o.clone()),
+        Some(Value::String(s)) => serde_json::from_str(s).map_err(|_| wrong()),
+        _ => Err(wrong()),
+    }
+}
+
+fn resolve(cwd: &Path, given: &str) -> PathBuf {
+    match (given.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => cwd.join(given),
+    }
+}
+
+fn shown(cwd: &Path, p: &Path) -> String {
+    p.strip_prefix(cwd).unwrap_or(p).display().to_string()
+}
+
+/// The character a call names.
+fn named(cwd: &Path, args: &Value) -> Result<PathBuf, String> {
+    let given = text(args, "character").ok_or("Which character? Give its .character.json path as character.")?;
+    let path = resolve(cwd, given);
+    if !is_character(&path) {
+        return Err(format!("{given} isn't a .character.json file."));
+    }
+    if !path.is_file() {
+        return Err(format!("{given}: no such file. character_new makes one."));
+    }
+    Ok(path)
+}
+
+/// Where a new character goes: its name as a file in the project, or the path given.
+fn new_path(cwd: &Path, args: &Value) -> Result<PathBuf, String> {
+    let name = text(args, "name").ok_or("A new character needs a name.")?;
+    if is_character(Path::new(name)) {
+        return Ok(resolve(cwd, name));
+    }
+    let (folder, name) = name.rsplit_once('/').map_or((None, name), |(f, n)| (Some(f), n));
+    let slug: String = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
+    if slug.is_empty() {
+        return Err("A new character needs a name with letters or numbers in it.".into());
+    }
+    let dir = folder.map_or(cwd.to_path_buf(), |f| resolve(cwd, f));
+    Ok(dir.join(format!("{slug}.character.json")))
+}
+
+/// Make the file of a new character, and open the tab if it is wanted.
+fn begin(session: &Entity<AgentSession>, cwd: &Path, tool: &str, args: &Value, cx: &mut App) -> Result<PathBuf, String> {
+    if tool == "character_options" {
+        return Ok(PathBuf::new());
+    }
+    let path = if tool == "character_new" { new_path(cwd, args)? } else { named(cwd, args)? };
+    let show = match tool {
+        "character_new" | "character_edit" => flag(args, "show").unwrap_or(true),
+        "show_character" => true,
+        _ => false,
+    };
+    let (there, open) = tabs(&path, session.entity_id(), cx);
+    if tool == "character_new" {
+        if path.exists() && flag(args, "replace") != Some(true) {
+            return Err(format!("{} is already there: change it with character_edit, or pass replace: true to start it again.", shown(cwd, &path)));
+        }
+        let doc = changed(&CharacterDoc::default(), args, cwd, &path)?;
+        // One in a tab is replaced there, where it can be undone.
+        if there.is_empty() {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
+            }
+            doc.write(&path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+        }
+    } else if tool == "character_edit" && there.is_empty() {
+        // Nothing opens for a change that can't be made.
+        if flag(args, "undo") != Some(true) {
+            changed(&CharacterDoc::read(&path)?, args, cwd, &path)?;
+        }
+    }
+    // A tab that is there is brought forward only when that is asked for: the person may have
+    // gone on to something else.
+    if show && (!open || tool != "character_edit") {
+        session.update(cx, |_, cx| cx.emit(SessionEvent::ShowCharacter(path.clone())));
+    }
+    Ok(path)
+}
+
+/// Do what was asked, in the tab if there is one, else in the file.
+fn act(cwd: &Path, tool: &str, args: &Value, path: PathBuf, session: EntityId, cx: &mut App) -> Result<Job, String> {
+    if tool == "character_options" {
+        return options(cwd, args).map(Job::Say);
+    }
+    let undo = tool == "character_edit" && flag(args, "undo") == Some(true);
+    let change = matches!(tool, "character_new" | "character_edit") && !undo;
+    let (open, _) = tabs(&path, session, cx);
+    let Some((view, window)) = open.first().cloned() else {
+        if undo {
+            return Err("Nothing to undo: the character isn't open in a tab, and its steps are kept there.".into());
+        }
+        let old = CharacterDoc::read(&path)?;
+        let (doc, said) = if tool == "character_edit" {
+            let doc = changed(&old, args, cwd, &path)?;
+            doc.write(&path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+            let said = said_changes(&old, &doc);
+            (doc, said)
+        } else {
+            (old, String::new())
+        };
+        return Ok(Job::Tell { path, doc: Box::new(doc), panel: None, said });
+    };
+    let told = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| -> Result<_, String> {
+                v.sync(window, cx);
+                if let Some(e) = v.failed() {
+                    return Err(format!("Couldn't read {}: {e}", shown(cwd, &path)));
+                }
+                // What the person did meanwhile, which the agent hasn't seen.
+                let theirs = v.agent_saw().map(|saw| differences(saw, v.doc())).unwrap_or_default();
+                let old = v.doc().clone();
+                if undo {
+                    if !theirs.is_empty() {
+                        return Err(format!("Not undone: the person has changed the character since ({}). Set what you want changed instead.", theirs.join(", ")));
+                    }
+                    if !v.agent_undo(window, cx)? {
+                        return Err("Nothing of yours to undo: the last change is the person's, or there is none. Set what you want changed instead.".into());
+                    }
+                } else if change {
+                    let from = if tool == "character_new" { CharacterDoc::default() } else { old.clone() };
+                    let doc = changed(&from, args, cwd, &path)?;
+                    let what = differences(&old, &doc);
+                    v.agent_change(doc, what, window, cx)?;
+                } else if tool == "show_character" {
+                    turn(v, args, window, cx)?;
+                }
+                v.seen_by_agent();
+                let mut said = if tool == "character_new" { String::new() } else { said_changes(&old, v.doc()) };
+                if !theirs.is_empty() {
+                    said = format!("The person changed, since you last looked: {}.\n{said}", theirs.join(", "));
+                }
+                Ok((v.doc().clone(), v.panel_view(), said))
+            })
+        })
+        .map_err(|e| format!("Couldn't reach the character's tab: {e}"))??;
+    // The same character beside another session.
+    for (other, window) in open.into_iter().skip(1) {
+        let _ = cx.update_window(window, |_, window, cx| other.update(cx, |v, cx| v.sync(window, cx)));
+    }
+    let (doc, panel, mut said) = told;
+    if tool == "show_character" {
+        said.push_str("It is open in the person's character tab.\n");
+    }
+    Ok(Job::Tell { path, doc: Box::new(doc), panel: Some(panel), said })
+}
+
+/// Turn the person's tab as `show_character` asks.
+fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Context<CharacterView>) -> Result<(), String> {
+    if let Some(shot) = text(args, "view") {
+        match shot_of(shot)? {
+            Shot::Panel => {}
+            Shot::From { part, yaw, pitch, .. } => v.look_at(part, yaw, pitch, cx),
+        }
+    }
+    let time = args.get("time").and_then(number);
+    if let Some(name) = text(args, "animation") {
+        v.play_named(name, time, window, cx)?;
+    } else if time.is_some() {
+        return Err("time goes with animation: say which one.".into());
+    }
+    Ok(())
+}
+
+/// `from` with what a call asks for; nothing is changed if any of it can't be.
+fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), ..from.clone() } } else { from.clone() };
+    for (name, value) in object(args, "settings")? {
+        let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
+        let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
+        if value < s.min || value > s.max {
+            return Err(format!("{name} goes from {} to {}, not {value}.", s.min, s.max));
+        }
+        doc.settings.set(s.id, value);
+    }
+    let wear = object(args, "wear")?;
+    if let Some(slot) = wear.keys().find(|k| !SLOTS.iter().any(|s| s.0 == *k)) {
+        return Err(format!("There is nowhere called \"{slot}\" to wear something. There are: {}.", SLOTS.map(|s| s.0).join(", ")));
+    }
+    // What comes off first, so it can't take the place of what goes on.
+    let none = |v: &Value| v.is_null() || v.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("none"));
+    for (slot, _) in wear.iter().filter(|w| none(w.1)) {
+        doc.wear.put(slot, None);
+    }
+    let on: Vec<_> = wear.iter().filter(|w| !none(w.1)).collect();
+    let puts = |slot: &str| on.iter().any(|(s, v)| *s == slot && (v.is_string() || v.get("id").is_some()));
+    if puts("whole") && (puts("top") || puts("bottom")) {
+        return Err("Something for the whole body takes the place of a top and a bottom: wear one or the other.".into());
+    }
+    for (slot, v) in on {
+        if let Some(id) = v.as_str().or_else(|| v.get("id").and_then(Value::as_str)).map(str::trim) {
+            let found = item(slot, id).or_else(|| items().iter().find(|i| i.slot == *slot && i.name.eq_ignore_ascii_case(id)));
+            let found = found.ok_or_else(|| format!("There is no {slot} called \"{id}\". There are: {}.", items().iter().filter(|i| i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", ")))?;
+            if doc.wear.get(slot).is_none_or(|w| w.id != found.id) {
+                doc.wear.put(slot, Some(&found.id));
+            }
+        } else if !v.is_object() {
+            return Err(format!("{slot} needs an id, {{ id, color }}, or null for nothing."));
+        }
+        let Some(color) = v.get("color") else { continue };
+        if doc.wear.get(slot).is_none() {
+            return Err(format!("Nothing is worn as {slot} to give a colour to."));
+        }
+        let color = match color.as_str().map(str::trim) {
+            None if color.is_null() => None,
+            Some("original") => None,
+            given => Some(given.and_then(Color::parse).ok_or_else(|| format!("{slot}'s color must look like #3b2a20, or be \"original\"."))?),
+        };
+        doc.wear.paint(slot, color);
+    }
+    if let Some(given) = args.get("animations") {
+        doc.clips = match given.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(given) => {
+                let file = resolve(cwd, given);
+                if !file.is_file() {
+                    return Err(format!("{given}: no such file. animations is a GLB whose animations are for Mixamo's skeleton."));
+                }
+                let beside = path.parent().and_then(|d| file.strip_prefix(d).ok()).unwrap_or(&file);
+                Some(beside.to_string_lossy().into())
+            }
+        };
+    }
+    Ok(doc)
+}
+
+/// What differs, in words: `waist -0.20 → -0.35`.
+pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
+    let mut out = vec![];
+    for s in &SLIDERS {
+        let (a, b) = (old.settings.of(s.id), new.settings.of(s.id));
+        if a != b {
+            out.push(format!("{} {} → {}", s.id, value(a), value(b)));
+        }
+    }
+    for (slot, ..) in SLOTS {
+        let (a, b) = (old.wear.get(slot), new.wear.get(slot));
+        if a != b {
+            let say = |w: Option<wundur_human::doc::Worn>| w.map_or("nothing".to_string(), |w| worn(&w));
+            out.push(format!("{slot} {} → {}", say(a), say(b)));
+        }
+    }
+    if old.clips != new.clips {
+        out.push(format!("animations {}", new.clips.as_deref().unwrap_or("none")));
+    }
+    out
+}
+
+fn value(x: f32) -> String {
+    format!("{:.2}", x).trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn worn(w: &wundur_human::doc::Worn) -> String {
+    match w.color {
+        Some(c) => format!("{} {c}", w.id),
+        None => w.id.clone(),
+    }
+}
+
+fn said_changes(old: &CharacterDoc, new: &CharacterDoc) -> String {
+    let d = differences(old, new);
+    if d.is_empty() { String::new() } else { format!("Changed: {}.\n", d.join(", ")) }
+}
+
+/// The facts, and the pictures if any are wanted.
+fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Option<PathBuf>), String> {
+    let (path, doc, panel, said) = match job {
+        Job::Say(text) => return Ok((text, None)),
+        Job::Tell { path, doc, panel, said } => (path, doc, panel, said),
+    };
+    let mut human = Human::new(doc.settings);
+    human.dress(&doc.wear);
+    let mut out = said;
+    out.push_str(&format!("{}: {:.2} m tall, {} triangles.\n", shown(cwd, &path), human.height(), human.triangles()));
+    let moved: Vec<String> = SLIDERS.iter().filter(|s| doc.settings.of(s.id) != s.usual).map(|s| format!("{} {}", s.id, value(doc.settings.of(s.id)))).collect();
+    out.push_str(&format!("Sliders away from their usual: {}.\n", if moved.is_empty() { "none".into() } else { moved.join(", ") }));
+    let wears: Vec<String> = doc.wear.all().map(|w| format!("{} {}{}", w.slot, worn(&w), if item(w.slot, &w.id).is_none() { " (there is no such item: nothing is drawn)" } else { "" })).collect();
+    out.push_str(&format!("Wears: {}.\n", if wears.is_empty() { "nothing but the suit".into() } else { wears.join(", ") }));
+    let limits = limited(&doc.settings);
+    if !limits.held.is_empty() {
+        out.push_str(&format!("Held back, as this body can't go that far: {}.\n", limits.held.iter().map(|id| format!("{id} (drawn at {})", value(limits.settings.of(id)))).collect::<Vec<_>>().join(", ")));
+    }
+    for group in &limits.eased {
+        out.push_str(&format!("{group}: too many sliders far out together, so all are drawn eased off.\n"));
+    }
+    let owed = credits(&doc.wear);
+    if !owed.is_empty() {
+        out.push_str(&format!("Any game with this character in it must credit:\n{}", credit_lines(owed)));
+    }
+    // Turning the tab is for the person; the agent looks with the others.
+    let Some(shots) = shots(args)?.filter(|_| draws) else { return Ok((out.trim_end().into(), None)) };
+    let dir = path.parent().unwrap_or(cwd);
+    // The animation the call names, or for the person's own view the one in their tab.
+    let mut loaded = None;
+    let mut play = None;
+    let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
+    let wanted = text(args, "animation").map(|n| (n.to_string(), args.get("time").and_then(number))).or(in_panel.map(|(n, t)| (n, Some(t))));
+    if let Some((name, time)) = wanted {
+        let file = doc.clips_path(dir).ok_or("The character has no animations: give it some with character_edit's animations (a GLB).")?;
+        let clips = Clips::load(&file).map_err(|e| format!("Couldn't use {}: {e}", file.display()))?;
+        let list = clips.list();
+        let i = find_clip(&list, &name)?;
+        let time = time.unwrap_or(list[i].1 * 0.25).clamp(0.0, list[i].1);
+        out.push_str(&format!("Posed as in {} at {time:.2} of {:.2} s.\n", list[i].0, list[i].1));
+        (loaded, play) = (Some(clips), Some((i, time)));
+    }
+    human.paint();
+    let clip = loaded.as_ref().zip(play).map(|(c, (i, t))| (c, i, t));
+    let tall = args.get("size").and_then(number).unwrap_or(640.0).clamp(256.0, 1024.0) as u32;
+    let sheet = picture(&human, clip, &shots, panel.as_ref(), tall)?;
+    let own = cwd.join(".wundur");
+    std::fs::create_dir_all(own.join("looks")).map_err(|e| e.to_string())?;
+    if !own.join(".gitignore").exists() {
+        let _ = std::fs::write(own.join(".gitignore"), "*\n");
+    }
+    let stem = path.file_name().map(|n| n.to_string_lossy().to_lowercase().replace(".character.json", "")).unwrap_or_default();
+    let file = own.join("looks").join(format!("{stem}.character.png"));
+    sheet.save(&file).map_err(|e| format!("Couldn't save the picture: {e}"))?;
+    let names: Vec<String> = shots.iter().map(Shot::name).collect();
+    out.push_str(&format!("Picture {}: {}.", shown(cwd, &file), names.join(", ")));
+    Ok((out, Some(file)))
+}
+
+/// The animation a name means: all of it, else part of it.
+pub fn find_clip(list: &[(String, f32)], name: &str) -> Result<usize, String> {
+    let want = name.to_lowercase();
+    let at = list.iter().position(|c| c.0.to_lowercase() == want).or_else(|| list.iter().position(|c| c.0.to_lowercase().contains(&want)));
+    at.ok_or_else(|| format!("There is no animation \"{name}\". There are: {}.", list.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Shot {
+    /// As the person's tab has it.
+    Panel,
+    From { part: Part, yaw: f32, pitch: f32, name: String },
+}
+
+impl Shot {
+    fn name(&self) -> String {
+        match self {
+            Shot::Panel => "as the person sees it".into(),
+            Shot::From { name, .. } => name.clone(),
+        }
+    }
+}
+
+/// `front`, `face`, `face left`, `legs back`, `panel`.
+fn shot_of(given: &str) -> Result<Shot, String> {
+    let name = given.trim().to_lowercase();
+    if name == "panel" {
+        return Ok(Shot::Panel);
+    }
+    let (first, rest) = name.split_once(' ').unwrap_or((&name, ""));
+    let (part, view) = match Part::parse(first) {
+        Some(p) => (p, rest.trim()),
+        None => (Part::Body, name.as_str()),
+    };
+    let wrong = || format!("\"{given}\" isn't a view. A view is front, left, right, back, three-quarter, back-three-quarter or top, alone or after a part ({}): \"face\", \"face left\", \"legs back\". Or panel: as the person's tab has it.", Part::ALL.map(Part::name).join(", "));
+    let (yaw, pitch) = match if view.is_empty() { View::Front } else { View::parse(view).ok_or_else(wrong)? } {
+        View::Front => (0.0, 2.0),
+        View::Left => (90.0, 2.0),
+        View::Right => (270.0, 2.0),
+        View::Back => (180.0, 2.0),
+        View::ThreeQuarter => (35.0, 8.0),
+        View::BackThreeQuarter => (215.0, 8.0),
+        View::Top => (0.0, 80.0),
+        View::Bottom => return Err(wrong()),
+    };
+    Ok(Shot::From { part, yaw, pitch, name })
+}
+
+/// The views a call asks for. None: no picture.
+fn shots(args: &Value) -> Result<Option<Vec<Shot>>, String> {
+    let given: Vec<String> = match args.get("views") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(v) => v.as_str().unwrap_or_default().split(',').map(str::to_string).collect(),
+    };
+    let given: Vec<&str> = given.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if given == ["none"] {
+        return Ok(None);
+    }
+    if given.len() > MOST {
+        return Err(format!("At most {MOST} views at a time."));
+    }
+    let given = if given.is_empty() { vec!["front", "three-quarter", "back", "face"] } else { given };
+    given.into_iter().map(shot_of).collect::<Result<_, _>>().map(Some)
+}
+
+/// The shots side by side, `tall` pixels each.
+fn picture(human: &Human, clip: Option<(&Clips, usize, f32)>, shots: &[Shot], panel: Option<&Panel>, tall: u32) -> Result<image::RgbImage, String> {
+    let wide = tall * 4 / 5;
+    let (across, down) = (shots.len().min(ACROSS) as u32, shots.len().div_ceil(ACROSS) as u32);
+    let mut sheet = image::RgbImage::from_pixel(across * wide, down * tall, image::Rgb([150, 152, 156]));
+    let mut r = crate::model_view::renderer();
+    let scene = human.pose(clip);
+    for (n, shot) in shots.iter().enumerate() {
+        let (orbit, part, look, w, h) = match shot {
+            Shot::From { part, yaw, pitch, .. } => (part.orbit(human.height(), *yaw, *pitch), *part, Look { floor: true, ..Default::default() }, wide, tall),
+            Shot::Panel => {
+                let p = panel.ok_or("The character isn't open in a tab, so there is no panel view: show_character opens it.")?;
+                // Its own shape, as large as fits.
+                let (pw, ph) = (p.size.0.max(1) as f32, p.size.1.max(1) as f32);
+                let k = (wide as f32 / pw).min(tall as f32 / ph);
+                (p.orbit, if p.face { Part::Face } else { Part::Body }, p.look, ((pw * k) as u32).max(1), ((ph * k) as u32).max(1))
+            }
+        };
+        let (yaw, pitch) = if let Shot::From { yaw, pitch, .. } = shot { (*yaw, *pitch) } else { crate::character_view::HOME };
+        let mut seen = orbit.unwrap_or_else(|| Orbit::fit(&human.pose(None), yaw, pitch, w as f32 / h as f32));
+        if clip.is_some() {
+            seen.target += part.moved(human, &scene);
+        }
+        let img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: w, height: h, look, best: true });
+        let (x0, y0) = ((n % ACROSS) as u32 * wide + (wide - w) / 2, (n / ACROSS) as u32 * tall + (tall - h) / 2);
+        for (x, y, p) in img.enumerate_pixels() {
+            sheet.put_pixel(x0 + x, y0 + y, image::Rgb([p[0], p[1], p[2]]));
+        }
+    }
+    Ok(sheet)
+}
+
+/// What there is to choose from.
+fn options(cwd: &Path, args: &Value) -> Result<String, String> {
+    let what = text(args, "what").unwrap_or("all");
+    let mut out = String::new();
+    if matches!(what, "all" | "sliders") {
+        let mut group = "";
+        for s in &SLIDERS {
+            if s.group != group {
+                group = s.group;
+                out.push_str(&format!("\n{group} (slider, from to, usual: what it is)\n"));
+            }
+            out.push_str(&format!("{} {} to {}, {}: {}\n", s.id, s.min, s.max, s.usual, s.label));
+        }
+    }
+    if what == "animations" {
+        let path = named(cwd, args)?;
+        let file = CharacterDoc::read(&path)?.clips_path(path.parent().unwrap_or(cwd)).ok_or("The character has no animations: give it some with character_edit's animations (a GLB).")?;
+        let clips = Clips::load(&file).map_err(|e| format!("Couldn't use {}: {e}", file.display()))?;
+        return Ok(clips.list().iter().map(|(n, s)| format!("{n} ({s:.2} s)\n")).collect());
+    }
+    for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {
+        let note = if is_clothes(slot) { "usual: nothing; color: its own unless given" } else { "color: a hair colour, brows follow the hair" };
+        out.push_str(&format!("\n{label}: wear.{slot} ({note})\n"));
+        for i in items().iter().filter(|i| i.slot == *slot) {
+            out.push_str(&format!("{}: {}{}{}\n", i.id, i.name, if i.id == *usual { " (usual)" } else { "" }, if i.needs_credit() { format!(" [must credit {}, {}]", i.author, i.licence) } else { String::new() }));
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("what is all, sliders, wear, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
+    }
+    Ok(out.trim().into())
+}
+
+impl Part {
+    pub const ALL: [Part; 6] = [Part::Body, Part::Face, Part::Upper, Part::Legs, Part::Hand, Part::Feet];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Body => "body",
+            Part::Face => "face",
+            Part::Upper => "upper",
+            Part::Legs => "legs",
+            Part::Hand => "hand",
+            Part::Feet => "feet",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Part> {
+        match s {
+            "head" => Some(Part::Face),
+            "torso" | "chest" => Some(Part::Upper),
+            "hands" => Some(Part::Hand),
+            _ => Part::ALL.into_iter().find(|p| p.name() == s),
+        }
+    }
+
+    /// Framed on someone this tall, standing. None: all of them, fitted.
+    pub fn orbit(self, height: f32, yaw: f32, pitch: f32) -> Option<Orbit> {
+        let (target, distance) = match self {
+            Part::Body => return None,
+            Part::Face => (Vec3::new(0.0, height - 0.12, 0.03), 0.95),
+            Part::Upper => (Vec3::new(0.0, height * 0.76, 0.0), height * 1.25),
+            Part::Legs => (Vec3::new(0.0, height * 0.27, 0.0), height * 1.3),
+            // Its left, where the arm hangs.
+            Part::Hand => (Vec3::new(height * 0.272, height * 0.585, 0.04), 0.8),
+            Part::Feet => (Vec3::new(0.0, height * 0.05, 0.05), 1.1),
+        };
+        Some(Orbit { yaw, pitch, distance, target })
+    }
+
+    /// How far an animation has carried it from where it is standing.
+    pub fn moved(self, human: &Human, scene: &wundur_render::pose::Scene) -> Vec3 {
+        let joint = match self {
+            Part::Body | Part::Feet => None,
+            Part::Face => Some("mixamorig:Head"),
+            Part::Upper => Some("mixamorig:Spine2"),
+            Part::Legs => Some("mixamorig:Hips"),
+            Part::Hand => Some("mixamorig:LeftHand"),
+        };
+        match joint.and_then(|j| human.joint(j)) {
+            Some(j) => scene.world[j + 1].w_axis.truncate() - human.rest()[j].at,
+            None => Vec3::new(scene.center().x, 0.0, scene.center().z),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn try_change(from: &CharacterDoc, args: Value) -> Result<CharacterDoc, String> {
+        changed(from, &args, Path::new("/p"), Path::new("/p/a.character.json"))
+    }
+
+    #[test]
+    fn a_change_is_made_whole_or_not_at_all_and_errors_name_what_there_is() {
+        let d = CharacterDoc::default();
+        let a = try_change(&d, json!({ "settings": { "age": "40", "Skin tone": 0.8 }, "wear": { "hair": { "id": "bob01", "color": "#804020" }, "lashes": null, "top": "janexx_old_female_sweater" } })).unwrap();
+        assert_eq!((a.settings.of("age"), a.settings.of("tone")), (40.0, 0.8));
+        let said = differences(&d, &a);
+        assert_eq!(said[..2], ["age 25 → 40", "tone 1 → 0.8"]);
+        assert_eq!(said[3..], ["lashes eyelashes01 #181210 → nothing", "hair ponytail01 #4a3021 → bob01 #804020", "top nothing → janexx_old_female_sweater"]);
+        // Brows go with the hair.
+        assert!(said[2].starts_with("brows eyebrow001") && said[2].ends_with("#603018"), "{}", said[2]);
+        // A colour alone; its own colours again; a whole-body piece after the top comes off.
+        let b = try_change(&a, json!({ "wear": { "top": { "color": "#102030" } } })).unwrap();
+        assert_eq!(b.wear.get("top").unwrap().color.unwrap().to_string(), "#102030");
+        assert_eq!(try_change(&b, json!({ "wear": { "top": { "color": "original" } } })).unwrap(), a);
+        let c = try_change(&b, json!({ "wear": { "whole": "male_worksuit01", "top": null } })).unwrap();
+        assert!(c.wear.get("top").is_none() && c.wear.get("whole").is_some());
+        // As text, the usual value again, and back to the start.
+        assert_eq!(try_change(&a, json!({ "settings": "{\"age\": null, \"tone\": 1}", "reset": false })).unwrap().settings, d.settings);
+        assert_eq!(try_change(&c, json!({ "reset": true })).unwrap(), d);
+        for (args, says) in [
+            (json!({ "settings": { "wings": 1 } }), "waist"),
+            (json!({ "settings": { "age": 12 } }), "18 to 90"),
+            (json!({ "settings": { "waist": "thin" } }), "number"),
+            (json!({ "wear": { "hat": "cap" } }), "shoes"),
+            (json!({ "wear": { "hair": "wig99" } }), "bob01"),
+            (json!({ "wear": { "hair": { "color": "red" } } }), "#3b2a20"),
+            (json!({ "wear": { "shoes": { "color": "#102030" } } }), "Nothing is worn"),
+            (json!({ "wear": { "whole": "male_worksuit01", "top": "janexx_old_female_sweater" } }), "one or the other"),
+            (json!({ "animations": "gone.glb" }), "no such file"),
+            (json!({ "settings": [1] }), "object"),
+        ] {
+            let e = try_change(&d, args).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+    }
+
+    #[test]
+    fn names_make_files_and_views_are_read() {
+        let at = |name: &str| new_path(Path::new("/p"), &json!({ "name": name })).map(|p| p.display().to_string());
+        assert_eq!(at("Captain Ada!").unwrap(), "/p/captain-ada.character.json");
+        assert_eq!(at("chars/Ada").unwrap(), "/p/chars/ada.character.json");
+        assert_eq!(at("chars/Ada.character.json").unwrap(), "/p/chars/Ada.character.json");
+        assert!(at("!!").is_err() && at(" ").is_err());
+        assert!(matches!(shot_of("Face left").unwrap(), Shot::From { part: Part::Face, yaw: 90.0, .. }));
+        assert!(matches!(shot_of("three-quarter").unwrap(), Shot::From { part: Part::Body, yaw: 35.0, .. }));
+        assert_eq!(shot_of("panel").unwrap(), Shot::Panel);
+        assert!(shot_of("elbow").unwrap_err().contains("feet"));
+        assert_eq!(shots(&json!({ "views": "none" })).unwrap(), None);
+        assert_eq!(shots(&json!({ "views": ["front", "face"] })).unwrap().unwrap().len(), 2);
+        assert_eq!(shots(&json!({})).unwrap().unwrap().len(), 4);
+        let list = [("Walk_Fast".to_string(), 1.0), ("Walk".to_string(), 1.0)];
+        assert_eq!((find_clip(&list, "walk"), find_clip(&list, "fast")), (Ok(1), Ok(0)));
+        assert!(find_clip(&list, "jump").unwrap_err().contains("Walk_Fast"));
+    }
+
+    #[test]
+    fn the_answer_has_the_facts_the_credits_and_a_picture() {
+        let cwd = std::env::temp_dir().join(format!("wundur-character-tools-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let doc = try_change(&CharacterDoc::default(), json!({ "settings": { "weight": 0.0, "waist": -1 }, "wear": { "top": "janexx_old_female_sweater" } })).unwrap();
+        let job = |panel| Job::Tell { path: cwd.join("ada.character.json"), doc: Box::new(doc.clone()), panel, said: String::new() };
+        let (text, pic) = finish(&cwd, &json!({ "views": "front, face, legs back, hand, feet", "size": 256 }), true, job(None)).unwrap();
+        assert!(text.contains("ada.character.json: 1.") && text.contains("waist (drawn at") && text.contains("janexx") && text.contains("CC BY"), "{text}");
+        assert_eq!(image::image_dimensions(pic.unwrap()).unwrap(), (4 * 204, 512));
+        assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
+        let panel = Panel { orbit: None, face: false, clip: None, look: Look::default(), size: (800, 400) };
+        assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
+        assert!(finish(&cwd, &json!({ "animation": "walk" }), true, job(None)).unwrap_err().contains("no animations"));
+        assert_eq!(finish(&cwd, &json!({ "views": "none" }), true, job(None)).unwrap().1, None);
+        let _ = std::fs::remove_dir_all(&cwd);
+        let all = options(&cwd, &json!({})).unwrap();
+        assert!(all.contains("age 18 to 90, 25: Age") && all.contains("ponytail01") && all.contains("must credit"));
+        assert!(!options(&cwd, &json!({ "what": "hair" })).unwrap().contains("janexx_old_female_sweater"));
+        assert!(options(&cwd, &json!({ "what": "wings" })).unwrap_err().contains("sliders"));
+    }
+}

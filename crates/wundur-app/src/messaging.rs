@@ -138,6 +138,9 @@ pub fn tool_call(session: Entity<AgentSession>, call: Call, cx: &mut App) {
             });
             return;
         }
+        "character_new" | "character_edit" | "character_view" | "character_options" | "show_character" => {
+            return crate::character_tools::call(session, tool, args, call.reply, cx);
+        }
         // Drawn off the UI thread; answered when the picture is made.
         "look_at_model" => {
             let cwd = session.read(cx).cwd().to_path_buf();

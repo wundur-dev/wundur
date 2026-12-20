@@ -106,6 +106,8 @@ pub enum SessionEvent {
     ShowModel(PathBuf, Option<String>),
     /// Open a sprite sheet (its JSON) in the sheet view (`pack_sprites`, `show_sprite_sheet`).
     ShowSprites(PathBuf),
+    /// Open a character in the character builder, or bring its tab forward.
+    ShowCharacter(PathBuf),
     /// The last turn was undone and taken out of the conversation: the person's message, to
     /// put back in the message box.
     Undone(Option<String>),

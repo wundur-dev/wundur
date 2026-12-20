@@ -124,6 +124,7 @@ Its tools:\n\
 - list_sessions, send_message: reach the person's other open sessions (other agents, other folders); the person sees every message and may have to allow it.\n\
 - look_at_model: look at 3D models (GLB/glTF) yourself, from fixed angles, several side by side, with their facts and warnings; check every model you make or change with it. show_model: open one in the person's model viewer.\n\
 - voxel_new, voxel_edit, voxel_script, voxel_view, voxel_export: build a game asset from voxels with shape ops or a short script (props, kits, weapons, towers), look at it as you go, and write it as a low-poly GLB.\n\
+- character_new, character_edit, character_view, character_options, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change.\n\
 - pack_sprites: cut the sprites out of a sheet (one you made, with a plain or transparent background) and pack them into a game-ready sheet with its JSON; it opens for the person. show_sprite_sheet: open an existing sheet.\n\
 - The person's tool packs (make_image, edit_image, model_from_*, rig_model, music, sound_effect, voice_line and others) make game assets and more: search for them when a task needs one.\n\
 - ask_to_choose: when the person should pick between pictures or models you made (variants, an edit and its original), or confirm one, show them with this rather than describing them or asking in text. Ask when it is a matter of their taste or you are unsure; skip it when they said to just go ahead.\n\
@@ -247,6 +248,80 @@ fn tools() -> Value {
                     "animation": { "type": "string", "description": "An animation to play as it opens (part of its name, e.g. walk)." },
                 },
                 "required": ["model"],
+            },
+        },
+        {
+            "name": "character_new",
+            "description": "Make a realistic human for a game: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage and skin, and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. Not exported as a GLB yet. Answers with the facts and pictures.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "The character's name (\"Ada\" makes ada.character.json in the project; \"characters/Ada\" in a folder), or a .character.json path." },
+                    "settings": { "type": "object", "description": "Sliders by id, like { \"age\": 40, \"waist\": -0.3 }; those left out have their usual value." },
+                    "wear": { "type": "object", "description": "What goes in each slot (brows, lashes, hair, top, bottom, whole, shoes): an item's id, { id, color: \"#rrggbb\" }, or null for nothing. whole takes the place of top and bottom." },
+                    "replace": { "type": "boolean", "description": "Start again a character that is already there." },
+                    "show": { "type": "boolean", "description": "Open it in the person's tab (default true)." },
+                    "views": { "type": "string", "description": "Pictures to answer with, as in character_view; none for no picture." },
+                },
+                "required": ["name"],
+            },
+        },
+        {
+            "name": "character_edit",
+            "description": "Change a character. The change shows at once in the person's tab (opened if it isn't), is saved along with whatever they had moved, and is one step they can undo. Give only what changes. If any of it can't be done, nothing is. The answer says what changed, what the person changed since you last looked (keep it unless asked otherwise), what the body held back, the credits a game must give, and shows pictures, so there is no need for character_view after it. Work in small steps: shape the body, then the face, then hair and clothes, and look each time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character": { "type": "string", "description": "The .character.json path." },
+                    "settings": { "type": "object", "description": "Sliders to set, by id, like { \"jaw\": 0.4, \"freckles\": 0.6 }: the new value, not how much to add. null: back to usual." },
+                    "wear": { "type": "object", "description": "Slots to change: an item's id, { id, color }, { color } to recolour what is there (\"original\": the colours it was made in), or null for nothing." },
+                    "animations": { "type": "string", "description": "A GLB with animations for Mixamo's skeleton, for them to play." },
+                    "reset": { "type": "boolean", "description": "Start from the usual sliders, hair and clothes, then apply the rest." },
+                    "undo": { "type": "boolean", "description": "Take back your last change instead. Refused if the person has changed something since." },
+                    "show": { "type": "boolean", "description": "Open it in the person's tab if it isn't (default true)." },
+                    "views": { "type": "string", "description": "Pictures to answer with, as in character_view: pick what the change shows in (\"face, face left\" for a nose). none for no picture." },
+                },
+                "required": ["character"],
+            },
+        },
+        {
+            "name": "character_view",
+            "description": "Look at a character as it stands now, with what the person moved and hasn't saved: pictures from the angles you name, and its facts (height, triangles, sliders, what is worn, credits). With an animation it is drawn in the middle of it, which shows a joint that bends badly or cloth that goes through.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character": { "type": "string", "description": "The .character.json path." },
+                    "views": { "type": "string", "description": "Up to 8, comma-separated: front, left, right, back, three-quarter, back-three-quarter, top; a part alone or with one of those: face, upper, legs, hand, feet (\"face left\", \"legs back\"); panel: exactly what the person's tab shows. Default: front, three-quarter, back, face." },
+                    "animation": { "type": "string", "description": "Pose it from this animation (its name or part of it)." },
+                    "time": { "type": "number", "description": "Seconds into the animation (default a quarter of the way)." },
+                    "size": { "type": "integer", "description": "Pixels tall per picture (256 to 1024, default 640)." },
+                },
+                "required": ["character"],
+            },
+        },
+        {
+            "name": "character_options",
+            "description": "What a character can be made of: every slider with its range, and every item to wear by slot, with which must be credited in a game that uses them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "what": { "type": "string", "description": "all (default), sliders, wear, one slot (hair, top, shoes...), or animations (those of the character given)." },
+                    "character": { "type": "string", "description": "For animations: the .character.json path." },
+                },
+            },
+        },
+        {
+            "name": "show_character",
+            "description": "Bring a character's tab forward for the person and turn it to what you are talking about: a close-up, an angle, an animation. They can turn it themselves afterwards.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character": { "type": "string", "description": "The .character.json path." },
+                    "view": { "type": "string", "description": "What to look at: one view, as in character_view (\"face\", \"back\", \"legs left\")." },
+                    "animation": { "type": "string", "description": "Play this animation (its name or part of it); none to stand still." },
+                    "time": { "type": "number", "description": "Stop at this many seconds into it instead of playing." },
+                },
+                "required": ["character"],
             },
         },
         {
@@ -464,6 +539,12 @@ fn call(socket: &str, token: &str, tool: &str, arguments: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agents cut longer instructions off.
+    #[test]
+    fn the_instructions_fit() {
+        assert!(INSTRUCTIONS.chars().count() <= 4096, "{}", INSTRUCTIONS.chars().count());
+    }
 
     #[test]
     fn a_long_tool_of_the_persons_gets_longer_than_the_default() {
