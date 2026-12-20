@@ -355,6 +355,23 @@ mod tests {
         let worst = ends.pos.iter().step_by(40).map(off).fold(0.0, f32::max);
         assert!(worst < 0.015, "{worst}");
 
+        // The fingers too, to their ends.
+        let live = human.world(&clips.pose(&human, walk, 0.5));
+        for n in human.joint_names().filter(|n| n.contains("Hand")) {
+            let i = human.joint(n).unwrap();
+            let moves = |name: &str, at: Vec3| there[m.node(name).unwrap()].w_axis.truncate().distance(at);
+            assert!(moves(n, live[i].0) < 0.02, "{n}");
+            let hand = human.joint(&n[..n.find("Hand").unwrap() + 4]).unwrap();
+            let p = human.parent(i).filter(|_| i != hand);
+            if let Some(p) = p {
+                // How it is bent on the bone before it, from the T it rests in.
+                let name = |j: usize| human.joint_names().nth(j).unwrap();
+                let turn = |j: usize| wundur_render::glam::Quat::from_mat4(&there[m.node(name(j)).unwrap()]);
+                let (file, tab) = (turn(p).inverse() * turn(i), live[p].1.inverse() * live[i].1);
+                assert!(file.angle_between(tab).to_degrees() < 1.0, "{n}: {}", file.angle_between(tab).to_degrees());
+            }
+        }
+
         // It rests in a T, its soles on the floor.
         let rest = wundur_render::pose::world_at(&m, usize::MAX, 0.0);
         let at = |n: &str| rest[m.node(&format!("mixamorig:{n}")).unwrap()].w_axis.truncate();

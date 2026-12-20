@@ -2,7 +2,7 @@
 //! makes `clips.bin` (read by `src/clips.rs`) from the free part of Quaternius's Universal
 //! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and
 //! three made here: a reach overhead from its idle, a relaxed idle, and upright sitting from
-//! its sitting.
+//! its sitting. Its hands are fists wherever nobody set them: those are let go (see `loose`).
 
 use std::io::Write;
 use std::path::Path;
@@ -61,6 +61,32 @@ const LIST: [(&str, &str); 43] = [
     ("A_TPose", "T-pose"),
 ];
 
+/// How far a middle finger is bent at most in a clip, all its joints together, in degrees: left
+/// and right. None: as it was made.
+fn loose(clip: &str) -> [Option<f32>; 2] {
+    match clip {
+        // Fists and grips that are meant, and fingers that say something.
+        "Jab" | "Cross punch" | "Hit in the chest" | "Hit in the head" | "Drive" | "Push" | "Talking" | "Sitting, talking" | "T-pose" => [None; 2],
+        c if c.starts_with("Pistol") || c.starts_with("Sword") => [None; 2],
+        "Hold a torch" => [None, Some(60.0)],
+        "Jog" => [Some(110.0); 2],
+        "Sprint" => [Some(130.0); 2],
+        "Interact" | "Pick up" | "Kneel and fix" => [Some(110.0); 2],
+        c if c.starts_with("Spell") => [Some(100.0); 2],
+        _ => [Some(60.0); 2],
+    }
+}
+
+/// Whether a closed hand in a clip is to hit with.
+fn fists(clip: &str) -> bool {
+    matches!(clip, "Jab" | "Cross punch" | "Hit in the chest" | "Hit in the head")
+}
+
+/// Which way a thumb's bones point, of a left hand along X with its palm down: beside the index
+/// finger as a hand hangs, and across closed fingers.
+const HANGS: [Vec3; 3] = [Vec3::new(0.82, -0.3, 0.49), Vec3::new(0.92, -0.3, 0.25), Vec3::new(0.95, -0.3, -0.02)];
+const FIST: [Vec3; 3] = [Vec3::new(0.62, -0.58, 0.53), Vec3::new(0.74, -0.56, -0.37), Vec3::new(0.25, 0.02, -0.97)];
+
 fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -89,12 +115,65 @@ fn main() {
     // Anything over the first bone stays as it is, in that bone.
     let locals = |world: &[Mat4]| -> Vec<Mat4> { order.iter().zip(&up).map(|(o, p)| p.map_or(world[*o], |p| world[order[p]].inverse() * world[*o])).collect() };
     let hips = named("pelvis");
+    // Where the skin was bound.
+    let bound: Vec<Mat4> = order.iter().map(|o| skin.inverse_bind[skin.joints.iter().position(|j| j == o).unwrap()].inverse()).collect();
+    let facing: Vec<Quat> = bound.iter().map(|b| b.to_scale_rotation_translation().1).collect();
+    // Bring a finger some of the way to where each of its bones is turned so in the hand.
+    let shape = |l: &mut [Mat4], finger: &str, side: &str, turned: [Quat; 3], much: f32| {
+        let mut above = facing[named(&format!("hand_{side}"))];
+        for (j, q) in turned.into_iter().enumerate() {
+            let i = named(&format!("{finger}_0{}_{side}", j + 1));
+            let now = (q * facing[i]).normalize();
+            let (_, was, at) = l[i].to_scale_rotation_translation();
+            l[i] = Mat4::from_rotation_translation(was.slerp((above.inverse() * now).normalize(), much).normalize(), at);
+            above = now;
+        }
+    };
+    // A thumb's bones pointing these ways, on a hand that points along X with its palm down.
+    let thumb = |side: &str, ways: [Vec3; 3]| -> [Quat; 3] {
+        let at = [1, 2, 3].map(|j| bound[named(&format!("thumb_0{j}_{side}"))].w_axis.truncate());
+        let was = [at[1] - at[0], at[2] - at[1], at[2] - at[1]];
+        let out = if side == "l" { Vec3::ONE } else { Vec3::new(-1.0, 1.0, 1.0) };
+        std::array::from_fn(|j| Quat::from_rotation_arc(was[j].normalize(), (ways[j] * out).normalize()))
+    };
+    let hands = |clip: &str, l: &mut [Mat4]| {
+        for (side, most) in ["l", "r"].into_iter().zip(loose(clip)) {
+            let bent = |l: &[Mat4], finger: &str| -> [(usize, Quat, Quat); 3] {
+                [1, 2, 3].map(|j| {
+                    let i = named(&format!("{finger}_0{j}_{side}"));
+                    let flat = (facing[up[i].unwrap()].inverse() * facing[i]).normalize();
+                    (i, flat, (flat.inverse() * l[i].to_scale_rotation_translation().1).normalize())
+                })
+            };
+            let total = |b: &[(usize, Quat, Quat); 3]| b.iter().map(|q| q.2.angle_between(Quat::IDENTITY).to_degrees()).sum::<f32>();
+            let closed = total(&bent(l, "middle"));
+            if fists(clip) {
+                // Closed on the palm, with the thumb across the outside.
+                let much = smooth(150.0, 220.0, closed);
+                let turn = |d: f32| Quat::from_rotation_z(if side == "l" { -d } else { d }.to_radians());
+                for finger in ["index", "middle", "ring", "pinky"] {
+                    shape(l, finger, side, [86.0, 180.0, 238.0].map(turn), much);
+                }
+                shape(l, "thumb", side, thumb(side, FIST), much);
+            }
+            let Some(most) = most else { continue };
+            for (finger, k) in [("index", 0.8), ("middle", 1.0), ("ring", 1.1), ("pinky", 1.2)] {
+                let b = bent(l, finger);
+                let left = (most * k / total(&b).max(1.0)).min(1.0);
+                for (i, flat, q) in b {
+                    l[i] = Mat4::from_rotation_translation(flat * Quat::IDENTITY.slerp(q, left), l[i].w_axis.truncate());
+                }
+            }
+            shape(l, "thumb", side, thumb(side, HANGS), smooth(60.0, 150.0, closed));
+        }
+    };
     let mut out: Vec<u8> = vec![];
     let mut clips = vec![];
     let mut put = |name: &str, frames: Vec<Vec<Mat4>>| {
         clips.push((name.to_string(), frames.len()));
         let mut last = vec![Quat::IDENTITY; order.len()];
-        for f in frames {
+        for mut f in frames {
+            hands(name, &mut f);
             for (l, q) in f.iter().zip(&mut last) {
                 let (_, mut r, _) = l.to_scale_rotation_translation();
                 if r.dot(*q) < 0.0 {
@@ -110,8 +189,6 @@ fn main() {
         let i = m.animations.iter().position(|a| a.name == clip).unwrap_or_else(|| panic!("{clip}"));
         (0..=(m.animations[i].duration * FPS).round() as usize).map(|f| locals(&world_at(&m, i, f as f32 / FPS))).collect()
     };
-    // Where the skin was bound.
-    let bound: Vec<Mat4> = order.iter().map(|o| skin.inverse_bind[skin.joints.iter().position(|j| j == o).unwrap()].inverse()).collect();
     let world = |l: &[Mat4]| {
         let mut w = vec![Mat4::IDENTITY; l.len()];
         (0..l.len()).for_each(|i| w[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]) * l[i]);
@@ -197,9 +274,7 @@ fn main() {
                         set(&mut l, named(&format!("{finger}_0{}_{s}", j + 1)), palm * z(-curl * side));
                     }
                 }
-                for (j, by) in [4.0, 10.0, 16.0].iter().enumerate() {
-                    set(&mut l, named(&format!("thumb_0{}_{s}", j + 1)), palm * x(by * 0.8) * z(-by * side * 0.6));
-                }
+                shape(&mut l, "thumb", s, thumb(s, HANGS), 1.0);
             }
             l
         }).collect()
