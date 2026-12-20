@@ -68,7 +68,17 @@ Added 2026-12-20: 10 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
 - Brows take a darker shade of the hair's colour until they are given their own.
 - In the file: `"wear": { "hair": { "id": "braid01", "color": "#211c1d" }, "lashes": null }`.
 
+## Skin details
+
+Added 2026-12-20: wrinkles, freckles and how dark they are, moles, blush and tired eyes
+(`examples/pack_skin.rs`, `src/skin.rs`), laid on the mixed skin and never on the suit.
+
+- Wrinkles are what MakeHuman's CC0 old skins have that the young ones haven't, kept as light
+  and dark so they suit any skin. They come with age from 35; the slider adds or takes away.
+- Freckles and moles are made by us: a fixed list with a rank each, so a slider adds to the
+  ones already there.
+- They are painted, with no shape under them: light doesn't catch in a wrinkle.
+
 ## Later, in order
 
-Clothes with credits; skin details (wrinkles from the CC0 middle-aged and old skins, freckles,
-moles, blush); a man's body; GLB export; FBX export (tested in Unity); agent tools.
+Clothes with credits; a man's body; GLB export; FBX export (tested in Unity); agent tools.

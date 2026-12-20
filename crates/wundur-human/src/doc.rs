@@ -44,7 +44,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 44;
+const COUNT: usize = 50;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -96,6 +96,13 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Heritage and skin", "asian", "Asian", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "caucasian", "Caucasian", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "tone", "Skin tone", 0.55, 1.35, 1.0),
+    // Skin details
+    scale("Skin details", "wrinkles", "Wrinkles", -1.0, 1.0, 0.0),
+    scale("Skin details", "freckles", "Freckles", 0.0, 1.0, 0.0),
+    scale("Skin details", "freckle_shade", "Freckle darkness", 0.0, 1.0, 0.5),
+    scale("Skin details", "moles", "Moles", 0.0, 1.0, 0.0),
+    scale("Skin details", "blush", "Blush", 0.0, 1.0, 0.0),
+    scale("Skin details", "tired", "Tired eyes", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -141,6 +148,11 @@ impl Settings {
         let of = ["african", "asian", "caucasian"].map(|id| self.of(id));
         let sum: f32 = of.iter().sum();
         if sum < 1e-3 { [1.0 / 3.0; 3] } else { of.map(|x| x / sum) }
+    }
+
+    /// How lined the skin is, 0 to 1: it comes with age, and the slider adds or takes away.
+    pub fn lined(&self) -> f32 {
+        (((self.of("age") - 35.0) / 45.0).clamp(0.0, 1.0) + self.of("wrinkles")).clamp(0.0, 1.0)
     }
 }
 
