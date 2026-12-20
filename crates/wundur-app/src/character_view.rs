@@ -22,7 +22,7 @@ use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
+use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
@@ -547,6 +547,15 @@ impl CharacterView {
         let mut doc = self.doc.clone();
         let Some(cut) = doc.wear.get("top").and_then(|w| w.cut) else { return };
         doc.wear.recut("top", Cut { neck, ..cut });
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
+    /// What closes the front of something Wundur cut.
+    fn front(&mut self, slot: &str, front: Front, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        let Some(cut) = doc.wear.get(slot).and_then(|w| w.cut) else { return };
+        doc.wear.recut(slot, Cut { front, ..cut });
         self.note = None;
         self.change(doc, window, cx);
     }
@@ -1109,7 +1118,8 @@ impl CharacterView {
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
-    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked on|off`,
+    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked|open|hood on|off`,
+    /// `neck crew|scoop|v|high`, `front <slot> plain|zip|buttons`,
     /// `paint <slot> <#rrggbb>|none`, `fabric <slot> <name>`, `pattern <slot> <name>`,
     /// `second <slot> <#rrggbb>` (the pattern's other colour), `colors <slot>` (open or close its picker), `credits`,
     /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
@@ -1139,6 +1149,10 @@ impl CharacterView {
             "neck" => match Neck::parse(arg) {
                 Some(n) => self.neck(n, window, cx),
                 None => return format!("no neck {arg}"),
+            },
+            "front" => match Front::parse(two.1) {
+                Some(f) => self.front(two.0, f, window, cx),
+                None => return format!("no front {arg}"),
             },
             "has" => {
                 let (name, on) = two.1.trim().split_once(' ').unwrap_or_default();
@@ -1532,6 +1546,13 @@ impl CharacterView {
             let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Neck");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(necks).into_any_element());
         }
+        if let Some((_, cut)) = self.doc.wear.get(slot).and_then(|w| Some((w.id, w.cut?))).filter(|w| Cut::has_front(&w.0)) {
+            let fronts = Front::ALL.iter().map(|(name, label, front)| {
+                Button::new(format!("cv-front-{slot}-{name}")).ghost().xsmall().label(*label).selected(cut.front == *front).on_click(cx.listener(move |v, _, window, cx| v.front(slot, *front, window, cx)))
+            });
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Front");
+            rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(fronts).into_any_element());
+        }
         if let Some((id, cut)) = self.doc.wear.get(slot).and_then(|w| Some((w.id, w.cut?))).filter(|w| !Cut::switches(&w.0).is_empty()) {
             let has = Cut::switches(&id).iter().map(|(name, label)| {
                 let on = cut.has(name);
@@ -1567,7 +1588,7 @@ impl CharacterView {
         }
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.
-            let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot == "top");
+            let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot != "bottom");
             if name == "pattern_scale" && !sized {
                 continue;
             }
@@ -2076,6 +2097,13 @@ mod tests {
         run(&v, "undo", cx);
         run(&v, "undo", cx);
         assert_eq!(cut(cx), None);
+        // A jacket goes over it, open with a zip until told otherwise.
+        ["wear outer base_jacket", "has outer open off", "front outer buttons"].iter().for_each(|c| drop(run(&v, c, cx)));
+        let over = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get("outer").and_then(|w| w.cut));
+        assert!(over(cx).is_some_and(|c| !c.open && c.collar && c.front == wundur_human::Front::Buttons));
+        assert!(run(&v, "has outer hood on", cx).contains("nothing like"));
+        (0..3).for_each(|_| drop(run(&v, "undo", cx)));
+        assert_eq!(over(cx), None);
         // An agent's change is a step of its own, saved with what the person had moved; what
         // else writes the file is taken in, and undo has what wasn't saved.
         run(&v, "set age 33", cx);

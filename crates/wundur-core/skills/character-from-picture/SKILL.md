@@ -24,7 +24,7 @@ Two limits, whatever is asked:
 Call `character_options` once and keep the answer: every slider, every item to wear, the animations. Check the idea against it before you promise anything. What the builder can't do today:
 
 - **Bodies:** adult women only. There is no man's body and no facial hair. Suits and shirts named for men are cut to a woman's body.
-- **Clothes and hair:** only what the wardrobe lists, recoloured and refitted. No coats or anything over a top, no armour, hats, glasses, gloves, jewellery, bags or weapons. A colour laid on a patterned piece turns the pattern into shades of that colour.
+- **Clothes and hair:** only what the wardrobe lists, recoloured and refitted. Over a top there is a jacket, an overshirt or a hoodie, open or closed, its hood down; no suits' lapels, long coats or armour, hats, glasses, gloves, jewellery, bags or weapons. A colour laid on a patterned piece turns the pattern into shades of that colour.
 - **Anatomy:** human. No horns, tails, wings, pointed ears, tattoos or scars.
 - **Face:** one expression, the same on both sides.
 
@@ -60,7 +60,7 @@ In this order, as each step moves what the later ones are judged by:
 3. **Face, with the hair off** (`"hair": null`), because hair hides its outline: first the outline (`round`, `oval`, `jaw`, `chin_width`, `cheeks`, `cheekbones`), then the eyes and brows, nose, mouth. Views: face, face left, face three-quarter.
 4. **Skin:** `tone`, then `wrinkles`, `freckles`, `blush`, `tired`. Wrinkles come with age by themselves from 35.
 5. **Hair:** judge by outline and length, not by name; try the two or three nearest. Brows follow the hair's colour unless given their own.
-6. **Clothes:** the item, then its `fit`, then its colour. Wundur's own (`base_top`, `base_bottom`) also take a `collar` (on a crew neck a shirt collar, on a v a polo), a `cuff`, `tucked` for a top that goes into the trousers, a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct.
+6. **Clothes:** the item, then its `fit`, then its colour. A jacket goes in `outer` (`base_jacket`, `base_overshirt`, `base_hoodie`), over the top: `open` or closed, with a `front` of zip or buttons. Wundur's own (`base_top`, `base_bottom` and those) also take a `collar` (on a crew neck a shirt collar, on a v a polo), a `cuff`, `tucked` for a top that goes into the trousers, a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct.
 7. **Style:** only if the picture is drawn. Start from one of the looks in the options (Comic, say). `bold` enlarges eyes and lips, so look at the face again after it.
 
 Each round:
@@ -76,7 +76,7 @@ Good to know:
 - The answer says what the body held back, and what the person changed since you last looked. Keep what they changed, unless they ask.
 - Don't copy the picture's lighting into the skin: a shadow under a cheek isn't a darker cheek.
 
-Stop when two rounds in a row bring no visible gain, or when all that is left is on the list in step 2. Six to ten rounds is usual. Then show the person and say plainly what matches, what still differs and why ("the jacket isn't there: the builder has no outer layer"). Don't call it identical.
+Stop when two rounds in a row bring no visible gain, or when all that is left is on the list in step 2. Six to ten rounds is usual. Then show the person and say plainly what matches, what still differs and why ("the hat isn't there: the builder has none"). Don't call it identical.
 
 ## 6. Finish
 
