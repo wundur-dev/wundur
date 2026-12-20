@@ -76,7 +76,17 @@ impl SkillsPanel {
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let (catalog, installed) = cx
                     .background_spawn(async move {
-                        (backend.skills(host.as_ref(), &project), wundur_core::skill_install::Record::load())
+                        let mut catalog = backend.skills(host.as_ref(), &project);
+                        // Those that come with Wundur, where its tools reach the agent (not over SSH).
+                        if !host.is_remote()
+                            && let Some(dir) = wundur_core::settings::config_dir()
+                        {
+                            match wundur_core::shipped_skills::group(&dir.join("shipped-skills")) {
+                                Ok(group) => catalog.groups.push(group),
+                                Err(e) => eprintln!("wundur: could not list the skills that come with Wundur: {e}"),
+                            }
+                        }
+                        (catalog, wundur_core::skill_install::Record::load())
                     })
                     .await;
                 let _ = this.update(cx, |panel, cx| {

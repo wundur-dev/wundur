@@ -346,6 +346,8 @@ For reading and navigating code in the editor (not for the Claude panel).
   a shell terminal, not in Chat.
 - Terminal: no mouse reporting, no kitty keyboard protocol, no IME composition (dead keys
   and CJK input), no cursor blink, fixed colours and font (Menlo 12.5).
+- Skills that come with Wundur are folders in `crates/wundur-core/skills/`: add one with a
+  SKILL.md and every agent gets it through the `read_skill` tool, and the Skills tab lists it.
 - Skills: plugin skills are found from `installed_plugins.json` and their `skills/` folder
   only (custom skill paths in a plugin manifest are not read). No delete or rename.
 - Idle CPU is about 1 percent: gpui wakes the main thread on every display refresh even

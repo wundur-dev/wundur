@@ -15,6 +15,7 @@ use std::io::{BufRead, BufReader, Write};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName};
 use serde_json::{Value, json};
+use wundur_core::shipped_skills;
 
 /// The protocol version answered when the agent asks for one this does not know.
 const PROTOCOL: &str = "2025-06-18";
@@ -48,6 +49,7 @@ fn main() {
             "tools/list" => {
                 // Wundur's own, then the person's (from the window; none when it is not there).
                 let mut all = tools().as_array().cloned().unwrap_or_default();
+                all.push(shipped_skills::tool());
                 let theirs = ask(socket, token, &json!({ "list": true }));
                 let theirs = theirs.and_then(|v| v.get("tools").and_then(Value::as_array).cloned()).unwrap_or_default();
                 remember_limits(&theirs);
@@ -118,6 +120,7 @@ const INSTRUCTIONS: &str = "Wundur Studio is the app this session runs in: a win
 - Commands for the person to run themselves: put them in a code block with run after the language on its opening fence (```sh run), one command per line, in order. Wundur shows a Run button on it that types them into a terminal in this folder; nothing runs until they press it, and they can copy the commands instead. Leave run off code you only show, and off commands you run yourself. Chain lines that depend on each other with &&.\n\
 - A file path in backticks (`src/main.rs:12`) becomes a link that opens the file, at that line.\n\
 Its tools:\n\
+- read_skill: instructions that come with Wundur for whole jobs; when one fits, read it before you start. character-from-picture: make a character that looks like a picture, theirs or one you propose.\n\
 - add_tasks: whenever the person has to do something themselves (sign up or sign in somewhere, accept an agreement, add a secret or a DNS record, test on a device, decide something), hand it to them as task cards with add_tasks instead of listing the steps in your reply. One card per step, in order, with the command to run and the page to open when there is one. Never put secret values in a card. The cards are numbered within their list: mention one by list and number (\"step 2 of API service chores\"), not by its id. See what is still open with list_tasks, and tick a step off with complete_task once you have checked it is done.\n\
 - notify: tell the person when long work finishes, needs their decision, or went wrong (one notice per thing, not progress updates).\n\
 - ask_for_review: ask another agent for a read-only second opinion on work in this folder.\n\
@@ -252,7 +255,7 @@ fn tools() -> Value {
         },
         {
             "name": "character_new",
-            "description": "Make a human for a game, realistic or drawn like a comic: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage, skin and style (painted, ink, outline, bold: 0.6, 0.6, 0.3, 0.6 looks like a comic), and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. Answers with the facts and pictures.",
+            "description": "Make a human for a game, realistic or drawn like a comic: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult woman's (there is no man's yet) with a standard Mixamo-named skeleton; sliders shape body, face, heritage, skin and style (painted, ink, outline, bold: 0.6, 0.6, 0.3, 0.6 looks like a comic), and hair, brows, lashes and clothes come from a wardrobe. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. To make one from an idea or to look like a picture, read_skill character-from-picture first. Answers with the facts and pictures.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -532,6 +535,14 @@ fn ask(socket: &str, token: &str, payload: &Value) -> Option<Value> {
 /// One tool call, answered by the window (`{"text", "error", "images": [{"data", "mimeType"}]}`),
 /// as MCP's result.
 fn call(socket: &str, token: &str, tool: &str, arguments: &Value) -> Value {
+    // The skills that come with Wundur are in this program: the window isn't asked.
+    if tool == shipped_skills::TOOL {
+        let (text, wrong) = match shipped_skills::read(arguments) {
+            Ok(text) => (text.to_string(), false),
+            Err(e) => (e, true),
+        };
+        return json!({ "content": [{ "type": "text", "text": text }], "isError": wrong });
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let (s, t, payload) = (socket.to_string(), token.to_string(), json!({ "tool": tool, "arguments": arguments }));
     std::thread::spawn(move || {
@@ -566,6 +577,38 @@ mod tests {
     #[test]
     fn the_instructions_fit() {
         assert!(INSTRUCTIONS.chars().count() <= 4096, "{}", INSTRUCTIONS.chars().count());
+    }
+
+    /// What a shipped skill names in backticks is there: a tool (Wundur's or the game-assets
+    /// pack's) or something one takes, a slider, a slot or an item. A renamed tool fails here.
+    #[test]
+    fn the_skills_name_only_what_exists() {
+        let pack: Value = serde_json::from_str(include_str!("../../../../packs/game-assets/pack.json")).unwrap();
+        let mut known: std::collections::HashSet<String> = wundur_human::SLIDERS.iter().map(|s| s.id.to_string()).collect();
+        known.extend(wundur_human::SLOTS.iter().map(|s| s.0.to_string()));
+        known.extend(wundur_human::wear::items().iter().map(|i| i.id.clone()));
+        // Said of a wardrobe item, inside `wear`.
+        known.insert("fit".into());
+        for t in tools().as_array().unwrap().iter().chain(pack["tools"].as_array().unwrap()) {
+            known.insert(t["name"].as_str().unwrap().into());
+            known.extend(t["inputSchema"]["properties"].as_object().into_iter().flat_map(|p| p.keys().cloned()));
+        }
+        for s in shipped_skills::all() {
+            for (file, text) in s.files {
+                for word in text.split('`').skip(1).step_by(2) {
+                    let is_name = word.starts_with(|c: char| c.is_ascii_lowercase()) && !word.ends_with("__") && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+                    assert!(!is_name || known.contains(word), "{}/{file}: there is no `{word}`", s.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_skill_is_read_without_the_window() {
+        let got = call("/nowhere.sock", "", shipped_skills::TOOL, &json!({ "skill": "character-from-picture" }));
+        assert_eq!(got["isError"], false);
+        assert!(got["content"][0]["text"].as_str().unwrap().contains("character_options"));
+        assert_eq!(call("/nowhere.sock", "", shipped_skills::TOOL, &json!({ "skill": "x" }))["isError"], true);
     }
 
     #[test]
