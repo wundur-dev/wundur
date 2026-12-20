@@ -195,8 +195,17 @@ fn toon(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ndv: f32, rough: f32, met
   return c;
 }
 
+// Drawing only what the solid pass left out, to be blended over it.
+override SOFT: f32 = 0.0;
+
 @fragment
 fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+  let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
+  let c = shade(in, front);
+  return vec4<f32>(c.rgb, select(1.0, a, SOFT > 0.5));
+}
+
+fn shade(in: VOut, front: bool) -> vec4<f32> {
   // Base colour in linear light.
   var base = M.base * in.col;
   // Sampled before anything that branches, so the derivatives are good.
@@ -213,7 +222,11 @@ fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
   if (M.slots[0].info.x > 0.5) {
     base = base * vec4<f32>(srgb_to_linear(bt.rgb), bt.a);
   }
-  if (M.pbr.z > 0.0 && base.a < M.pbr.z) {
+  if (SOFT > 0.5) {
+    if (base.a >= M.pbr.z || base.a < 0.01) {
+      discard;
+    }
+  } else if (M.pbr.z > 0.0 && base.a < M.pbr.z) {
     discard;
   }
   let shading = F.key_col.w;

@@ -3,10 +3,12 @@
 //! ```json
 //! { "format": "wundur-character", "version": 1,
 //!   "settings": { "age": 25, "weight": 0.5, "waist": -0.2 },
+//!   "wear": { "hair": { "id": "bob01", "color": "#3b2a20" }, "lashes": null },
 //!   "clips": "walks.glb" }
 //! ```
 //!
 //! - A setting left out has its usual value; one out of range is brought into it.
+//! - `wear`: what is worn in each slot; `null` for nothing, left out for the usual.
 //! - `clips`: a GLB whose animations it plays, relative to this file (or absolute).
 //! - What this version doesn't know beside `settings` is kept when the file is saved.
 
@@ -158,12 +160,129 @@ impl<'de> Deserialize<'de> for Settings {
     }
 }
 
+/// Red, green and blue as they look on screen. In a file, `#rrggbb`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color(pub [u8; 3]);
+
+impl Color {
+    pub fn parse(s: &str) -> Option<Color> {
+        let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        Some(Color([(n >> 16) as u8, (n >> 8) as u8, n as u8]))
+    }
+
+    fn darker(self, k: f32) -> Color {
+        Color(self.0.map(|c| (c as f32 * k).round() as u8))
+    }
+}
+
+impl std::fmt::Display for Color {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let [r, g, b] = self.0;
+        write!(f, "#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+impl Serialize for Color {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(from)?;
+        Color::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("\"{s}\" isn't a colour like #3b2a20")))
+    }
+}
+
+/// Where something is worn: its id, its label, and what is there unless the file says.
+pub const SLOTS: [(&str, &str, &str); 3] = [("brows", "Brows", "eyebrow001"), ("lashes", "Lashes", "eyelashes01"), ("hair", "Hair", "ponytail01")];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Put {
+    id: String,
+    /// None: the slot's usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<Color>,
+    #[serde(flatten)]
+    other: Map<String, Value>,
+}
+
+/// What is worn, by slot. Slots this version doesn't know are kept.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Wear(BTreeMap<String, Option<Put>>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Worn {
+    pub slot: &'static str,
+    pub id: String,
+    pub color: Color,
+}
+
+impl Wear {
+    /// Nothing in any slot.
+    pub fn none() -> Wear {
+        Wear(SLOTS.iter().map(|s| (s.0.to_string(), None)).collect())
+    }
+
+    fn is_usual(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// What is in a slot, with its colour.
+    pub fn get(&self, slot: &str) -> Option<Worn> {
+        let (slot, _, usual) = SLOTS.into_iter().find(|s| s.0 == slot)?;
+        let (id, color) = match self.0.get(slot) {
+            None => (usual.to_string(), None),
+            Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color))?,
+        };
+        Some(Worn { slot, id, color: color.unwrap_or_else(|| self.usual_color(slot)) })
+    }
+
+    /// Brows go with the hair, even when it is off.
+    fn usual_color(&self, slot: &str) -> Color {
+        match slot {
+            "brows" => self.0.get("hair").and_then(|p| p.as_ref()?.color).unwrap_or_else(|| self.usual_color("hair")).darker(0.75),
+            "lashes" => Color([24, 18, 16]),
+            _ => Color([74, 48, 33]),
+        }
+    }
+
+    /// Everything worn, in `SLOTS`' order.
+    pub fn all(&self) -> impl Iterator<Item = Worn> + '_ {
+        SLOTS.iter().filter_map(|s| self.get(s.0))
+    }
+
+    /// Put `id` in a slot (None: nothing), in the colour that was there.
+    pub fn put(&mut self, slot: &str, id: Option<&str>) {
+        let color = self.0.get(slot).and_then(|p| p.as_ref()?.color);
+        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, other: Map::new() }));
+    }
+
+    pub fn with(mut self, slot: &str, id: &str) -> Wear {
+        self.put(slot, Some(id));
+        self
+    }
+
+    /// Give what is in a slot another colour.
+    pub fn paint(&mut self, slot: &str, color: Color) {
+        let Some(worn) = self.get(slot) else { return };
+        if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, color: None, other: Map::new() })) {
+            p.color = Some(color);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CharacterDoc {
     pub format: String,
     pub version: u32,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Wear::is_usual")]
+    pub wear: Wear,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clips: Option<String>,
     #[serde(flatten)]
@@ -172,7 +291,7 @@ pub struct CharacterDoc {
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), clips: None, other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, other: Map::new() }
     }
 }
 
@@ -213,12 +332,33 @@ mod tests {
 
     #[test]
     fn a_file_comes_back_as_it_was_with_what_it_does_not_know() {
-        let mut d = CharacterDoc::parse(r#"{"format":"wundur-character","version":1,"settings":{"age":40},"hair":"braid"}"#).unwrap();
+        let mut d = CharacterDoc::parse(r#"{"format":"wundur-character","version":1,"settings":{"age":40},"mood":"calm"}"#).unwrap();
         assert_eq!((d.settings.of("age"), d.settings.of("weight")), (40.0, 0.5));
         assert!(d.settings.set("waist", -0.25) && !d.settings.set("wings", 1.0));
         let again = CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap();
         assert_eq!(again, d);
-        assert_eq!(again.other["hair"], "braid");
+        assert_eq!(again.other["mood"], "calm");
+    }
+
+    #[test]
+    fn what_is_worn_comes_back_and_brows_go_with_the_hair() {
+        let parse = |wear: &str| CharacterDoc::parse(&format!(r#"{{"format":"wundur-character","version":1,"wear":{wear}}}"#));
+        let usual = CharacterDoc::default().wear;
+        assert_eq!(usual.all().map(|w| w.id).collect::<Vec<_>>(), SLOTS.map(|s| s.2));
+        let mut d = parse(r##"{"hair":{"id":"braid01","color":"#C08040"},"lashes":null,"hat":{"id":"cap"}}"##).unwrap();
+        assert_eq!(d.wear.get("hair").unwrap().color, Color([0xc0, 0x80, 0x40]));
+        assert_eq!(d.wear.get("brows").unwrap().color, Color([144, 96, 48]));
+        assert!(d.wear.get("lashes").is_none());
+        // The colour stays with the slot; a colour alone keeps the usual item.
+        d.wear.put("hair", Some("bob02"));
+        assert_eq!(d.wear.get("hair").unwrap().color, Color([0xc0, 0x80, 0x40]));
+        let mut w = Wear::default();
+        w.paint("brows", Color([1, 2, 3]));
+        assert_eq!((w.get("brows").unwrap().id.as_str(), w.get("brows").unwrap().color), ("eyebrow001", Color([1, 2, 3])));
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(text.contains(r##""color":"#c08040""##) && text.contains(r#""hat":{"id":"cap"}"#) && text.contains(r#""lashes":null"#), "{text}");
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), d);
+        assert!(parse(r#"{"hair":{"id":"a","color":"red"}}"#).unwrap_err().contains("red"));
     }
 
     #[test]

@@ -2,47 +2,17 @@
 //! makes `body.bin`, the skins and `suit.png` from MakeHuman's CC0 files (as MPFB ships them). Only
 //! needed when the targets or the suit change. The layout is in `src/data.rs`.
 
-use std::collections::{BTreeMap, HashMap};
+mod obj;
+
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 
 use serde_json::{Value, json};
+use obj::read_obj;
 use wundur_human::SLIDERS;
 use wundur_human::body::sides;
 use wundur_render::glam::{Vec2, Vec3};
-
-struct Obj {
-    pos: Vec<Vec3>,
-    uv: Vec<Vec2>,
-    /// By group: its faces, each corner a (position, uv).
-    groups: BTreeMap<String, Vec<Vec<(usize, usize)>>>,
-}
-
-fn read_obj(path: &Path) -> Obj {
-    let text = std::fs::read_to_string(path).expect("base.obj");
-    let mut o = Obj { pos: vec![], uv: vec![], groups: BTreeMap::new() };
-    let mut group = String::new();
-    for l in text.lines() {
-        let mut w = l.split_whitespace();
-        let nums = |w: std::str::SplitWhitespace| w.map(|x| x.parse::<f32>().unwrap()).collect::<Vec<_>>();
-        match w.next() {
-            Some("v") => o.pos.push(Vec3::from_slice(&nums(w))),
-            Some("vt") => o.uv.push(Vec2::from_slice(&nums(w))),
-            Some("g") => group = w.next().unwrap().to_string(),
-            Some("f") => {
-                let face = w
-                    .map(|c| {
-                        let mut p = c.split('/').map(|x| x.parse::<usize>().unwrap() - 1);
-                        (p.next().unwrap(), p.next().unwrap())
-                    })
-                    .collect();
-                o.groups.entry(group.clone()).or_default().push(face);
-            }
-            _ => {}
-        }
-    }
-    o
-}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

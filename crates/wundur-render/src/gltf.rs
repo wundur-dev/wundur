@@ -72,6 +72,9 @@ pub enum Alpha {
     Opaque,
     Mask(f32),
     Blend,
+    /// Thin hair over something solid: drawn solid where it nearly is, the rest blended over
+    /// what is behind. No file says this; glTF's BLEND is still cut at a half.
+    Soft,
 }
 
 #[derive(Clone)]
