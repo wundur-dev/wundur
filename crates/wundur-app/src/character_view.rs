@@ -19,8 +19,8 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
-use wundur_human::wear::{item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, Settings, Wear};
+use wundur_human::wear::{credit_lines, credits, item, items};
+use wundur_human::{CharacterDoc, Clips, Color, Human, SLIDERS, SLOTS, Settings, Wear, is_clothes};
 use wundur_render::Look;
 use wundur_render::glam::Vec3;
 use wundur_render::view::{FrameSpec, Orbit};
@@ -93,6 +93,22 @@ const HAIR: [[u8; 3]; 12] = [
     [52, 92, 150],
 ];
 
+/// Colours for clothes to start from.
+const CLOTH: [[u8; 3]; 12] = [
+    [30, 30, 34],
+    [92, 94, 98],
+    [168, 168, 164],
+    [240, 238, 232],
+    [196, 172, 132],
+    [104, 74, 50],
+    [74, 84, 56],
+    [34, 46, 84],
+    [66, 104, 152],
+    [44, 110, 100],
+    [150, 36, 40],
+    [206, 150, 52],
+];
+
 fn shown(c: Color) -> Hsla {
     let [r, g, b] = c.0.map(|x| x as f32 / 255.0);
     Rgba { r, g, b, a: 1.0 }.into()
@@ -142,6 +158,8 @@ pub struct CharacterView {
     height: f32,
     /// Groups of sliders folded away.
     folded: Vec<&'static str>,
+    /// How far down the panel is.
+    scroll: ScrollHandle,
     note: Option<String>,
     player: Option<Task<()>>,
     _draw: Task<()>,
@@ -230,14 +248,14 @@ impl CharacterView {
             .iter()
             .enumerate()
             .map(|(i, (slot, ..))| {
-                let color = doc.wear.get(slot).map(|w| shown(w.color));
+                let color = doc.wear.get(slot).and_then(|w| w.color).map(shown);
                 let state = cx.new(|cx| {
                     let s = ColorPickerState::new(window, cx);
                     if let Some(c) = color { s.default_value(c) } else { s }
                 });
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &ColorPickerEvent, window, cx| {
                     if let ColorPickerEvent::Change(Some(c)) = ev {
-                        v.paint(i, chosen(*c), window, cx);
+                        v.paint(i, Some(chosen(*c)), window, cx);
                     }
                 }));
                 subs.push(cx.observe(&state, move |v, state, cx| {
@@ -277,6 +295,7 @@ impl CharacterView {
             sliders,
             colors,
             painting: None,
+            scroll: ScrollHandle::new(),
             before: None,
             undo: vec![],
             redo: vec![],
@@ -337,8 +356,8 @@ impl CharacterView {
         cx.notify();
     }
 
-    /// What is in a slot gets another colour.
-    fn paint(&mut self, slot: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
+    /// What is in a slot gets another colour (None: those it was made in).
+    fn paint(&mut self, slot: usize, color: Option<Color>, window: &mut Window, cx: &mut Context<Self>) {
         let name = SLOTS[slot].0;
         if self.doc.wear.get(name).is_none_or(|w| w.color == color) {
             return;
@@ -360,12 +379,26 @@ impl CharacterView {
         self.change(doc, window, cx);
     }
 
+    /// What is in a slot goes back to the colours it was made in.
+    fn uncolor(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(cx);
+        self.paint(slot, None, window, cx);
+        self.let_go(cx);
+    }
+
+    /// The credits a game with this character in must give, on the clipboard.
+    fn copy_credits(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(credit_lines(credits(&self.doc.wear))));
+        self.note = Some("Copied the credits.".into());
+        cx.notify();
+    }
+
     /// The pickers show the character's colours (`but`: the one being used already does).
     fn show_colors(&self, but: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         for (i, state) in self.colors.iter().enumerate().filter(|x| Some(x.0) != but) {
-            let Some(w) = self.doc.wear.get(SLOTS[i].0) else { continue };
-            if state.read(cx).value().map(chosen) != Some(w.color) {
-                state.update(cx, |s, cx| s.set_value(shown(w.color), window, cx));
+            let Some(c) = self.doc.wear.get(SLOTS[i].0).and_then(|w| w.color) else { continue };
+            if state.read(cx).value().map(chosen) != Some(c) {
+                state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
             }
         }
     }
@@ -518,8 +551,9 @@ impl CharacterView {
         match a {
             Answer::Frame { image, orbit, ms, triangles, height } => {
                 if let Some(old) = self.frame.replace(image) {
-                    // Its pixels leave the GPU's image atlas.
-                    cx.drop_image(old, None);
+                    // Its pixels leave the GPU's image atlas: this window's too, which gpui
+                    // passes over while it is being updated unless it is given.
+                    cx.drop_image(old, Some(window));
                 }
                 // The camera keeps its framing as the body grows or shrinks.
                 let grew = height / self.height;
@@ -568,7 +602,8 @@ impl CharacterView {
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
     /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`,
-    /// `paint <slot> <#rrggbb>`, `colors <slot>` (open or close its picker), `clips <path>`, `clip <name>|rest`,
+    /// `paint <slot> <#rrggbb>|none`, `colors <slot>` (open or close its picker), `credits`,
+    /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
     /// `play`, `pause`, `time <seconds>`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`.
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
@@ -586,7 +621,9 @@ impl CharacterView {
             "wear" | "paint" => {
                 let Some(i) = SLOTS.iter().position(|s| s.0 == two.0) else { return format!("no slot {}", two.0) };
                 let what = two.1.trim();
-                if cmd == "paint" {
+                if cmd == "paint" && what == "none" && is_clothes(two.0) {
+                    self.uncolor(i, window, cx);
+                } else if cmd == "paint" {
                     let Some(c) = Color::parse(what) else { return format!("no colour {what}") };
                     self.colors[i].update(cx, |s, cx| s.select_color(shown(c), window, cx));
                 } else if what == "none" || item(two.0, what).is_some() {
@@ -599,6 +636,8 @@ impl CharacterView {
                 let Some(i) = SLOTS.iter().position(|s| s.0 == arg) else { return format!("no slot {arg}") };
                 self.colors[i].update(cx, |s, cx| s.toggle_open(cx));
             }
+            "credits" => return credit_lines(credits(&self.doc.wear)),
+            "scroll" => self.scroll.set_offset(point(px(0.), px(-arg.parse::<f32>().unwrap_or(0.0)))),
             "clips" => self.use_clips(PathBuf::from(arg), window, cx),
             "clip" => {
                 let found = self.clips.iter().position(|c| c.0.eq_ignore_ascii_case(arg));
@@ -633,7 +672,7 @@ impl CharacterView {
         format!(
             "{} · wears {} · clip {} at {:.2} · undo {} · dirty {} · frames {} · {:.1} ms at {}x{} · {}",
             serde_json::to_string(&self.doc.settings).unwrap_or_default(),
-            self.doc.wear.all().map(|w| format!("{} {} {}", w.slot, w.id, w.color)).collect::<Vec<_>>().join(", "),
+            self.doc.wear.all().map(|w| format!("{} {} {}", w.slot, w.id, w.color.map_or("as made".into(), |c| c.to_string()))).collect::<Vec<_>>().join(", "),
             self.clip.and_then(|c| self.clips.get(c)).map_or("-", |c| c.0.as_str()),
             self.time,
             self.undo.len(),
@@ -722,11 +761,13 @@ impl CharacterView {
         let worn = self.doc.wear.get(slot);
         let known = worn.as_ref().map(|w| item(slot, &w.id));
         let name = match (&worn, known) {
+            (None, _) if self.doc.wear.get("whole").is_some() && matches!(slot, "top" | "bottom") => "In whole body".to_string(),
             (None, _) => "None".to_string(),
             (_, Some(Some(x))) => x.name.clone(),
             (Some(w), _) => format!("{} (missing)", w.id),
         };
         let (me, now) = (cx.entity().downgrade(), worn.as_ref().map(|w| w.id.clone()));
+        let colored = is_clothes(slot) && worn.as_ref().is_some_and(|w| w.color.is_some());
         let pick = Button::new(("cv-wear", i)).ghost().xsmall().label(name).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
             let choice = |name: String, id: Option<&'static str>| {
                 let me = me.clone();
@@ -734,13 +775,30 @@ impl CharacterView {
                     let _ = me.update(cx, |v, cx| v.put_on(slot, id, window, cx));
                 })
             };
-            menu = menu.item(choice("None".into(), None)).separator();
-            for x in items().iter().filter(|x| x.slot == slot) {
+            menu = menu.scrollable(true).item(choice("None".into(), None));
+            if colored {
+                let me = me.clone();
+                menu = menu.item(PopupMenuItem::new("Original colours").on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.uncolor(i, window, cx));
+                }));
+            }
+            menu = menu.separator();
+            let (owed, free): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.needs_credit());
+            for x in free {
                 menu = menu.item(choice(x.name.clone(), Some(&x.id)));
+            }
+            if !owed.is_empty() {
+                menu = menu.separator().label("Must be credited in your game");
+            }
+            for x in owed {
+                menu = menu.item(choice(format!("{}  ({})", x.name, x.author), Some(&x.id)));
             }
             menu
         });
-        let color = ColorPicker::new(&self.colors[i]).xsmall().featured_colors(HAIR.map(|c| shown(Color(c))).to_vec()).accessibility_label(format!("{label} colour"));
+        let start = if is_clothes(slot) { CLOTH } else { HAIR };
+        let color = ColorPicker::new(&self.colors[i]).xsmall().featured_colors(start.map(|c| shown(Color(c))).to_vec()).accessibility_label(format!("{label} colour"));
+        // In the colours it was made in, there is no one colour to show.
+        let color = if worn.as_ref().is_some_and(|w| w.color.is_none()) { color.icon(gpui_kit::assets::IconName::Palette) } else { color };
         div()
             .flex_none()
             .px(px(6.))
@@ -762,10 +820,20 @@ impl CharacterView {
         groups.dedup();
         let mut rows: Vec<AnyElement> = vec![];
         if self.group(0, "Hair, brows and lashes", &mut rows, cx) {
-            rows.extend((0..SLOTS.len()).rev().map(|i| self.slot_row(i, cx).into_any_element()));
+            rows.extend((0..SLOTS.len()).rev().filter(|i| !is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
+        }
+        if self.group(1, "Clothes", &mut rows, cx) {
+            rows.extend((0..SLOTS.len()).filter(|i| is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
+        }
+        let owed = credits(&self.doc.wear);
+        if !owed.is_empty() && self.group(2, "Credits", &mut rows, cx) {
+            rows.push(small("Any game or work with this character in it must credit:".into()).px(px(6.)).into_any_element());
+            rows.extend(owed.iter().map(|i| div().flex_none().px(px(6.)).text_xs().child(format!("{}, by {} ({})", i.name, i.author, i.licence)).into_any_element()));
+            let copy = Button::new("cv-credits").ghost().xsmall().label("Copy credits").tooltip("The lines to put in your game's credits").on_click(cx.listener(|v, _, _, cx| v.copy_credits(cx)));
+            rows.push(div().flex_none().flex().child(copy).into_any_element());
         }
         for (n, group) in groups.into_iter().enumerate() {
-            if !self.group(n + 1, group, &mut rows, cx) {
+            if !self.group(n + 3, group, &mut rows, cx) {
                 continue;
             }
             if limits.eased.contains(&group) {
@@ -812,6 +880,7 @@ impl CharacterView {
             .flex_none()
             .map(|d| if self.narrow { d.w_full().h(relative(0.45)).border_t_1() } else { d.w(PANEL).h_full().border_r_1() })
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .border_color(border)
             .p_2()
             .flex()
@@ -1058,7 +1127,7 @@ mod tests {
         run(&v, "redo", cx);
         cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("age"), 61.0));
         // What is worn: a choice and a colour are a step each, and brows follow the hair.
-        let wears = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.all().map(|w| format!("{} {}", w.id, w.color)).collect::<Vec<_>>());
+        let wears = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.all().map(|w| format!("{} {}", w.id, w.color.map_or("-".into(), |c| c.to_string()))).collect::<Vec<_>>());
         let usual = wears(cx);
         let steps = cx.update(|cx| v.read(cx).undo.len());
         run(&v, "wear hair braid01", cx);
@@ -1077,6 +1146,21 @@ mod tests {
         }
         assert_eq!(wears(cx), usual);
         cx.update(|cx| assert_eq!(v.read(cx).colors[2].read(cx).value().map(super::chosen).unwrap().to_string(), "#4a3021"));
+        // Clothes: a whole-body piece takes the place of both halves; a colour can be taken off
+        // again; what must be credited is.
+        run(&v, "wear top janexx_old_female_sweater", cx);
+        run(&v, "wear bottom cortu_jeans_shorts", cx);
+        run(&v, "paint top #203040", cx);
+        assert_eq!(wears(cx)[3..], ["janexx_old_female_sweater #203040", "cortu_jeans_shorts -"]);
+        let owed = run(&v, "credits", cx);
+        assert!(owed.lines().count() == 1 && owed.contains("janexx") && owed.contains("CC BY"), "{owed}");
+        run(&v, "paint top none", cx);
+        assert_eq!(wears(cx)[3], "janexx_old_female_sweater -");
+        run(&v, "wear whole male_worksuit01", cx);
+        assert_eq!(wears(cx)[3..], ["male_worksuit01 -"]);
+        assert_eq!(run(&v, "credits", cx), "");
+        run(&v, "undo", cx);
+        assert_eq!(wears(cx).len(), 5);
         run(&broken, "set age 50", cx);
         run(&broken, "save", cx);
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");

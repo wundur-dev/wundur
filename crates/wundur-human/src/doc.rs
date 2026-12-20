@@ -208,13 +208,27 @@ impl<'de> Deserialize<'de> for Color {
     }
 }
 
-/// Where something is worn: its id, its label, and what is there unless the file says.
-pub const SLOTS: [(&str, &str, &str); 3] = [("brows", "Brows", "eyebrow001"), ("lashes", "Lashes", "eyelashes01"), ("hair", "Hair", "ponytail01")];
+/// Where something is worn: its id, its label, and what is there unless the file says ("" for
+/// nothing).
+pub const SLOTS: [(&str, &str, &str); 7] = [
+    ("brows", "Brows", "eyebrow001"),
+    ("lashes", "Lashes", "eyelashes01"),
+    ("hair", "Hair", "ponytail01"),
+    ("top", "Top", ""),
+    ("bottom", "Bottom", ""),
+    ("whole", "Whole body", ""),
+    ("shoes", "Shoes", ""),
+];
+
+/// Whether a slot is for clothes: those come in colours of their own.
+pub fn is_clothes(slot: &str) -> bool {
+    matches!(slot, "top" | "bottom" | "whole" | "shoes")
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Put {
     id: String,
-    /// None: the slot's usual one.
+    /// None: the slot's usual one, or for clothes as they were made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<Color>,
     #[serde(flatten)]
@@ -230,7 +244,8 @@ pub struct Wear(BTreeMap<String, Option<Put>>);
 pub struct Worn {
     pub slot: &'static str,
     pub id: String,
-    pub color: Color,
+    /// None: as it was made (clothes only).
+    pub color: Option<Color>,
 }
 
 impl Wear {
@@ -243,14 +258,19 @@ impl Wear {
         self.0.is_empty()
     }
 
-    /// What is in a slot, with its colour.
+    /// What is in a slot, with its colour. Something for the whole body leaves no room for a
+    /// top or a bottom, whatever the file says.
     pub fn get(&self, slot: &str) -> Option<Worn> {
         let (slot, _, usual) = SLOTS.into_iter().find(|s| s.0 == slot)?;
+        if matches!(slot, "top" | "bottom") && self.0.get("whole").is_some_and(|p| p.is_some()) {
+            return None;
+        }
         let (id, color) = match self.0.get(slot) {
+            None if usual.is_empty() => return None,
             None => (usual.to_string(), None),
             Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color))?,
         };
-        Some(Worn { slot, id, color: color.unwrap_or_else(|| self.usual_color(slot)) })
+        Some(Worn { slot, id, color: color.or_else(|| (!is_clothes(slot)).then(|| self.usual_color(slot))) })
     }
 
     /// Brows go with the hair, even when it is off.
@@ -267,9 +287,20 @@ impl Wear {
         SLOTS.iter().filter_map(|s| self.get(s.0))
     }
 
-    /// Put `id` in a slot (None: nothing), in the colour that was there.
+    /// Put `id` in a slot (None: nothing). Hair, brows and lashes take the colour that was
+    /// there; clothes come as they were made. Something for the whole body takes the place of a
+    /// top and a bottom, and they of it.
     pub fn put(&mut self, slot: &str, id: Option<&str>) {
-        let color = self.0.get(slot).and_then(|p| p.as_ref()?.color);
+        if is_clothes(slot) && id.is_none() {
+            self.0.remove(slot);
+            return;
+        }
+        match slot {
+            "whole" => ["top", "bottom"].iter().for_each(|s| drop(self.0.remove(*s))),
+            "top" | "bottom" => drop(self.0.remove("whole")),
+            _ => {}
+        }
+        let color = if is_clothes(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
         self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, other: Map::new() }));
     }
 
@@ -278,11 +309,11 @@ impl Wear {
         self
     }
 
-    /// Give what is in a slot another colour.
-    pub fn paint(&mut self, slot: &str, color: Color) {
+    /// Give what is in a slot another colour (None: the one it comes in).
+    pub fn paint(&mut self, slot: &str, color: Option<Color>) {
         let Some(worn) = self.get(slot) else { return };
         if let Some(p) = self.0.entry(slot.into()).or_insert_with(|| Some(Put { id: worn.id, color: None, other: Map::new() })) {
-            p.color = Some(color);
+            p.color = color;
         }
     }
 }
@@ -356,21 +387,46 @@ mod tests {
     fn what_is_worn_comes_back_and_brows_go_with_the_hair() {
         let parse = |wear: &str| CharacterDoc::parse(&format!(r#"{{"format":"wundur-character","version":1,"wear":{wear}}}"#));
         let usual = CharacterDoc::default().wear;
-        assert_eq!(usual.all().map(|w| w.id).collect::<Vec<_>>(), SLOTS.map(|s| s.2));
+        assert_eq!(usual.all().map(|w| w.id).collect::<Vec<_>>(), [SLOTS[0].2, SLOTS[1].2, SLOTS[2].2]);
         let mut d = parse(r##"{"hair":{"id":"braid01","color":"#C08040"},"lashes":null,"hat":{"id":"cap"}}"##).unwrap();
-        assert_eq!(d.wear.get("hair").unwrap().color, Color([0xc0, 0x80, 0x40]));
-        assert_eq!(d.wear.get("brows").unwrap().color, Color([144, 96, 48]));
+        assert_eq!(d.wear.get("hair").unwrap().color, Some(Color([0xc0, 0x80, 0x40])));
+        assert_eq!(d.wear.get("brows").unwrap().color, Some(Color([144, 96, 48])));
         assert!(d.wear.get("lashes").is_none());
         // The colour stays with the slot; a colour alone keeps the usual item.
         d.wear.put("hair", Some("bob02"));
-        assert_eq!(d.wear.get("hair").unwrap().color, Color([0xc0, 0x80, 0x40]));
+        assert_eq!(d.wear.get("hair").unwrap().color, Some(Color([0xc0, 0x80, 0x40])));
         let mut w = Wear::default();
-        w.paint("brows", Color([1, 2, 3]));
-        assert_eq!((w.get("brows").unwrap().id.as_str(), w.get("brows").unwrap().color), ("eyebrow001", Color([1, 2, 3])));
+        w.paint("brows", Some(Color([1, 2, 3])));
+        assert_eq!((w.get("brows").unwrap().id.as_str(), w.get("brows").unwrap().color), ("eyebrow001", Some(Color([1, 2, 3]))));
         let text = serde_json::to_string(&d).unwrap();
         assert!(text.contains(r##""color":"#c08040""##) && text.contains(r#""hat":{"id":"cap"}"#) && text.contains(r#""lashes":null"#), "{text}");
         assert_eq!(CharacterDoc::parse(&text).unwrap(), d);
         assert!(parse(r#"{"hair":{"id":"a","color":"red"}}"#).unwrap_err().contains("red"));
+    }
+
+    #[test]
+    fn whole_body_clothes_and_tops_and_bottoms_take_each_others_place() {
+        let worn = |w: &Wear| w.all().filter(|x| is_clothes(x.slot)).map(|x| (x.slot, x.id, x.color)).collect::<Vec<_>>();
+        let mut w = Wear::default();
+        assert!(worn(&w).is_empty());
+        w.put("top", Some("shirt"));
+        w.paint("top", Some(Color([9, 9, 9])));
+        w.put("bottom", Some("jeans"));
+        w.put("shoes", Some("boots"));
+        assert_eq!(worn(&w), [("top", "shirt".into(), Some(Color([9, 9, 9]))), ("bottom", "jeans".into(), None), ("shoes", "boots".into(), None)]);
+        // Another top comes in its own colours.
+        w.put("top", Some("sweater"));
+        assert_eq!(w.get("top").unwrap().color, None);
+        w.put("whole", Some("dress"));
+        assert_eq!(worn(&w).iter().map(|x| x.0).collect::<Vec<_>>(), ["whole", "shoes"]);
+        w.put("bottom", Some("jeans"));
+        assert_eq!(worn(&w).iter().map(|x| x.0).collect::<Vec<_>>(), ["bottom", "shoes"]);
+        w.put("bottom", None);
+        w.put("shoes", None);
+        assert!(w.is_usual());
+        // A file with both: the whole-body one is worn.
+        let d = CharacterDoc::parse(r#"{"format":"wundur-character","version":1,"wear":{"top":{"id":"shirt"},"whole":{"id":"dress"}}}"#).unwrap();
+        assert_eq!(worn(&d.wear).len(), 1);
     }
 
     #[test]

@@ -20,9 +20,9 @@ pub fn read_obj(path: &Path) -> Obj {
         let mut w = l.split_whitespace();
         let nums = |w: std::str::SplitWhitespace| w.map(|x| x.parse::<f32>().unwrap()).collect::<Vec<_>>();
         match w.next() {
-            Some("v") => o.pos.push(Vec3::from_slice(&nums(w))),
-            Some("vt") => o.uv.push(Vec2::from_slice(&nums(w))),
-            Some("g") => group = w.next().unwrap().to_string(),
+            Some("v") => o.pos.push(Vec3::from_slice(&nums(w)[..3])),
+            Some("vt") => o.uv.push(Vec2::from_slice(&nums(w)[..2])),
+            Some("g") => group = w.next().unwrap_or_default().to_string(),
             Some("f") => {
                 let face = w
                     .map(|c| {

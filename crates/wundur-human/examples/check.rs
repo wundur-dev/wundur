@@ -1,6 +1,7 @@
 //! `cargo run -p wundur-human --release --example check -- <out dir> [clips.glb] [oracle.json]`:
 //! times a frame, draws the body at its extremes and in clips, and compares the blended mesh
-//! with one Blender and MPFB made from the same settings.
+//! with one Blender and MPFB made from the same settings. `<out dir> clothes <clips.glb>` draws
+//! only the clothes: each from the front and back, on a heavy body, and walking.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -38,9 +39,66 @@ impl Sheet {
     }
 }
 
+fn clothes(out: &Path, clips: &Clips) {
+    let d = Settings::default();
+    let (w, h) = (240, 320);
+    let (mut r, mut human) = (GpuRenderer::default(), Human::new(d));
+    let walk = clips.list().iter().position(|c| c.0 == "Walk").unwrap_or(0);
+    for slot in ["top", "bottom", "whole", "shoes"] {
+        let all: Vec<_> = items().iter().filter(|i| i.slot == slot).collect();
+        for (n, some) in all.chunks(8).enumerate() {
+            let mut sheet = image::RgbaImage::new(w * 8, h * 4);
+            for (k, i) in some.iter().enumerate() {
+                human.dress(&Wear::default().with(slot, &i.id));
+                for (c, (set, yaw, clip)) in [(d, 20.0, None), (d, 200.0, None), (d.with("weight", 1.0), 30.0, None), (d, 40.0, Some((clips, walk, 0.25)))].into_iter().enumerate() {
+                    human.set(set);
+                    human.paint();
+                    let s = human.pose(clip);
+                    let o = Orbit::fit(&s, yaw, 5.0, w as f32 / h as f32);
+                    let o = match slot {
+                        "shoes" => Orbit { distance: 1.6, pitch: 12.0, target: Vec3::Y * 0.28, ..o },
+                        "top" => Orbit { distance: 2.2, target: Vec3::new(o.target.x, s.max.y * 0.72, o.target.z), ..o },
+                        _ => o,
+                    };
+                    let img = r.render(&human.model, &s, &o.camera(), &FrameSpec { width: w, height: h, look: Look { floor: true, ..Default::default() }, best: true });
+                    image::imageops::replace(&mut sheet, &img, ((k as u32 % 2 * 4 + c as u32) * w) as i64, (k as u32 / 2 * h) as i64);
+                }
+            }
+            let path = out.join(format!("{slot}-{n}.png"));
+            sheet.save(&path).unwrap();
+            println!("{}: {}", path.display(), some.iter().map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "));
+        }
+    }
+}
+
+/// Tops with bottoms with shoes, every one of them at least once.
+fn outfits(out: &Path, clips: &Clips) {
+    let (w, h, d) = (240, 320, Settings::default());
+    let (mut r, mut human) = (GpuRenderer::default(), Human::new(d));
+    let walk = clips.list().iter().position(|c| c.0 == "Walk").unwrap_or(0);
+    let of = |slot: &str| items().iter().filter(|i| i.slot == slot).map(|i| i.id.as_str()).collect::<Vec<_>>();
+    let (tops, bottoms, shoes) = (of("top"), of("bottom"), of("shoes"));
+    let mut sheet = image::RgbaImage::new(w * 8, h * 4);
+    for k in 0..32 {
+        let wear = Wear::default().with("top", tops[k * 5 % tops.len()]).with("bottom", bottoms[k % bottoms.len()]).with("shoes", shoes[k * 11 % shoes.len()]);
+        human.dress(&wear);
+        human.set(if k % 3 == 1 { d.with("weight", 0.95) } else { d });
+        human.paint();
+        let s = human.pose((k % 2 == 1).then_some((clips, walk, 0.25)));
+        let img = r.render(&human.model, &s, &Orbit::fit(&s, 25.0, 5.0, w as f32 / h as f32).camera(), &FrameSpec { width: w, height: h, look: Look { floor: true, ..Default::default() }, best: true });
+        image::imageops::replace(&mut sheet, &img, (k as u32 % 8 * w) as i64, (k as u32 / 8 * h) as i64);
+    }
+    sheet.save(out.join("outfits.png")).unwrap();
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = Path::new(&args[1]);
+    if args.get(2).is_some_and(|a| a == "clothes") {
+        let clips = Clips::load(Path::new(&args[3])).expect("clips");
+        outfits(out, &clips);
+        return clothes(out, &clips);
+    }
     let d = Settings::default();
     let t = Instant::now();
     let mut h = Human::new(d);
@@ -64,7 +122,7 @@ fn main() {
         for i in items().iter().filter(|i| i.slot == slot) {
             let mut wear = Wear::default().with(slot, &i.id);
             if let Some(c) = color.and_then(Color::parse) {
-                wear.paint(slot, c);
+                wear.paint(slot, Some(c));
             }
             h.dress(&wear);
             let s = h.pose(None);
