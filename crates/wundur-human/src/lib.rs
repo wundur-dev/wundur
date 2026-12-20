@@ -26,4 +26,4 @@ pub mod wear;
 
 pub use body::Human;
 pub use clips::Clips;
-pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_under, own_colors};
+pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_under, own_colors};

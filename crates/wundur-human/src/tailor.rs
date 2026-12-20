@@ -12,7 +12,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use wundur_render::glam::{Vec2, Vec3, Vec3Swizzles, Vec4};
 
 use crate::data::Body;
-use crate::doc::{Cut, Neck};
+use crate::doc::{Cut, Front, Neck};
 
 /// The body to cut for, in metres.
 pub(crate) struct Figure {
@@ -21,6 +21,8 @@ pub(crate) struct Figure {
     joints: Vec<Vec3>,
     /// All over the skin and what is worn on it already: a place and what it is part of.
     points: Vec<Point>,
+    /// How many of those are skin.
+    skin: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +54,16 @@ fn parts() -> &'static [[f32; 4]] {
     })
 }
 
+/// What something held by these bones is part of, as [`parts`].
+pub(crate) fn held_by(bones: &[u16; 4], weights: Vec4) -> [f32; 4] {
+    let mut p = [0.0; 4];
+    for (b, w) in bones.iter().zip(weights.to_array()) {
+        let n = Body::get().joints[*b as usize].name.as_str();
+        if n.contains("Leg") { p[1] += w } else if n.contains("Arm") || n.contains("Hand") { p[0] += w } else if n.contains("Neck") || n.contains("Head") { p[3] += w }
+    }
+    p
+}
+
 /// How much a position of the body is an arm's.
 pub(crate) fn on_arm(v: usize) -> f32 {
     parts()[v][0]
@@ -62,28 +74,39 @@ impl Figure {
     pub(crate) fn new(at: &[Vec3], out: Vec<Vec3>) -> Figure {
         let body = Body::get();
         let skin = &body.parts[0];
-        let mut f = Figure { at: at.to_vec(), out, joints: body.joints.iter().map(|j| j.head.iter().map(|v| at[*v]).sum::<Vec3>() / j.head.len() as f32).collect(), points: vec![] };
+        let mut f = Figure { at: at.to_vec(), out, joints: body.joints.iter().map(|j| j.head.iter().map(|v| at[*v]).sum::<Vec3>() / j.head.len() as f32).collect(), points: vec![], skin: 0 };
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
             let t = t.map(|i| body.verts[i as usize] as usize);
             f.cover(t.map(|v| at[v]), t.map(|v| parts()[v]));
         }
+        f.skin = f.points.len();
         f
     }
 
-    /// Something worn under what is to be cut.
-    pub(crate) fn add(&mut self, g: &Garment) {
-        for t in &g.tris[..g.outer] {
-            let t = t.map(|v| g.verts[v as usize].0);
-            let part = |v: usize| {
-                let mut p = [0.0; 4];
-                for (b, w) in g.bones[v].iter().zip(g.weights[v].to_array()) {
-                    let n = Body::get().joints[*b as usize].name.as_str();
-                    if n.contains("Leg") { p[1] += w } else if n.contains("Arm") || n.contains("Hand") { p[0] += w }
+    /// Something worn under what is to be cut: its triangles, places and what holds them.
+    pub(crate) fn add(&mut self, tris: &[[u32; 3]], at: &[Vec3], bones: &[[u16; 4]], weights: &[Vec4]) {
+        let neck = self.joint("Neck");
+        let throat = self.throat() + 0.016;
+        let part: Vec<[f32; 4]> = (at.iter().zip(bones).zip(weights))
+            .map(|((p, b), w)| {
+                let mut part = held_by(b, *w);
+                // What stands round the neck is no shoulder, whatever holds it.
+                if p.y > neck.y - 0.01 && (*p - neck).xz().length() < throat {
+                    part[3] = 1.0;
                 }
-                p
-            };
-            self.cover(t.map(|v| g.at[v]), t.map(part));
+                part
+            })
+            .collect();
+        for t in tris {
+            let t = t.map(|v| v as usize);
+            self.cover(t.map(|v| at[v]), t.map(|v| part[v]));
         }
+    }
+
+    /// Half the neck's width.
+    fn throat(&self) -> f32 {
+        let y = self.joint("Neck").y;
+        self.points[..self.skin].iter().filter(|p| p.head > 0.5 && (p.at.y - y).abs() < 0.02).map(|p| p.at.x.abs()).fold(0.04, f32::max)
     }
 
     fn cover(&mut self, [a, b, c]: [Vec3; 3], parts: [[f32; 4]; 3]) {
@@ -238,6 +261,8 @@ pub(crate) struct Garment {
     stuck: Vec<(usize, [(usize, f32); 3])>,
     /// Places on edges that are out of sight, and not folded in.
     shut: Vec<usize>,
+    /// From the hem up, the places from the middle of the front to the left and to the right.
+    front: Vec<[Vec<usize>; 2]>,
     /// Rings from the top of a waist down.
     waist: Vec<Vec<usize>>,
 }
@@ -580,29 +605,35 @@ impl Garment {
     /// Sew something on: rows of points from its lower edge up, in columns round it, its outside
     /// towards `way` from its first corner. It goes with the cloth it lies on.
     fn sew_on(&mut self, rows: &[Vec<Vec3>], closed: bool, way: Vec3, from: Vec2, out: &[Vec3]) {
-        let mut at: Vec<Vec<usize>> = vec![];
-        for row in rows {
-            let mut places: Vec<usize> = (row.iter())
-                .map(|p| {
-                    let (_, on, _) = self.onto(*p, out);
-                    let i = self.place(*p, self.part[on[0].0]);
-                    self.stuck.push((i, on));
-                    i
-                })
-                .collect();
-            if closed {
-                places.push(places[0]);
-            }
-            at.push(places);
+        let mut at = self.lay(rows, out);
+        if closed {
+            at.iter_mut().for_each(|r| r.push(r[0]));
         }
-        if (rows[0][1] - rows[0][0]).cross(rows[1][0] - rows[0][0]).dot(way) < 0.0 {
+        self.face(at, (0, 0), way, from);
+    }
+
+    /// A sheet of places already there, its outside towards `way` at one of its squares.
+    fn face(&mut self, mut at: Vec<Vec<usize>>, (r, c): (usize, usize), way: Vec3, from: Vec2) {
+        let p = |r: usize, c: usize| self.at[at[r][c]];
+        if (p(r, c + 1) - p(r, c)).cross(p(r + 1, c) - p(r, c)).dot(way) < 0.0 {
             at.iter_mut().for_each(|r| r.reverse());
         }
         self.sheet(&at, from, false, None);
     }
 
+    /// Places for what is sewn on, going with the cloth they lie on.
+    fn lay(&mut self, rows: &[Vec<Vec3>], out: &[Vec3]) -> Vec<Vec<usize>> {
+        let one = |g: &mut Garment, p: Vec3| {
+            let (_, on, _) = g.onto(p, out);
+            let i = g.place(p, g.part[on[0].0]);
+            g.stuck.push((i, on));
+            i
+        };
+        rows.iter().map(|r| r.iter().map(|p| one(self, *p)).collect()).collect()
+    }
+
     /// Collar and cuffs, on cloth that lies as it will.
-    fn trim(&mut self, c: &Cut, under: &crate::wear::Under) {
+    fn trim(&mut self, c: &Cut, outer: bool, under: &crate::wear::Under) {
         self.plain = self.tris.len();
         let first = self.at.len();
         let out = self.normals();
@@ -615,8 +646,15 @@ impl Garment {
         if c.tucked && !waist.is_empty() {
             self.band(&waist, 0.034, 0.0025, Vec2::new(1.0, TRIMS), &out);
         }
+        let front = std::mem::take(&mut self.front);
+        if c.front != Front::Plain && !front.is_empty() {
+            self.strip(&front, c, &out);
+        }
         if c.collar && !self.open.is_empty() {
-            self.collar(c.neck, under, &out);
+            self.collar(c.neck, outer, under, &out);
+        }
+        if c.hood && !self.open.is_empty() {
+            self.hood(under, &out);
         }
         self.sewn_on = first..self.at.len();
     }
@@ -669,9 +707,121 @@ impl Garment {
         (self.at[line[0]], out[line[0]])
     }
 
+    /// What closes the front, or runs down each side of it when it is open: a zip, or a strip
+    /// with buttons.
+    fn strip(&mut self, lines: &[[Vec<usize>; 2]], c: &Cut, out: &[Vec3]) {
+        let (wide, thick) = if c.front == Front::Zip { (0.009, 0.0015) } else { (0.015, 0.003) };
+        // Below the rim of what it is tucked into there is none.
+        let lines = &lines[c.tucked as usize..];
+        let at = |g: &Garment, r: usize, far: f32, off: f32| {
+            let (p, n) = g.down(&lines[r][(far > 0.0) as usize], far.abs(), out);
+            p + n * off
+        };
+        let last = lines.len() - 1;
+        let lay = |g: &mut Garment, across: &[(usize, f32, f32)], u: f32| {
+            let row = |g: &Garment, r: usize, end: bool| across.iter().map(|(side, far, off)| { let (p, n) = g.down(&lines[r][*side], *far, out); p + n * if end { -0.001 } else { *off } }).collect::<Vec<_>>();
+            let mut rows = vec![row(g, 0, true)];
+            rows.extend((c.tucked as usize..=last).map(|r| row(g, r, false)));
+            rows.push(row(g, last, true));
+            let (from, way) = (g.at.len(), out[lines[last / 2][0][0]]);
+            let places = g.lay(&rows, out);
+            g.shut.extend(from..g.at.len());
+            g.face(places, (last / 2, 1), way, Vec2::new(u, STRIPS));
+        };
+        if c.open {
+            for (side, u) in [(0, 1.0 - APART), (1, 1.0 + APART)] {
+                lay(self, &[(side, 0.004, -0.003), (side, -0.0015, thick * 0.4), (side, 0.001, thick), (side, wide * 2.0, thick), (side, wide * 2.0, -0.001)], u);
+            }
+        } else {
+            lay(self, &[(0, wide, -0.001), (0, wide, thick), (0, 0.0, thick), (1, wide, thick), (1, wide, -0.001)], 1.0);
+        }
+        if c.front == Front::Buttons {
+            let far = if c.open { wide } else { 1e-4 };
+            let line: Vec<Vec3> = (c.tucked as usize..=last).rev().map(|r| at(self, r, far, thick)).collect();
+            let n = out[lines[last / 2][1][0]];
+            let long: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+            let many = ((long - 0.05) / 0.085).floor().max(1.0) as usize;
+            for i in 0..=many.min(9) {
+                let mut left = 0.016 + i as f32 * (long - 0.05) / many as f32;
+                let Some((a, b)) = line.windows(2).map(|w| (w[0], w[1])).find(|(a, b)| { let l = a.distance(*b); if left <= l { true } else { left -= l; false } }) else { break };
+                let p = a + (b - a).normalize_or_zero() * left;
+                let n = self.onto(p, out).2.lerp(n, 0.2).normalize();
+                self.button(p, n, (a - b).normalize_or(Vec3::Y), Vec2::new(0.9, BUTTONS + 0.026 * i as f32), out);
+            }
+        }
+    }
+
+    fn button(&mut self, p: Vec3, n: Vec3, up: Vec3, from: Vec2, out: &[Vec3]) {
+        const ROUND: usize = 8;
+        let side = up.cross(n).normalize_or(Vec3::X);
+        let up = n.cross(side);
+        let first = self.verts.len() as u32;
+        let (_, on, _) = self.onto(p, out);
+        self.sheets.push(self.verts.len());
+        for (wide, high) in [(0.0068, -0.001), (0.0062, 0.0022), (0.0, 0.0018)] {
+            for k in 0..if wide == 0.0 { 1 } else { ROUND } {
+                let a = Vec2::from_angle(k as f32 / ROUND as f32 * TAU);
+                let i = self.place(p + (side * a.x + up * a.y) * wide + n * high, self.part[on[0].0]);
+                self.stuck.push((i, on));
+                self.shut.push(i);
+                self.verts.push((i, from + a * if high < 0.0 { 0.0095 } else { wide }));
+                self.held.push(2);
+                self.across.push(1.0);
+            }
+        }
+        let r = ROUND as u32;
+        for k in 0..r {
+            let (a, b) = (first + k, first + (k + 1) % r);
+            self.tris.extend([[a, b, b + r], [a, b + r, a + r], [a + r, b + r, first + 2 * r]]);
+        }
+    }
+
+    /// A hood, down: up from the neck, over a fold, and hanging on the back as a bag does.
+    fn hood(&mut self, under: &crate::wear::Under, out: &[Vec3]) {
+        let open = std::mem::take(&mut self.open);
+        let last = open.len() - 1;
+        let middle = open.iter().map(|l| self.at[l[0]]).sum::<Vec3>() / open.len() as f32;
+        let mut rows = vec![vec![]; 10];
+        for (k, line) in open.iter().enumerate() {
+            let back = k.min(last - k) as f32 / (last as f32 / 2.0);
+            let root = self.at[line[0]];
+            let way = (root - middle).with_y(0.0).normalize_or(Vec3::Z);
+            let w = smooth(0.2, 1.0, back);
+            let (long, bulge, high) = (mix(0.028, 0.18, w.powf(1.3)), mix(0.01, 0.042, w), mix(0.01, 0.048, smooth(0.0, 0.65, back)));
+            let on = |far: f32, off: f32| { let (p, n) = self.down(line, far, out); p + n * off };
+            let off = |p: Vec3| p + under.push_close(p, 0.005, CLOSE).unwrap_or_default();
+            let stand = |far: f32, up: f32| off(root + way * far + Vec3::Y * up);
+            let line = [
+                on(long, 0.001),
+                on(long * 0.88, bulge * 0.7),
+                on(long * 0.55, bulge),
+                on(long * 0.22, bulge * 0.95) + Vec3::Y * high * 0.35,
+                stand(bulge + 0.01, high),
+                stand(bulge * 0.6 + 0.006, high * 0.85),
+                stand(bulge * 0.4 + 0.004, high * 0.3),
+                stand(0.004, high * 0.75),
+                stand(-0.003, high * 0.4),
+                self.down(line, 0.005, out).0 - way * 0.003,
+            ];
+            rows.iter_mut().zip(line).for_each(|(r, p)| r.push(p));
+        }
+        let first = self.at.len();
+        let at = self.lay(&rows, out);
+        self.shut.extend(first..self.at.len());
+        let held = self.held.len();
+        // Two halves, sewn down the back of the head, each on its side.
+        for (half, from) in [(0..=last / 2, Vec2::new(0.22, HOOD)), (last / 2..=last, Vec2::new(0.68, HOOD))] {
+            let columns: Vec<Vec<usize>> = half.map(|k| at.iter().map(|r| r[k]).collect()).collect();
+            let n = columns.len() / 2;
+            let way = out[open[if from.x < 0.5 { n } else { last - n }][0]];
+            self.face(columns, (n, 1), way, from);
+        }
+        self.held[held..].fill(0);
+    }
+
     /// A collar: it stands up from inside the opening, folds over and lies on the cloth.
     #[allow(clippy::needless_range_loop)]
-    fn collar(&mut self, neck: Neck, under: &crate::wear::Under, out: &[Vec3]) {
+    fn collar(&mut self, neck: Neck, outer: bool, under: &crate::wear::Under, out: &[Vec3]) {
         let open = std::mem::take(&mut self.open);
         let last = open.len() - 1;
         let closed = neck == Neck::High;
@@ -691,6 +841,7 @@ impl Garment {
             let way = (root - middle).with_y(0.0).normalize_or(Vec3::Z);
             let tip = (1.0 - near / 5.0).max(0.0);
             let (stand, falls) = match neck {
+                _ if outer => (mix(0.016, 0.034, back), 0.038 + 0.036 * tip.powf(1.5)),
                 Neck::High => (0.004, 0.036),
                 Neck::Scoop => (mix(0.004, 0.014, back), 0.046 + 0.01 * tip),
                 Neck::Crew => (mix(0.013, 0.028, back), 0.029 + 0.032 * tip.powf(1.5)),
@@ -733,6 +884,11 @@ impl Garment {
 
     /// Which of the body's positions are well under it.
     pub(crate) fn covers(&self, body: &[Vec3], out: &[Vec3]) -> Vec<usize> {
+        self.covers_of(body, out, parts(), 0.008)
+    }
+
+    /// The same of anything, each with what it is part of, `deep` under from where it may be left out.
+    pub(crate) fn covers_of(&self, body: &[Vec3], out: &[Vec3], part: &[[f32; 4]], deep: f32) -> Vec<usize> {
         const CELL: f32 = 0.13;
         let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
         let n = self.normals();
@@ -742,7 +898,7 @@ impl Garment {
         (0..body.len())
             .filter(|v| out[*v] != Vec3::ZERO)
             .filter(|v| {
-                let (p, k) = (body[*v], parts()[*v]);
+                let (p, k) = (body[*v], part[*v]);
                 let ok = |i: usize| match self.part[i] {
                     Part::Trunk => k[0] < 0.7,
                     Part::Arm(s) => k[0] > 0.1 && p.x * s > 0.0,
@@ -759,7 +915,7 @@ impl Garment {
                     }
                 }
                 // The looser it is, the further in one sees past its edge.
-                best.1.is_some_and(|i| self.edge[i] > 0.008 + best.0.sqrt() && ((p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
+                best.1.is_some_and(|i| self.edge[i] > deep + best.0.sqrt() && ((p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
             })
             .collect()
     }
@@ -975,11 +1131,6 @@ const TIGHT: Room = Room { body: 0.004, fall: 0.85, limb: 0.004, limb_fall: 1.0,
 const REGULAR: Room = Room { body: 0.018, fall: 0.08, limb: 0.018, limb_fall: 0.12, drop: 0.008, deep: 0.02 };
 const BAGGY: Room = Room { body: 0.05, fall: 0.0, limb: 0.042, limb_fall: 0.0, drop: 0.05, deep: 0.06 };
 
-/// The shapes either side of a fit, and how far it is to the second.
-fn between(fit: f32) -> (Room, Room, f32) {
-    if fit < 0.0 { (TIGHT, REGULAR, fit + 1.0) } else { (REGULAR, BAGGY, fit) }
-}
-
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
@@ -996,7 +1147,11 @@ fn three(v: f32, of: [f32; 3]) -> f32 {
 
 /// What is cut in one shape, made into the one asked for.
 fn blend(fit: f32, cut: impl Fn(Room) -> Garment + Sync) -> Garment {
-    let (a, b, k) = between(fit);
+    blend_of(fit, [TIGHT, REGULAR, BAGGY], cut)
+}
+
+fn blend_of(fit: f32, [tight, regular, baggy]: [Room; 3], cut: impl Fn(Room) -> Garment + Sync) -> Garment {
+    let (a, b, k) = if fit < 0.0 { (tight, regular, fit + 1.0) } else { (regular, baggy, fit) };
     let (mut one, two) = std::thread::scope(|s| {
         let t = s.spawn(|| cut(b));
         (cut(a), t.join().unwrap())
@@ -1009,11 +1164,11 @@ fn blend(fit: f32, cut: impl Fn(Room) -> Garment + Sync) -> Garment {
     one
 }
 
-fn finish(mut g: Garment, c: &Cut, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
+fn finish(mut g: Garment, c: &Cut, outer: bool, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
     g.clear(under);
     g.settle(4, under);
     tuck.iter().for_each(|t| g.tuck(t));
-    g.trim(c, under);
+    g.trim(c, outer, under);
     g.flatten();
     g.measure();
     g.fold();
@@ -1028,14 +1183,26 @@ const TURN_UP: f32 = 0.042;
 pub(crate) const TURNED: f32 = 1.5;
 /// Where a top's collar and cuffs are on its picture, over everything else.
 pub(crate) const TRIMS: f32 = 1.8;
+/// Its sleeves, the two halves of a hood, what runs down its front (in the middle, or this far to
+/// either side) and buttons.
+const SLEEVES: f32 = 1.02;
+pub(crate) const HOOD: f32 = 1.71;
+pub(crate) const STRIPS: f32 = 0.9;
+pub(crate) const APART: f32 = 0.04;
+pub(crate) const BUTTONS: f32 = 1.06;
+/// How tall the ribs at a jacket's hem are.
+pub(crate) const RIBS: f32 = 0.048;
 
 /// Cut something for this body. `c.tucked` for a bottom: that a top goes in it.
 pub(crate) fn cut(id: &str, c: &Cut, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
     let g = match id {
         "base_bottom" => blend(c.fit, |r| trousers(c, f, r)),
-        _ => blend(c.fit, |r| shirt(c, f, r, tuck)),
+        _ => {
+            let over = if Cut::is_outer(id) { [Room { drop: 0.008, deep: 0.012, ..TIGHT }, Room { body: 0.016, limb: 0.014, drop: 0.014, ..REGULAR }, Room { body: 0.042, limb: 0.034, ..BAGGY }] } else { [TIGHT, REGULAR, BAGGY] };
+            blend_of(c.fit, over, |r| shirt(id, c, f, r, tuck))
+        }
     };
-    finish(g, c, f, under, tuck)
+    finish(g, c, Cut::is_outer(id), f, under, tuck)
 }
 
 /// Columns of a panel of a shirt, from side to side.
@@ -1093,8 +1260,9 @@ fn taut(v: &[Option<f32>]) -> Vec<f32> {
 }
 
 #[allow(clippy::needless_range_loop)]
-fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
+fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
     let mut g = Garment::default();
+    let (outer, ribbed) = (Cut::is_outer(id), c.is_ribbed(id));
     let tip = f.joint("LeftArm").x.abs().max(f.joint("RightArm").x.abs());
     // Under the arm: where what is half the arm's is lowest.
     let pit = f.points.iter().filter(|p| (0.4..0.6).contains(&p.arm)).map(|p| p.at.y).fold(f32::MAX, f32::min);
@@ -1134,15 +1302,22 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
     }
 
     let hole = pit - room.deep;
-    let hem = mix(hips, hips - 0.01, 1.0);
-    let hem = three(c.length, [mix(hips, pit, 0.62), hem, hips - 0.2]).min(pit - 0.1);
+    let hem = three(c.length, if outer { [mix(hips, pit, 0.55), hips - 0.035, hips - 0.26] } else { [mix(hips, pit, 0.62), hips - 0.01, hips - 0.2] }).min(pit - if ribbed { 0.18 } else { 0.1 });
+    if ribbed {
+        // Drawn in by its ribs, it hangs over them.
+        for (i, (to, bare)) in body.reach.iter_mut().zip(&bare.reach).enumerate() {
+            let k = ((top - i as f32 * STEP - hem - RIBS) / 0.08).clamp(0.0, 1.0).powf(0.6);
+            to.iter_mut().zip(bare).for_each(|(to, bare)| *to = to.min(mix(bare + 0.008, *to, k)));
+        }
+    }
     let even = |from: f32, n: usize, r: usize| mix(from, hole, r as f32 / n as f32);
     // How high each row is: even ones, or closer where it goes into the waistband.
     let n = match tuck {
         Some(t) => ((pit - t.rim.top() - 0.03) / 0.028).round().max(2.0) as usize,
+        None if ribbed => ((pit - hem - RIBS - 0.03) / 0.028).round().max(2.0) as usize,
         None => ((pit - hem) / 0.028).round().max(3.0) as usize,
     };
-    let down = if tuck.is_some() { n + 3 } else { n };
+    let down = if tuck.is_some() || ribbed { n + 3 } else { n };
 
     // The chest, back and shoulders over that, between the armholes.
     let edge = tip + room.drop;
@@ -1210,8 +1385,9 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
 
     // The opening: how far out on the shoulder, and how low in front and behind.
     let neck = f.joint("Neck");
-    let throat = f.points.iter().filter(|p| p.head > 0.5 && (p.at.y - neck.y).abs() < 0.02).map(|p| p.at.x.abs()).fold(0.04, f32::max);
+    let throat = f.throat();
     let (open, front_low, back_low) = match c.neck {
+        _ if outer => (throat + 0.03, 0.075, 0.012),
         Neck::Crew => (throat + 0.016, 0.065, 0.018),
         Neck::Scoop => (throat + 0.034, 0.135, 0.035),
         Neck::V => (throat + 0.02, 0.16, 0.018),
@@ -1235,6 +1411,7 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
                 let at = if r <= down {
                     {
                     let y = match tuck {
+                        None if ribbed => [hem, hem + RIBS, hem + RIBS + 0.009].get(r).copied().unwrap_or_else(|| even(hem + RIBS + 0.03, n, r - 3)),
                         None => even(hem, n, r),
                         Some(t) => {
                             let rim = t.rim.at(ring(t.rim.top(), around(j, side)));
@@ -1322,6 +1499,28 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
         }
         (0..2).for_each(|s| collar[s].push(both[s].clone()));
         last = Some(both);
+    }
+
+    // Open, what was before the middle goes to the sides, and there are two places in it.
+    let half = WIDE / 2;
+    let mut right: Vec<usize> = (panels[0].iter().map(|r| r[half])).chain(collar[0][1..].iter().map(|r| r[half - SEAM])).collect();
+    if c.open {
+        let all: Vec<Vec<usize>> = panels[0].iter().map(|r| r[SEAM..=WIDE - SEAM].to_vec()).chain(collar[0][1..].iter().cloned()).collect();
+        for (r, row) in all.iter().enumerate() {
+            let was: Vec<(Vec3, Vec3)> = row.iter().map(|p| (g.at[*p], g.on[*p])).collect();
+            let end = was.len() - 1;
+            let away = mix(0.46, 0.36, (r as f32 / rows as f32).min(1.0));
+            let to = |j: usize, from: usize| {
+                let x = from as f32 + (j as f32 - from as f32) * (1.0 - away);
+                let (a, b) = (was[x as usize], was[(x as usize + 1).min(end)]);
+                (a.0.lerp(b.0, x.fract()), a.1.lerp(b.1, x.fract()))
+            };
+            for (j, p) in row.iter().enumerate() {
+                (g.at[*p], g.on[*p]) = to(j, if j <= end / 2 { 0 } else { end });
+            }
+            let (at, on) = to(end / 2, end);
+            right[r] = g.place_on(at, on, Part::Trunk);
+        }
     }
 
     // Sleeves, round each arm from its armhole.
@@ -1412,24 +1611,42 @@ fn shirt(c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garment {
         }
         collar[side].iter().flatten().for_each(|p| g.off[*p] = 0.007);
     }
+    if c.open {
+        right[rows - 3..].iter().for_each(|p| g.off[*p] = 0.007);
+    }
 
     // From the middle of the front over the left shoulder, round the back.
-    let half = WIDE / 2;
     let round = (SEAM..=half).rev().map(|j| (0, j)).chain((SEAM + 1..WIDE - SEAM).map(|j| (1, j))).chain((half..=WIDE - SEAM).rev().map(|j| (0, j)));
-    g.open = round.map(|(side, j)| collar[side].iter().rev().map(|r| r[j - SEAM]).chain(panels[side][rows - 6..rows - 1].iter().rev().map(|r| r[j])).collect()).collect();
+    g.open = round.map(|(side, j)| collar[side].iter().rev().map(|r| r[j - SEAM]).chain(panels[side][rows - 12..rows - 1].iter().rev().map(|r| r[j])).collect()).collect();
+    // The last is on the other side of what is open.
+    *g.open.last_mut().unwrap() = right[rows - 12..].iter().rev().copied().collect();
+    let ahead = panels[0].iter().map(|r| (0, r)).chain(collar[0][1..].iter().map(|r| (SEAM, r)));
+    g.front = ahead.zip(&right).map(|((from, r), right)| [(half - 6..=half).rev().map(|j| r[j - from]).collect(), std::iter::once(*right).chain((half + 1..=half + 6).map(|j| r[j - from])).collect()]).collect();
     g.ends = sleeves.iter().map(|(_, rings)| rings.iter().rev().cloned().collect()).collect();
 
+    let rows_of = rows - 1;
     // On the picture, in metres: front, back, then sleeves and the opening's band over them.
-    g.sheet(&panels[0].iter().map(|r| r.iter().rev().copied().collect()).collect::<Vec<_>>(), Vec2::new(0.5, 0.02), false, None);
+    if c.open {
+        g.sheet(&panels[0].iter().zip(&right).map(|(r, right)| r[half + 1..].iter().rev().chain([right]).copied().collect()).collect::<Vec<_>>(), Vec2::new(0.28, 0.02), false, None);
+        g.sheet(&panels[0].iter().map(|r| r[..=half].iter().rev().copied().collect()).collect::<Vec<_>>(), Vec2::new(0.72, 0.02), false, None);
+    } else {
+        g.sheet(&panels[0].iter().map(|r| r.iter().rev().copied().collect()).collect::<Vec<_>>(), Vec2::new(0.5, 0.02), false, None);
+    }
     g.sheet(&panels[1], Vec2::new(1.5, 0.02), false, None);
     for side in 0..2 {
         let rows: Vec<Vec<usize>> = collar[side].iter().map(|r| if side == 0 { r.iter().rev().copied().collect() } else { r.clone() }).collect();
+        if side == 0 && c.open {
+            let at = half - SEAM;
+            g.sheet(&rows.iter().zip(&right[rows_of..]).map(|(r, right)| r[..at].iter().chain([right]).copied().collect()).collect::<Vec<_>>(), Vec2::new(0.28, 0.95), false, None);
+            g.sheet(&rows.iter().map(|r| r[at..].to_vec()).collect::<Vec<_>>(), Vec2::new(0.72, 0.95), false, None);
+            continue;
+        }
         g.sheet(&rows, Vec2::new([0.5, 1.5][side], 0.95), false, None);
     }
     for (side, rings) in sleeves {
         // Opened under the arm, the cuff down.
         let rows: Vec<Vec<usize>> = rings.iter().rev().map(|r| r.iter().chain(&r[..1]).copied().collect()).collect();
-        g.sheet(&rows, Vec2::new(if side > 0.0 { 0.5 } else { 1.5 }, 1.1), side < 0.0, None);
+        g.sheet(&rows, Vec2::new(if side > 0.0 { 0.5 } else { 1.5 }, SLEEVES), side < 0.0, None);
     }
     g
 }

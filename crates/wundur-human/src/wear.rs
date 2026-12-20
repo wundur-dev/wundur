@@ -82,7 +82,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
+        [own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
     })
 }
 
@@ -376,6 +376,8 @@ pub(crate) struct Piece {
     pub(crate) sewn: Option<Garment>,
     /// For that: what it is made of.
     pub(crate) finish: Option<Finish>,
+    /// Its triangles that are drawn, before what is over it for this body is known.
+    pub(crate) shown: Vec<u32>,
 }
 
 /// Cloth cut off below a line.
@@ -390,7 +392,7 @@ struct Cropped {
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         if item.is_cut() {
-            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::default()) };
+            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), shown: vec![] };
         }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
@@ -420,7 +422,7 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None };
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None, shown: vec![] };
         while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
             piece.split();
         }
@@ -744,7 +746,13 @@ impl Piece {
         let sheet = self.sewn.as_ref().filter(|_| fabric::placed(finish, self.slot())).map(|g| {
             fabric::Sheet { uv: &self.uv, indices: &self.indices, at: fabric::places(g, self.slot()) }
         });
-        fabric::finish(finish, color, self.slot(), sheet.as_ref(), painted)
+        fabric::finish(finish, color, self.slot(), sheet.as_ref(), painted, self.trims())
+    }
+
+    /// What is sewn on it that is drawn otherwise: what closes it, whether it is open, and
+    /// whether its hem and cuffs are ribbed.
+    pub(crate) fn trims(&self) -> fabric::Trims {
+        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id) })
     }
 
     /// What those depend on beside its finish, its colour and the look.

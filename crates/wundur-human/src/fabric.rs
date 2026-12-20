@@ -11,8 +11,8 @@ use wundur_render::glam::{Vec2, Vec3};
 use wundur_render::gltf::Texture;
 
 use crate::data::Body;
-use crate::doc::{Color, Fabric, Finish, Pattern};
-use crate::tailor::{Garment, PICTURE, TRIMS, TURNED};
+use crate::doc::{Color, Fabric, Finish, Front, Pattern};
+use crate::tailor::{APART, BUTTONS, Garment, HOOD, PICTURE, RIBS, STRIPS, TRIMS, TURNED};
 
 /// How wide a garment's pictures are.
 const N: usize = 2048;
@@ -57,7 +57,12 @@ fn kind(f: Fabric) -> &'static Kind {
 
 /// The colour of what is made of it, unless another is chosen.
 pub fn usual_color(f: Fabric, slot: &str) -> Color {
-    Color(if slot == "bottom" { kind(f).bottom } else { kind(f).top })
+    // Over a shirt, plain cloth is darker than one.
+    Color(match slot {
+        "bottom" => kind(f).bottom,
+        "outer" if f == Fabric::Cotton => [104, 108, 112],
+        _ => kind(f).top,
+    })
 }
 
 /// What a pattern's other colour is, unless one is chosen: one that stands out.
@@ -196,8 +201,15 @@ fn woven(c: Vec3, light: f32, undyed: f32) -> Vec3 {
     if light > 0.0 && undyed > 0.0 { mix(c * (1.0 + light * (1.0 - undyed)), Vec3::new(206.0, 210.0, 214.0), light * undyed) } else { c * (1.0 + light) }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Trims {
+    pub front: Front,
+    pub open: bool,
+    pub ribbed: bool,
+}
+
 /// Its picture, and how rough it is (in green, as glTF has it), for a look this painted.
-pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>, painted: f32) -> [Texture; 2] {
+pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>, painted: f32, trims: Trims) -> [Texture; 2] {
     let (kind, tile) = (kind(f.material), tile(f.material));
     let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
     let (first, other) = (vec(color), vec(second(f, color)));
@@ -208,10 +220,26 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
     let apart = if slot == "bottom" { 0.5 } else { 1.0 };
     let print = |x: usize, y: usize, at: Option<&At>| -> Vec3 {
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
+        let along = u;
         let u = (u / apart).fract() * apart - apart / 2.0;
         // The band round the neck is cut from plain cloth, and with stripes so are a collar and cuffs.
-        let trim = v > TRIMS - 0.03;
-        let band = slot != "bottom" && ((0.93..1.08).contains(&v) || trim && f.pattern == Pattern::Stripes);
+        let trim = v > if slot == "bottom" { TRIMS - 0.03 } else { HOOD - 0.015 };
+        let front = slot != "bottom" && v > STRIPS - 0.01 && v < HOOD - 0.015 && (0.88..1.12).contains(&along);
+        if front && along < 0.93 {
+            // Buttons: paler than dark cloth, darker than pale.
+            return if first.dot(Vec3::new(0.3, 0.59, 0.11)) > 90.0 { first * 0.42 } else { mix(first, Vec3::splat(225.0), 0.55) };
+        }
+        if front && trims.front == Front::Zip {
+            // Teeth where the two sides meet, each on its tape.
+            let teeth = if !trims.open { (along - 1.0).abs() < 0.0032 } else if along < 1.0 { along < 1.0 - APART - 0.0035 } else { along > 1.0 + APART + 0.0035 };
+            return if teeth { Vec3::splat(if (v / 0.004).fract() < 0.5 { 196.0 } else { 92.0 }) } else { first * 0.62 };
+        }
+        // Ribs at the hem and the cuffs of a jacket.
+        if trims.ribbed && (v < 0.02 + RIBS || v > TRIMS - 0.01 && along > 1.15) {
+            let rib = (((along / 0.0075).fract() - 0.5).abs() * 2.0 - 0.5).clamp(-0.25, 0.25);
+            return if f.pattern == Pattern::TwoTone { other } else { first } * (0.86 + rib * 0.5);
+        }
+        let band = slot != "bottom" && ((0.93..0.985).contains(&v) || front || trim && f.pattern == Pattern::Stripes);
         // What is turned up shows the cloth's other side, where denim is hardly dyed.
         let first = if slot == "bottom" && f.material == Fabric::Denim && !trim && v > TURNED - 0.03 { mix(first, Vec3::new(206.0, 210.0, 214.0), 0.5) } else { first };
         match f.pattern {
@@ -244,6 +272,10 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
         let t = tile[y % TILE * TILE + x % TILE];
         let mut c = print(x, y, at);
         let mut rough = kind.rough + t[3] * 0.3;
+        let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
+        if slot != "bottom" && (BUTTONS - 0.02..HOOD - 0.015).contains(&v) && (0.88..0.93).contains(&u) {
+            rough = 0.35;
+        }
         let mut undyed = kind.undyed;
         if let Some(a) = at.filter(|_| f.worn > 0.0) {
             let p = Vec3::new(a[0], a[1], a[2]);

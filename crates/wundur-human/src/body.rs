@@ -9,7 +9,7 @@ use wundur_render::pose::{Scene, Trs, pose_with};
 
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
-use crate::doc::{Color, Finish, SLIDERS, Settings, Wear, is_under};
+use crate::doc::{Color, Cut, Finish, SLIDERS, Settings, Wear, is_under};
 use crate::skin::{Look, Skins};
 use crate::tailor::{Figure, Rim, Tuck};
 use crate::under::Layer;
@@ -314,6 +314,7 @@ struct Finished {
     painted: f32,
     ink: f32,
     laid: u64,
+    trims: crate::fabric::Trims,
 }
 
 pub struct Human {
@@ -493,8 +494,10 @@ impl Human {
 
     /// Leave out what is under something else, and lay everything on the body.
     fn cover(&mut self) {
-        for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]) {
-            prim.indices = p.seen(&self.worn);
+        let seen: Vec<Vec<u32>> = self.worn.iter().map(|p| p.seen(&self.worn)).collect();
+        for ((p, prim), seen) in self.worn.iter_mut().zip(&mut self.model.meshes[0].prims[OWN..]).zip(seen) {
+            prim.indices = seen.clone();
+            p.shown = seen;
         }
         self.reshape();
     }
@@ -587,19 +590,48 @@ impl Human {
             figure = Some(Figure::new(&self.bare, self.ways_out()));
         }
         let mut order: Vec<usize> = (0..self.worn.len()).collect();
-        order.sort_by_key(|i| self.worn[*i].slot() == "top");
+        order.sort_by_key(|i| match self.worn[*i].slot() { "top" => 1, "outer" => 2, _ => 0 });
+        // A shirt is drawn in under a jacket that is closer than it.
+        let over = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.cut).map(|c| c.fit);
+        // Those that aren't yet in what the next is cut over.
+        let mut left: Vec<(usize, bool, bool)> = vec![];
         let tucked = self.tucked();
         let mut tuck = None;
         for i in order {
+            if self.worn[i].slot() == "outer" {
+                for (i, shaped, surfaced) in left.drain(..) {
+                    let (tris, n, prim) = self.surface_of(i);
+                    if !shaped {
+                        figure.as_mut().unwrap().add(tris, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
+                    }
+                    if !surfaced {
+                        under.add(tris.iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
+                    }
+                }
+            }
             let (p, prim) = (&mut self.worn[i], &mut self.model.meshes[0].prims[own + i]);
-            if p.cut.is_some() {
+            prim.indices.clone_from(&p.shown);
+            let inner = over.filter(|_| matches!(p.slot(), "top" | "whole"));
+            if let Some(cut) = p.cut {
                 let f = figure.as_mut().unwrap();
+                if let Some(over) = inner {
+                    p.cut = Some(Cut { fit: cut.fit.min(if over < 0.0 { -0.25 + over * 0.6 } else { -0.25 + over * 0.85 }), ..cut });
+                }
                 p.sew(f, &under, tucked, tuck.as_ref().filter(|_| p.slot() == "top"), prim);
-                if !tucked {
-                    f.add(p.sewn.as_ref().unwrap());
+                p.cut = Some(cut);
+                if !tucked && p.slot() != "outer" {
+                    f.add(prim.indices.as_chunks::<3>().0.split_at(p.sewn.as_ref().unwrap().outer).0, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
                 }
             } else {
+                let sits = p.sits;
+                if let Some(over) = inner {
+                    p.sits.loose = sits.loose.min(-0.4 + over * 0.4);
+                }
                 p.fit(&self.bare, SCALE, &under, prim);
+                p.sits = sits;
+            }
+            if over.is_some() && matches!(p.slot(), "top" | "bottom" | "whole") {
+                left.push((i, p.cut.is_some() && !tucked, p.slot() == "bottom" && !tucked));
             }
             if p.slot() == "bottom" {
                 let n = prim.normals.as_ref().unwrap();
@@ -618,6 +650,25 @@ impl Human {
             }
         }
         self.waist = tuck.map(|t| (t.rim, t.deep));
+        self.leave_out();
+    }
+
+    /// The outside of something worn: its triangles, the ways out at its corners, and itself.
+    fn surface_of(&self, i: usize) -> (&[[u32; 3]], &[Vec3], &Prim) {
+        let prim = &self.model.meshes[0].prims[OWN + i];
+        let outer = self.worn[i].sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
+        (&prim.indices.as_chunks::<3>().0[..outer], prim.normals.as_ref().unwrap(), prim)
+    }
+
+    /// What is well under a jacket isn't drawn, so it can't come through.
+    fn leave_out(&mut self) {
+        let Some(g) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.sewn.as_ref()) else { return };
+        for (_, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]).filter(|x| matches!(x.0.slot(), "top" | "bottom" | "whole")) {
+            let part: Vec<[f32; 4]> = prim.joints.as_ref().unwrap().iter().zip(prim.weights.as_ref().unwrap()).map(|(b, w)| crate::tailor::held_by(b, *w)).collect();
+            let mut gone = vec![false; part.len()];
+            g.covers_of(&prim.positions, prim.normals.as_ref().unwrap(), &part, 0.03).into_iter().for_each(|v| gone[v] = true);
+            prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|v| gone[*v as usize])).flatten().copied().collect();
+        }
     }
 
     /// Whether its top is tucked into its bottom: only one Wundur cuts can be.
@@ -720,7 +771,7 @@ impl Human {
             let all: Vec<_> = (self.worn.iter().enumerate())
                 .filter_map(|(i, p)| {
                     let f = p.finish?;
-                    let want = Finished { finish: f, color: p.color, painted, ink, laid: p.laid(&f, painted > 0.0 || ink > 0.0) };
+                    let want = Finished { finish: f, color: p.color, painted, ink, laid: p.laid(&f, painted > 0.0 || ink > 0.0), trims: p.trims() };
                     let was = finished[i];
                     (was != Some(want)).then(|| {
                         s.spawn(move || {
