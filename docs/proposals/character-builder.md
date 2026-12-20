@@ -154,9 +154,28 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   `measure_through` prints the same for a heavy and a light body.
 - Known: with the arms straight up, a few millimetres of collar bone can come through beside a
   scoop neck, or a baggy V.
-- Not yet: collar, cuffs, tucking in, a jacket, shoes, what is worn underneath in place of the
-  painted suit, logos and tattoos, weaves and patterns. Sleeves hung wide flare when arms go up:
+- Each panel is laid flat as its pattern would be cut: every triangle as near its own shape as can
+  be, the hem level (`flatten`). So weaves and stripes run straight; front and back stripes can
+  miss each other by a centimetre or two at the side seam, as on most shirts.
+- Not yet: collar, cuffs, tucking in, a jacket, shoes, logos and tattoos. Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
+
+### What they are made of
+
+`fabric.rs` draws it into the garment's own pictures (colour, normal, roughness; 2,048 wide), so any
+engine's plain material shows it and an export carries it.
+
+- `material`: cotton, denim, knit, leather, canvas or shell, under the colour chosen; each has a
+  colour of its own when none is. The weaves are Poly Haven's scans (CC0, checked 2026-12-20:
+  cotton_jersey, denim_fabric_03, knitted_fleece, leather_red_02, rough_linen, terlenka), packed by
+  `examples/pack_fabric.rs` without their own light and dark patches, 5 MB in all. They are drawn
+  about twice their real size: a texel is a millimetre, and real threads are finer.
+- `pattern`: solid, stripes, pinstripes, plaid, camo or two-tone (sleeves and neckband; a band down
+  each leg), with `pattern_color` and `pattern_scale`. Camo is worked out in space, so it has no seams.
+- `worn`, 0 to 1: fades where it rubs (thighs, knees, seat, elbows, shoulders, edges) and gathers
+  grime at hems and knees. Joints are found by which bones hold the cloth.
+- A painted look leaves most of the weave out and keeps the pattern.
+- Only for what Wundur cuts: the others have their own pictures, at no known size.
 
 ## Style
 

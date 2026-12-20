@@ -22,7 +22,7 @@ use gpui_kit::*;
 use wundur_human::body::limited;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Cut, Fit, Human, Neck, export, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
+use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
@@ -119,8 +119,11 @@ struct Kept {
 /// What a body's surface depends on; the colours of what is worn don't count.
 type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
 
+/// In `painting`, this and a slot is its pattern's other colour.
+const SECOND: usize = 100;
+
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 8] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg"];
+const SITS: [&str; 10] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "pattern_scale", "worn"];
 
 fn sits(wear: &Wear, slot: &str, name: &str) -> f32 {
     wear.sits(slot).iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
@@ -223,6 +226,8 @@ pub struct CharacterView {
     colors: Vec<Entity<ColorPickerState>>,
     /// How what is in a slot sits: the slot, which of its controls (`Wear::sits`), and its slider.
     fits: Vec<(&'static str, &'static str, Entity<SliderState>)>,
+    /// The other colour of what is in a slot, for those Wundur makes.
+    seconds: Vec<(usize, Entity<ColorPickerState>)>,
     /// Slots whose fit is shown.
     fitting: Vec<&'static str>,
     /// The slot being given a colour: one step to undo, until its picker closes.
@@ -370,7 +375,7 @@ impl CharacterView {
         let fits = (SLOTS.iter().map(|s| s.0).filter(|s| has_fit(s)).flat_map(|s| SITS.map(|n| (s, n))))
             .map(|(slot, name)| {
                 let at = sits(&doc.wear, slot, name);
-                let state = cx.new(|_| SliderState::new().min(-1.0).max(1.0).step(0.01).default_value(at));
+                let state = cx.new(|_| SliderState::new().min(if name == "worn" { 0.0 } else { -1.0 }).max(1.0).step(0.01).default_value(at));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
                     SliderEvent::Change(x) => v.refit(slot, name, x.end(), cx),
                     SliderEvent::Release(x) => {
@@ -403,6 +408,23 @@ impl CharacterView {
                 state
             })
             .collect();
+        let seconds = (SLOTS.iter().enumerate())
+            .filter(|(_, s)| !is_under(s.0) && wundur_human::wear::items().iter().any(|i| i.slot == s.0 && i.is_cut()))
+            .map(|(i, _)| {
+                let state = cx.new(|cx| ColorPickerState::new(window, cx));
+                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &ColorPickerEvent, window, cx| {
+                    if let ColorPickerEvent::Change(Some(c)) = ev {
+                        v.paint_second(i, chosen(*c), window, cx);
+                    }
+                }));
+                subs.push(cx.observe(&state, move |v, state, cx| {
+                    if v.painting == Some(SECOND + i) && !state.read(cx).is_open() {
+                        v.let_go(cx);
+                    }
+                }));
+                (i, state)
+            })
+            .collect();
         let scrub = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.));
         subs.push(cx.subscribe_in(&scrub, window, |v, _, ev: &SliderEvent, _, cx| {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
@@ -432,6 +454,7 @@ impl CharacterView {
             sliders,
             colors,
             fits,
+            seconds,
             fitting: vec![],
             painting: None,
             scroll: ScrollHandle::new(),
@@ -474,6 +497,7 @@ impl CharacterView {
             path,
         };
         v.read_clips();
+        v.show_colors(None, window, cx);
         v
     }
 
@@ -527,6 +551,29 @@ impl CharacterView {
         self.change(doc, window, cx);
     }
 
+    /// What Wundur made in a slot is made of something else.
+    fn refinish(&mut self, slot: &str, change: impl FnOnce(&mut Finish), window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        let Some(mut f) = doc.wear.get(slot).and_then(|w| w.finish) else { return };
+        change(&mut f);
+        doc.wear.refinish(slot, f);
+        self.note = None;
+        self.change(doc, window, cx);
+    }
+
+    /// A pattern's other colour, being chosen.
+    fn paint_second(&mut self, slot: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
+        let name = SLOTS[slot].0;
+        let Some(f) = self.doc.wear.get(name).and_then(|w| w.finish).filter(|f| f.second != Some(color)) else { return };
+        self.painting = Some(SECOND + slot);
+        self.before.get_or_insert(self.doc.clone());
+        self.doc.wear.refinish(name, Finish { second: Some(color), ..f });
+        self.note = None;
+        self.show_colors(Some(SECOND + slot), window, cx);
+        self.request(cx);
+        cx.notify();
+    }
+
     /// The fit's sliders show the character's.
     fn show_fits(&self, window: &mut Window, cx: &mut Context<Self>) {
         for (slot, name, state) in &self.fits {
@@ -576,6 +623,14 @@ impl CharacterView {
     fn show_colors(&self, but: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         for (i, state) in self.colors.iter().enumerate().filter(|x| Some(x.0) != but) {
             let Some(c) = self.doc.wear.get(SLOTS[i].0).and_then(|w| w.color) else { continue };
+            if state.read(cx).value().map(chosen) != Some(c) {
+                state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
+            }
+        }
+        for (i, state) in self.seconds.iter().filter(|x| Some(SECOND + x.0) != but) {
+            let Some(w) = self.doc.wear.get(SLOTS[*i].0) else { continue };
+            let Some(f) = w.finish else { continue };
+            let c = fabric::second(&f, w.color.unwrap_or_else(|| fabric::usual_color(f.material, w.slot)));
             if state.read(cx).value().map(chosen) != Some(c) {
                 state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
             }
@@ -1045,7 +1100,8 @@ impl CharacterView {
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
     /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`,
-    /// `paint <slot> <#rrggbb>|none`, `colors <slot>` (open or close its picker), `credits`,
+    /// `paint <slot> <#rrggbb>|none`, `fabric <slot> <name>`, `pattern <slot> <name>`,
+    /// `second <slot> <#rrggbb>` (the pattern's other colour), `colors <slot>` (open or close its picker), `credits`,
     /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
     /// `play`, `pause`, `time <seconds>`, `adapt on|off`, `touch left|right <place>|nothing|auto`,
     /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
@@ -1074,6 +1130,23 @@ impl CharacterView {
                 Some(n) => self.neck(n, window, cx),
                 None => return format!("no neck {arg}"),
             },
+            "fabric" | "pattern" | "second" => {
+                let what = two.1.trim();
+                match cmd {
+                    "fabric" => match Fabric::parse(what) {
+                        Some(m) => self.refinish(two.0, |f| f.material = m, window, cx),
+                        None => return format!("no fabric {what}"),
+                    },
+                    "pattern" => match Pattern::parse(what) {
+                        Some(p) => self.refinish(two.0, |f| f.pattern = p, window, cx),
+                        None => return format!("no pattern {what}"),
+                    },
+                    _ => match Color::parse(what) {
+                        Some(c) => self.refinish(two.0, |f| f.second = Some(c), window, cx),
+                        None => return format!("no colour {what}"),
+                    },
+                }
+            }
             "fitting" => self.open_fit(SLOTS.iter().find(|s| s.0 == arg).map_or("top", |s| s.0), cx),
             "style" => match STYLES.iter().find(|s| s.0.eq_ignore_ascii_case(arg)) {
                 Some(s) => self.change(CharacterDoc { settings: self.doc.settings.styled(s.1), ..self.doc.clone() }, window, cx),
@@ -1426,7 +1499,8 @@ impl CharacterView {
             return vec![];
         }
         let mut rows: Vec<AnyElement> = vec![];
-        for (name, label, value) in self.doc.wear.sits(slot) {
+        let of_finish = |name: &str| Finish::NUMBERS.iter().any(|n| n.0 == name);
+        for (name, label, value) in self.doc.wear.sits(slot).into_iter().filter(|s| !of_finish(s.0)) {
             if let Some((.., state)) = self.fits.iter().find(|f| f.0 == slot && f.1 == name) {
                 rows.push(self.slider_row(&format!("   {label}"), state, format!("{:+.0}", value * 100.0), cx).into_any_element());
             }
@@ -1437,6 +1511,39 @@ impl CharacterView {
             });
             let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Neck");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(necks).into_any_element());
+        }
+        rows.extend(self.finish_rows(slot, cx));
+        rows
+    }
+
+    /// What something Wundur made is made of: its cloth, its pattern, and how worn it is.
+    fn finish_rows(&self, slot: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(f) = self.doc.wear.get(slot).and_then(|w| w.finish) else { return vec![] };
+        let row = |label: &'static str| div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child(label));
+        let fabrics = Fabric::ALL.iter().map(|(id, label, m)| {
+            Button::new(format!("cv-fabric-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.material == *m).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.material = *m, window, cx)))
+        });
+        let mut rows = vec![row("   Fabric").children(fabrics).into_any_element()];
+        let patterns = Pattern::ALL.iter().map(|(id, label, p)| {
+            Button::new(format!("cv-pattern-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.pattern == *p).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.pattern = *p, window, cx)))
+        });
+        rows.push(row("   Pattern").children(patterns).into_any_element());
+        if f.pattern != Pattern::Solid
+            && let Some((_, state)) = self.seconds.iter().find(|s| SLOTS[s.0].0 == slot)
+        {
+            let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The pattern's other colour");
+            rows.push(row("   Other colour").child(picker).into_any_element());
+        }
+        for (name, label, _) in Finish::NUMBERS {
+            // Sleeves are as large as they are.
+            let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot == "top");
+            if name == "pattern_scale" && !sized {
+                continue;
+            }
+            if let Some((.., state)) = self.fits.iter().find(|x| x.0 == slot && x.1 == name) {
+                let value = f.get(name).unwrap_or(0.0) * 100.0;
+                rows.push(self.slider_row(&format!("   {label}"), state, if name == "worn" { format!("{value:.0}") } else { format!("{value:+.0}") }, cx).into_any_element());
+            }
         }
         rows
     }
@@ -1515,7 +1622,8 @@ impl CharacterView {
             .child(div().flex_1().min_w_0().flex().child(pick))
             .when(has_fit(slot) && known.flatten().is_some(), |d| {
                 let open = self.fitting.contains(&slot);
-                d.child(Button::new(("cv-fit", i)).ghost().xsmall().label("Fit").selected(open).tooltip("How it sits: tighter or looser, shorter or longer").on_click(cx.listener(move |v, _, _, cx| v.open_fit(slot, cx))))
+                let made = worn.as_ref().is_some_and(|w| w.finish.is_some());
+                d.child(Button::new(("cv-fit", i)).ghost().xsmall().label(if made { "Edit" } else { "Fit" }).selected(open).tooltip(if made { "Its fit, fabric, pattern and wear" } else { "How it sits: tighter or looser, shorter or longer" }).on_click(cx.listener(move |v, _, _, cx| v.open_fit(slot, cx))))
             })
             .when(known.flatten().is_some(), |d| d.child(div().flex_none().child(color)))
     }
@@ -1920,6 +2028,13 @@ mod tests {
         assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::V));
         run(&v, "undo", cx);
         assert!(cut(cx).is_some_and(|c| c.sleeve == 0.5 && c.neck == wundur_human::Neck::Crew));
+        // And what it is made of.
+        let made = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get("top").and_then(|w| w.finish).unwrap());
+        ["fabric top denim", "pattern top plaid", "second top #102030", "fit top worn 0.5", "fit top pattern_scale -1"].iter().for_each(|c| drop(run(&v, c, cx)));
+        use wundur_human::{Color, Fabric, Finish, Pattern};
+        assert_eq!(made(cx), Finish { material: Fabric::Denim, pattern: Pattern::Plaid, second: Some(Color([16, 32, 48])), scale: -1.0, worn: 0.5 });
+        (0..5).for_each(|_| drop(run(&v, "undo", cx)));
+        assert_eq!(made(cx), Finish::default());
         run(&v, "undo", cx);
         run(&v, "undo", cx);
         assert_eq!(cut(cx), None);

@@ -419,6 +419,97 @@ impl Cut {
     }
 }
 
+/// What Wundur's own clothes are made of ([`crate::fabric`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fabric {
+    #[default]
+    Cotton,
+    Denim,
+    Knit,
+    Leather,
+    Canvas,
+    Shell,
+}
+
+impl Fabric {
+    pub const ALL: [(&str, &str, Fabric); 6] = [("cotton", "Cotton", Fabric::Cotton), ("denim", "Denim", Fabric::Denim), ("knit", "Knit", Fabric::Knit), ("leather", "Leather", Fabric::Leather), ("canvas", "Canvas", Fabric::Canvas), ("shell", "Shell", Fabric::Shell)];
+
+    pub fn parse(name: &str) -> Option<Fabric> {
+        Fabric::ALL.iter().find(|n| n.0.eq_ignore_ascii_case(name.trim())).map(|n| n.2)
+    }
+
+    /// Its name in a file.
+    pub fn name(self) -> &'static str {
+        Fabric::ALL.iter().find(|n| n.2 == self).map_or("cotton", |n| n.0)
+    }
+}
+
+/// What is printed or woven into them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pattern {
+    #[default]
+    Solid,
+    Stripes,
+    Pinstripes,
+    Plaid,
+    Camo,
+    /// Sleeves and neckband, or a band down the outside of each leg.
+    TwoTone,
+}
+
+impl Pattern {
+    pub const ALL: [(&str, &str, Pattern); 6] = [("solid", "Solid", Pattern::Solid), ("stripes", "Stripes", Pattern::Stripes), ("pinstripes", "Pinstripes", Pattern::Pinstripes), ("plaid", "Plaid", Pattern::Plaid), ("camo", "Camo", Pattern::Camo), ("two-tone", "Two-tone", Pattern::TwoTone)];
+
+    pub fn parse(name: &str) -> Option<Pattern> {
+        let name = name.trim().replace([' ', '_'], "-");
+        Pattern::ALL.iter().find(|n| n.0.eq_ignore_ascii_case(&name)).map(|n| n.2)
+    }
+
+    /// Its name in a file.
+    pub fn name(self) -> &'static str {
+        Pattern::ALL.iter().find(|n| n.2 == self).map_or("solid", |n| n.0)
+    }
+}
+
+/// The surface of what Wundur cuts, under and over its colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Finish {
+    pub material: Fabric,
+    pub pattern: Pattern,
+    /// The pattern's other colour. None: one that stands out from the first.
+    pub second: Option<Color>,
+    /// From -1, a small pattern, to 1, a large one.
+    pub scale: f32,
+    /// New at 0 to worn out at 1: faded where it rubs, grimy at the hems.
+    pub worn: f32,
+}
+
+impl Finish {
+    /// Its numbers: name in the file, in words, and the least.
+    pub const NUMBERS: [(&str, &str, f32); 2] = [("pattern_scale", "Pattern size", -1.0), ("worn", "New / worn", 0.0)];
+
+    pub fn get(&self, name: &str) -> Option<f32> {
+        match name {
+            "pattern_scale" => Some(self.scale),
+            "worn" => Some(self.worn),
+            _ => None,
+        }
+    }
+
+    /// Whether there is such a thing to set.
+    pub fn set(&mut self, name: &str, value: f32) -> bool {
+        let value = if value.is_finite() { value } else { 0.0 };
+        match name {
+            "pattern_scale" => self.scale = value.clamp(-1.0, 1.0),
+            "worn" => self.worn = value.clamp(0.0, 1.0),
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// In a file: how clothes sit, or for those Wundur cuts, how tight.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -467,11 +558,29 @@ struct Put {
     leg: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<f32>,
+    // A `Finish`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    material: Option<Fabric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern: Option<Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern_color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern_scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worn: Option<f32>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
 
 impl Put {
+    fn finish(&self) -> Finish {
+        let mut f = Finish { material: self.material.unwrap_or_default(), pattern: self.pattern.unwrap_or_default(), second: self.pattern_color, ..Default::default() };
+        f.set("pattern_scale", self.pattern_scale.unwrap_or(0.0));
+        f.set("worn", self.worn.unwrap_or(0.0));
+        f
+    }
+
     fn cut(&self) -> Option<Cut> {
         let mut c = Cut::usual(&self.id)?;
         if let Sits::Cut(fit) = self.fit {
@@ -501,6 +610,8 @@ pub struct Worn {
     pub fit: Fit,
     /// For what Wundur cuts itself.
     pub cut: Option<Cut>,
+    /// For what Wundur cuts itself, but not what is painted on the skin.
+    pub finish: Option<Finish>,
 }
 
 impl Wear {
@@ -528,7 +639,8 @@ impl Wear {
             Some(None) if slot == "eyes" => (usual.to_string(), None, Fit::default()),
             Some(p) => p.as_ref().map(|p| (p.id.clone(), p.color, if has_fit(slot) { p.fit.fit() } else { Fit::default() }))?,
         };
-        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))), fit, cut })
+        let finish = cut.filter(|_| !is_under(slot)).and_then(|_| Some(self.0.get(slot)?.as_ref()?.finish()));
+        Some(Worn { slot, id, color: color.or_else(|| (!own_colors(slot)).then(|| self.usual_color(slot))), fit, cut, finish })
     }
 
     /// Brows go with the hair, even when it is off.
@@ -584,11 +696,26 @@ impl Wear {
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
     }
 
+    /// Make what Wundur cut in a slot of something else.
+    pub fn refinish(&mut self, slot: &str, finish: Finish) {
+        if self.get(slot).is_none_or(|w| w.finish.is_none()) {
+            return;
+        }
+        let Some(Some(p)) = self.0.get_mut(slot) else { return };
+        p.material = Some(finish.material).filter(|m| *m != Fabric::default());
+        p.pattern = Some(finish.pattern).filter(|m| *m != Pattern::default());
+        p.pattern_color = finish.second;
+        (p.pattern_scale, p.worn) = (Some(finish.scale).filter(|v| *v != 0.0), Some(finish.worn).filter(|v| *v != 0.0));
+    }
+
     /// How what is in a slot sits, whoever cut it: each control's name, its words and its value.
     pub fn sits(&self, slot: &str) -> Vec<(&'static str, &'static str, f32)> {
         let Some(w) = self.get(slot).filter(|w| has_fit(w.slot)) else { return vec![] };
         match w.cut {
-            Some(c) => Cut::controls(&w.id).iter().map(|(n, label)| (*n, *label, c.get(n).unwrap_or(0.0))).collect(),
+            Some(c) => {
+                let cut = Cut::controls(&w.id).iter().map(|(n, label)| (*n, *label, c.get(n).unwrap_or(0.0)));
+                cut.chain(w.finish.iter().flat_map(|f| Finish::NUMBERS.map(|(n, label, _)| (n, label, f.get(n).unwrap_or(0.0))))).collect()
+            }
             None => Fit::NAMES.iter().zip(["Tight / loose", "Short / long", "Lower / higher"]).map(|(n, label)| (*n, label, w.fit.get(n).unwrap_or(0.0))).collect(),
         }
     }
@@ -599,6 +726,12 @@ impl Wear {
             return false;
         }
         let Some(mut w) = self.get(slot) else { return false };
+        if let Some(f) = &mut w.finish
+            && f.set(name, value)
+        {
+            self.refinish(slot, *f);
+            return true;
+        }
         match &mut w.cut {
             Some(c) => {
                 c.set(name, value);
@@ -744,6 +877,25 @@ mod tests {
         let mut w = Wear::default().with("top", "elvs_crude_t-shirt_male");
         assert!(w.sit("top", "loose", -0.5) && !w.sit("top", "sleeve", 0.5) && w.get("top").unwrap().cut.is_none());
         assert_eq!(w.get("top").unwrap().fit.loose, -0.5);
+    }
+
+    #[test]
+    fn what_wundur_cuts_keeps_what_it_is_made_of() {
+        let text = r##"{"format":"wundur-character","version":1,"wear":{"top":{"id":"base_top","material":"knit","pattern":"two-tone","pattern_color":"#102030","worn":3.0}}}"##;
+        let mut d = CharacterDoc::parse(text).unwrap();
+        let f = Finish { material: Fabric::Knit, pattern: Pattern::TwoTone, second: Some(Color([16, 32, 48])), scale: 0.0, worn: 1.0 };
+        assert_eq!(d.wear.get("top").unwrap().finish, Some(f));
+        d.wear.refinish("top", Finish { scale: -0.5, worn: 0.25, material: Fabric::Cotton, ..f });
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(text.contains(r##""pattern":"two-tone","pattern_color":"#102030","pattern_scale":-0.5,"worn":0.25"##) && !text.contains("material"), "{text}");
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), d);
+        // Only clothes Wundur cuts.
+        let mut w = Wear::default().with("top", "elvs_crude_t-shirt_male").with("under_top", "base_under_top");
+        let was = w.clone();
+        ["top", "under_top", "shoes"].iter().for_each(|s| w.refinish(s, f));
+        assert!(w == was && w.all().all(|x| x.finish.is_none()));
+        assert!(Fabric::ALL.iter().all(|x| Fabric::parse(x.0) == Some(x.2) && x.2.name() == x.0) && Pattern::ALL.iter().all(|x| Pattern::parse(x.0) == Some(x.2) && x.2.name() == x.0));
+        assert_eq!(Pattern::parse("Two tone"), Some(Pattern::TwoTone));
     }
 
     #[test]

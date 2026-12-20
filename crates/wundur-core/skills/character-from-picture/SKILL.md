@@ -60,7 +60,7 @@ In this order, as each step moves what the later ones are judged by:
 3. **Face, with the hair off** (`"hair": null`), because hair hides its outline: first the outline (`round`, `oval`, `jaw`, `chin_width`, `cheeks`, `cheekbones`), then the eyes and brows, nose, mouth. Views: face, face left, face three-quarter.
 4. **Skin:** `tone`, then `wrinkles`, `freckles`, `blush`, `tired`. Wrinkles come with age by themselves from 35.
 5. **Hair:** judge by outline and length, not by name; try the two or three nearest. Brows follow the hair's colour unless given their own.
-6. **Clothes:** the item, then its `fit`, then its colour. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct.
+6. **Clothes:** the item, then its `fit`, then its colour. Wundur's own (`base_top`, `base_bottom`) also take a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct.
 7. **Style:** only if the picture is drawn. Start from one of the looks in the options (Comic, say). `bold` enlarges eyes and lips, so look at the face again after it.
 
 Each round:
