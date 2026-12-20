@@ -193,6 +193,8 @@ pub struct Human {
     /// What it wears, and each piece: the mesh's parts after the body's own.
     wear: Wear,
     worn: Vec<Piece>,
+    /// The positions nobody sees under what is worn.
+    hidden: Vec<bool>,
     /// The positions before the suit smooths them: what is worn sits on these.
     bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
@@ -256,7 +258,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], bare: vec![], model, rest: vec![], skins: None, painted: None };
         h.reshape();
         h
     }
@@ -280,7 +282,8 @@ impl Human {
         if *wear == self.wear {
             return;
         }
-        let ids = |w: &Wear| w.all().map(|x| (x.slot, x.id)).collect::<Vec<_>>();
+        // Clothes in their own colours and in one chosen have different pictures.
+        let ids = |w: &Wear| w.all().map(|x| (x.slot, x.id, x.color.is_some())).collect::<Vec<_>>();
         let same = ids(wear) == ids(&self.wear);
         self.wear = wear.clone();
         let own = self.body.parts.len();
@@ -294,10 +297,19 @@ impl Human {
             self.model.meshes[0].prims.truncate(own);
             self.model.images.truncate(1);
             for (i, p) in self.worn.iter().enumerate() {
-                self.model.meshes[0].prims.push(p.prim(self.body, own + i));
+                let mut prim = p.prim(self.body, own + i);
+                prim.indices = p.seen(&self.worn);
+                self.model.meshes[0].prims.push(prim);
                 self.model.images.push(Some(p.picture()));
             }
-            self.fit();
+            self.hidden = vec![false; self.body.base.len()];
+            self.worn.iter().flat_map(|p| &p.hides).for_each(|&v| self.hidden[v] = true);
+            let (body, hidden) = (self.body, &self.hidden);
+            let skin = &body.parts[0];
+            let run = &body.indices[skin.start..skin.start + skin.len];
+            let lo = run.iter().min().copied().unwrap_or(0);
+            self.model.meshes[0].prims[0].indices = run.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| hidden[body.verts[*i as usize] as usize])).flatten().map(|i| i - lo).collect();
+            self.reshape();
         }
         self.model.materials.truncate(own);
         self.model.materials.extend(self.worn.iter().enumerate().map(|(i, p)| p.material(1 + i)));
@@ -310,10 +322,16 @@ impl Human {
         }
     }
 
+    /// Which halves of the suit clothes take the place of: above the waist, and below.
+    fn dressed(&self) -> [bool; 2] {
+        let on = |slot: &str| self.worn.iter().any(|p| p.slot() == slot || p.slot() == "whole");
+        [on("top"), on("bottom")]
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
-        let want = Look::of(&self.settings);
+        let want = Look::of(&self.settings, self.dressed());
         if self.painted != Some(want) {
             self.model.images[0] = Some(self.skins.get_or_insert_with(Skins::read).mix(&want));
             self.painted = Some(want);
@@ -355,6 +373,14 @@ impl Human {
         }
         self.bare.clone_from(&pos);
         self.fit();
+        // It stands on its soles.
+        let own = body.parts.len();
+        let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");
+        let under = soles.flat_map(|x| &x.1.positions).map(|p| p.y).fold(0.0, f32::min);
+        if under < 0.0 {
+            let worn = self.model.meshes[0].prims[own..].iter_mut().flat_map(|p| &mut p.positions);
+            pos.iter_mut().chain(&mut self.bare).chain(worn).for_each(|p| p.y -= under);
+        }
         // Over the suit, what cloth would bridge is smoothed away: in then out, so it keeps
         // its size.
         for (v, shares) in &self.flat {
@@ -592,7 +618,7 @@ mod tests {
                 if sl.group == "Skin details" {
                     // At an age, and with freckles, for those that are about them.
                     let on = d.with("age", 60.0).with("freckles", 0.5);
-                    assert!(at == sl.usual || Look::of(&on.with(sl.id, at)) != Look::of(&on), "{} at {at}", sl.id);
+                    assert!(at == sl.usual || Look::of(&on.with(sl.id, at), [false; 2]) != Look::of(&on, [false; 2]), "{} at {at}", sl.id);
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);

@@ -6,9 +6,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+
+use wundur_human::wear::{Item, credit_lines, items};
 
 use crate::procstats::{self, Machine, Usage};
 
@@ -20,6 +23,8 @@ enum Tab {
     About,
     Memory,
     System,
+    /// Who made what comes with the character builder.
+    Credits,
 }
 
 /// The open About window and its view, if any.
@@ -60,12 +65,13 @@ pub fn open(cx: &mut App) {
     }
 }
 
-/// Open the About window on a tab by name (`about`, `memory`, `system`; tests and scripting).
+/// Open the About window on a tab by name (`about`, `memory`, `system`, `credits`; tests and scripting).
 pub fn open_tab(name: &str, cx: &mut App) {
     open(cx);
     let tab = match name {
         "memory" => Tab::Memory,
         "system" => Tab::System,
+        "credits" => Tab::Credits,
         _ => Tab::About,
     };
     if let Some((_, view)) = cx.try_global::<Open>().and_then(|o| o.0.clone()) {
@@ -136,6 +142,7 @@ impl About {
             (Tab::About, "About", IconName::Info),
             (Tab::Memory, "Memory", IconName::ChartPie),
             (Tab::System, "System", IconName::Settings),
+            (Tab::Credits, "Credits", IconName::BookOpen),
         ] {
             let on = self.tab == tab;
             row = row.child(
@@ -286,6 +293,48 @@ impl About {
             .into_any_element()
     }
 
+    fn render_credits(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        let (owed, free): (Vec<_>, Vec<_>) = items().iter().partition(|i| i.needs_credit());
+        let row = |i: &'static Item| {
+            let after = i.after.as_ref().map(|a| format!(" · after {a}")).unwrap_or_default();
+            div()
+                .id(SharedString::from(format!("credit-{}", i.id)))
+                .flex_none()
+                .flex()
+                .gap_2()
+                .text_xs()
+                .cursor_pointer()
+                .hover(|d| d.underline())
+                .child(div().w(px(190.)).flex_none().truncate().child(i.name.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(muted).child(format!("{} · {}{after}", i.author, i.licence)))
+                .on_click(move |_, _, cx| cx.open_url(&i.source))
+        };
+        let head = |text: &'static str| div().flex_none().pt_2().text_sm().font_weight(FontWeight::SEMIBOLD).child(text);
+        let say = |text: &'static str| div().flex_none().text_xs().line_height(rems(1.4)).text_color(muted).child(text);
+        let copy = Button::new("about-credits").outline().xsmall().label("Copy these credits").on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(credit_lines(items().iter().filter(|i| i.needs_credit())))));
+        div()
+            .id("about-credits-list")
+            .size_full()
+            .overflow_y_scroll()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(head("The character builder"))
+            .child(say("Its body, shapes, skeleton and skins are from the MakeHuman project, which gives them to everyone (CC0). Hair and clothes are by the people below, changed to fit. Click one for the page it comes from."))
+            .child(head("Must be credited"))
+            .child(say("Their licence (CC BY, creativecommons.org/licenses/by/4.0 or the version named) asks for their maker to be named wherever they are used. That goes for your game too: a character wearing one lists the credits to give in its tab."))
+            .child(div().flex_none().flex().child(copy))
+            .children(owed.into_iter().map(row))
+            .child(head("Given to everyone (CC0)"))
+            .children(free.into_iter().map(row))
+            .into_any_element()
+    }
+
     fn render_system(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
@@ -345,6 +394,7 @@ impl Render for About {
             Tab::About => self.render_about(cx),
             Tab::Memory => self.render_memory(cx),
             Tab::System => self.render_system(window, cx),
+            Tab::Credits => self.render_credits(cx),
         };
         div()
             .size_full()

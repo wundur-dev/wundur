@@ -127,7 +127,7 @@ fn main() {
     // Spots, each with a rank: a slider shows those ranked under it, so moving it adds to
     // what is there. Kind, x, y (texels), radius (32nds of a texel), rank, shade.
     let plain = open(skins, pairs[1].0);
-    let suit = image::open(out.join("suit.png")).expect("suit.png").to_luma8();
+    let suit = image::open(out.join("suit.png")).expect("suit.png").to_rgba8();
     let mut dice = Dice(0x02f6_e2b1);
     let mut spots: Vec<(u8, Vec2, f32, f32, f32)> = vec![];
     // Per square centimetre with the slider at its end.
@@ -144,14 +144,15 @@ fn main() {
             // The arms: their tops, not the palms.
             2.2 * smooth(-0.3, 0.6, out.y)
         } else {
-            0.5
+            // The shoulders and what shows above a neckline.
+            0.4 + 2.0 * smooth(0.2, 0.8, out.y) * smooth(3.5, 4.5, p.y)
         }
     };
     let clear = |t: Vec2| {
         let (x, y) = ((t.x as u32).min(N as u32 - 1), (t.y as u32).min(N as u32 - 1));
         let [r, g, _] = plain.get_pixel(x, y).0.map(|c| c as i32);
         // Lips and the inside of the mouth are red, lashes and nostrils dark.
-        suit.get_pixel(x, y)[0] == 0 && r - g < 62 && r > 150
+        suit.get_pixel(x, y)[2] == 0 && r - g < 62 && r > 150
     };
     for (p, uv, face) in &tris {
         let cm2 = (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.0 * 100.0;

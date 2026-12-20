@@ -32,7 +32,8 @@ about 3 seconds per change; the goal is to see every change at once.
 
 - Base mesh: CC0, stated in `base.obj`. Targets, rigs and weights: CC0 (MPFB `LICENSE.md`,
   section C; the Mixamo weights file says CC0 itself). System skins: CC0, stated in each file.
-- Community garments are mixed: CC-BY needs credit, AGPL ones are left out.
+- Community hair and clothes are mixed: CC BY ones are in, with credit (see Clothes and
+  credits); AGPL ones are left out.
 - Mixamo clips are not bundled: the person picks their own GLB.
 
 ## First slice
@@ -58,8 +59,8 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
 
 ## Hair, brows and lashes
 
-Added 2026-12-20: 10 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
-(`examples/pack_wear.rs`, which refuses a file that doesn't say it is CC0; `src/wear.rs`).
+Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
+(`examples/pack_wear.rs`, `src/wear.rs`).
 
 - They are refitted to the shape with MakeHuman's own maths and move with the bones under them.
   Long hair follows the head stiffly: nothing swings.
@@ -79,6 +80,32 @@ Added 2026-12-20: wrinkles, freckles and how dark they are, moles, blush and tir
   ones already there.
 - They are painted, with no shape under them: light doesn't catch in a wrinkle.
 
+## Clothes and credits
+
+Added 2026-12-20: 19 tops, 21 bottoms, 32 whole-body pieces and 29 pairs of shoes, from
+MakeHuman's own clothes and its site's asset packs.
+
+- Which slot a piece belongs in is measured: the packer sends rays out from the skin and sees
+  which parts of the body it covers. The table in `pack_wear.rs` has to agree or packing stops.
+  Names and tags are not trusted.
+- A whole-body piece takes the place of the top and the bottom, and either of those of it.
+- Skin under cloth, well away from its edges, isn't drawn, nor is cloth under other cloth: tops
+  go over bottoms, and of trousers and boots the one further from the leg is the outer.
+- They come in the colours they were made in. A colour chosen is laid on the picture's light
+  and dark, so a patterned piece becomes shades of one colour.
+- Where no clothes are, the suit stays; under clothes that leave skin bare there is a plain band
+  and shorts.
+- Shoes lift the character so their soles are on the floor.
+- Credits: each item has its author, licence, page and, where it was made after somebody's
+  work, whose. The licence is the stricter of what its own file and the pack say; the packer
+  refuses anything but CC0 and CC BY. Items that must be credited are listed apart in the menus,
+  the tab lists what this character's game must credit (with a button that copies it), and About
+  has a Credits tab with everything.
+- Left out: items whose own file says AGPL though the pack says otherwise, fan art, what carries
+  or looks like a brand, what has over 28,000 triangles, and an open cardigan (a coat).
+- Skirts and long gowns follow the legs: a floor-length hem tears into points in a long stride.
+  Cloth needs its own bones or simulation for that, which is the game's to do.
+
 ## Later, in order
 
-Clothes with credits; a man's body; GLB export; FBX export (tested in Unity); agent tools.
+An outer layer (coats, hats); a man's body; GLB export with the credits beside it; FBX export (tested in Unity); agent tools.

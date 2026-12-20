@@ -195,9 +195,23 @@ fn main() {
     std::fs::create_dir_all(out).unwrap();
     std::fs::write(out.join("body.bin"), z).unwrap();
 
-    // The skins with the suit painted on: each texel's place on the body says which it is.
+    // Under clothes the suit gives way to a band and shorts, which are always there: they are
+    // painted into the skins themselves.
+    let chest = tips[0].y;
+    let crotch = body.iter().flatten().map(|c| obj.pos[c.0]).filter(|p| p.x.abs() < 0.04 && p.y > -3.0).map(|p| p.y).fold(f32::MAX, f32::min);
+    println!("chest {chest}, crotch {crotch}, shoulder {shoulder}");
+    let under = |p: Vec3| -> f32 {
+        let q = p.x.abs();
+        let band = (0.75 - (p.y - chest).abs()).min(shoulder.x - 0.1 - q);
+        // The legs are cut a little higher at the sides.
+        let shorts = (crotch + 1.15 - p.y).min(p.y - crotch + 0.25 - 0.25 * q).min(2.2 - q);
+        band.max(shorts)
+    };
+    const WAIST: f32 = 0.9;
+
+    // Each texel's place on the body says which it is.
     const N: usize = 2048;
-    let mut depth = vec![f32::NAN; N * N];
+    let mut depth = vec![None; N * N];
     for f in body {
         for i in 1..f.len() - 1 {
             let c = [f[0], f[i], f[i + 1]];
@@ -214,15 +228,15 @@ fn main() {
                     // A few texels past the edge too, for the smaller mip levels.
                     let past = (0..3).map(|k| -w[k] * area.abs() / (t[(k + 1) % 3] - t[(k + 2) % 3]).length().max(1e-3)).fold(0.0, f32::max);
                     let at = &mut depth[y * N + x];
-                    if past <= 0.0 || (past < 4.0 && at.is_nan()) {
-                        *at = inside(c.iter().zip(w).map(|(c, w)| obj.pos[c.0] * w).sum());
+                    if past <= 0.0 || (past < 4.0 && at.is_none()) {
+                        let p: Vec3 = c.iter().zip(w).map(|(c, w)| obj.pos[c.0] * w).sum();
+                        let whole = inside(p);
+                        *at = Some([whole.min(p.y - WAIST), whole.min(WAIST - p.y), under(p), whole]);
                     }
                 }
             }
         }
     }
-    // Half a millimetre of soft edge, and a darker hem.
-    let cloth = |d: &f32| if d.is_nan() { 0.0 } else { (d / 0.02 + 0.5).clamp(0.0, 1.0) };
     for (name, file) in [
         ("african", "young_african_female/young_darkskinned_female_diffuse.png"),
         ("asian", "young_asian_female/young_lightskinned_female_diffuse3.png"),
@@ -230,13 +244,15 @@ fn main() {
     ] {
         let mut img = image::open(skins.join(file)).expect("skin").resize_exact(N as u32, N as u32, image::imageops::FilterType::Lanczos3).to_rgb8();
         for (p, d) in img.pixels_mut().zip(&depth) {
-            let (k, suit) = (cloth(d), if *d < 0.12 { [38.0, 44.0, 54.0] } else { [62.0, 72.0, 88.0] });
-            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - k) + suit[c] * k).round() as u8);
+            let k = d.map_or(0.0, |d| (d[2] / 0.02 + 0.5).clamp(0.0, 1.0));
+            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - k) + [62.0, 72.0, 88.0][c] * k).round() as u8);
         }
         let mut jpg = vec![];
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 86).encode_image(&img).unwrap();
         println!("{name} skin {} bytes", jpg.len());
         std::fs::write(out.join(format!("skin-{name}.jpg")), jpg).unwrap();
     }
-    image::GrayImage::from_fn(N as u32, N as u32, |x, y| image::Luma([(cloth(&depth[y as usize * N + x as usize]) * 255.0) as u8])).save(out.join("suit.png")).unwrap();
+    // How far inside each a texel is, from 0.02 outside to 0.235 in: above the waist, below
+    // it, the band and shorts, and the suit as one.
+    image::RgbaImage::from_fn(N as u32, N as u32, |x, y| image::Rgba(depth[y as usize * N + x as usize].map_or([0; 4], |d| d.map(|d| ((d + 0.02) * 1000.0).clamp(0.0, 255.0) as u8)))).save(out.join("suit.png")).unwrap();
 }
