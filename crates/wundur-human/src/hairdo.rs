@@ -1,0 +1,254 @@
+//! Hair Wundur has itself, rather than packed with the others: the undercut, solid locks of
+//! a side sweep made for the packed body's head, and what is painted on the scalp under them.
+//! It is fitted to every other head as packed hair is ([`crate::wear`]).
+//!
+//! The packed body's lengths (decimetres) throughout, as it is kept in.
+
+use std::io::Read;
+use std::sync::OnceLock;
+
+use wundur_render::glam::{Vec2, Vec3};
+
+use crate::data::Body;
+use crate::wear::Under;
+
+/// The middle of the skull.
+const MIDDLE: Vec3 = Vec3::new(0.0, 7.55, 0.55);
+
+/// The undercut's locks, already placed on the packed body's head: the counts of places,
+/// corners and corners of triangles, then each place, each corner's place and where it is on
+/// the picture, and the triangles. Packed from a side sweep modelled for the owner, its 19
+/// locks made lighter and their shade between them baked into [`PICTURE`].
+static LOCKS: &[u8] = include_bytes!("../data/undercut.bin");
+/// The locks' picture: light, and darker where one goes under another.
+static PICTURE: &[u8] = include_bytes!("../data/undercut.png");
+
+/// Hair Wundur has.
+pub(crate) struct Made {
+    /// Each place on it.
+    pub at: Vec<Vec3>,
+    /// Each drawn vertex's place, and where it is on the picture.
+    pub verts: Vec<usize>,
+    pub uv: Vec<Vec2>,
+    pub indices: Vec<u32>,
+}
+
+/// The undercut, read once, and out of the skin wherever it dips into it.
+pub(crate) fn undercut() -> &'static Made {
+    static MADE: OnceLock<Made> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let mut raw = vec![];
+        flate2::read::ZlibDecoder::new(LOCKS).read_to_end(&mut raw).expect("the packed undercut");
+        let mut rest = raw.as_slice();
+        let mut take = |n: usize| {
+            let (a, b) = rest.split_at(n);
+            rest = b;
+            a
+        };
+        let u32_of = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap()) as usize;
+        let f = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
+        let (places, corners, count) = (u32_of(take(4)), u32_of(take(4)), u32_of(take(4)));
+        let mut at: Vec<Vec3> = (0..places).map(|_| { let b = take(12); Vec3::new(f(&b[..4]), f(&b[4..8]), f(&b[8..])) }).collect();
+        let (verts, uv) = (0..corners).map(|_| { let b = take(10); (u16::from_le_bytes([b[0], b[1]]) as usize, Vec2::new(f(&b[2..6]), f(&b[6..]))) }).unzip();
+        let indices = (0..count).map(|_| { let b = take(2); u16::from_le_bytes([b[0], b[1]]) as u32 }).collect();
+        let (tris, ways) = head();
+        let mut skin = Under::default();
+        skin.add(tris.iter().copied().zip(ways.iter().copied()));
+        for p in &mut at {
+            if let Some(d) = skin.push_close(*p * 0.1, 0.002, 0.03) {
+                *p += d * 10.0;
+            }
+        }
+        Made { at, verts, uv, indices }
+    })
+}
+
+/// The locks' picture: the colour is laid over it.
+pub(crate) fn picture() -> image::RgbaImage {
+    let img = image::load_from_memory(PICTURE).expect("the undercut's picture").into_luma8();
+    image::RgbaImage::from_fn(img.width(), img.height(), |x, y| {
+        let l = img.get_pixel(x, y)[0];
+        image::Rgba([l, l, l, 255])
+    })
+}
+
+/// The skin's triangles at and round the head, in metres, each with its corners' ways out.
+fn head() -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+    let body = Body::get();
+    let skin = &body.parts[0];
+    let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).collect();
+    let mut n = vec![Vec3::ZERO; body.base.len()];
+    for t in &tris {
+        let [a, b, c] = t.map(|v| body.base[v]);
+        t.iter().for_each(|v| n[*v] += (b - a).cross(c - a));
+    }
+    tris.iter().filter(|t| t.iter().all(|v| body.base[*v].y > 5.2)).map(|t| (t.map(|v| body.base[v] * 0.1), t.map(|v| n[v].normalize_or_zero()))).unzip()
+}
+
+/// What the scalp is, at a place on the packed body.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Scalp {
+    Bare,
+    /// Shaved to stubble: how thick it is, from none where the hair stops growing to all of it
+    /// at the edge of the locks.
+    Shaved(f32),
+    /// Under the locks: as thick, and how far it has run together into the locks' dark.
+    Covered(f32, f32),
+}
+
+/// Between heights for each way round the head (degrees), a line through them.
+fn between(line: &[(f32, f32)], az: f32) -> f32 {
+    let i = line.iter().position(|p| p.0 > az).unwrap_or(line.len() - 1).max(1);
+    let (a, b) = (line[i - 1], line[i]);
+    a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+}
+
+/// How high the shaved side may go, round the head from past the middle of the back: from the
+/// temple, over the ear, down to the back of the neck. The locks decide where under that.
+const EDGE: [(f32, f32); 5] = [(-195.0, 60.0), (-150.0, 75.0), (-90.0, 75.0), (-40.0, 55.0), (-14.0, 40.0)];
+
+/// Where hair grows, and where it is shaved: on the right and the back on that side, wherever
+/// the locks don't lie close over it (`near`: how far the nearest of them is, in metres).
+pub(crate) fn scalp(p: Vec3, near: f32) -> Scalp {
+    let d = p - MIDDLE;
+    let (az, el) = (d.x.atan2(d.z).to_degrees(), d.y.atan2(d.x.hypot(d.z)).to_degrees());
+    // The lowest the hair grows, round the head from the back on the right.
+    const LINE: [(f32, f32); 15] = [(-180.0, -56.0), (-150.0, -50.0), (-115.0, -34.0), (-100.0, -12.0), (-80.0, -12.0), (-68.0, -26.0), (-60.0, 6.0), (-48.0, 16.0), (-30.0, 30.0), (0.0, 33.0), (30.0, 30.0), (48.0, 16.0), (60.0, 6.0), (68.0, -26.0), (180.0, -56.0)];
+    const LEFT: [(f32, f32); 5] = [(80.0, -12.0), (100.0, -12.0), (115.0, -34.0), (150.0, -50.0), (180.0, -56.0)];
+    let low = if az > 68.0 { between(&LEFT, az.max(80.0)) } else { between(&LINE, az) };
+    // Not the face below the brow, nor the ears.
+    let ear = p.x.abs() > 0.74 && (6.75..7.45).contains(&p.y) && (-0.15..0.8).contains(&p.z);
+    if el < low || ear || (d.z > 0.55 && p.y < 7.9) {
+        return Scalp::Bare;
+    }
+    // The shaved edge, from the temple, high over the ear, down to the nape.
+    // It fades in from where the hair stops, and on into the dark under the locks: no line
+    // anywhere but where the locks are.
+    let grown = ((el - low) / 16.0).clamp(0.0, 1.0);
+    let grown = grown * grown * (3.0 - 2.0 * grown);
+    // The shaved side reaches a little past the middle of the back, low down. Where the locks
+    // leave it, it is shaved; a little way under them it runs together into their dark.
+    let az = if az > 165.0 { az - 360.0 } else { az };
+    if az < -14.0 && el < between(&EDGE, az) {
+        let deep = ((0.016 - near) / 0.01).clamp(0.0, 1.0);
+        return if deep > 0.0 { Scalp::Covered(grown, deep * deep) } else { Scalp::Shaved(grown) };
+    }
+    Scalp::Covered(grown, grown * grown)
+}
+
+/// Stubble and the dark under the locks painted on the skin's picture, in the hair's colour.
+pub(crate) fn paint_scalp(skin: wundur_render::gltf::Texture, color: [u8; 3]) -> wundur_render::gltf::Texture {
+    let (w, h, mut px) = skin.levels.into_iter().next().unwrap();
+    let marks = marks(w as usize);
+    for (i, (p, m)) in px.as_chunks_mut::<4>().0.iter_mut().zip(marks).enumerate() {
+        let k = match m {
+            Scalp::Bare | Scalp::Shaved(0.0) | Scalp::Covered(0.0, _) => continue,
+            Scalp::Shaved(g) | Scalp::Covered(g, _) => {
+                // Fine dark dots that get closer, the skin between them shadowed: the
+                // stubble. Under the locks it runs together.
+                let (x, y) = ((i % w as usize) as u32, (i / w as usize) as u32);
+                let deep = if let Scalp::Covered(_, d) = m { *d } else { 0.0 };
+                let dot = hash(x, y) < 0.16 + 0.24 * g + 0.4 * deep;
+                let stubble = g * 0.22 + if dot { g.sqrt() * 0.5 } else { 0.0 };
+                stubble + (0.9 - stubble) * deep
+            }
+        };
+        (0..3).for_each(|c| p[c] = (p[c] as f32 + (color[c] as f32 - p[c] as f32) * k) as u8);
+    }
+    wundur_render::gltf::Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
+}
+
+/// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is
+/// on the body, so the edge is as sharp as the picture.
+fn marks(n: usize) -> &'static [Scalp] {
+    static MARKS: OnceLock<(usize, Vec<Scalp>)> = OnceLock::new();
+    let made = MARKS.get_or_init(|| {
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let run = &body.indices[skin.start..skin.start + skin.len];
+        // Only the head's.
+        let head: Vec<u32> = run.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| body.base[body.verts[*i as usize] as usize].y > 6.3)).flatten().copied().collect();
+        let of = |k: usize| crate::paint::spread(&body.uv, &head, &body.verts.iter().map(|v| body.base[*v as usize][k]).collect::<Vec<_>>(), n);
+        let (x, y, z) = (of(0), of(1), of(2));
+        // How near the locks are: their surface, in metres.
+        let made = undercut();
+        let mut locks = Under::default();
+        locks.add(made.indices.as_chunks::<3>().0.iter().map(|t| (t.map(|i| made.at[made.verts[i as usize]] * 0.1), [Vec3::Y; 3])));
+        let near = |p: Vec3| locks.nearest(p * 0.1).map_or(1.0, |n| n.0);
+        (n, (0..n * n).map(|i| if x[i].is_nan() { Scalp::Bare } else { let p = Vec3::new(x[i], y[i], z[i]); scalp(p, near(p)) }).collect())
+    });
+    assert_eq!(made.0, n, "the skin's picture is always one size");
+    &made.1
+}
+
+fn hash(x: u32, y: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x8da6_b343) ^ y.wrapping_mul(0xd816_3841);
+    h = (h ^ (h >> 13)).wrapping_mul(0x85eb_ca6b);
+    (h ^ (h >> 16)) as f32 / u32::MAX as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Human, Settings, Wear};
+
+    /// The skin's triangles that move with the head alone.
+    fn skull() -> Vec<[Vec3; 3]> {
+        let body = Body::get();
+        let h = body.joint("mixamorig:Head").expect("a head") as u16;
+        let on_head = |v: usize| body.bones[v].iter().zip(body.weights[v].to_array()).filter(|x| *x.0 == h).map(|x| x.1).sum::<f32>() > 0.5;
+        let skin = &body.parts[0];
+        body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| on_head(*v))).map(|t| t.map(|v| body.base[v])).collect()
+    }
+
+    /// How far the scalp is from the skull's middle, that way: where it last leaves the skin.
+    fn reach(skull: &[[Vec3; 3]], d: Vec3) -> f32 {
+        let mut far = 0.6f32;
+        for [a, b, c] in skull {
+            let (e1, e2) = (*b - *a, *c - *a);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let s = MIDDLE - *a;
+            let u = s.dot(p) / det;
+            let q = s.cross(e1);
+            let v = d.dot(q) / det;
+            if u < 0.0 || v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            far = far.max(e2.dot(q) / det);
+        }
+        far
+    }
+
+    /// The undercut is solid, moves with the head alone, stays out of the skin, and has its
+    /// shaved side painted on the scalp.
+    #[test]
+    fn the_undercut_is_solid_moves_with_the_head_and_is_shaved_on_the_right() {
+        let mut h = Human::new(Settings::default());
+        h.dress(&Wear::default().with("hair", "base_undercut"));
+        let at = 1 + h.slots().position(|s| s == "hair").unwrap();
+        let prim = &h.model.meshes[0].prims[at];
+        let material = &h.model.materials[prim.material.unwrap()];
+        assert!(material.alpha == wundur_render::gltf::Alpha::Opaque);
+        let body = Body::get();
+        let head = body.joint("mixamorig:Head").unwrap() as u16;
+        assert!(prim.joints.as_ref().unwrap().iter().zip(prim.weights.as_ref().unwrap()).all(|(j, w)| j[0] == head && w.x > 0.99));
+        // Out of the head: past where its skin is, each way from the skull's middle.
+        let skull = skull();
+        let middle = MIDDLE * 0.1;
+        let inside = prim.positions.iter().filter(|p| p.y > middle.y + 0.02).filter(|p| reach(&skull, (**p - middle).normalize() * 1.0) * 0.1 > (**p - middle).length() + 0.002).count();
+        assert!(inside < prim.positions.len() / 50, "{inside} of {} inside the head", prim.positions.len());
+        // Right shaved, left and top not.
+        assert!(matches!(scalp(Vec3::new(-0.72, 7.4, 0.3), 1.0), Scalp::Shaved(g) if g > 0.5));
+        assert!(matches!(scalp(Vec3::new(-0.72, 7.4, 0.3), 0.005), Scalp::Covered(..)));
+        assert!(matches!(scalp(Vec3::new(0.72, 7.6, 0.3), 1.0), Scalp::Covered(..)));
+        assert!(matches!(scalp(Vec3::new(0.0, 8.45, 0.6), 1.0), Scalp::Covered(..)));
+        assert_eq!(scalp(Vec3::new(0.3, 7.4, 1.4), 1.0), Scalp::Bare);
+        h.paint();
+        assert!(h.model.images[0].is_some());
+    }
+}
+
