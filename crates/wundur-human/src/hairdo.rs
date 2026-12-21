@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use wundur_render::glam::{EulerRot, Quat, Vec2, Vec3};
 
 use crate::data::Body;
+use crate::sheet;
 use crate::wear::Under;
 
 /// The middle of the skull.
@@ -267,6 +268,9 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     // A clean line where it was shaved to, and into the dark under the locks a fade: no line
     // there but where the locks are. The nape fades out, as it is cut.
     let grown = smooth(0.0, if az.abs() > 100.0 { 14.0 } else { 1.6 + 14.0 * shape.fade }, el - low);
+    // And behind the ear, where that is left out, into the skin round it.
+    let round_ear = if p.x.abs() > 0.74 && p.y > 6.75 && p.z < 0.8 { ((-0.15 - p.z).max(0.0)).hypot((p.y - 7.37).max(0.0) * 3.0) } else { 1.0 };
+    let grown = grown * smooth(0.0, 0.16, round_ear);
     // The shaved side reaches a little past the middle of the back, low down. Where the locks
     // leave it, it is shaved; a little way under them it runs together into their dark.
     let az = if az > 165.0 { az - 360.0 } else { az };
@@ -279,16 +283,19 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
 
 /// Stubble and the dark under the locks painted on the skin's picture, in the hair's colour.
 /// (`dark`: how much of the shaved skin it hides.)
-pub(crate) fn paint_scalp(skin: wundur_render::gltf::Texture, color: [u8; 3], dark: f32, shape: Shape) -> wundur_render::gltf::Texture {
-    let (w, h, mut px) = skin.levels.into_iter().next().unwrap();
-    let marks = marks(w as usize, shape);
-    for (i, (p, m)) in px.as_chunks_mut::<4>().0.iter_mut().zip(marks.iter()).enumerate() {
+pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape) {
+    let n = sheet::N;
+    let marks = marks(n, shape);
+    let px = px.as_chunks_mut::<4>().0;
+    for (i, m) in marks.iter().enumerate() {
+        let p = &mut px[sheet::texel(i)];
         let k = match m {
             Scalp::Bare | Scalp::Shaved(0.0) | Scalp::Covered(0.0, _) => continue,
             Scalp::Shaved(g) | Scalp::Covered(g, _) => {
                 // Fine dark dots that get closer, the skin between them shadowed: the
                 // stubble. Under the locks it runs together.
-                let (x, y) = ((i % w as usize) as u32, (i / w as usize) as u32);
+                let Some(at) = sheet::from_head(i % n, i / n, n) else { continue };
+                let (x, y) = ((at.x * n as f32) as u32, (at.y * n as f32) as u32);
                 let deep = if let Scalp::Covered(_, d) = m { *d } else { 0.0 };
                 // A few short strokes stand out, as an artist would flick them in.
                 let (cx, cy) = (x / 9, y / 13);
@@ -302,7 +309,6 @@ pub(crate) fn paint_scalp(skin: wundur_render::gltf::Texture, color: [u8; 3], da
         };
         (0..3).for_each(|c| p[c] = (p[c] as f32 + (color[c] as f32 - p[c] as f32) * k) as u8);
     }
-    wundur_render::gltf::Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
 }
 
 /// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is
@@ -323,7 +329,7 @@ fn marks(n: usize, shape: Shape) -> Arc<Vec<Scalp>> {
         let skin = &body.parts[0];
         let run = &body.indices[skin.start..skin.start + skin.len];
         let head: Vec<u32> = run.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| body.base[body.verts[*i as usize] as usize].y > 6.3)).flatten().copied().collect();
-        let of = |k: usize| crate::paint::spread(&body.uv, &head, &body.verts.iter().map(|v| body.base[*v as usize][k]).collect::<Vec<_>>(), n);
+        let of = |k: usize| crate::paint::spread(sheet::head(), &head, &body.verts.iter().map(|v| body.base[*v as usize][k]).collect::<Vec<_>>(), n);
         let (x, y, z) = (of(0), of(1), of(2));
         (0..n * n).map(|i| (i, Vec3::new(x[i], y[i], z[i]))).filter(|p| p.1.y > 6.0).collect()
     });

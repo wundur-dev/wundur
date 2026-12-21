@@ -396,7 +396,7 @@ mod tests {
         assert!(new < half && half < old, "{new} {half} {old}");
         // What a corner shows where there is no cloth is the weave alone.
         let rough = |s: Settings| { let m = made(denim, s); let px = &m[1][0][..4 * 4000]; let of = px.iter().step_by(4).map(|c| *c as f32).collect::<Vec<_>>(); let mean = of.iter().sum::<f32>() / of.len() as f32; of.iter().map(|c| (c - mean).abs()).sum::<f32>() };
-        assert!(rough(Settings::default().with("painted", 1.0)) < rough(Settings::default()) * 0.4);
+        assert!(rough(Settings::default().with("painted_clothes", 1.0)) < rough(Settings::default()) * 0.4);
     }
 
     /// The same body and clothes again are the same pictures; another hem moves what depends on it.

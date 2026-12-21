@@ -144,6 +144,24 @@ impl Worn {
         Worn(Line::of(&places.iter().map(|p| round(*p)).map(|(az, el)| (az.abs(), el)).collect::<Vec<_>>()))
     }
 
+    /// Along the left one, from its inner end (0) to its outer (1): where it is on the head's half
+    /// of the skin's picture.
+    pub fn on_face(&self, s: &crate::Settings) -> Vec<(Vec2, f32)> {
+        static LAID: OnceLock<Vec<Vec2>> = OnceLock::new();
+        let laid = LAID.get_or_init(|| {
+            let mut laid = vec![Vec2::ZERO; Body::get().base.len()];
+            Body::get().verts.iter().zip(crate::sheet::head()).filter(|x| x.1.x > 0.0).for_each(|(v, uv)| laid[*v as usize] = *uv);
+            laid
+        });
+        let (line, shape) = (&self.0, Shape::of(s));
+        (0..=8).filter_map(|i| {
+            let t = 0.02 + 0.96 * i as f32 / 8.0;
+            let (az, el) = line.lay((line.from + (line.to - line.from) * t, line.at(t)), &shape);
+            let (_, [a, b, c], u, v) = hit(az.max(1.0), el)?;
+            Some((laid[a] * (1.0 - u - v) + laid[b] * u + laid[c] * v, t))
+        }).collect()
+    }
+
     /// The left one's inner end, middle and outer end, on a mesh blended as `s` says.
     pub fn points(&self, s: &crate::Settings, pos: &[Vec3]) -> [Vec3; 3] {
         let (line, shape) = (&self.0, Shape::of(s));
