@@ -1481,4 +1481,26 @@ mod tests {
         assert!(width(d.with("waist", -1.0), 0.60, 0.64) < width(d.with("waist", 1.0), 0.60, 0.64));
         assert!(width(d.with("head", -1.0), 0.92, 1.0) < width(d.with("head", 1.0), 0.92, 1.0));
     }
+
+    /// However wide the skull and wherever the hair is put, it is no further into the skin
+    /// than it was made.
+    #[test]
+    fn hair_stays_out_of_the_skin() {
+        let deep = |id: &str, s: &Settings| -> Vec<f32> {
+            let mut h = Human::new(*s);
+            h.dress(&Wear::default().with("hair", id));
+            let skin = crate::hairdo::skin_of(&h.bare, 1.0);
+            let hair = &h.model.meshes[0].prims[OWN + h.worn.iter().position(|p| p.slot() == "hair").unwrap()];
+            hair.indices.as_chunks::<3>().0.iter().map(|t| skin.nearest(t.iter().map(|i| hair.positions[*i as usize]).sum::<Vec3>() / 3.0).map_or(1.0, |n| n.2)).collect()
+        };
+        for id in ["long01", "short02", "base_undercut"] {
+            let made = deep(id, &Settings::default());
+            for s in [Settings::default().with("skull_width", 1.0).with("temple_width", 1.0), Settings::default().with("hair_up", -1.0), Settings::default().with("hair_forward", 1.0).with("hair_size", -1.0)] {
+                let now = deep(id, &s);
+                // Of what was made outside; what was made inside nobody sees.
+                let sunk = made.iter().zip(&now).filter(|(was, now)| **was > 0.001 && **now < -0.0015).count();
+                assert!(sunk * 100 < now.len(), "{id}: {sunk} of {}", now.len());
+            }
+        }
+    }
 }

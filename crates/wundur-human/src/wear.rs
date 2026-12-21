@@ -231,6 +231,14 @@ impl Under {
     }
 }
 
+/// `f` of each of `items`, worked out side by side.
+fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let parts: Vec<_> = items.chunks(items.len().div_ceil(8).max(1)).map(|c| s.spawn(|| c.iter().map(&f).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    })
+}
+
 /// How far cloth that hangs is from what it would cling to, round the body and down it: a
 /// straight line from what stands out above to what stands out below.
 struct Hang {
@@ -405,6 +413,8 @@ pub(crate) struct Piece {
     /// For hair and brows: how its places were last laid, and what they were at first.
     styled: Styled,
     first: Vec<Vec3>,
+    /// For hair: how far off the skin its places were made, and the middles of its triangles.
+    clear: OnceLock<(Vec<f32>, Vec<f32>)>,
     /// Its triangles that are drawn, before what is over it for this body is known.
     pub(crate) shown: Vec<u32>,
 }
@@ -421,12 +431,12 @@ struct Cropped {
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         if item.is_cut() {
-            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), styled: Default::default(), first: vec![], shown: vec![] };
+            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         }
         if item.is_made() {
             let made = if item.is_undercut() { crate::hairdo::undercut() } else { crate::brows::drawn() };
             let places = on_head(&made.at);
-            return Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], shown: vec![] };
+            return Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
@@ -456,7 +466,7 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], shown: vec![] };
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
             piece.split();
         }
@@ -1054,6 +1064,44 @@ impl Piece {
         }
     }
 
+    /// Hair back out of the skin wherever a wider skull, or where it is put, has it go in:
+    /// as far off as it was made, and no closer to it than that in the middle of a lock.
+    fn lift(&self, at: &mut [Vec3], skin: &Under) {
+        const OFF: f32 = 0.002;
+        let corners = |t: &[u32; 3]| t.map(|i| self.verts[i as usize]);
+        let middle = |at: &[Vec3], t: &[u32; 3]| corners(t).iter().map(|v| at[*v]).sum::<Vec3>() / 3.0;
+        let tris = self.indices.as_chunks::<3>().0;
+        let (places, middles) = self.clear.get_or_init(|| {
+            let now = self.as_made().0;
+            let made: Vec<Vec3> = if self.first.is_empty() { &now } else { &self.first }.iter().map(|p| *p * 0.1).collect();
+            let off = |p: Vec3| crate::hairdo::skin().near(p).map_or(OFF, |n| n.1.min(OFF));
+            (over(&made, |p| off(*p)), over(tris, |t| off(middle(&made, t))))
+        });
+        for _ in 0..4 {
+            let by = over(at, |p| skin.nearest(*p));
+            let mut moved = false;
+            for ((p, near), off) in at.iter_mut().zip(by).zip(places) {
+                if let Some((_, n, there)) = near.filter(|n| n.2 < off - 1e-4) {
+                    *p += n * (off - there);
+                    moved = true;
+                }
+            }
+            let by = over(tris, |t| skin.near(middle(at, t)));
+            let mut more = vec![Vec3::ZERO; at.len()];
+            for ((t, near), off) in tris.iter().zip(by).zip(middles) {
+                if let Some((n, there)) = near.filter(|n| n.1 < off - 1e-4) {
+                    let d = n * (off - there);
+                    corners(t).iter().filter(|v| d.length_squared() > more[**v].length_squared()).copied().collect::<Vec<_>>().into_iter().for_each(|v| more[v] = d);
+                    moved = true;
+                }
+            }
+            at.iter_mut().zip(&more).for_each(|(p, d)| *p += *d);
+            if !moved {
+                break;
+            }
+        }
+    }
+
     /// The body's positions it hides, as it sits: not those a shorter hem or a lower neck bares.
     pub(crate) fn hides(&self) -> Vec<usize> {
         if self.length() >= 0.0 && self.sits.raise == 0.0 {
@@ -1127,6 +1175,9 @@ impl Piece {
             if let Some(some) = moved.keys().min().map(|v| at[*v]) {
                 at.iter_mut().zip(&kept).filter(|x| !x.1).for_each(|x| *x.0 = some);
             }
+        }
+        if self.slot() == "hair" {
+            self.lift(&mut at, &crate::hairdo::skin_of(pos, 1.0));
         }
         let left = cut.as_ref().map_or(&self.indices, |c| &c.left);
         if is_clothes(self.slot()) {

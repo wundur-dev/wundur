@@ -34,6 +34,9 @@ pub(crate) fn of_slider(id: &str, v: f32) -> Vec<(usize, Vec3)> {
     all_of(if v < 0.0 { s.neg } else { s.pos })
 }
 
+/// A slider, and what it moves above and below zero.
+type Moves = (&'static str, [Vec<(usize, Vec3)>; 2]);
+
 /// What of the head is looked at, worked out once.
 struct Face {
     /// The skin that is seen: not in the mouth, behind the lids or up the nose.
@@ -42,7 +45,7 @@ struct Face {
     /// one slider alone takes it.
     pairs: Vec<([usize; 2], f32)>,
     /// What each face slider moves, above and below zero: only places of those.
-    moves: Vec<(&'static str, [Vec<(usize, Vec3)>; 2])>,
+    moves: Vec<Moves>,
 }
 
 impl Face {
@@ -90,7 +93,7 @@ impl Face {
                 }
             }
             let used: std::collections::HashSet<usize> = tris.iter().flatten().chain(pairs.iter().flat_map(|p| &p.0)).copied().collect();
-            let moves: Vec<(&'static str, [Vec<(usize, Vec3)>; 2])> = SLIDERS.iter().filter(|s| of_face(s)).map(|s| {
+            let moves: Vec<Moves> = SLIDERS.iter().filter(|s| of_face(s)).map(|s| {
                 (s.id, [s.pos, s.neg].map(|names| {
                     all_of(names).into_iter().filter(|m| used.contains(&m.0)).collect()
                 }))

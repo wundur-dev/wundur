@@ -1,5 +1,5 @@
 //! The agent's hands on the character builder: `character_new`, `character_edit`,
-//! `character_view`, `character_motion`, `character_export`, `character_options` and
+//! `character_match`, `character_view`, `character_motion`, `character_export`, `character_options` and
 //! `show_character`.
 //!
 //! An agent and the person work on one character together. A change goes into the character's
@@ -14,6 +14,8 @@ use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
+use wundur_human::doc::Picture;
+use wundur_human::{HANDLES, handles, likeness};
 use wundur_human::{CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_under};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
@@ -57,6 +59,24 @@ fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>
 pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Option<Reply>, cx: &mut App) {
     let cwd = session.read(cx).cwd().to_path_buf();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // A match is worked out first, and is then a change like any other.
+        let (mut tool, mut args, mut told) = (tool, args, String::new());
+        let mut wrong = None;
+        if tool == "character_match" {
+            let from = cx.update(|cx| {
+                let path = named(&cwd, &args)?;
+                let doc = match tabs(&path, session.entity_id(), cx).0.first() {
+                    Some(t) => t.0.read(cx).doc().clone(),
+                    None => CharacterDoc::read(&path)?,
+                };
+                Ok::<_, String>((path, doc))
+            });
+            let (cwd, given) = (cwd.clone(), args.clone());
+            match cx.background_spawn(async move { from.and_then(|(path, doc)| matched(&cwd, &path, &doc, &given)) }).await {
+                Ok((change, said)) => (tool, args, told) = ("character_edit".into(), change, said),
+                Err(e) => wrong = Some(e),
+            }
+        }
         // All of the call is checked before any of it is done: a view it can't draw mustn't
         // leave a change behind.
         let checked = cx.update(|cx| {
@@ -64,7 +84,7 @@ pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Opt
             let tab = path.ok().and_then(|p| tabs(&p, session.entity_id(), cx).0.first().map(|t| t.0.read(cx).doc().clone()));
             check(&cwd, &tool, &args, tab.as_ref())
         });
-        let checked = match checked {
+        let checked = match wrong.map_or(checked, Err) {
             Ok(Some((file, name))) => cx.background_spawn(async move { clips_of(file.as_deref()).and_then(|c| find_clip(&c.list(), &name)).map(drop) }).await,
             other => other.map(drop),
         };
@@ -84,7 +104,7 @@ pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Opt
                 _ => finish(&cwd, &args, tool != "show_character", job),
             });
             let (text, error, picture) = match done {
-                Ok((text, picture)) => (text, false, picture),
+                Ok((text, picture)) => (format!("{told}{text}"), false, picture),
                 Err(e) => (e, true, None),
             };
             let images = crate::tool_runs::images_as_content(picture.as_slice());
@@ -445,7 +465,7 @@ fn refinished(f: &mut Finish, usual: &Finish, slot: &str, name: &str, value: &Va
 
 /// `from` with what a call asks for; nothing is changed if any of it can't be.
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, ..from.clone() } } else { from.clone() };
     for (name, value) in object(args, "settings")? {
         let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
@@ -453,6 +473,15 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             return Err(format!("{name} goes from {} to {}, not {value}.", s.min, s.max));
         }
         doc.settings.set(s.id, value);
+    }
+    for (name, value) in object(args, "shape")? {
+        let h = HANDLES.iter().find(|h| h.id == name || h.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no handle \"{name}\". They are: {}.", HANDLES.iter().map(|h| h.id).collect::<Vec<_>>().join(", ")))?;
+        let to: Option<Vec<f32>> = if value.is_null() { Some(vec![0.0; 3]) } else { value.as_array().map(|a| a.iter().filter_map(number).collect()) };
+        let to: [f32; 3] = to.and_then(|v| v.try_into().ok()).filter(|v: &[f32; 3]| v.iter().all(|x| x.abs() <= handles::FAR)).ok_or_else(|| format!("{name} needs [out, up, forward], each from -{0} to {0} millimetres (null: where the sliders have it).", handles::FAR))?;
+        doc.settings.put(h.id, to);
+    }
+    if let Some(given) = args.get("picture") {
+        doc.picture = if given.is_null() { None } else { Some(serde_json::from_value::<Picture>(given.clone()).map_err(|e| format!("picture: {e}"))?) };
     }
     let wear = object(args, "wear")?;
     if let Some(slot) = wear.keys().find(|k| !SLOTS.iter().any(|s| s.0 == *k)) {
@@ -571,6 +600,68 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
     Ok(doc)
 }
 
+/// Work out a match to a picture: the change it is to the character, and what there is to tell.
+fn matched(cwd: &Path, path: &Path, doc: &CharacterDoc, args: &Value) -> Result<(Value, String), String> {
+    let dir = path.parent().unwrap_or(cwd);
+    let given = text(args, "picture").map(|p| resolve(cwd, p));
+    let file = given.clone().or_else(|| doc.picture_path(dir)).ok_or("Which picture? Give one of the face straight from the front as picture.")?;
+    if !file.is_file() {
+        return Err(format!("{}: no such picture.", shown(cwd, &file)));
+    }
+    let same = doc.picture_path(dir).is_some_and(|p| p == file);
+    let mut marks = doc.picture.as_ref().filter(|_| same).map(|p| p.marks.clone()).unwrap_or_default();
+    let own = object(args, "marks")?;
+    let mut said = String::new();
+    if flag(args, "find").unwrap_or(marks.is_empty()) {
+        match crate::face_finder::find(&file) {
+            Ok(found) => marks = found.marks(),
+            // Those given may be enough.
+            Err(e) if own.is_empty() => return Err(e),
+            Err(e) => said = format!("{e} Used the marks you gave.\n"),
+        }
+    }
+    for (name, v) in &own {
+        if !likeness::names().any(|n| n.0 == *name) {
+            return Err(format!("There is no mark \"{name}\". They are: {}.", likeness::names().map(|n| n.0).collect::<Vec<_>>().join(", ")));
+        }
+        if v.is_null() {
+            marks.remove(name);
+            continue;
+        }
+        let at: Option<[f32; 2]> = v.as_array().map(|a| a.iter().filter_map(number).collect::<Vec<_>>()).and_then(|a| a.try_into().ok());
+        marks.insert(name.clone(), at.ok_or_else(|| format!("{name} needs [x, y] in the picture's pixels, from its top left (null: not marked)."))?);
+    }
+    let by_hand = args.get("by_hand").and_then(number).unwrap_or(BY_HAND).clamp(0.0, handles::FAR);
+    let to = likeness::fit(&doc.settings, &doc.wear, &marks, by_hand)?;
+    let settings: Map<String, Value> = SLIDERS.iter().filter(|s| to.of(s.id) != doc.settings.of(s.id)).map(|s| (s.id.into(), json!(to.of(s.id)))).collect();
+    let shape: Map<String, Value> = HANDLES.iter().enumerate().filter(|(i, _)| to.shape()[*i] != doc.settings.shape()[*i]).map(|(i, h)| (h.id.into(), json!(to.shape()[i]))).collect();
+    said.push_str("Marks on the picture (its pixels): ");
+    said.push_str(&marks.iter().map(|(n, p)| format!("{n} [{:.0}, {:.0}]", p[0], p[1])).collect::<Vec<_>>().join(", "));
+    let missing: Vec<String> = likeness::names().map(|n| n.0).filter(|n| !marks.contains_key(n)).collect();
+    if !missing.is_empty() {
+        said.push_str(&format!(".\nNot marked, so not matched: {}", missing.join(", ")));
+    }
+    said.push_str(&format!(".\nIn the picture, on the face now, and how far off (heights are from the line of the pupils; 1 is the distance between them):\n{}", measured(&likeness::compare(&to, &doc.wear, &marks)?)));
+    let beside = file.strip_prefix(dir).unwrap_or(&file).to_string_lossy().to_string();
+    let mut change = json!({ "character": args["character"], "settings": settings, "shape": shape, "picture": Picture { file: beside, marks }, "views": text(args, "views").unwrap_or("face front, face three-quarter, face left") });
+    for key in ["show", "light"] {
+        if let Some(v) = args.get(key) {
+            change[key] = v.clone();
+        }
+    }
+    Ok((change, said))
+}
+
+/// How far the shape by hand goes in a match, for what the sliders leave (millimetres).
+pub const BY_HAND: f32 = 6.0;
+
+/// Near enough that nobody sees it (a share of the distance between the pupils).
+pub const NEAR: f32 = 0.05;
+
+fn measured(all: &[likeness::Measure]) -> String {
+    all.iter().map(|m| format!("{}: {:.2}, {:.2}, {:+.3}{}\n", m.label, m.picture, m.face, m.off(), if m.off().abs() > NEAR { " (off)" } else { "" })).collect()
+}
+
 /// Change what is decided about a clip: `{ touch: { "left hand": "left thigh" }, move: { "right hand": [0, 0.02, 0] } }`.
 fn decide(rules: &mut ClipRules, clip: &str, v: &Value) -> Result<(), String> {
     let wrong = || format!("motion for {clip} is {{ touch: {{ \"left hand\": \"left thigh\" }}, move: {{ \"right hand\": [0, 0.02, 0] }} }}, or null for automatic.");
@@ -669,12 +760,25 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
             out.push(format!("{} {} → {}", s.id, value(a), value(b)));
         }
     }
+    for (i, h) in HANDLES.iter().enumerate() {
+        let (a, b) = (old.settings.shape()[i], new.settings.shape()[i]);
+        if a != b {
+            let say = |v: [f32; 3]| format!("[{}]", v.map(value).join(", "));
+            out.push(if a == [0.0; 3] { format!("shape {} {}", h.id, say(b)) } else { format!("shape {} {} → {}", h.id, say(a), say(b)) });
+        }
+    }
     for (slot, ..) in SLOTS {
         let (a, b) = (old.wear.get(slot), new.wear.get(slot));
         if a != b {
             let say = |w: Option<wundur_human::doc::Worn>| w.map_or("nothing".to_string(), |w| worn(&w));
             out.push(format!("{slot} {} → {}", say(a), say(b)));
         }
+    }
+    if old.picture != new.picture {
+        out.push(match &new.picture {
+            Some(p) => format!("the marks on {}", p.file),
+            None => "no picture to match".into(),
+        });
     }
     if old.clips != new.clips {
         out.push(format!("animations {}", new.clips.as_deref().unwrap_or("none")));
@@ -749,7 +853,7 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     out.push_str(&format!("Wears: {}.\n", if wears.is_empty() { "nothing but a plain cover".into() } else { wears.join(", ") }));
     let limits = limited(&doc.settings);
     if !limits.held.is_empty() {
-        out.push_str(&format!("Held back, as this body can't go that far: {}.\n", limits.held.iter().map(|id| format!("{id} (drawn at {})", value(limits.settings.of(id)))).collect::<Vec<_>>().join(", ")));
+        out.push_str(&format!("Held back, as the face would cross itself or the body can't go that far: {}.\n", limits.held.iter().map(|id| format!("{id} (drawn at {})", value(limits.settings.of(id)))).collect::<Vec<_>>().join(", ")));
     }
     for group in &limits.eased {
         out.push_str(&format!("{group}: too many sliders far out together, so all are drawn eased off.\n"));
@@ -927,6 +1031,8 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         }
     }
     if matches!(what, "all" | "sliders") {
+        out.push_str(&format!("\nHandles that shape the face on top of the sliders, in character_edit's shape: {{ \"chin\": [out, up, forward] }}, in millimetres up to {}, on both sides alike\n", handles::FAR));
+        out.extend(HANDLES.iter().map(|h| format!("{}: {}{}\n", h.id, h.label, if h.paired() { "" } else { " (on the middle: out is always 0)" })));
         let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").map(|s| s.id).collect();
         out.push_str(&format!("\nLooks to start from ({})\n", ids.join(", ")));
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
@@ -1247,5 +1353,44 @@ mod tests {
         assert!(all.contains("age 18 to 90, 25: Age") && all.contains("ponytail01") && all.contains("must credit"));
         assert!(!options(&cwd, &json!({ "what": "hair" })).unwrap().contains("janexx_old_female_sweater"));
         assert!(options(&cwd, &json!({ "what": "wings" })).unwrap_err().contains("sliders"));
+    }
+
+    #[test]
+    fn a_face_is_shaped_by_hand_and_told() {
+        let d = CharacterDoc::default();
+        let a = try_change(&d, json!({ "shape": { "chin": [0, 1.8, 0] } })).unwrap();
+        assert_eq!(differences(&d, &a), ["shape chin [0, 1.8, 0]"]);
+        assert_eq!(try_change(&a, json!({ "shape": { "chin": null } })).unwrap(), d);
+        for (given, says) in [(json!({ "shape": { "beard": [0, 0, 0] } }), "There is no handle \"beard\""), (json!({ "shape": { "chin": [0, 1] } }), "needs [out, up, forward]"), (json!({ "shape": { "chin": [0, 99, 0] } }), "needs [out, up, forward]")] {
+            let e = try_change(&d, given).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+    }
+
+    /// From marks alone, with no face looked for: the character they were taken from.
+    #[test]
+    fn a_match_is_a_change_to_the_character() {
+        let dir = std::env::temp_dir().join(format!("wundur-match-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("face.png"), b"").unwrap();
+        let (path, d) = (dir.join("a.character.json"), CharacterDoc::default());
+        let like = d.settings.with("jaw_taper", 0.5).with("chin_length", -0.5);
+        let marks = likeness::own_marks(&like, &d.wear, [[300.0, 200.0], [100.0, 200.0]]);
+        let ask = |args: Value| matched(&dir, &path, &d, &args);
+        let (change, said) = ask(json!({ "character": "a", "picture": "face.png", "marks": marks, "find": false })).unwrap();
+        assert!(!said.contains("(off)"), "{said}");
+        let to = try_change(&d, change).unwrap();
+        assert_eq!(to.picture.as_ref().map(|p| p.file.as_str()), Some("face.png"));
+        assert!(to.settings.of("chin_length") < -0.2);
+        for (args, says) in [
+            (json!({}), "Which picture?"),
+            (json!({ "picture": "none.png" }), "no such picture"),
+            (json!({ "picture": "face.png", "find": false, "marks": { "beard": [1, 2] } }), "There is no mark \"beard\""),
+            (json!({ "picture": "face.png", "find": false, "marks": { "chin": 3 } }), "needs [x, y]"),
+        ] {
+            let e = ask(args).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

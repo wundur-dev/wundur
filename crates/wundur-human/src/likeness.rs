@@ -382,7 +382,8 @@ impl Measure {
     }
 }
 
-/// The measures of what is marked: heights below (or above) the pupils, and widths.
+/// The measures of what is marked: how far above or below the line of the pupils (never less
+/// than nothing on a face), and widths.
 pub fn compare(s: &Settings, wear: &Wear, marks: &Marks) -> Result<Vec<Measure>, String> {
     let want = wanted(marks)?;
     let used = limited(s).settings;
@@ -404,28 +405,28 @@ pub fn compare(s: &Settings, wear: &Wear, marks: &Marks) -> Result<Vec<Measure>,
     let low = |id: &str| at.get(id).map(|(w, f)| (-w.y, -f.y));
     let wide = |id: &str| at.get(id).map(|(w, f)| (w.x * 2.0, f.x * 2.0));
     let brow = ["brow_inner", "brow_middle", "brow_outer"].map(|id| at.get(id).copied());
-    add("Brow, inner end, above the pupils", brow[0].map(|(w, f)| (w.y, f.y)));
-    add("Brow, middle, above the pupils", brow[1].map(|(w, f)| (w.y, f.y)));
-    add("Brow, outer end, above the pupils", brow[2].map(|(w, f)| (w.y, f.y)));
-    add("Upper lid above the pupils", high("lid_top"));
-    add("Lower lid below the pupils", low("lid_bottom"));
+    add("Brow, inner end", brow[0].map(|(w, f)| (w.y, f.y)));
+    add("Brow, middle", brow[1].map(|(w, f)| (w.y, f.y)));
+    add("Brow, outer end", brow[2].map(|(w, f)| (w.y, f.y)));
+    add("Upper lid", high("lid_top"));
+    add("Lower lid", low("lid_bottom"));
     add("Eye width", at.get("eye_outer").zip(at.get("eye_inner")).map(|(o, i)| (o.0.x - i.0.x, o.1.x - i.1.x)));
-    add("Nose base below the pupils", low("nose_base"));
+    add("Under the nose", low("nose_base"));
     add("Nose width", wide("nose_side"));
-    add("Top of the lips below the pupils", low("lip_top"));
-    add("Mouth line below the pupils", low("mouth_line"));
-    add("Bottom of the lips below the pupils", low("lip_bottom"));
+    add("Top of the lips", low("lip_top"));
+    add("Between the lips", low("mouth_line"));
+    add("Bottom of the lips", low("lip_bottom"));
     add("Mouth width", wide("mouth_corner"));
-    add("Chin below the pupils", low("chin"));
-    add("Face width by the eyes", wide("face_eyes"));
-    add("Face width by the nose", wide("face_nose"));
-    add("Face width by the mouth", wide("face_mouth"));
-    add("Face width at the jaw", wide("face_jaw"));
-    add("Face width by the chin", wide("face_chin"));
-    add("Top of the ears above the pupils", high("ear_top"));
-    add("Ear lobes below the pupils", low("ear_bottom"));
+    add("Chin", low("chin"));
+    add("Width by the eyes", wide("face_eyes"));
+    add("Width by the nose", wide("face_nose"));
+    add("Width by the mouth", wide("face_mouth"));
+    add("Width at the jaw", wide("face_jaw"));
+    add("Width by the chin", wide("face_chin"));
+    add("Top of the ears", high("ear_top"));
+    add("Ear lobes", low("ear_bottom"));
     add("Width over the ears", wide("ear_side"));
-    add("Head width above the ears", wide("skull"));
+    add("Width above the ears", wide("skull"));
     Ok(out)
 }
 
@@ -504,7 +505,8 @@ fn limited_face(s: &Settings) -> Settings {
 fn finish(s: &mut Settings, want: &[(usize, Vec2)], most: f32) {
     let from = drawn(s);
     // Each handle marked, out and up; along the outline, out alone.
-    let ways: Vec<(usize, usize, Vec<(usize, Vec3)>)> = (want.iter())
+    type Way = (usize, usize, Vec<(usize, Vec3)>);
+    let ways: Vec<Way> = (want.iter())
         .filter_map(|(i, _)| Some((MARKS[*i].handle.and_then(handles::find)?, is_across(MARKS[*i].id), MARKS[*i].paired)))
         .flat_map(|(h, across, paired)| [(h, 0, paired), (h, 1, !across)])
         .filter(|w| w.2)
@@ -660,7 +662,7 @@ mod tests {
         let worst = |s: &Settings| compare(s, &wear, &marks).unwrap().iter().map(|m| m.off().abs()).fold(0.0, f32::max);
         assert!(worst(&by_hand) <= worst(&found) + 0.005, "{} {}", worst(&by_hand), worst(&found));
         let wider = by_hand.with("cheek_width", 1.0);
-        let at = |s: &Settings| compare(s, &wear, &marks).unwrap().into_iter().find(|m| m.label == "Face width by the eyes").unwrap().face;
+        let at = |s: &Settings| compare(s, &wear, &marks).unwrap().into_iter().find(|m| m.label == "Width by the eyes").unwrap().face;
         assert!(at(&wider) > at(&by_hand) + 0.05);
     }
 

@@ -51,6 +51,7 @@ mod agent_side;
 mod control;
 mod doc_panel;
 mod dock_skin;
+mod face_finder;
 mod file_tree;
 mod fonts;
 mod hooks;

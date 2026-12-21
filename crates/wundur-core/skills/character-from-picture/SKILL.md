@@ -58,6 +58,7 @@ In this order, as each step moves what the later ones are judged by:
 1. **Build:** `age`, heritage, `height`, `weight`, `muscle`. Views: front, left, three-quarter.
 2. **Proportions:** `shoulders`, `waist`, `hips`, `legs`, `head`, `neck_length`.
 3. **Face, with the hair off** (`"hair": null`), because hair hides its outline: first the outline (`round`, `oval`, `jaw`, `chin_width`, `cheeks`, `cheekbones`), then the eyes and brows, nose, mouth. Views: face, face left, face three-quarter.
+   With a picture of the face straight from the front, don't do this by eye: `character_match` finds the eyes, brows, nose, mouth and jaw in it and works out the sliders. See below.
 4. **Skin:** `tone`, then `wrinkles`, `freckles`, `blush`, `tired`. Wrinkles come with age by themselves from 35.
 5. **Hair:** judge by outline and length, not by name; try the two or three nearest. Brows follow the hair's colour unless given their own.
 6. **Clothes:** the item, then its `fit`, then its colour. A jacket goes in `outer` (`base_jacket`, `base_overshirt`, `base_hoodie`), over the top: `open` or closed, with a `front` of zip or buttons. Wundur's own (`base_top`, `base_bottom` and those) also take a `collar` (on a crew neck a shirt collar, on a v a polo), a `cuff`, `tucked` for a top that goes into the trousers, a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct.
@@ -67,8 +68,19 @@ Each round:
 
 - Put the same view beside the picture (its own angle first, then side and three-quarter to catch a face that only works from the front).
 - Name the two or three largest differences, as measurements where you can: "shoulders 2.1 head-widths, the picture has 2.4". Change those and nothing else.
-- Move sliders by 0.2 to 0.4 at first, by 0.1 near the end. `height` is finer: 0.05 is already several centimetres. Several face sliders near their ends look wrong together: if one needs more than about 0.7, another slider is probably the real cause.
+- Move sliders by 0.2 to 0.4 at first, by 0.1 near the end. `height` is finer: 0.05 is already several centimetres. Face sliders can go far out together: one is held back only where the face would cross itself, and the answer says which and by how much.
 - Look again. If it got worse, set it back.
+
+### A face from a picture
+
+`character_match` with `picture` (PNG or JPEG, one face straight from the front, large enough to see the eyelids):
+
+- Set `head`, `under_chin`, age and heritage first, choose the brows and hair, and set `round`, `oval`, `brow_angle` and `brow_height` back to 0: a match starts from the face as it is and stays as near to it as it can.
+- It answers with the marks it used and how far off each measurement is; the unit is the distance between the pupils. Within 0.05 nobody sees it.
+- The marks are found by a program that is a little wrong on drawn faces, most at the brows, lids and jaw. Look at the picture yourself and give the wrong ones again in `marks`, in its pixels. It never finds the ears or the skull above them: mark those too if they can be seen.
+- What the sliders can't reach it shapes by hand, up to `by_hand` millimetres (6). `character_edit` with `shape` moves the same places one by one. Sliders moved later still work on top.
+- It doesn't set the hairline, the size of the iris, or anything the front doesn't show. Set `hairline` and `iris` by eye, then check the side: `nose_forward`, `nose_bridge`, `chin_forward`, `forehead_forward`, `mouth_forward`.
+- For thick, even, drawn brows wear `base_brows`; `brow_inner` up and `brow_outer` give a sad or worried look. `hair_up`, `hair_forward`, `hair_turn`, `hair_lean` and `hair_size` place any hair; the undercut has its own (`hairline`, `sweep`, `lock_tip`, `stubble`, `stubble_reach`, `stubble_fade`).
 
 Good to know:
 

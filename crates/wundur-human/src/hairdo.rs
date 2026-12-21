@@ -163,14 +163,9 @@ pub(crate) fn places(shape: Shape) -> Vec<Vec3> {
 }
 
 /// The skin of the packed body's head, to keep out of.
-fn skin() -> &'static Under {
+pub(crate) fn skin() -> &'static Under {
     static SKIN: OnceLock<Under> = OnceLock::new();
-    SKIN.get_or_init(|| {
-        let (tris, ways) = head();
-        let mut skin = Under::default();
-        skin.add(tris.into_iter().zip(ways));
-        skin
-    })
+    SKIN.get_or_init(|| skin_of(&Body::get().base, 0.1))
 }
 
 /// The undercut, read once, and out of the skin wherever it dips into it.
@@ -210,17 +205,26 @@ pub(crate) fn picture() -> image::RgbaImage {
     })
 }
 
-/// The skin's triangles at and round the head, in metres, each with its corners' ways out.
-fn head() -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+/// The skin's triangles at and round the head, in metres, each with its corners' ways out:
+/// `at` the body's positions, `unit` a metre in theirs.
+fn head(at: &[Vec3], unit: f32) -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
     let body = Body::get();
     let skin = &body.parts[0];
-    let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).collect();
-    let mut n = vec![Vec3::ZERO; body.base.len()];
-    for t in &tris {
-        let [a, b, c] = t.map(|v| body.base[v]);
+    let tris = || body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| body.base[*v].y > 5.0));
+    let mut n = vec![Vec3::ZERO; at.len()];
+    for t in tris() {
+        let [a, b, c] = t.map(|v| at[v]);
         t.iter().for_each(|v| n[*v] += (b - a).cross(c - a));
     }
-    tris.iter().filter(|t| t.iter().all(|v| body.base[*v].y > 5.2)).map(|t| (t.map(|v| body.base[v] * 0.1), t.map(|v| n[v].normalize_or_zero()))).unzip()
+    tris().filter(|t| t.iter().all(|v| body.base[*v].y > 5.2)).map(|t| (t.map(|v| at[v] * unit), t.map(|v| n[v].normalize_or_zero()))).unzip()
+}
+
+/// The skin of a head, to keep out of: as [`head`].
+pub(crate) fn skin_of(at: &[Vec3], unit: f32) -> Under {
+    let (tris, ways) = head(at, unit);
+    let mut skin = Under::default();
+    skin.add(tris.into_iter().zip(ways));
+    skin
 }
 
 /// What the scalp is, at a place on the packed body.
@@ -304,7 +308,8 @@ pub(crate) fn paint_scalp(skin: wundur_render::gltf::Texture, color: [u8; 3], da
 /// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is
 /// on the body, so the edge is as sharp as the picture. The last shape's are kept.
 fn marks(n: usize, shape: Shape) -> Arc<Vec<Scalp>> {
-    static MARKS: Mutex<Option<(usize, Shape, Arc<Vec<Scalp>>)>> = Mutex::new(None);
+    type Marks = (usize, Shape, Arc<Vec<Scalp>>);
+    static MARKS: Mutex<Option<Marks>> = Mutex::new(None);
     static AT: OnceLock<Vec<(usize, Vec3)>> = OnceLock::new();
     let mut last = MARKS.lock().unwrap();
     if let Some((m, s, marks)) = &*last

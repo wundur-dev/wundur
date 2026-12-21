@@ -41,16 +41,20 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 13] = [
+pub const SECTIONS: [Section; 17] = [
     section(Tab::Body, "Build", &["age", "height", "muscle", "weight", "proportions", "bust", "firmness"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "seat"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
     section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
-    section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round"], false),
-    section(Tab::Face, "Eyes and brows", &["eye_size", "eye_open", "eye_tilt", "brow_angle", "brow_height"], false),
-    section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_tip"], true),
-    section(Tab::Face, "Mouth", &["upper_lip", "lower_lip", "mouth_width", "mouth_corners"], true),
-    section(Tab::Face, "Jaw and cheeks", &["chin_width", "jaw", "chin_forward", "cheeks", "cheekbones"], true),
+    section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
+    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "eye_tilt", "eye_inner", "eye_fold", "iris"], false),
+    section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_angle", "brow_height"], true),
+    section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_height", "nose_tip", "nose_tip_width", "nose_bridge", "nose_bridge_width", "nostrils", "nose_forward"], true),
+    section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
+    section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
+    section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
+    section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size"], false),
+    section(Tab::Hair, "Undercut", &["hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble"], false),
     section(Tab::Skin, "Tone", &["tone"], false),
     section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "blush", "tired"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
@@ -73,7 +77,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 38] = [
+const ALIASES: [(&str, &str); 56] = [
     ("age", "old young years"),
     ("height", "tall short size"),
     ("muscle", "strong fit athletic"),
@@ -102,8 +106,26 @@ const ALIASES: [(&str, &str); 38] = [
     ("round", "face shape"),
     ("eye_open", "lids"),
     ("eye_tilt", "canthal tilt slant"),
-    ("brow_angle", "eyebrows"),
-    ("brow_height", "eyebrows"),
+    ("brow_angle", "eyebrows bone"),
+    ("brow_height", "eyebrows bone"),
+    ("brow_lift", "eyebrows height raise"),
+    ("brow_apart", "eyebrows distance gap"),
+    ("brow_thick", "eyebrows thickness bushy"),
+    ("brow_long", "eyebrows length"),
+    ("brow_inner", "eyebrows sad worried"),
+    ("brow_outer", "eyebrows drop tail"),
+    ("brow_arch", "eyebrows straight curve"),
+    ("eye_spacing", "distance apart wide set"),
+    ("iris", "eye colour size pupil"),
+    ("temple_width", "face width"),
+    ("cheek_width", "face width narrow"),
+    ("jaw_taper", "v shape face jawline"),
+    ("jaw_width", "jawline square"),
+    ("chin_length", "face length short"),
+    ("nose_mouth", "philtrum upper lip distance"),
+    ("hair_up", "position hairline"),
+    ("hairline", "forehead fringe height"),
+    ("sweep", "fringe lock forehead"),
     ("mouth_corners", "smile frown"),
     ("jaw", "jawline"),
     ("cheeks", "face fat"),
@@ -179,7 +201,8 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 3);
+        assert!(ids("NOSE").len() == 10, "{:?}", ids("NOSE"));
+        assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
         assert!(finds_slot("jacket", "outer") && finds_slot("clothes", "shoes") && !finds_slot("clothes", "hair"));
