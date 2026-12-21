@@ -2,7 +2,9 @@
 //! makes `clips.bin` (read by `src/clips.rs`) from the free part of Quaternius's Universal
 //! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and
 //! three made here: a reach overhead from its idle, a relaxed idle, and upright sitting from
-//! its sitting. Its hands are fists wherever nobody set them: those are let go (see `loose`).
+//! its sitting. Its hands were drawn for a mannequin's and are fists
+//! wherever nobody set them: free hands are let go, and those that hold something or hit are held
+//! as people hold them (see `does`).
 
 use std::io::Write;
 use std::path::Path;
@@ -13,6 +15,7 @@ use wundur_render::gltf;
 use wundur_render::pose::world_at;
 
 const FPS: f32 = 30.0;
+const FINGERS: [&str; 4] = ["index", "middle", "ring", "pinky"];
 
 /// Its name there, and here.
 const LIST: [(&str, &str); 43] = [
@@ -61,31 +64,88 @@ const LIST: [(&str, &str); 43] = [
     ("A_TPose", "T-pose"),
 ];
 
-/// How far a middle finger is bent at most in a clip, all its joints together, in degrees: left
-/// and right. None: as it was made.
-fn loose(clip: &str) -> [Option<f32>; 2] {
+/// How a hand is held: how far each finger's three bones are bent from flat, in degrees, index
+/// to little; how far each leans to the thumb's side when straight (bent double, it leans the
+/// other way); how far each is tipped to the little finger's side when bent, which closes the
+/// gaps; and which way the thumb's bones point, of a left hand along X with its palm down and
+/// its thumb at +Z.
+struct Held {
+    bent: [[f32; 3]; 4],
+    lean: [f32; 4],
+    gather: [f32; 4],
+    thumb: [Vec3; 3],
+}
+
+/// To hit with: closed on the palm, the thumb across the middle of the fingers.
+const FIST: Held = Held {
+    bent: [[92.0, 190.0, 252.0], [94.0, 192.0, 254.0], [94.0, 192.0, 254.0], [92.0, 190.0, 252.0]],
+    lean: [6.0, 1.0, -4.0, -8.0],
+    gather: [12.0, 0.0, -5.0, -10.0],
+    thumb: [Vec3::new(0.75, -0.53, 0.39), Vec3::new(0.60, -0.68, -0.42), Vec3::new(0.35, 0.08, -0.93)],
+};
+/// Round a handle: a sword's, a torch's, a steering wheel's rim.
+const GRIP: Held = Held {
+    bent: [[64.0, 146.0, 194.0], [70.0, 154.0, 204.0], [74.0, 158.0, 208.0], [76.0, 160.0, 210.0]],
+    lean: [5.0, 1.0, -4.0, -8.0],
+    gather: [11.0, 0.0, -5.0, -10.0],
+    thumb: [Vec3::new(0.69, -0.62, 0.37), Vec3::new(0.51, -0.80, -0.32), Vec3::new(0.55, -0.08, -0.83)],
+};
+/// A pistol's, with the finger on the trigger.
+const PISTOL: Held = Held {
+    bent: [[28.0, 80.0, 106.0], [68.0, 152.0, 202.0], [72.0, 156.0, 206.0], [74.0, 158.0, 208.0]],
+    lean: [2.0, 1.0, -4.0, -8.0],
+    gather: [6.0, 0.0, -5.0, -10.0],
+    thumb: [Vec3::new(0.72, -0.50, 0.48), Vec3::new(0.93, -0.35, 0.05), Vec3::new(0.97, -0.20, -0.10)],
+};
+/// The other hand, round the fingers of the one that holds the pistol.
+const SUPPORT: Held = Held {
+    bent: [[52.0, 102.0, 130.0], [56.0, 108.0, 136.0], [60.0, 112.0, 140.0], [64.0, 116.0, 144.0]],
+    lean: [2.0, 0.0, -2.0, -4.0],
+    gather: [13.0, 0.0, -7.0, -14.0],
+    thumb: [Vec3::new(0.70, -0.40, 0.59), Vec3::new(0.90, -0.30, 0.30), Vec3::new(0.96, -0.20, 0.15)],
+};
+/// Against a wall.
+const FLAT: Held = Held {
+    bent: [[-4.0, 2.0, 5.0], [-5.0, 1.0, 4.0], [-4.0, 2.0, 5.0], [-3.0, 4.0, 8.0]],
+    lean: [7.0, 1.0, -5.0, -13.0],
+    gather: [0.0, 0.0, 0.0, 0.0],
+    thumb: [Vec3::new(0.62, -0.20, 0.76), Vec3::new(0.74, -0.12, 0.66), Vec3::new(0.80, -0.06, 0.60)],
+};
+/// How far a free finger leans at most, to the thumb's side and to the other, in degrees.
+const FAN: [[f32; 2]; 4] = [[16.0, 6.0], [6.0, 6.0], [4.0, 10.0], [4.0, 22.0]];
+/// Which way a thumb's bones point beside the index finger as a hand hangs.
+const HANGS: [Vec3; 3] = [Vec3::new(0.82, -0.3, 0.49), Vec3::new(0.92, -0.3, 0.25), Vec3::new(0.95, -0.3, -0.02)];
+
+/// What a hand does in a clip.
+enum Does {
+    /// As it was made: it says something.
+    AsMade,
+    /// Free: a middle finger bends this far at most, all its joints together, in degrees, and
+    /// the others go with it.
+    Free(f32),
+    /// Held so throughout.
+    Holds(&'static Held),
+    /// Held so while the hands are together, and free when they are apart.
+    Together(&'static Held, f32),
+}
+
+/// What the left and the right hand do.
+fn does(clip: &str) -> [Does; 2] {
+    use Does::*;
     match clip {
-        // Fists and grips that are meant, and fingers that say something.
-        "Jab" | "Cross punch" | "Hit in the chest" | "Hit in the head" | "Drive" | "Push" | "Talking" | "Sitting, talking" | "T-pose" => [None; 2],
-        c if c.starts_with("Pistol") || c.starts_with("Sword") => [None; 2],
-        "Hold a torch" => [None, Some(60.0)],
-        "Jog" => [Some(110.0); 2],
-        "Sprint" => [Some(130.0); 2],
-        "Interact" | "Pick up" | "Kneel and fix" => [Some(110.0); 2],
-        c if c.starts_with("Spell") => [Some(100.0); 2],
-        _ => [Some(60.0); 2],
+        "Talking" | "Sitting, talking" | "T-pose" => [AsMade, AsMade],
+        "Jab" | "Cross punch" => [Holds(&FIST), Holds(&FIST)],
+        "Drive" => [Holds(&GRIP), Holds(&GRIP)],
+        "Push" => [Holds(&FLAT), Holds(&FLAT)],
+        "Hold a torch" => [Holds(&GRIP), Free(60.0)],
+        c if c.starts_with("Sword") => [Free(60.0), Holds(&GRIP)],
+        c if c.starts_with("Pistol") => [Together(&SUPPORT, 80.0), Holds(&PISTOL)],
+        "Jog" | "Interact" | "Pick up" | "Kneel and fix" | "Hit in the chest" | "Hit in the head" => [Free(110.0), Free(110.0)],
+        "Sprint" => [Free(130.0), Free(130.0)],
+        c if c.starts_with("Spell") => [Free(100.0), Free(100.0)],
+        _ => [Free(60.0), Free(60.0)],
     }
 }
-
-/// Whether a closed hand in a clip is to hit with.
-fn fists(clip: &str) -> bool {
-    matches!(clip, "Jab" | "Cross punch" | "Hit in the chest" | "Hit in the head")
-}
-
-/// Which way a thumb's bones point, of a left hand along X with its palm down: beside the index
-/// finger as a hand hangs, and across closed fingers.
-const HANGS: [Vec3; 3] = [Vec3::new(0.82, -0.3, 0.49), Vec3::new(0.92, -0.3, 0.25), Vec3::new(0.95, -0.3, -0.02)];
-const FIST: [Vec3; 3] = [Vec3::new(0.62, -0.58, 0.53), Vec3::new(0.74, -0.56, -0.37), Vec3::new(0.25, 0.02, -0.97)];
 
 fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
@@ -118,6 +178,11 @@ fn main() {
     // Where the skin was bound.
     let bound: Vec<Mat4> = order.iter().map(|o| skin.inverse_bind[skin.joints.iter().position(|j| j == o).unwrap()].inverse()).collect();
     let facing: Vec<Quat> = bound.iter().map(|b| b.to_scale_rotation_translation().1).collect();
+    let world = |l: &[Mat4]| {
+        let mut w = vec![Mat4::IDENTITY; l.len()];
+        (0..l.len()).for_each(|i| w[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]) * l[i]);
+        w
+    };
     // Bring a finger some of the way to where each of its bones is turned so in the hand.
     let shape = |l: &mut [Mat4], finger: &str, side: &str, turned: [Quat; 3], much: f32| {
         let mut above = facing[named(&format!("hand_{side}"))];
@@ -136,8 +201,30 @@ fn main() {
         let out = if side == "l" { Vec3::ONE } else { Vec3::new(-1.0, 1.0, 1.0) };
         std::array::from_fn(|j| Quat::from_rotation_arc(was[j].normalize(), (ways[j] * out).normalize()))
     };
+    // Bring a whole hand some of the way to how it is held.
+    let hold = |l: &mut [Mat4], side: &str, held: &Held, much: f32| {
+        let out = if side == "l" { 1.0 } else { -1.0 };
+        for (k, finger) in FINGERS.into_iter().enumerate() {
+            let at = [1, 2, 3].map(|j| bound[named(&format!("{finger}_0{j}_{side}"))].w_axis.truncate());
+            let was = [at[1] - at[0], at[2] - at[1], at[2] - at[1]];
+            let lean = Quat::from_rotation_y((-held.lean[k] * out).to_radians());
+            let gather = Quat::from_rotation_x(held.gather[k].to_radians());
+            let turned = std::array::from_fn(|j| lean * gather * Quat::from_rotation_z((-held.bent[k][j] * out).to_radians()) * Quat::from_rotation_arc(was[j].normalize(), Vec3::X * out));
+            shape(l, finger, side, turned, much);
+        }
+        shape(l, "thumb", side, thumb(side, held.thumb), much);
+    };
     let hands = |clip: &str, l: &mut [Mat4]| {
-        for (side, most) in ["l", "r"].into_iter().zip(loose(clip)) {
+        for (side, does) in ["l", "r"].into_iter().zip(does(clip)) {
+            let (most, held) = match does {
+                Does::AsMade => continue,
+                Does::Holds(held) => {
+                    hold(l, side, held, 1.0);
+                    continue;
+                }
+                Does::Free(most) => (most, None),
+                Does::Together(held, most) => (most, Some(held)),
+            };
             let bent = |l: &[Mat4], finger: &str| -> [(usize, Quat, Quat); 3] {
                 [1, 2, 3].map(|j| {
                     let i = named(&format!("{finger}_0{j}_{side}"));
@@ -147,33 +234,62 @@ fn main() {
             };
             let total = |b: &[(usize, Quat, Quat); 3]| b.iter().map(|q| q.2.angle_between(Quat::IDENTITY).to_degrees()).sum::<f32>();
             let closed = total(&bent(l, "middle"));
-            if fists(clip) {
-                // Closed on the palm, with the thumb across the outside.
-                let much = smooth(150.0, 220.0, closed);
-                let turn = |d: f32| Quat::from_rotation_z(if side == "l" { -d } else { d }.to_radians());
-                for finger in ["index", "middle", "ring", "pinky"] {
-                    shape(l, finger, side, [86.0, 180.0, 238.0].map(turn), much);
-                }
-                shape(l, "thumb", side, thumb(side, FIST), much);
-            }
-            let Some(most) = most else { continue };
-            for (finger, k) in [("index", 0.8), ("middle", 1.0), ("ring", 1.1), ("pinky", 1.2)] {
+            // The ring and little fingers bend no further than goes with the middle one.
+            for (finger, k, more) in [("index", 0.8, f32::MAX), ("middle", 1.0, 0.0), ("ring", 1.1, 6.0), ("pinky", 1.2, 10.0)] {
                 let b = bent(l, finger);
-                let left = (most * k / total(&b).max(1.0)).min(1.0);
+                let left = ((most * k).min(closed * k + more) / total(&b).max(1.0)).min(1.0);
                 for (i, flat, q) in b {
                     l[i] = Mat4::from_rotation_translation(flat * Quat::IDENTITY.slerp(q, left), l[i].w_axis.truncate());
                 }
             }
+            // And they fan out no further than fingers do.
+            let hand = facing[named(&format!("hand_{side}"))];
+            for (finger, [to, from]) in FINGERS.into_iter().zip(FAN) {
+                let [i, next] = [1, 2].map(|j| named(&format!("{finger}_0{j}_{side}")));
+                let (_, r, at) = l[i].to_scale_rotation_translation();
+                let q = hand * r * facing[i].inverse();
+                let way = q * (bound[next].w_axis - bound[i].w_axis).truncate().normalize();
+                let z = way.z.clamp(-from.to_radians().sin(), to.to_radians().sin());
+                let near = (way.with_z(0.0).normalize() * (1.0 - z * z).sqrt()).with_z(z);
+                l[i] = Mat4::from_rotation_translation((hand.inverse() * Quat::from_rotation_arc(way, near) * q * facing[i]).normalize(), at);
+            }
             shape(l, "thumb", side, thumb(side, HANGS), smooth(60.0, 150.0, closed));
+            if let Some(held) = held {
+                let w = world(l);
+                let apart = w[named("hand_l")].w_axis.distance(w[named("hand_r")].w_axis);
+                hold(l, side, held, 1.0 - smooth(0.16, 0.26, apart));
+            }
         }
+    };
+    // Some of its fingers snap from one pose to another between two frames: ease them over the
+    // frames beside, round the end of a clip that loops.
+    let fingers: Vec<usize> = (0..order.len()).filter(|i| ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| m.nodes[order[*i]].name.starts_with(f))).collect();
+    let eased = |frames: Vec<Vec<Mat4>>| -> Vec<Vec<Mat4>> {
+        let turn = |f: usize, i: usize| frames[f][i].to_scale_rotation_translation().1;
+        let end = frames.len() as isize - 1;
+        let loops = end > 0 && (0..order.len()).all(|i| turn(0, i).angle_between(turn(end as usize, i)) < 0.02);
+        let mut out = frames.clone();
+        for (f, l) in out.iter_mut().enumerate() {
+            for &i in &fingers {
+                let mid = turn(f, i);
+                let sum = [(-2, 1.0), (-1, 4.0), (0, 6.0), (1, 4.0), (2, 1.0)].into_iter().fold(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), |sum, (by, w)| {
+                    let at = f as isize + by;
+                    let q = turn(if loops { at.rem_euclid(end) } else { at.clamp(0, end) } as usize, i);
+                    sum + q * if q.dot(mid) < 0.0 { -w } else { w }
+                });
+                l[i] = Mat4::from_rotation_translation(sum.normalize(), l[i].w_axis.truncate());
+            }
+        }
+        out
     };
     let mut out: Vec<u8> = vec![];
     let mut clips = vec![];
     let mut put = |name: &str, frames: Vec<Vec<Mat4>>| {
         clips.push((name.to_string(), frames.len()));
         let mut last = vec![Quat::IDENTITY; order.len()];
-        for mut f in frames {
-            hands(name, &mut f);
+        let mut frames = frames;
+        frames.iter_mut().for_each(|f| hands(name, f));
+        for f in eased(frames) {
             for (l, q) in f.iter().zip(&mut last) {
                 let (_, mut r, _) = l.to_scale_rotation_translation();
                 if r.dot(*q) < 0.0 {
@@ -188,11 +304,6 @@ fn main() {
     let sampled = |clip: &str| -> Vec<Vec<Mat4>> {
         let i = m.animations.iter().position(|a| a.name == clip).unwrap_or_else(|| panic!("{clip}"));
         (0..=(m.animations[i].duration * FPS).round() as usize).map(|f| locals(&world_at(&m, i, f as f32 / FPS))).collect()
-    };
-    let world = |l: &[Mat4]| {
-        let mut w = vec![Mat4::IDENTITY; l.len()];
-        (0..l.len()).for_each(|i| w[i] = up[i].map_or(Mat4::IDENTITY, |p| w[p]) * l[i]);
-        w
     };
     let turn_of = |m: &Mat4| m.to_scale_rotation_translation().1;
     // Have a bone turned `q` in the world from where it was bound.

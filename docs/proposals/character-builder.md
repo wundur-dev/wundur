@@ -262,8 +262,14 @@ light menu has toon shading, to see it as a comic game would draw it.
 ## Animations
 
 Fingers are lined up to their last joint, so they bend as much as they do in the animation. The
-library's hands are tight fists wherever nobody set them, even standing and walking: the packer
-lets those go, and closes the ones that hit into real fists with the thumb outside.
+library's hands were drawn for a mannequin's, so the packer sets them: hands that hit, push, or
+hold a wheel, torch, sword or pistol are held as people hold them; free hands are let go, with no
+finger curled or fanned out further than goes with the others; and no finger snaps from one frame
+to the next. Hands that say something (the two talking clips) stay as they were made.
+
+MakeHuman's Mixamo weights tie the first joints of the right index and middle finger half to the
+shoulder, which moved those knuckles when the body was stood up. `pack.rs` mirrors the left hand's
+weights. Its toes and feet are uneven between the sides too, and are left so.
 
 46 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
 Animation Library (CC0), and three made here: a reach overhead, a relaxed idle (weight on both

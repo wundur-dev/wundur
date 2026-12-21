@@ -539,7 +539,7 @@ mod tests {
         let set = &clips.0[0];
         for s in [Settings::default(), Settings::default().with("weight", 1.0).with("age", 80.0).with("upper_back", 1.0)] {
             let h = Human::new(s);
-            for (clip, (least, most)) in [("T-pose", (0.0, 3.0)), ("Idle, relaxed", (30.0, 80.0)), ("Idle", (30.0, 80.0)), ("Walk", (30.0, 80.0)), ("Jab", (200.0, 270.0)), ("Pistol aim", (0.0, 270.0))] {
+            for (clip, (least, most)) in [("T-pose", (0.0, 3.0)), ("Idle, relaxed", (30.0, 80.0)), ("Idle", (30.0, 80.0)), ("Walk", (30.0, 80.0)), ("Jab", (220.0, 290.0)), ("Drive", (180.0, 240.0)), ("Push", (0.0, 25.0)), ("Pistol aim", (110.0, 240.0))] {
                 let n = clips.list().iter().position(|c| c.0 == clip).unwrap();
                 let t = clips.list()[n].1 * 0.4;
                 let (ours, theirs) = (h.world(&clips.pose(&h, n, t)), world_at(&set.model, n, t));
@@ -559,6 +559,37 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn hands_mirror_each_other() {
+        let h = Human::new(Settings::default().with("weight", 0.8).with("upper_back", 0.6));
+        for finger in ["", "Thumb1", "Thumb2", "Thumb3", "Index1", "Index2", "Index3", "Middle1", "Middle2", "Middle3", "Ring1", "Ring2", "Ring3", "Pinky1", "Pinky2", "Pinky3"] {
+            let [l, r] = ["Left", "Right"].map(|side| h.rest()[h.joint(&format!("mixamorig:{side}Hand{finger}")).unwrap()].at);
+            let off = l.distance(r * Vec3::new(-1.0, 1.0, 1.0));
+            assert!(off < 0.001, "Hand{finger}: {:.1} mm", off * 1000.0);
+        }
+    }
+
+    #[test]
+    fn fingers_never_snap() {
+        let clips = Clips::built_in();
+        let h = Human::new(Settings::default());
+        let fingers: Vec<usize> = h.joint_names().enumerate().filter(|(_, n)| n.contains("Hand") && n.ends_with(['1', '2', '3'])).map(|(i, _)| i).collect();
+        assert_eq!(fingers.len(), 30);
+        for (n, (clip, long)) in clips.list().into_iter().enumerate() {
+            let at = |f: usize| {
+                let p = clips.pose(&h, n, f as f32 / 30.0);
+                fingers.iter().map(|i| p[node_of(*i)].unwrap().1).collect::<Vec<_>>()
+            };
+            let mut last = at(0);
+            for f in 1..(long * 30.0).round() as usize {
+                let now = at(f);
+                let most = last.iter().zip(&now).map(|(a, b)| a.angle_between(*b).to_degrees()).fold(0.0, f32::max);
+                assert!(most < 22.0, "{clip}: {most} degrees at frame {f}");
+                last = now;
             }
         }
     }
