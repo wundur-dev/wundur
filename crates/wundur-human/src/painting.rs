@@ -73,19 +73,22 @@ enum Part {
     JawShade,
     Brush,
     Body,
+    /// Abs, in a painted style; lit ones are in the skin's relief.
+    Abs,
 }
 
 /// Their sliders, in the same order.
-pub const SLIDERS: [&str; 20] = [
+pub const SLIDERS: [&str; 21] = [
     "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow",
-    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body",
+    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body", "abs",
 ];
 
 /// How much of each there is.
 pub type Amounts = [f32; SLIDERS.len()];
 
 pub fn amounts(s: &Settings) -> Amounts {
-    SLIDERS.map(|id| s.of(id) * s.of("paint_all"))
+    // Abs are as defined as they are, and painted as much as the skin is.
+    SLIDERS.map(|id| if id == "abs" { s.of(id) * s.of("painted") } else { s.of(id) * s.of("paint_all") })
 }
 
 /// A brush drawn along a line: places on it, each with how wide the brush is there on either
@@ -402,6 +405,46 @@ pub fn neck(p: Vec3) -> f32 {
     smooth(0.0, 0.25, 6.2 + (1.4 - p.z) * 0.9 - p.y) * smooth(4.75, 5.1, p.y) * smooth(1.3, 0.95, p.x.abs())
 }
 
+/// How abs stand out at a place of [`stood`]: the two columns down the front in blocks, three
+/// pairs above the navel and a longer, softer one below it, and the lines from the hips toward
+/// the groin. From about -0.6 in a groove to 1 on a block; none off the front of the belly.
+pub fn abs(p: Vec3) -> f32 {
+    const NAVEL: f32 = 2.1;
+    const RIBS: f32 = 3.45;
+    const LOW: f32 = 0.75;
+    let front = smooth(1.3, 1.75, p.z);
+    if front <= 0.0 || p.y < LOW - 0.4 || p.y > RIBS + 0.5 {
+        return 0.0;
+    }
+    // Each column wider up by the ribs.
+    let wide = 0.5 + 0.18 * smooth(LOW, RIBS, p.y);
+    let u = p.x.abs() / wide;
+    // The lines between them rise to the sides, and the two sides don't quite meet level.
+    let y = p.y - 0.12 * u.min(1.2) * u.min(1.2) - if p.x > 0.0 { 0.04 } else { 0.0 };
+    // Rows over the navel, shorter going up; one long and softer under it.
+    const ROWS: [f32; 4] = [0.0, 0.37, 0.71, 1.0];
+    let (from, to, much) = if y < NAVEL {
+        (LOW, NAVEL, 0.6)
+    } else {
+        let t = ((y - NAVEL) / (RIBS - NAVEL)).min(0.999);
+        let k = ROWS.windows(2).position(|r| t < r[1]).unwrap_or(2);
+        (NAVEL + ROWS[k] * (RIBS - NAVEL), NAVEL + ROWS[k + 1] * (RIBS - NAVEL), 1.0)
+    };
+    // Each a rounded dome, highest in its middle.
+    let (cu, cv) = (u * 2.0 - 1.0, ((y - from) / (to - from)) * 2.0 - 1.0);
+    let round = (cu.abs().powf(2.6) + cv.abs().powf(2.6)).powf(1.0 / 2.6);
+    let block = if u < 1.0 { smooth(1.05, 0.15, round) * much } else { 0.0 };
+    // Fading out past the ends, and into the sides.
+    let ends = smooth(LOW - 0.35, LOW + 0.1, p.y) * smooth(RIBS + 0.45, RIBS - 0.05, p.y);
+    let side = 1.0 - smooth(1.0, 1.4, u);
+    // The lines from the front of the hips down toward the middle.
+    let (a, b) = (Vec2::new(1.2, 1.45), Vec2::new(0.45, 0.35));
+    let q = Vec2::new(p.x.abs(), p.y);
+    let t = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+    let line = (-(q.distance(a.lerp(b, t)) / 0.09).powi(2)).exp() * smooth(0.0, 0.2, t) * smooth(1.0, 0.75, t);
+    front * (ends * (block - 0.2 * side * (1.0 - block)) - 0.4 * line)
+}
+
 /// Those laid by where they are on the body, on either half.
 fn broad() -> &'static [Vec<Mask>; 2] {
     static BROAD_ONES: OnceLock<[Vec<Mask>; 2]> = OnceLock::new();
@@ -444,6 +487,8 @@ fn broad() -> &'static [Vec<Mask>; 2] {
                 of(Part::Body, Kind::Rosy, &|p| if head { 0.0 } else { hands(p) }),
                 of(Part::Body, Kind::Golden, &|p| if head { 0.0 } else { 2.0 * chest(p) }),
                 of(Part::Body, Kind::Shade, &|p| if head { 0.0 } else { collar(p) }),
+                of(Part::Abs, Kind::Shade, &|p| if head { 0.0 } else { 0.5 * -abs(p) }),
+                of(Part::Abs, Kind::Light, &|p| if head { 0.0 } else { 0.16 * abs(p) }),
             ]
             .into_iter()
             .flatten()
@@ -597,8 +642,9 @@ mod tests {
         out
     }
 
+    /// Every part of the face's painting; abs are painted as much as the skin is, whatever that says.
     fn all(s: Settings, k: f32) -> Settings {
-        SLIDERS.iter().fold(s, |s, id| s.with(id, k))
+        SLIDERS.iter().filter(|id| **id != "abs").fold(s, |s, id| s.with(id, k))
     }
 
     #[test]
@@ -662,3 +708,4 @@ mod tests {
         assert_eq!(again.of("painted_clothes"), 0.0);
     }
 }
+

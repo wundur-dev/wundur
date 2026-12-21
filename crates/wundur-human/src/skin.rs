@@ -38,6 +38,8 @@ pub struct Look {
     /// What is painted on it by hand, and how golden it is.
     pub much: crate::painting::Amounts,
     warmth: f32,
+    /// How defined the abs are.
+    abs: f32,
     /// How dark the line along the lashes is.
     pub ink: f32,
     /// What is worn under the clothes, above and below.
@@ -51,12 +53,12 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), ink: s.of("ink"), under, scalp: None }
+        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), under, scalp: None }
     }
 
     /// Whether the light catches both alike.
     pub fn same_relief(&self, other: &Look) -> bool {
-        self.lined == other.lined && self.painted == other.painted && self.same_cover(other)
+        self.lined == other.lined && self.painted == other.painted && self.abs == other.abs && self.same_cover(other)
     }
 
     /// Whether the same skin is under cloth.
@@ -86,11 +88,15 @@ pub struct Skins {
     brushed: OnceLock<[Levels; 3]>,
     /// How the body's shape is shaded by hand, as wide as the skins.
     form: OnceLock<Vec<f32>>,
+    /// How abs stand out ([`crate::painting::abs`]), as wide as the skins.
+    abs: OnceLock<Vec<f32>>,
 }
 
 /// How deep the relief and the lines are, as slopes between texels.
 const RELIEF: f32 = 2.4;
 const LINE: f32 = 5.5;
+/// How deep abs are at most, in texels: a few millimetres.
+const ABS: f32 = 7.0;
 
 impl Skins {
     pub fn read() -> Skins {
@@ -109,7 +115,7 @@ impl Skins {
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
             let skins = SKINS.map(|b| s.spawn(move || read(b)));
-            Skins { skins: skins.map(|t| t.join().unwrap()), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new() }
+            Skins { skins: skins.map(|t| t.join().unwrap()), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
         })
     }
 
@@ -143,6 +149,18 @@ impl Skins {
             // The neck isn't a hollow, though it is behind the chin: its shade is painted apart.
             let values: Vec<f32> = body.verts.iter().map(|v| form[*v as usize] * (1.0 - 0.8 * crate::painting::neck(crate::painting::stood()[*v as usize]))).collect();
             paint::spread(&body.uv, run, &values, self.relief.width() as usize)
+        })
+    }
+
+    fn abs(&self) -> &[f32] {
+        self.abs.get_or_init(|| {
+            let body = Body::get();
+            let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+            // Where each texel is, then how they stand out there: smooth across the triangles.
+            let (stood, n) = (crate::painting::stood(), self.relief.width() as usize);
+            let at = |k: usize| paint::spread(&body.uv, run, &body.verts.iter().map(|v| stood[*v as usize][k]).collect::<Vec<_>>(), n);
+            let (x, y, z) = (at(0), at(1), at(2));
+            (0..n * n).map(|i| crate::painting::abs(wundur_render::glam::Vec3::new(x[i], y[i], z[i]))).collect()
         })
     }
 
@@ -278,11 +296,15 @@ impl Skins {
     pub fn relief(&self, look: &Look) -> Texture {
         let n = self.relief.width() as usize;
         let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.cover[0].2);
+        let abs = (look.abs > 0.0).then(|| self.abs());
         let height: Vec<f32> = (0..n * n)
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
                 let cloth = ((inside(at) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
-                let skin = (1.0 - look.painted) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                let mut skin = (1.0 - look.painted) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                if let Some(abs) = abs {
+                    skin += (1.0 - 0.6 * look.painted) * abs[i] * look.abs * ABS;
+                }
                 skin * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
             .collect();

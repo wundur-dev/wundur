@@ -1473,9 +1473,43 @@ mod tests {
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
-                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth"), "{} at {at} moves {far}", sl.id);
+                // Abs are in the skin's relief, not its shape.
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs"), "{} at {at} moves {far}", sl.id);
             }
         }
+    }
+
+    /// Defined abs are in the skin's relief on the belly, and nowhere else; painted, in its
+    /// colour too.
+    #[test]
+    fn abs_are_on_the_belly_alone() {
+        let mut h = Human::new(Settings::default());
+        let mut at = |s: Settings| {
+            h.set(s);
+            h.paint();
+            h.model.images[..2].iter().map(|t| t.as_ref().unwrap().levels[0].clone()).collect::<Vec<_>>()
+        };
+        let d = Settings::default();
+        let (flat, defined) = (at(d), at(d.with("abs", 1.0)));
+        let (w, _, _) = flat[1];
+        let changed: Vec<usize> = flat[1].2.chunks(4).zip(defined[1].2.chunks(4)).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
+        assert!(changed.len() > 2000, "{} texels of relief changed", changed.len());
+        assert_eq!(flat[0].2, defined[0].2, "a lit skin's colour stays");
+        // Where on the body those are.
+        let body = Body::get();
+        let uv = sheet::uv();
+        let near = |i: usize| {
+            // The picture is twice as wide as it is high.
+            let p = Vec2::new((i % w as usize) as f32 + 0.5, (i / w as usize) as f32 + 0.5) / Vec2::new(w as f32, w as f32 / 2.0);
+            let v = (0..body.verts.len()).filter(|v| sheet::on_head(*v) == (p.x >= 0.5)).min_by(|a, b| uv[*a].distance_squared(p).total_cmp(&uv[*b].distance_squared(p))).unwrap();
+            crate::painting::stood()[body.verts[v] as usize]
+        };
+        for i in changed.iter().step_by(changed.len() / 40) {
+            let p = near(*i);
+            assert!(p.z > 1.0 && p.x.abs() < 1.8 && (-0.2..4.2).contains(&p.y), "relief changed at {p}");
+        }
+        let painted = at(d.with("painted", 1.0).with("abs", 1.0));
+        assert_ne!(painted[0].2, at(d.with("painted", 1.0))[0].2, "painted abs are in its colour");
     }
 
     #[test]
