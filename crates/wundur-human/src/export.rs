@@ -54,7 +54,10 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
     let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
     let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes") || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
-        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair") {
+        // The undercut's separate locks are closed and far enough apart to keep both sides and
+        // their own light.
+        let closed = human.settings().of("lock_separation") > 0.0 && human.wears_undercut();
+        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed) {
             one_sided(p);
         }
         // Hair first: it is loose locks, all of which must stay, so it may not come down as far
@@ -89,7 +92,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
         }
         // Engines sort blended triangles badly when there are many over each other: hair and
         // lace are cut out, and only what lies flat on the skin blends.
-        if m.alpha == Alpha::Soft {
+        if matches!(m.alpha, Alpha::Soft(_)) {
             m.alpha = match *slot {
                 "hair" => Alpha::Mask(0.4),
                 s if is_clothes(s) => Alpha::Mask(0.5),

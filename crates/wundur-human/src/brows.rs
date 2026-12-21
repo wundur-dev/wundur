@@ -20,11 +20,13 @@ pub(crate) struct Shape {
     inner: f32,
     outer: f32,
     arch: f32,
+    /// How far their inner ends are drawn out thin and fade into the skin.
+    pub soft: f32,
 }
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch") }
+        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch"), soft: s.of("brow_soft") }
     }
 }
 
@@ -77,6 +79,7 @@ impl Line {
         // From flat, through as it was, to twice as high; a brow without a bow gets one too.
         let bow = bow * (1.0 + s.arch) + if s.arch > 0.0 { s.arch * 5.0 * t * (1.0 - t) } else { 0.0 };
         let thick = if s.thick < 0.0 { 1.0 + 0.6 * s.thick } else { 1.0 + 1.1 * s.thick };
+        let thick = thick * (1.0 - 0.72 * s.soft * smooth(0.42, 0.0, t));
         let to = self.from + 4.0 * s.apart + t * long * (1.0 + 0.35 * s.long);
         let end = |t: f32| t.clamp(0.0, 1.0).powf(1.5);
         (to, straight + bow + off * thick + s.lift * 7.0 + s.inner * 8.0 * end(1.0 - t) - s.outer * 8.0 * end(t))
@@ -96,6 +99,14 @@ pub(crate) fn lay(places: &[Vec3], shape: Shape) -> Vec<Vec3> {
             Vec3::new(to.x * p.x.signum(), to.y, to.z)
         })
         .collect()
+}
+
+/// How much of a brow is left at each of its places as its inner end fades out: all, or less.
+pub(crate) fn fades(places: &[Vec3], soft: f32) -> Vec<f32> {
+    let at: Vec<(f32, f32)> = places.iter().map(|p| round(*p)).map(|(az, el)| (az.abs(), el)).collect();
+    let line = Line::of(&at);
+    // Dark over light, what is mixed in looks lighter than it is: as much less is let through.
+    at.iter().map(|p| 1.0 - (soft * (1.0 - smooth(-0.08, 0.42, (p.0 - line.from) / (line.to - line.from)))).powf(1.5)).collect()
 }
 
 fn way(az: f32, el: f32) -> Vec3 {
@@ -215,16 +226,30 @@ pub(crate) fn drawn() -> &'static Made {
     })
 }
 
-/// Their picture: the colour chosen as it is, one flat stroke of it.
-pub(crate) fn picture() -> image::RgbaImage {
+/// Their picture, `n` wide: the colour chosen as it is, one flat stroke of it.
+pub(crate) fn picture(n: u32) -> image::RgbaImage {
     let l = (255.0 / crate::wear::LIGHTEST) as u8;
-    image::RgbaImage::from_pixel(16, 16, image::Rgba([l, l, l, 255]))
+    image::RgbaImage::from_pixel(n, n, image::Rgba([l, l, l, 255]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Human, Settings, Wear};
+
+    /// Soft, the inner ends are thinner and fade out; the rest is as it was.
+    #[test]
+    fn inner_ends_taper_and_fade() {
+        let at = &drawn().at;
+        let soft = lay(at, Shape { soft: 1.0, ..Shape::default() });
+        let plain = lay(at, Shape::default());
+        let tall = |at: &[Vec3], i: usize| at[i * ACROSS].distance(at[i * ACROSS + ACROSS - 1]);
+        assert!(tall(&soft, 3) < tall(&plain, 3) * 0.6);
+        assert!((tall(&soft, ALONG / 2) - tall(&plain, ALONG / 2)).abs() < 0.01);
+        let left = fades(at, 1.0);
+        assert!(left[0] < 0.2 && left[(ALONG - 2) * ACROSS] == 1.0);
+        assert!(fades(at, 0.0).iter().all(|k| *k == 1.0));
+    }
 
     /// Each brow's own middle and extent, on their left: inner x, outer x, inner and outer
     /// height, thickness halfway.

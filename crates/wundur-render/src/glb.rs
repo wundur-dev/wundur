@@ -122,7 +122,7 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
             match m.alpha {
                 Alpha::Opaque => {}
                 Alpha::Mask(c) => (out["alphaMode"], out["alphaCutoff"]) = (json!("MASK"), json!(c)),
-                Alpha::Blend | Alpha::Soft => out["alphaMode"] = json!("BLEND"),
+                Alpha::Blend | Alpha::Soft(_) => out["alphaMode"] = json!("BLEND"),
             }
             out
         })

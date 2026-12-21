@@ -22,6 +22,7 @@ pub mod fabric;
 mod hairdo;
 pub mod handles;
 pub mod likeness;
+mod locks;
 mod paint;
 mod painting;
 mod sheet;
