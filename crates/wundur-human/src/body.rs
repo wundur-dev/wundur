@@ -346,7 +346,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<(f32, f32, f32)>,
+    drawn: Option<[f32; 5]>,
     /// What each thing Wundur makes was last painted for.
     finished: Vec<Option<Finished>>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
@@ -442,8 +442,16 @@ impl Human {
         if settings == self.settings {
             return false;
         }
+        // The undercut in separate locks is another mesh.
+        let apart = |s: &Settings| s.of("lock_separation") > 0.0;
+        let other = apart(&settings) != apart(&self.settings) && self.wears_undercut();
         self.settings = settings;
-        self.reshape();
+        if other {
+            self.worn.clear();
+            self.put_on(&self.wear.clone());
+        } else {
+            self.reshape();
+        }
         true
     }
 
@@ -474,7 +482,7 @@ impl Human {
                 self.cover();
             }
         } else {
-            self.worn = pieces(wear);
+            self.worn = pieces(wear, &crate::wear::Styled::of(&self.settings));
             self.drawn = None;
             self.finished = vec![None; self.worn.len()];
             self.model.meshes[0].prims.truncate(own);
@@ -535,6 +543,7 @@ impl Human {
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
         for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() != "eyes") {
+            (m.base, m.alpha) = p.now();
             m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
             if let Some(t) = &mut m.normal_tex {
                 t.amount = left;
@@ -571,6 +580,10 @@ impl Human {
             p.material = Some(things);
             prims.push(p);
         }
+    }
+
+    pub(crate) fn wears_undercut(&self) -> bool {
+        self.worn.iter().any(Piece::is_undercut)
     }
 
     /// How many of the mesh's parts are the outline's: those after everything else.
@@ -787,11 +800,13 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let drawn = (self.settings.of("painted_clothes"), self.settings.of("ink"));
         // Lashes run together into the line painted there.
         let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).min(1.0);
-        let now = (drawn.0, drawn.1, lashes);
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != (0.0, 0.0, 0.0)) {
+        let strands = self.worn.iter().map(|p| p.strands).fold(0.0, f32::max);
+        let soft = self.settings.of("brow_soft");
+        let now = [drawn.0, drawn.1, lashes, strands, soft];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 5]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes)))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
             made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
@@ -1043,6 +1058,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let used = limited(&self.settings).settings;
         let mut pos = blend(body, &asked(&used));
         crate::handles::push(&mut pos, &used);
+        crate::handles::lids(&mut pos, used.of("lid_heavy"));
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];

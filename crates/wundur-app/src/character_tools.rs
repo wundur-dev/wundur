@@ -182,7 +182,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     }
     let mut model = wundur_render::gltf::load(&to)?;
     for m in model.materials.iter_mut().filter(|m| m.alpha == Alpha::Blend) {
-        m.alpha = Alpha::Soft;
+        m.alpha = Alpha::Soft(0.8);
     }
     let sheet = picture(&human, Some(&model), None, &shots, light(args)?, None, 640)?;
     let (file, names) = save_sheet(cwd, &path, "export", &sheet, &shots)?;

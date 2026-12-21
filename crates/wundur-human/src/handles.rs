@@ -154,9 +154,67 @@ pub(crate) fn push(pos: &mut [Vec3], s: &Settings) {
     }
 }
 
+/// Lower the upper lids over the eyes, or raise them, by the slider for it: a share of how far
+/// the eyes are open, between corners and over pupils that stay where they are.
+pub(crate) fn lids(pos: &mut [Vec3], heavy: f32) {
+    if heavy == 0.0 {
+        return;
+    }
+    let (top, low) = (find("lid_top").expect("the upper lid"), find("lid_bottom").expect("the lower lid"));
+    let body = Body::get();
+    let eyes = &body.parts[1];
+    let balls: std::collections::BTreeSet<usize> = body.indices[eyes.start..eyes.start + eyes.len].iter().map(|i| body.verts[*i as usize] as usize).collect();
+    let was = balls.iter().map(|v| pos[*v]).collect::<Vec<_>>();
+    let ball = |left: bool| {
+        let of: Vec<Vec3> = was.iter().copied().filter(|p| (p.x > 0.0) == left).collect();
+        let (lo, hi) = of.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let c = (lo + hi) * 0.5;
+        (c, of.iter().map(|p| p.distance(c)).fold(0.0, f32::max))
+    };
+    let balls_at = [ball(true), ball(false)];
+    let down: [f32; 2] = std::array::from_fn(|side| {
+        let open = pos[places()[top][side]].y - pos[places()[low][side]].y;
+        -open.max(0.0) * heavy * if heavy > 0.0 { 0.42 } else { 0.3 }
+    });
+    for (v, by) in follows().iter().filter(|x| !balls.contains(&x.0)) {
+        // Nothing under the eyes goes with them.
+        let above = crate::hairdo::smooth(7.24, 7.29, body.base[*v].y);
+        let d = (by[top][0] * down[0] + by[top][1] * down[1]) * above;
+        if d.abs() < 1e-5 {
+            continue;
+        }
+        // Along the eye, whose front bulges out, and never into it.
+        let (c, r) = balls_at[usize::from(body.base[*v].x < 0.0)];
+        let far = pos[*v].distance(c);
+        pos[*v].y += d;
+        if far < r * 1.35 && pos[*v].z > c.z {
+            pos[*v] = c + (pos[*v] - c).normalize_or(Vec3::Z) * far;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The upper lids come down and go up, and nothing else of the eyes moves.
+    #[test]
+    fn lids_move_between_corners_that_stay() {
+        let base = &Body::get().base;
+        for heavy in [1.0, 0.4, -1.0] {
+            let mut pos = base.clone();
+            lids(&mut pos, heavy);
+            let by = |id: &str| { let [l, r] = places()[find(id).unwrap()]; [pos[l] - base[l], pos[r] - base[r]] };
+            assert!(by("lid_top").iter().all(|d| d.y * heavy < -0.008 * heavy.abs()), "{:?}", by("lid_top"));
+            for id in ["eye_inner", "eye_outer", "lid_bottom", "brow"] {
+                assert!(by(id).iter().all(|d| d.length() < 0.002), "{id}: {:?}", by(id));
+            }
+            assert_eq!(crate::likeness::pupils(&pos, 1.0), crate::likeness::pupils(base, 1.0));
+        }
+        let mut pos = base.clone();
+        lids(&mut pos, 0.0);
+        assert!(pos == *base);
+    }
 
     #[test]
     fn a_handle_goes_where_it_is_put_and_the_others_stay() {

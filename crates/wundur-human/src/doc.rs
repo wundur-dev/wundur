@@ -51,7 +51,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 137;
+const COUNT: usize = 145;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -143,6 +143,7 @@ pub const SLIDERS: [Slider; COUNT] = [
     moves("Face proportions", "mouth_forward", "Mouth forward", &["mouth/mouth-trans-forward"], &["mouth/mouth-trans-backward"]),
     moves("Face proportions", "ear_out", "Ears flat / out", &["ears/?-ear-wing-incr"], &["ears/?-ear-wing-decr"]),
     scale("Face proportions", "iris", "Iris size", -1.0, 1.0, 0.0),
+    scale("Face proportions", "lid_heavy", "Upper lids lighter / heavier", -1.0, 1.0, 0.0),
     // Where brows and hair sit, whichever are worn (`brows`, `hairdo`).
     scale("Brows", "brow_lift", "Brows down / up", -1.0, 1.0, 0.0),
     scale("Brows", "brow_apart", "Brows apart", -1.0, 1.0, 0.0),
@@ -151,15 +152,22 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Brows", "brow_inner", "Inner ends raised", -1.0, 1.0, 0.0),
     scale("Brows", "brow_outer", "Outer ends down", -1.0, 1.0, 0.0),
     scale("Brows", "brow_arch", "Brows arched", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_soft", "Inner ends soft", 0.0, 1.0, 0.0),
     scale("Hair position", "hair_up", "Hair down / up", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_forward", "Hair forward", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_turn", "Hair turned", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_lean", "Hair tilted", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_size", "Hair size", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_left", "Fuller on their left", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_right", "Fuller on their right", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_crown", "Crown height", -1.0, 1.0, 0.0),
     // Hair Wundur makes (`hairdo`).
     scale("Undercut", "hairline", "Hairline height", -1.0, 1.0, 0.0),
     scale("Undercut", "sweep", "Front lock across", 0.0, 1.0, 0.0),
     scale("Undercut", "lock_tip", "Lock tip down", -1.0, 1.0, 0.0),
+    scale("Undercut", "lock_separation", "Locks apart", 0.0, 1.0, 0.0),
+    scale("Undercut", "end_flick", "Ends in / out", -1.0, 1.0, 0.0),
+    scale("Undercut", "strands", "Strands light / dark", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble_reach", "Stubble forward", -1.0, 1.0, 0.0),
     scale("Undercut", "stubble_fade", "Stubble edge soft", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble", "Stubble darkness", 0.0, 1.0, 0.6),

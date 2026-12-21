@@ -348,7 +348,7 @@ impl Gpu {
                     match m.alpha {
                         Alpha::Mask(c) => c.max(1e-6),
                         Alpha::Blend => 0.5,
-                        Alpha::Soft => 0.8,
+                        Alpha::Soft(c) => c,
                         Alpha::Opaque => 0.0,
                     },
                     0.0,
@@ -518,7 +518,7 @@ impl Gpu {
             for soft in [false, true] {
                 for ((m, flat), range) in &draws {
                     let mat = model.materials.get(*m);
-                    if soft && mat.is_none_or(|mm| mm.alpha != Alpha::Soft) {
+                    if soft && mat.is_none_or(|mm| !matches!(mm.alpha, Alpha::Soft(_))) {
                         continue;
                     }
                     pass.set_pipeline(&self.s.pipelines[&(mat.is_some_and(|mm| mm.double_sided), *flat, soft)]);

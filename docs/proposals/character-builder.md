@@ -109,8 +109,21 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   wide the skull, hair is kept as far off the skin as it was made (`Piece::lift`).
 - `base_undercut` has sliders for its hairline, how low its front lock sweeps and its tip hangs,
   and how far forward, how dark and how crisp the stubble is.
+- "Hair position" also makes any hair fuller on either side by itself, and the crown higher or
+  flatter; the hairline stays.
+- `lock_separation` ("Locks apart") draws the undercut again as 22 separate locks
+  (`src/locks.rs`): each is a line of places from the shaved edge over the top to the left, a
+  rounded blade along it that ends in a point, and its own part of a picture. At 0 it is the
+  solid hair above, exactly; just over 0 it is the other mesh, so the look changes at once
+  there, and from then on the slider only parts them. They have fewer triangles (20k), the
+  stubble darkens towards them without an edge, and their own ends turn in and out a little;
+  `end_flick` turns them all. `strands` paints lighter and darker strands along the locks, for
+  both meshes.
 - `base_brows` ("Drawn", `src/brows.rs`): solid, thick, even brows. Lift, spacing, thickness, length,
-  arch, the inner ends and the outer ends have sliders that work on all the brows.
+  arch, the inner ends and the outer ends have sliders that work on all the brows, and
+  `brow_soft` draws the inner ends out thin and fades them into the skin.
+- `lid_heavy` lowers the upper lids over the eyes, or raises them, as a share of how far they are
+  open. The corners, the lower lids and the pupils stay (`handles::lids`).
 
 ## Skin details
 

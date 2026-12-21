@@ -80,7 +80,8 @@ Each round:
 - The marks are found by a program that is a little wrong on drawn faces, most at the brows, lids and jaw. Look at the picture yourself and give the wrong ones again in `marks`, in its pixels. It never finds the ears or the skull above them: mark those too if they can be seen.
 - What the sliders can't reach it shapes by hand, up to `by_hand` millimetres (6). `character_edit` with `shape` moves the same places one by one. Sliders moved later still work on top.
 - It doesn't set the hairline, the size of the iris, or anything the front doesn't show. Set `hairline` and `iris` by eye, then check the side: `nose_forward`, `nose_bridge`, `chin_forward`, `forehead_forward`, `mouth_forward`.
-- For thick, even, drawn brows wear `base_brows`; `brow_inner` up and `brow_outer` give a sad or worried look. `hair_up`, `hair_forward`, `hair_turn`, `hair_lean` and `hair_size` place any hair; the undercut has its own (`hairline`, `sweep`, `lock_tip`, `stubble`, `stubble_reach`, `stubble_fade`).
+- For thick, even, drawn brows wear `base_brows`; `brow_inner` up and `brow_outer` give a sad or worried look. `hair_up`, `hair_forward`, `hair_turn`, `hair_lean` and `hair_size` place any hair; `hair_left`, `hair_right` and `hair_crown` make it fuller there. The undercut has its own (`hairline`, `sweep`, `lock_tip`, `stubble`, `stubble_reach`, `stubble_fade`), and `lock_separation` above 0 (try 0.5) draws it as separate tapered locks, with `end_flick` and `strands`; look at it from the back too.
+- `brow_soft` tapers and fades the inner ends of the brows; `lid_heavy` lowers the upper lids and leaves the corners and pupils.
 
 Good to know:
 
