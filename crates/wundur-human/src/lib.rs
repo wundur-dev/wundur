@@ -23,6 +23,8 @@ mod hairdo;
 pub mod handles;
 pub mod likeness;
 mod paint;
+mod painting;
+mod sheet;
 mod skin;
 mod tailor;
 mod under;

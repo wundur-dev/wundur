@@ -7,6 +7,7 @@ use wundur_render::glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef, Texture};
 use wundur_render::pose::{Scene, Trs, pose_with};
 
+use crate::sheet;
 use crate::clips::Clips;
 use crate::data::{Body, TARGET_UNIT};
 use crate::doc::{Color, Cut, Finish, SLIDERS, Settings, Wear, is_under};
@@ -342,8 +343,10 @@ pub struct Human {
     under: Option<[Option<Layer>; 2]>,
     /// What the skin was last painted from.
     painted: Option<Look>,
+    /// The shade on it of the brows and the hair, and what they were then.
+    cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<(f32, f32)>,
+    drawn: Option<(f32, f32, f32)>,
     /// What each thing Wundur makes was last painted for.
     finished: Vec<Option<Finished>>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
@@ -352,7 +355,7 @@ pub struct Human {
 
 /// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
 /// comes after, two each: colour and relief.
-const PICTURES: usize = 3;
+pub(crate) const PICTURES: usize = 3;
 /// And how many each thing worn has: colour, relief, and how rough it is.
 const EACH: usize = 3;
 /// The body's own parts of the mesh: the skin. The eyes are worn.
@@ -402,7 +405,7 @@ impl Human {
                 Prim {
                     positions: vec![Vec3::ZERO; verts.len()],
                     normals: Some(vec![Vec3::Y; verts.len()]),
-                    uv0: Some(body.uv[lo as usize..hi as usize].to_vec()),
+                    uv0: Some(crate::sheet::uv()[lo as usize..hi as usize].to_vec()),
                     uv1: None,
                     colors: None,
                     joints: Some(verts.iter().map(|v| body.bones[by(v)]).collect()),
@@ -425,7 +428,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -751,18 +754,28 @@ impl Human {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
-        if self.painted != Some(want) {
+        // Where the brows and the hair are now.
+        let id = |slot: &str| self.wear.get(slot).map(|w| w.id.clone());
+        let (from, ids) = (crate::painting::cast_by(&self.settings), [id("brows"), id("hair")]);
+        let moved = crate::painting::casts(&want.much) && self.cast.as_ref().is_none_or(|c| c.0 != from || c.1 != ids);
+        if moved || self.cast.is_none() {
+            let hair = self.worn.iter().find(|p| p.slot() == "hair").filter(|_| moved).map(Piece::at_first);
+let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|_| moved), hair.as_deref());
+            self.cast = Some((if moved { from } else { vec![] }, ids, cast));
+        }
+        if moved || self.painted != Some(want) {
             let skins = self.skins.get_or_insert_with(Skins::read);
             skins.lay(&want);
             let was = self.painted;
-            let mut skin = skins.mix(&want);
+            let mut px = skins.lay_out(&want);
+            skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
             if want.ink > 0.0 {
-                skin = lash_line(self.body, skin, want.ink);
+                lash_line(self.body, &mut px, want.ink);
             }
             if let Some((color, dark, shape)) = want.scalp {
-                skin = crate::hairdo::paint_scalp(skin, color, dark, shape);
+                crate::hairdo::paint_scalp(&mut px, color, dark, shape);
             }
-            self.model.images[0] = Some(skin);
+            self.model.images[0] = Some(crate::skin::picture(px));
             if was.is_none_or(|w| !w.same_relief(&want)) {
                 self.model.images[1] = Some(skins.relief(&want));
             }
@@ -771,16 +784,19 @@ impl Human {
             }
             self.painted = Some(want);
         }
-        let drawn = (self.settings.of("painted"), self.settings.of("ink"));
-        if self.drawn != Some(drawn) && (self.drawn.is_some() || drawn != (0.0, 0.0)) {
+        let drawn = (self.settings.of("painted_clothes"), self.settings.of("ink"));
+        // Lashes run together into the line painted there.
+        let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).min(1.0);
+        let now = (drawn.0, drawn.1, lashes);
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != (0.0, 0.0, 0.0)) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.drawn(p.picture(), &prims[OWN + i], drawn.0, drawn.1)))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes)))).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
             made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
         }
-        self.drawn = Some(drawn);
+        self.drawn = Some(now);
         self.finish(drawn);
         self.shade_eyes();
     }
@@ -799,7 +815,7 @@ impl Human {
                         s.spawn(move || {
                             let [mut color, rough] = p.finished(&f, painted);
                             if painted > 0.0 || ink > 0.0 {
-                                color = p.drawn(color, &prims[OWN + i], painted, ink);
+                                color = p.drawn(color, &prims[OWN + i], painted, ink, 0.0);
                             }
                             let relief = was.is_none_or(|w| w.finish.material != f.material).then(|| p.relief()).flatten();
                             (i, want, color, relief, rough)
@@ -1112,19 +1128,20 @@ impl Human {
 }
 
 /// A dark line where the lashes grow, drawn on the skin.
-fn lash_line(body: &Body, skin: Texture, ink: f32) -> Texture {
-    static LINE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
-    let (w, h, mut px) = skin.levels.into_iter().next().unwrap();
+fn lash_line(body: &Body, px: &mut [u8], ink: f32) {
+    static LINE: std::sync::OnceLock<Vec<(u32, f32)>> = std::sync::OnceLock::new();
     let line = LINE.get_or_init(|| {
         let lashes = Piece::new(crate::wear::item("lashes", "eyelashes01").expect("the usual lashes"), None, Default::default());
         let (at, lines) = lashes.roots(body);
-        let lines: Vec<_> = lines.into_iter().map(|l| (l, w as f32 / 620.0)).collect();
-        crate::paint::lines(&at, &lines, w as usize)
+        let at: Vec<Vec2> = at.into_iter().map(sheet::to_head).collect();
+        let lines: Vec<_> = lines.into_iter().map(|l| (l, sheet::N as f32 / 255.0)).collect();
+        crate::paint::lines(&at, &lines, sheet::N).into_iter().enumerate().filter(|x| x.1 > 0.0).map(|(i, k)| (sheet::texel(i) as u32, k)).collect()
     });
-    for (p, k) in px.as_chunks_mut::<4>().0.iter_mut().zip(line).filter(|x| *x.1 > 0.0) {
+    let px = px.as_chunks_mut::<4>().0;
+    for (i, k) in line {
+        let p = &mut px[*i as usize];
         (0..3).for_each(|c| p[c] = (p[c] as f32 + (crate::paint::INK[c] - p[c] as f32) * k * ink * 0.9) as u8);
     }
-    Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
 }
 
 /// `of` the skin's positions, each with those next to it.
@@ -1328,7 +1345,7 @@ mod tests {
         for sl in &SLIDERS {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
-                if matches!(sl.id, "painted" | "ink" | "outline") {
+                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "outline") || sl.group == "Painted face" {
                     // These are in the pictures and the outline.
                     continue;
                 }
@@ -1355,7 +1372,7 @@ mod tests {
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
-                assert!(far > 0.001 || sl.id == "tone", "{} at {at} moves {far}", sl.id);
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth"), "{} at {at} moves {far}", sl.id);
             }
         }
     }
@@ -1372,7 +1389,7 @@ mod tests {
             let b = Body::get();
             let uv = |x: f32, y: f32| {
                 let near = |i: &usize| (b.base[b.verts[*i] as usize] - Vec3::new(x, y, 2.0)).length();
-                b.uv[(0..b.verts.len()).filter(|i| b.parts[0].len > 0 && b.base[b.verts[*i] as usize].z > 0.3).min_by(|a, c| near(a).total_cmp(&near(c))).unwrap()]
+                sheet::uv()[(0..b.verts.len()).filter(|i| b.parts[0].len > 0 && b.base[b.verts[*i] as usize].z > 0.3).min_by(|a, c| near(a).total_cmp(&near(c))).unwrap()]
             };
             let (cheek, shorts) = (uv(0.35, 6.9), uv(0.3, 0.0));
             (of(cheek.x, cheek.y), of(shorts.x, shorts.y))

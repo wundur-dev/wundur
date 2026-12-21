@@ -669,7 +669,7 @@ impl Piece {
 
     /// Its picture made to look drawn: cloth and hair shaded by their shape and their grain
     /// brushed out, hems inked, and brows and lashes solid strokes.
-    pub(crate) fn drawn(&self, from: Texture, prim: &Prim, painted: f32, ink: f32) -> Texture {
+    pub(crate) fn drawn(&self, from: Texture, prim: &Prim, painted: f32, ink: f32, short: f32) -> Texture {
         let (w, h, mut px) = from.levels.into_iter().next().unwrap();
         let n = w as usize;
         if w != h {
@@ -685,12 +685,24 @@ impl Piece {
             let (lo, hi) = if self.slot() == "brows" { (0.2, 0.38) } else { (0.16, 0.4) };
             // Lower lashes are left out, as a brush would: the line of the lid is enough.
             let low = self.lower(prim, n);
+            // Painted as one line, they stand off the lid less: a line with a wing, not hairs.
+            let mut tall = vec![0f32; 0];
+            if short > 0.0 {
+                let far: Vec<f32> = self.places.iter().map(|p| p.off.length()).collect();
+                let most = far.iter().copied().fold(0.0, f32::max);
+                let far: Vec<f32> = self.verts.iter().map(|v| far[*v] / most).collect();
+                tall = paint::spread(&self.uv, &self.indices, &far, n);
+            }
             for (p, a) in px.as_chunks_mut::<4>().0.iter_mut().zip(soft.pixels()) {
                 let k = ((a[0] as f32 / 255.0 - lo) / (hi - lo)).clamp(0.0, 1.0);
                 p[3] = (p[3] as f32 * (1.0 - ink) + (k * 255.0).max(p[3] as f32) * ink) as u8;
             }
             for (p, low) in px.as_chunks_mut::<4>().0.iter_mut().zip(low) {
                 p[3] = (p[3] as f32 * (1.0 - low.clamp(0.0, 1.0) * ink)) as u8;
+            }
+            for (p, tall) in px.as_chunks_mut::<4>().0.iter_mut().zip(tall) {
+                let left = 1.0 - 1.15 * short.min(1.0);
+                p[3] = (p[3] as f32 * ((left - tall) / 0.12 + 0.5).clamp(0.0, 1.0)) as u8;
             }
             return Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
         }
@@ -707,7 +719,7 @@ impl Piece {
             let values: Vec<f32> = self.verts.iter().map(|v| form[*v].max(form[*v] * deep)).collect();
             let form = paint::spread(&self.uv, &self.indices, &values, n);
             for ((p, s), f) in px.as_chunks_mut::<4>().0.iter_mut().zip(soft.as_chunks::<4>().0).zip(&form) {
-                let left = paint::shaded(*f, painted);
+                let left = paint::shaded(*f, painted, false);
                 // Cloth's shade is cooler than skin's: the same depth, less red.
                 let grey = (left[0] + left[1] + left[2]) / 3.0;
                 for c in 0..3 {
@@ -786,6 +798,13 @@ impl Piece {
             }
         }
         (on, out)
+    }
+
+    /// Its triangles as it lies on the packed body, in metres.
+    pub(crate) fn at_first(&self) -> Vec<[Vec3; 3]> {
+        let base = &Body::get().base;
+        let at: Vec<Vec3> = self.places.iter().map(|p| ((0..3).map(|i| base[p.on[i]] * p.shares[i]).sum::<Vec3>() + p.off) * 0.1).collect();
+        self.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| at[self.verts[i as usize]])).collect()
     }
 
     pub(crate) fn slot(&self) -> &'static str {

@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 17] = [
+pub const SECTIONS: [Section; 19] = [
     section(Tab::Body, "Build", &["age", "height", "muscle", "weight", "proportions", "bust", "firmness"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "seat"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -55,10 +55,12 @@ pub const SECTIONS: [Section; 17] = [
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size"], false),
     section(Tab::Hair, "Undercut", &["hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble"], false),
-    section(Tab::Skin, "Tone", &["tone"], false),
+    section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
     section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "blush", "tired"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
-    section(Tab::Style, "Effects", &["painted", "ink", "outline", "bold"], false),
+    section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
+    section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold"], false),
 ];
 
 /// The tab and group a slider is in.
@@ -77,7 +79,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 56] = [
+const ALIASES: [(&str, &str); 72] = [
     ("age", "old young years"),
     ("height", "tall short size"),
     ("muscle", "strong fit athletic"),
@@ -131,6 +133,22 @@ const ALIASES: [(&str, &str); 56] = [
     ("cheeks", "face fat"),
     ("tone", "colour color dark light complexion"),
     ("tired", "bags dark circles"),
+    ("skin_warmth", "colour color undertone warm yellow olive"),
+    ("paint_all", "makeup comic brush strength"),
+    ("paint_lids", "eyeshadow makeup eyes"),
+    ("paint_crease", "eyelid fold eyes"),
+    ("paint_lash", "eyeliner wing makeup lashes eyes"),
+    ("paint_under_eye", "bags fold"),
+    ("paint_nose_light", "highlight bridge tip"),
+    ("paint_nostrils", "line"),
+    ("paint_lips", "lipstick makeup mouth color"),
+    ("paint_upper_lip", "mouth"),
+    ("paint_lip_light", "highlight gloss mouth"),
+    ("paint_lip_line", "mouth corners"),
+    ("paint_rosy", "blush red warm"),
+    ("paint_golden", "warm yellow"),
+    ("paint_jaw_shade", "neck shadow"),
+    ("paint_body", "knuckles fingertips collarbone"),
     ("painted", "comic toon cartoon"),
     ("ink", "lines comic"),
     ("bold", "comic exaggerate"),
@@ -201,7 +219,7 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 10, "{:?}", ids("NOSE"));
+        assert!(ids("NOSE").len() == 13, "{:?}", ids("NOSE"));
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());

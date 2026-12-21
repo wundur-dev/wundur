@@ -237,10 +237,12 @@ engine's plain material shows it and an export carries it.
 
 ## Style
 
-Four sliders, all in the model itself, so they go out with it:
+Five sliders, all in the model itself, so they go out with it:
 
-- `painted`: grain is brushed out of skin, cloth and hair, and the shape's own light and shade is
-  painted in, warm on skin. `paint.rs` works it out from the shape, so it follows any body.
+- `painted`: grain is brushed out of skin, and the shape's own light and shade is painted in,
+  warm. `paint.rs` works it out from the shape, so it follows any body.
+- `painted_clothes`: the same for cloth and hair. A file from before it was a slider of its own
+  uses its `painted` for both.
 - `ink`: lines at lids and hems; brows and lashes as strokes.
 - `outline`: a dark shell round everything. The tab's and the agent's pictures show it; an export
   leaves it out, as a game's toon shader draws its own, as wide on the screen from near and far.
@@ -248,6 +250,27 @@ Four sliders, all in the model itself, so they go out with it:
 
 `STYLES` are places to start from (Realistic, Soft, Comic, Bold comic), buttons in the tab. The
 light menu has toon shading, to see it as a comic game would draw it.
+
+## Skin painted by hand
+
+What an artist would lay on a face with a brush, each part a slider (`paint_lids` to
+`paint_body`), and `paint_all` for how strong all of it is. All but `paint_all` start at 0.
+
+- `painting.rs` has the strokes: a line, its widths, how soft it is, and what it does to the skin
+  under it. That is added to the logarithm of the skin's colour, so it suits any skin tone.
+- Strokes are drawn in the skin's picture, which lies on the mesh, so they go wherever sliders and
+  `shape` take the lids, the nose and the lips. Shade under the brows and the hair is worked out
+  from what is worn and where. Under the jaw, on the hands and in the brush's changes it goes by
+  the place on the body, so it runs over the join at the neck.
+- Nothing is lit from one side: a game adds its own light.
+- `skin_warmth` is the skin's own colour, from pink to golden, painted or not.
+
+### The skin's picture
+
+`sheet.rs`. It is 4096 x 2048: on the left the body, where MakeHuman has it, and on the right the
+head alone, upright, most of it for the face (about 1300 x 980 texels; it was 510 x 320). It is
+still one mesh, `Body`, with one material and one picture, and the same triangles. The normal and
+roughness pictures are laid out alike.
 
 ## Surfaces, light and eyes
 

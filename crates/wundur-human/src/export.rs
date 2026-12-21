@@ -45,6 +45,10 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
     // Not the outline: an engine draws its own, as wide on the screen from near and far.
     let things = names.len();
     let mut prims = from.meshes[0].prims[..things].to_vec();
+    // Which of its triangles go is settled in the body's own layout, where nothing is stretched.
+    let own = crate::data::Body::get().uv[..prims[0].positions.len()].to_vec();
+    let laid = prims[0].uv0.replace(own);
+    prims[0].uv1 = laid;
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
     // So do clothes made of few triangles already: with fewer, skin comes through them.
     let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
@@ -66,10 +70,12 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
         }
     }
     prims.iter_mut().for_each(glb::compact);
+    prims[0].uv0 = prims[0].uv1.take();
 
     let mut materials = from.materials[..things].to_vec();
     let mut images = from.images.clone();
-    images.iter_mut().flatten().for_each(|t| t.cap(o.texture.max(64)));
+    // The skin's are two squares side by side, each as large as that.
+    images.iter_mut().enumerate().for_each(|(i, t)| if let Some(t) = t { t.cap(o.texture.max(64) * if i < crate::body::PICTURES { 2 } else { 1 }) });
     for (m, (slot, label)) in materials.iter_mut().zip(&names) {
         m.name = label.to_string();
         // A colour laid on a picture can be lighter than white, which no file can say: it goes
@@ -343,7 +349,8 @@ mod tests {
         assert_eq!(m.facts.joints, human.joint_names().count());
         assert!(m.node("mixamorig:Hips").is_some() && m.node("Hair").is_some() && m.node("Top").is_some());
         assert!(m.materials.iter().all(|m| m.base.max_element() <= 1.0));
-        assert!(m.images.iter().flatten().all(|t| t.levels[0].0 <= 512));
+        // The skin's is the body and the head side by side, each that large.
+        assert!(m.images.iter().flatten().all(|t| t.levels[0].0 <= if t.levels[0].0 == t.levels[0].1 * 2 { 1024 } else { 512 }));
         // Each bone is where it is in the live one, half way through a step.
         let (there, here) = (wundur_render::pose::world_at(&m, 0, 0.5), human.pose(Some((&clips, walk, 0.5))));
         let ends = wundur_render::pose::pose(&m, Some((0, 0.5)));

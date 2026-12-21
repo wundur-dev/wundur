@@ -5,8 +5,10 @@ use std::collections::HashMap;
 
 use wundur_render::glam::{Vec2, Vec3};
 
-/// Skin in shade goes redder as it darkens, and never grey.
-const SHADE: [f32; 3] = [0.68, 0.56, 0.5];
+/// Skin in shade goes warmer as it darkens, never grey and never red.
+const SHADE: [f32; 3] = [0.68, 0.605, 0.49];
+/// The same on cloth and hair.
+const CLOTH_SHADE: [f32; 3] = [0.68, 0.56, 0.5];
 const LIGHT: [f32; 3] = [1.1, 1.07, 1.02];
 /// Not quite black, and warm.
 pub const INK: [f32; 3] = [26.0, 20.0, 21.0];
@@ -93,9 +95,9 @@ pub fn spread(uv: &[Vec2], indices: &[u32], values: &[f32], n: usize) -> Vec<f32
 }
 
 /// What [`form`] leaves of red, green and blue.
-pub fn shaded(form: f32, amount: f32) -> [f32; 3] {
+pub fn shaded(form: f32, amount: f32, skin: bool) -> [f32; 3] {
     let k = form.abs() * amount;
-    std::array::from_fn(|c| 1.0 + (if form < 0.0 { SHADE[c] } else { LIGHT[c] } - 1.0) * k)
+    std::array::from_fn(|c| 1.0 + (if form < 0.0 { if skin { SHADE[c] } else { CLOTH_SHADE[c] } } else { LIGHT[c] } - 1.0) * k)
 }
 
 /// The edges only one triangle has (hems, cuffs, collars): its two vertices, then the triangle's third.

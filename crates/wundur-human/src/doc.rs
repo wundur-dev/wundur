@@ -51,7 +51,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 114;
+const COUNT: usize = 137;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -168,6 +168,7 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Heritage and skin", "asian", "Asian", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "caucasian", "Caucasian", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "tone", "Skin tone", 0.55, 1.35, 1.0),
+    scale("Heritage and skin", "skin_warmth", "Skin pink / golden", -1.0, 1.0, 0.0),
     // Skin details
     scale("Skin details", "wrinkles", "Wrinkles", -1.0, 1.0, 0.0),
     scale("Skin details", "freckles", "Freckles", 0.0, 1.0, 0.0),
@@ -175,8 +176,31 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Skin details", "moles", "Moles", 0.0, 1.0, 0.0),
     scale("Skin details", "blush", "Blush", 0.0, 1.0, 0.0),
     scale("Skin details", "tired", "Tired eyes", 0.0, 1.0, 0.0),
+    // Skin painted by hand (`painting`): each part of it as strong as its slider.
+    scale("Painted face", "paint_all", "All of the painting", 0.0, 1.0, 1.0),
+    scale("Painted face", "paint_lids", "Upper lids darker", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_crease", "Lid crease line", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_lash", "Lash line", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_under_eye", "Under the eyes", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_nose_light", "Light on the nose", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_nose_shade", "Shade beside the nose", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_nostrils", "Nostrils and wings", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_lips", "Lip colour", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_upper_lip", "Upper lip darker", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_lip_light", "Light on the lips", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_lip_line", "Line between the lips", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_lip_shadow", "Shadow under the lip", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_rosy", "Rosy cheeks, nose and ears", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_golden", "Golden forehead and chin", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_brow_shade", "Shade under the brows", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_hair_shade", "Shade under the hair", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_cheek_shade", "Shade below the cheekbones", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_jaw_shade", "Shade under the jaw", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_brush", "Brush variation", 0.0, 1.0, 0.0),
+    scale("Painted face", "paint_body", "Hands, neck and chest", 0.0, 1.0, 0.0),
     // Style
-    scale("Style", "painted", "Painted", 0.0, 1.0, 0.0),
+    scale("Style", "painted", "Painted skin", 0.0, 1.0, 0.0),
+    scale("Style", "painted_clothes", "Painted clothes and hair", 0.0, 1.0, 0.0),
     scale("Style", "ink", "Ink", 0.0, 1.0, 0.0),
     scale("Style", "outline", "Outline", 0.0, 1.0, 0.0),
     scale("Style", "bold", "Bold features", 0.0, 1.0, 0.0),
@@ -280,7 +304,12 @@ impl<'de> Deserialize<'de> for Settings {
             To(f32),
             Shape(BTreeMap<String, [f32; 3]>),
         }
-        for (id, v) in BTreeMap::<String, Set>::deserialize(from)? {
+        let all = BTreeMap::<String, Set>::deserialize(from)?;
+        // One slider was for both once.
+        if let (Some(Set::To(v)), None) = (all.get("painted"), all.get("painted_clothes")) {
+            out.set("painted_clothes", *v);
+        }
+        for (id, v) in all {
             match v {
                 Set::To(v) => {
                     out.set(&id, v);
@@ -362,11 +391,11 @@ pub fn has_fit(slot: &str) -> bool {
 }
 
 /// Looks to start from: each a name, and the sliders of the group "Style" in their order.
-pub const STYLES: [(&str, [f32; 4]); 4] = [("Realistic", [0.0; 4]), ("Soft", [0.35, 0.3, 0.15, 0.3]), ("Comic", [0.6, 0.6, 0.3, 0.6]), ("Bold comic", [1.0, 1.0, 0.5, 1.0])];
+pub const STYLES: [(&str, [f32; 5]); 4] = [("Realistic", [0.0; 5]), ("Soft", [0.35, 0.35, 0.3, 0.15, 0.3]), ("Comic", [0.6, 0.6, 0.6, 0.3, 0.6]), ("Bold comic", [1.0, 1.0, 1.0, 0.5, 1.0])];
 
 impl Settings {
     /// The same person in another of [`STYLES`].
-    pub fn styled(mut self, style: [f32; 4]) -> Settings {
+    pub fn styled(mut self, style: [f32; 5]) -> Settings {
         for (s, v) in SLIDERS.iter().filter(|s| s.group == "Style").zip(style) {
             self.set(s.id, v);
         }

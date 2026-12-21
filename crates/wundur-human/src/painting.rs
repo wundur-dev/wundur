@@ -1,0 +1,664 @@
+//! Skin painted by hand, as in a comic or an animated film: what an artist would lay on a face
+//! with a brush, each part of it by a slider of its own.
+//!
+//! The strokes are drawn on the head's half of the picture ([`crate::sheet`]), in thousandths of
+//! it, on the right of the face and mirrored. They lie on the mesh, so they go wherever the
+//! sliders and handles take the lids, the nose and the lips. Shade from the brows and the hair is
+//! worked out from where those are. Nothing is lit from one side.
+
+use std::sync::OnceLock;
+
+use wundur_render::glam::{Vec2, Vec3};
+
+use crate::brows;
+use crate::data::Body;
+use crate::doc::Settings;
+use crate::hairdo::smooth;
+use crate::paint;
+use crate::sheet::{self, N};
+use crate::wear::Under;
+
+/// What a stroke does to the skin under it, as what it adds to the logarithm of red, green and
+/// blue. Skin keeps its own colour, however light or dark it is; shade goes deeper and warmer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Shade,
+    /// A drawn line: shade so deep that it goes to a red brown.
+    Line,
+    Light,
+    /// Blood near the surface.
+    Rosy,
+    Golden,
+    /// The colour of lips, in their own shade.
+    Lip,
+    /// Drawn over the skin, almost black.
+    Ink,
+}
+
+impl Kind {
+    fn adds(self) -> [f32; 3] {
+        match self {
+            Kind::Shade => [-0.73, -0.96, -1.26],
+            Kind::Line => [-0.62, -1.0, -1.4],
+            Kind::Light => [0.2, 0.29, 0.45],
+            Kind::Rosy => [0.05, -0.2, -0.24],
+            Kind::Golden => [0.12, 0.09, -0.16],
+            Kind::Lip => [-0.58, -0.84, -0.9],
+            Kind::Ink => [0.0; 3],
+        }
+    }
+}
+
+/// The parts of the painting, each a slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum Part {
+    Lids,
+    Crease,
+    Lash,
+    UnderEye,
+    NoseLight,
+    NoseShade,
+    Nostrils,
+    Lips,
+    UpperLip,
+    LipLight,
+    LipLine,
+    LipShadow,
+    Rosy,
+    Golden,
+    BrowShade,
+    HairShade,
+    CheekShade,
+    JawShade,
+    Brush,
+    Body,
+}
+
+/// Their sliders, in the same order.
+pub const SLIDERS: [&str; 20] = [
+    "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow",
+    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body",
+];
+
+/// How much of each there is.
+pub type Amounts = [f32; SLIDERS.len()];
+
+pub fn amounts(s: &Settings) -> Amounts {
+    SLIDERS.map(|id| s.of(id) * s.of("paint_all"))
+}
+
+/// A brush drawn along a line: places on it, each with how wide the brush is there on either
+/// side; how far past that it fades out; and how strong it is.
+struct Stroke {
+    part: Part,
+    kind: Kind,
+    line: &'static [[f32; 3]],
+    soft: f32,
+    much: f32,
+}
+
+const fn stroke(part: Part, kind: Kind, much: f32, soft: f32, line: &'static [[f32; 3]]) -> Stroke {
+    Stroke { part, kind, line, soft, much }
+}
+
+#[rustfmt::skip]
+const STROKES: &[Stroke] = &[
+    // Dark over the crease, deepest between the eye and the nose; the lid itself catches light.
+    stroke(Part::Lids, Kind::Shade, 0.5, 13.0, &[[396.0, 471.0, 1.0], [414.0, 466.0, 3.0], [434.0, 465.0, 5.0], [448.0, 474.0, 6.0], [454.0, 490.0, 5.0]]),
+    stroke(Part::Lids, Kind::Shade, 0.38, 18.0, &[[436.0, 456.0, 4.0], [454.0, 464.0, 8.0], [462.0, 482.0, 8.0], [463.0, 504.0, 5.0]]),
+    stroke(Part::Lids, Kind::Shade, 0.2, 14.0, &[[352.0, 487.0, 0.5], [370.0, 483.0, 2.0], [388.0, 478.0, 3.0]]),
+    stroke(Part::Lids, Kind::Light, 0.5, 3.0, &[[402.0, 482.5, 0.4], [416.0, 480.5, 1.5], [431.0, 482.0, 0.6]]),
+    // The crease.
+    stroke(Part::Crease, Kind::Line, 1.35, 2.0, &[[368.0, 487.5, 0.0], [382.0, 481.5, 0.7], [397.0, 476.5, 1.1], [415.0, 474.2, 1.3], [430.0, 476.0, 1.1], [439.0, 482.0, 0.7], [443.0, 490.0, 0.0]]),
+    // The lashes: a wing at the outer corner, and into the inner one.
+    stroke(Part::Lash, Kind::Ink, 1.25, 1.5, &[[358.0, 485.5, 0.0], [369.0, 488.0, 1.0], [381.0, 490.5, 2.8], [394.0, 491.8, 5.2], [408.0, 491.0, 6.2], [422.0, 491.2, 6.0], [432.0, 493.8, 4.2], [439.0, 499.0, 1.2], [444.0, 504.0, 0.2]]),
+    // Under the eye: the rim, a soft shade, a thin fold, and light under that.
+    stroke(Part::UnderEye, Kind::Line, 0.5, 2.4, &[[391.0, 500.0, 0.3], [402.0, 503.0, 0.8], [418.0, 503.5, 0.8], [434.0, 502.5, 0.3]]),
+    stroke(Part::UnderEye, Kind::Shade, 0.17, 9.0, &[[384.0, 506.0, 1.0], [396.0, 514.0, 3.0], [412.0, 517.0, 3.5], [430.0, 514.0, 2.5], [444.0, 507.0, 0.5]]),
+    stroke(Part::UnderEye, Kind::Line, 0.24, 3.0, &[[386.0, 517.0, 0.0], [397.0, 523.0, 0.6], [412.0, 525.5, 0.8], [428.0, 522.5, 0.6], [442.0, 514.0, 0.0]]),
+    stroke(Part::UnderEye, Kind::Light, 0.5, 7.0, &[[400.0, 534.0, 0.5], [420.0, 534.0, 1.5], [436.0, 527.0, 1.5], [447.0, 514.0, 0.8]]),
+    // The nose: light down it and on its tip, shade down its sides.
+    stroke(Part::NoseLight, Kind::Light, 0.95, 10.0, &[[500.0, 490.0, 0.0], [500.0, 512.0, 1.6], [500.0, 536.0, 1.6], [500.0, 562.0, 0.4]]),
+    stroke(Part::NoseLight, Kind::Light, 0.34, 32.0, &[[500.0, 570.0, 0.0], [500.0, 580.0, 0.0]]),
+    stroke(Part::NoseLight, Kind::Light, 0.6, 6.0, &[[495.0, 580.0, 0.4], [497.0, 581.0, 0.6]]),
+    stroke(Part::NoseLight, Kind::Light, 0.4, 6.0, &[[475.0, 580.0, 1.5], [479.0, 582.0, 1.5]]),
+    stroke(Part::NoseShade, Kind::Shade, 0.17, 17.0, &[[468.0, 502.0, 4.0], [472.0, 526.0, 5.0], [471.0, 550.0, 5.0], [474.0, 568.0, 3.0]]),
+    stroke(Part::NoseShade, Kind::Shade, 0.3, 9.0, &[[484.0, 571.0, 0.5], [486.0, 584.0, 1.0]]),
+    stroke(Part::NoseShade, Kind::Shade, 0.5, 8.0, &[[485.0, 603.0, 3.0], [493.0, 603.0, 5.0], [500.0, 604.0, 6.0]]),
+    stroke(Part::NoseShade, Kind::Shade, 0.36, 9.0, &[[500.0, 610.0, 8.0], [500.0, 631.0, 3.5]]),
+    // Its wings and nostrils.
+    stroke(Part::Nostrils, Kind::Line, 2.3, 3.4, &[[474.0, 598.0, 2.0], [480.0, 596.5, 5.0], [486.0, 595.0, 3.0]]),
+    stroke(Part::Nostrils, Kind::Shade, 0.6, 7.0, &[[473.0, 603.0, 1.0], [482.0, 602.0, 3.0]]),
+    stroke(Part::Nostrils, Kind::Line, 0.72, 3.0, &[[472.0, 575.0, 0.0], [464.0, 580.0, 0.7], [460.5, 588.0, 1.2], [462.0, 595.0, 1.0], [464.0, 600.0, 0.0]]),
+    stroke(Part::Nostrils, Kind::Shade, 0.5, 8.0, &[[466.0, 582.0, 1.0], [466.0, 596.0, 2.0]]),
+    // Both lips' colour, then the upper as deep as it is in shade.
+    stroke(Part::Lips, Kind::Rosy, 0.75, 2.6, &[[446.0, 668.5, 0.3], [456.0, 664.5, 3.5], [466.0, 660.5, 6.5], [476.0, 657.0, 9.5], [487.0, 655.0, 11.0], [500.0, 656.0, 9.5]]),
+    stroke(Part::Lips, Kind::Rosy, 0.78, 2.6, &[[448.0, 676.0, 0.5], [457.0, 683.0, 4.0], [468.0, 688.5, 8.0], [480.0, 692.5, 11.0], [500.0, 694.0, 12.5]]),
+    stroke(Part::Lips, Kind::Shade, 0.2, 2.6, &[[448.0, 676.0, 0.5], [457.0, 683.0, 4.0], [468.0, 688.5, 8.0], [480.0, 692.5, 11.0], [500.0, 694.0, 12.5]]),
+    stroke(Part::UpperLip, Kind::Lip, 0.8, 2.6, &[[446.0, 668.5, 0.3], [456.0, 664.5, 3.5], [466.0, 660.5, 6.5], [476.0, 657.0, 9.5], [487.0, 655.0, 11.0], [500.0, 656.0, 9.5]]),
+    stroke(Part::UpperLip, Kind::Lip, 0.45, 5.0, &[[454.0, 668.0, 2.0], [472.0, 664.0, 3.5], [500.0, 663.0, 4.0]]),
+    // Light on the lower one, and along the edge of the upper.
+    stroke(Part::LipLight, Kind::Light, 1.15, 4.0, &[[486.0, 695.0, 1.0], [492.0, 696.0, 1.6]]),
+    stroke(Part::LipLight, Kind::Light, 0.25, 9.0, &[[478.0, 696.0, 2.0], [500.0, 698.0, 4.0]]),
+    stroke(Part::LipLight, Kind::Light, 0.35, 3.4, &[[477.0, 643.0, 0.0], [488.0, 639.5, 0.7], [500.0, 642.5, 0.9]]),
+    // Where they meet: all that lies between them, and the corners.
+    stroke(Part::LipLine, Kind::Line, 2.0, 2.6, &[[438.0, 670.5, 0.6], [446.0, 671.5, 2.6], [456.0, 673.0, 6.5], [468.0, 674.0, 9.0], [484.0, 674.0, 10.3], [500.0, 674.5, 10.6]]),
+    stroke(Part::LipLine, Kind::Shade, 0.7, 9.0, &[[441.0, 672.0, 1.0], [448.0, 673.0, 2.0]]),
+    stroke(Part::LipLine, Kind::Lip, 0.35, 5.0, &[[456.0, 684.0, 1.0], [472.0, 689.0, 1.5], [500.0, 690.0, 1.5]]),
+    // Under the lower lip.
+    stroke(Part::LipShadow, Kind::Shade, 0.85, 14.0, &[[482.0, 713.0, 1.0], [491.0, 715.0, 4.0], [500.0, 716.0, 5.0]]),
+    stroke(Part::LipShadow, Kind::Line, 0.35, 3.4, &[[468.0, 703.0, 0.0], [482.0, 708.0, 0.7], [500.0, 709.5, 1.0]]),
+    stroke(Part::LipShadow, Kind::Light, 0.35, 16.0, &[[488.0, 744.0, 4.0], [500.0, 744.0, 6.0]]),
+    // Warmth.
+    stroke(Part::Rosy, Kind::Rosy, 0.55, 80.0, &[[330.0, 566.0, 14.0], [392.0, 566.0, 14.0]]),
+    stroke(Part::Rosy, Kind::Rosy, 0.45, 24.0, &[[482.0, 582.0, 5.0], [500.0, 578.0, 10.0]]),
+    stroke(Part::Rosy, Kind::Rosy, 0.35, 16.0, &[[398.0, 520.0, 2.0], [430.0, 518.0, 2.0]]),
+    stroke(Part::Rosy, Kind::Rosy, 0.36, 30.0, &[[168.0, 474.0, 14.0], [162.0, 520.0, 14.0], [172.0, 575.0, 12.0]]),
+    stroke(Part::Golden, Kind::Golden, 0.85, 100.0, &[[420.0, 400.0, 30.0], [500.0, 395.0, 40.0]]),
+    stroke(Part::Golden, Kind::Golden, 0.85, 45.0, &[[470.0, 752.0, 12.0], [500.0, 755.0, 18.0]]),
+    // Below the cheekbones, and round the side of the face.
+    stroke(Part::CheekShade, Kind::Shade, 0.36, 100.0, &[[262.0, 470.0, 4.0], [262.0, 560.0, 8.0], [292.0, 640.0, 10.0], [350.0, 712.0, 6.0]]),
+    stroke(Part::CheekShade, Kind::Light, 0.22, 34.0, &[[330.0, 536.0, 4.0], [385.0, 548.0, 8.0]]),
+    // Under the eyes' outer corners the socket turns away.
+    stroke(Part::Lids, Kind::Shade, 0.14, 24.0, &[[360.0, 466.0, 2.0], [352.0, 490.0, 4.0]]),
+    stroke(Part::BrowShade, Kind::Shade, 0.2, 14.0, &[[482.0, 452.0, 1.0], [480.0, 474.0, 2.0]]),
+];
+
+/// How much of something lies on each texel of a piece of the picture.
+struct Mask {
+    part: Part,
+    kind: Kind,
+    /// Its corner, and how many of the picture's texels each of its own is wide.
+    at: [usize; 2],
+    step: usize,
+    size: [usize; 2],
+    much: f32,
+    px: Vec<u8>,
+}
+
+impl Mask {
+    /// `of`: how much there is at a place on the picture, in its texels.
+    fn new(part: Part, kind: Kind, [lo, hi]: [Vec2; 2], step: usize, width: usize, of: impl Fn(Vec2) -> f32 + Sync) -> Option<Mask> {
+        let from = |v: f32| (v.max(0.0) as usize) / step;
+        let at = [from(lo.x), from(lo.y)];
+        let size = [(hi.x.ceil() as usize / step + 2).min(width / step).checked_sub(at[0])?, (hi.y.ceil() as usize / step + 2).min(N / step).checked_sub(at[1])?];
+        if size[0] == 0 || size[1] == 0 {
+            return None;
+        }
+        let mut all = vec![0f32; size[0] * size[1]];
+        let run = size[1].div_ceil(8);
+        std::thread::scope(|s| {
+            for (p, out) in all.chunks_mut(run * size[0]).enumerate() {
+                let of = &of;
+                s.spawn(move || out.iter_mut().enumerate().for_each(|(i, o)| {
+                    let q = Vec2::new((at[0] + i % size[0]) as f32 + 0.5, (at[1] + p * run + i / size[0]) as f32 + 0.5) * step as f32;
+                    *o = of(q);
+                }));
+            }
+        });
+        let much = all.iter().copied().fold(0.0, f32::max);
+        (much > 0.004).then(|| Mask { part, kind, at: at.map(|v| v * step), step, size, much, px: all.iter().map(|v| (v / much * 255.0).round() as u8).collect() })
+    }
+
+    /// Add `k` of it to a row of the picture.
+    fn row(&self, y: usize, k: f32, out: &mut [[f32; 3]], ink: &mut [f32]) {
+        let (w, h) = (self.size[0], self.size[1]);
+        let k = k * self.much / 255.0;
+        let adds = self.kind.adds().map(|a| a * k);
+        let mut put = |x: usize, v: f32| {
+            if v > 0.0 && x < out.len() {
+                if self.kind == Kind::Ink {
+                    ink[x] = ink[x].max(v * k);
+                } else {
+                    (0..3).for_each(|c| out[x][c] += adds[c] * v);
+                }
+            }
+        };
+        if y < self.at[1] || y >= self.at[1] + h * self.step {
+            return;
+        }
+        if self.step == 1 {
+            let row = (y - self.at[1]) * w;
+            self.px[row..row + w].iter().enumerate().for_each(|(x, v)| put(self.at[0] + x, *v as f32));
+            return;
+        }
+        let s = self.step as f32;
+        let v = ((y - self.at[1]) as f32 + 0.5) / s - 0.5;
+        let (j, fy) = (v.max(0.0) as usize, v.max(0.0).fract());
+        let next = (j + 1).min(h - 1);
+        let line: Vec<f32> = (0..w).map(|x| self.px[j * w + x] as f32 * (1.0 - fy) + self.px[next * w + x] as f32 * fy).collect();
+        for x in 0..w * self.step {
+            let u = ((x as f32 + 0.5) / s - 0.5).max(0.0);
+            let i = u as usize;
+            put(self.at[0] + x, line[i] * (1.0 - u.fract()) + line[(i + 1).min(w - 1)] * u.fract());
+        }
+    }
+}
+
+/// A line's places between the ones it is given by, smooth through them.
+fn along(line: &[Vec3]) -> Vec<Vec3> {
+    let mut out = vec![];
+    for i in 0..line.len() - 1 {
+        let at = |k: isize| line[(i as isize + k).clamp(0, line.len() as isize - 1) as usize];
+        let (a, b, c, d) = (at(-1), at(0), at(1), at(2));
+        const PARTS: usize = 6;
+        out.extend((0..PARTS).map(|k| {
+            let t = k as f32 / PARTS as f32;
+            (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t * t + (b * 3.0 - a - c * 3.0 + d) * t * t * t) * 0.5
+        }));
+    }
+    out.push(*line.last().unwrap());
+    out
+}
+
+/// How much of a stroke is at `p`: all of it on its line and out to its width, then less.
+fn brushed(line: &[Vec3], soft: f32, p: Vec2) -> f32 {
+    let mut far = f32::MAX;
+    for w in line.windows(2) {
+        let (a, b) = (w[0].truncate(), w[1].truncate());
+        let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+        far = far.min(p.distance(a + (b - a) * t) - (w[0].z + (w[1].z - w[0].z) * t).max(0.0));
+    }
+    1.0 - smooth(0.0, 1.0, far / soft)
+}
+
+/// A line, how soft it is, and how strong.
+type Drawn = (Vec<Vec3>, f32, f32);
+
+/// The strokes of one part and kind on the head, on both sides, where they cross as one.
+fn strokes(part: Part, kind: Kind, of: &[Drawn]) -> Vec<Mask> {
+    let k = N as f32 / 1000.0;
+    let all: Vec<_> = of.iter().map(|(line, soft, much)| (along(&line.iter().map(|p| *p * k).collect::<Vec<_>>()), soft * k, *much)).collect();
+    let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+    let mut soft = f32::MAX;
+    for (line, s, _) in &all {
+        soft = soft.min(*s);
+        line.iter().for_each(|p| (lo, hi) = (lo.min(p.truncate() - p.z - s), hi.max(p.truncate() + p.z + s)));
+    }
+    let step = if soft > 24.0 { 4 } else { 1 };
+    let mid = N as f32 / 2.0;
+    let wide = [Vec2::new(lo.x, lo.y), Vec2::new(N as f32 - lo.x, hi.y)];
+    let value = |p: Vec2| {
+        let left = if step > 1 { left_at(p) } else { 1.0 };
+        let p = Vec2::new(mid - (p.x - mid).abs(), p.y);
+        all.iter().map(|(line, soft, much)| (brushed(line, *soft, p) * much).powi(3)).sum::<f32>().cbrt() * left
+    };
+    // Two pieces when the sides are far apart.
+    if hi.x < mid - 40.0 {
+        let sides = [[lo, hi], [Vec2::new(N as f32 - hi.x, lo.y), Vec2::new(N as f32 - lo.x, hi.y)]];
+        return sides.into_iter().filter_map(|b| Mask::new(part, kind, b, step, N, value)).collect();
+    }
+    Mask::new(part, kind, wide, step, N, value).into_iter().collect()
+}
+
+/// Everything that is the same on every head.
+fn face() -> &'static [Mask] {
+    static FACE: OnceLock<Vec<Mask>> = OnceLock::new();
+    FACE.get_or_init(|| {
+        let mut groups: Vec<(Part, Kind, Vec<Drawn>)> = vec![];
+        for s in STROKES {
+            let one = (s.line.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>(), s.soft, s.much);
+            // Fine ones and broad ones apart: broad ones take less room.
+            let like = |g: &&mut (Part, Kind, Vec<Drawn>)| g.0 == s.part && g.1 == s.kind && (g.2[0].1 > 11.8) == (s.soft > 11.8);
+            match groups.iter_mut().find(like) {
+                Some(g) => g.2.push(one),
+                None => groups.push((s.part, s.kind, vec![one])),
+            }
+        }
+        groups.iter().flat_map(|(p, k, of)| strokes(*p, *k, of)).collect()
+    })
+}
+
+/// How wide the broad masks' texels are.
+const BROAD: usize = 4;
+const M: usize = N / BROAD;
+
+/// The body as people have it, near where the packed one is at the neck. The packed one's neck
+/// has other proportions, so what is even on it is jagged on anyone.
+pub fn stood() -> &'static [Vec3] {
+    static AT: OnceLock<Vec<Vec3>> = OnceLock::new();
+    AT.get_or_init(|| crate::body::usual().iter().map(|p| *p + Vec3::new(0.0, 0.14, 0.63)).collect())
+}
+
+/// Where on the packed body each broad texel is: the body's half, then the head's.
+fn places() -> &'static [Vec<Vec3>; 2] {
+    static AT: OnceLock<[Vec<Vec3>; 2]> = OnceLock::new();
+    AT.get_or_init(|| places_on(&Body::get().base))
+}
+
+fn places_on(at: &[Vec3]) -> [Vec<Vec3>; 2] {
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let run = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0;
+        [false, true].map(|head| {
+            let tris: Vec<u32> = run.iter().filter(|t| sheet::on_head(t[0] as usize) == head).flatten().copied().collect();
+            let uv = if head { sheet::head() } else { &body.uv };
+            let of = |k: usize| paint::spread(uv, &tris, &body.verts.iter().map(|v| at[*v as usize][k]).collect::<Vec<_>>(), M);
+            let (x, y, z) = (of(0), of(1), of(2));
+            (0..M * M).map(|i| Vec3::new(x[i], y[i], z[i])).collect()
+        })
+}
+
+/// How much of what is painted on the head alone there is at each of its broad texels: none where
+/// the head's half ends and the body's goes on, so no edge shows there.
+fn apart() -> &'static [f32] {
+    static AT: OnceLock<Vec<f32>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let run = &body.indices[skin.start..skin.start + skin.len];
+        let mut on = vec![[false; 2]; body.base.len()];
+        run.iter().for_each(|i| on[body.verts[*i as usize] as usize][sheet::on_head(*i as usize) as usize] = true);
+        // Only the neck: the mouth and the eyes' sockets are the head's too.
+        let ends: Vec<Vec3> = on.iter().zip(&body.base).filter(|(on, _)| **on == [true; 2]).map(|(_, p)| *p).collect();
+        places()[1].iter().map(|p| smooth(0.05, 0.6, ends.iter().map(|e| e.distance_squared(*p)).fold(f32::MAX, f32::min).sqrt())).collect()
+    })
+}
+
+/// [`apart`] at a place on the head's half.
+fn left_at(p: Vec2) -> f32 {
+    let at = |v: f32| (v.max(0.0) as usize / BROAD).min(M - 1);
+    apart()[at(p.y) * M + at(p.x)]
+}
+
+/// Broad, smooth noise: from -1 to 1, about as wide as one is.
+fn drift(p: Vec3, seed: u32) -> f32 {
+    let (c, f) = (p.floor(), p.fract_gl());
+    let f = f * f * (3.0 - 2.0 * f);
+    let at = |x: i32, y: i32, z: i32| {
+        let q = c.as_ivec3() + wundur_render::glam::IVec3::new(x, y, z);
+        let mut h = (q.x as u32).wrapping_mul(0x8da6_b343) ^ (q.y as u32).wrapping_mul(0xd816_3841) ^ (q.z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x9e37_79b1);
+        h = (h ^ (h >> 13)).wrapping_mul(0x85eb_ca6b);
+        (h ^ (h >> 16)) as f32 / u32::MAX as f32 * 2.0 - 1.0
+    };
+    let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    let row = |y, z| mix(at(0, y, z), at(1, y, z), f.x);
+    mix(mix(row(0, 0), row(1, 0), f.y), mix(row(0, 1), row(1, 1), f.y), f.z)
+}
+
+/// The brush's changes: how much lighter, and how much warmer.
+fn varied(p: Vec3) -> [f32; 2] {
+    // The two sides aren't alike, and strokes lie a little aslant.
+    let q = Vec3::new(p.x + p.y * 0.35, p.y - p.x * 0.35, p.z);
+    // Broader down the body, whose parts are larger than a face's.
+    let face = smooth(4.4, 5.6, p.y);
+    let at = |k: f32, seed: u32| drift(q * 1.5 * k, seed) * 0.62 + drift(q * 3.4 * k + 7.3, seed + 1) * 0.38 * k;
+    let of = |seed: u32| at(1.0, seed) * face + at(0.42, seed + 40) * (1.0 - face);
+    [of(11), of(23)].map(|v| (v * 1.7).clamp(-1.0, 1.0))
+}
+
+/// How far under the jaw a place is: none on the face, all of it under the chin, and out in a
+/// point down the neck.
+pub fn under_jaw(p: Vec3) -> f32 {
+    let line = 6.2 + (1.4 - p.z) * 0.9;
+    let under = smooth(0.0, 0.3, line - p.y);
+    let end = 5.98 + 0.6 * p.x.abs();
+    under * smooth(end - 0.22, end + 0.22, p.y) * smooth(-0.35, 0.35, p.z)
+}
+
+/// The front of the neck, down to the collarbones: 0 to 1.
+pub fn neck(p: Vec3) -> f32 {
+    smooth(0.0, 0.25, 6.2 + (1.4 - p.z) * 0.9 - p.y) * smooth(4.75, 5.1, p.y) * smooth(1.3, 0.95, p.x.abs())
+}
+
+/// Those laid by where they are on the body, on either half.
+fn broad() -> &'static [Vec<Mask>; 2] {
+    static BROAD_ONES: OnceLock<[Vec<Mask>; 2]> = OnceLock::new();
+    BROAD_ONES.get_or_init(|| {
+        let body = Body::get();
+        let middle = |of: &[usize]| of.iter().map(|&i| body.base[i]).sum::<Vec3>() / of.len().max(1) as f32;
+        // Where blood shows on a hand: the knuckles and the tips.
+        let mut red: Vec<(Vec3, f32, f32)> = vec![];
+        for j in body.joints.iter().filter(|j| j.name.contains("Hand") && j.name.ends_with(['1', '2', '3'])) {
+            let first = j.name.ends_with('1');
+            red.push((middle(&j.head), if first { 0.2 } else { 0.13 }, if first { 0.75 } else { 0.85 }));
+            if j.name.ends_with('3') {
+                red.push((middle(&j.tail), 0.2, 1.0));
+            }
+        }
+        let (packed, stood) = (places(), places_on(stood()));
+        [false, true].map(|head| {
+            let all = [Vec2::ZERO, Vec2::splat(N as f32 - 1.0)];
+            let of = |part: Part, kind: Kind, f: &(dyn Fn(Vec3) -> f32 + Sync)| {
+                // The hands' places are the packed body's joints.
+                let at = if part == Part::Body && kind == Kind::Rosy { &packed[head as usize] } else { &stood[head as usize] };
+                Mask::new(part, kind, all, BROAD, N, |p| {
+                    let q = at[(p.y as usize / BROAD) * M + p.x as usize / BROAD];
+                    if q == Vec3::ZERO { 0.0 } else { f(q).max(0.0) }
+                })
+            };
+            let hands = |p: Vec3| {
+                if p.x.abs() < 3.2 { return 0.0 }
+                red.iter().map(|(c, r, k)| k * (1.0 - smooth(0.0, 1.0, c.distance(p) / (r * 2.0)))).fold(0.0, f32::max)
+            };
+            // Under the collarbones, and beside the neck's cords.
+            let chest = |p: Vec3| 0.3 * smooth(0.0, 0.7, p.z) * smooth(2.1, 1.2, p.x.abs()) * smooth(0.45, 0.0, (p.y - 4.75 - 0.1 * p.x.abs()).abs());
+            let collar = |p: Vec3| 0.42 * smooth(0.1, 0.7, p.z) * smooth(0.12, 0.45, p.x.abs()) * smooth(1.7, 0.9, p.x.abs()) * smooth(0.22, 0.0, (p.y - 4.9 - 0.16 * p.x.abs()).abs());
+            [
+                of(Part::JawShade, Kind::Shade, &|p| 0.8 * under_jaw(p)),
+                of(Part::Brush, Kind::Shade, &|p| 0.17 * -varied(p)[0]),
+                of(Part::Brush, Kind::Light, &|p| 0.36 * varied(p)[0]),
+                of(Part::Brush, Kind::Rosy, &|p| 0.4 * varied(p)[1]),
+                of(Part::Brush, Kind::Golden, &|p| 0.45 * -varied(p)[1]),
+                of(Part::Body, Kind::Rosy, &|p| if head { 0.0 } else { hands(p) }),
+                of(Part::Body, Kind::Golden, &|p| if head { 0.0 } else { 2.0 * chest(p) }),
+                of(Part::Body, Kind::Shade, &|p| if head { 0.0 } else { collar(p) }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        })
+    })
+}
+
+/// What the painting depends on beside its sliders: where the brows and the hair are.
+pub struct Cast(Vec<Mask>);
+
+/// Whether any of that is painted.
+pub fn casts(much: &Amounts) -> bool {
+    [Part::BrowShade, Part::HairShade].iter().any(|p| much[*p as usize] > 0.0)
+}
+
+/// The settings that say where those are.
+pub fn cast_by(s: &Settings) -> Vec<f32> {
+    crate::SLIDERS.iter().filter(|x| matches!(x.group, "Brows" | "Hair position" | "Undercut")).map(|x| s.of(x.id)).collect()
+}
+
+impl Cast {
+    /// `brows`: what is worn as them. `hair`: its surface as it lies on the packed head, its
+    /// triangles in metres.
+    pub fn new(s: &Settings, brows: Option<&str>, hair: Option<&[[Vec3; 3]]>) -> Cast {
+        let mut out = vec![];
+        if let Some(id) = brows {
+            // Under the brow, deepest toward the nose.
+            let line: Vec<Vec3> = brows::Worn::new(id).on_face(s).into_iter().map(|(p, t)| Vec3::new((1.0 - p.x) * 1000.0, p.y * 1000.0 + 9.0, 5.0 - 3.0 * t)).collect();
+            if line.len() > 1 {
+                let half = line.len() / 2;
+                out.extend(strokes(Part::BrowShade, Kind::Shade, &[(line.clone(), 13.0, 0.2), (line[..=half].to_vec(), 15.0, 0.34)]));
+            }
+        }
+        if let Some(hair) = hair {
+            let mut near = Under::default();
+            near.add(hair.iter().map(|t| (*t, [Vec3::Y; 3])));
+            let at = &places()[1];
+            // Below the hair more than beside it.
+            const FAR: f32 = 0.02;
+            let shade = |p: Vec2| {
+                let q = at[(p.y as usize / BROAD) * M + p.x as usize / BROAD] * 0.1;
+                // Not down the neck, nor behind the ears.
+                let on = left_at(p) * smooth(0.0, 0.05, q.z);
+                if on <= 0.0 {
+                    return 0.0;
+                }
+                let of = |up: f32| near.nearest(q + Vec3::new(0.0, up, up * 0.4)).map_or(0.0, |n| 1.0 - smooth(0.002, FAR, n.0));
+                0.68 * on * (of(0.0) * 0.45 + of(0.008) * 0.55)
+            };
+            out.extend(Mask::new(Part::HairShade, Kind::Shade, [Vec2::ZERO, Vec2::new(N as f32 - 1.0, N as f32 * 0.88)], BROAD, N, shade));
+        }
+        Cast(out)
+    }
+}
+
+/// Lay the painting on the skin's picture (laid out as [`sheet`] says). `cloth`: how much of
+/// what is drawn on the body's half isn't skin.
+pub fn lay(px: &mut [u8], much: &Amounts, cast: &Cast, cloth: impl Fn(usize) -> f32 + Sync) {
+    if much.iter().all(|k| *k <= 0.0) {
+        return;
+    }
+    let [body, head] = broad();
+    let on = |masks: &'static [Mask]| masks.iter().filter(|m| much[m.part as usize] > 0.0);
+    let left: Vec<&Mask> = on(body).collect();
+    let right: Vec<&Mask> = on(head).chain(on(face())).chain(cast.0.iter().filter(|m| much[m.part as usize] > 0.0)).collect();
+    let run = N.div_ceil(12);
+    std::thread::scope(|s| {
+        for (part, px) in px.chunks_mut(run * N * 8).enumerate() {
+            let (left, right, cloth) = (&left, &right, &cloth);
+            s.spawn(move || {
+                let (mut adds, mut ink) = (vec![[0f32; 3]; N], vec![0f32; N]);
+                for (y, row) in px.chunks_mut(N * 8).enumerate() {
+                    let y = part * run + y;
+                    let (a, b) = row.split_at_mut(N * 4);
+                    for (row, masks, body) in [(a, left, true), (b, right, false)] {
+                        adds.fill([0.0; 3]);
+                        ink.fill(0.0);
+                        masks.iter().for_each(|m| m.row(y, much[m.part as usize], &mut adds, &mut ink));
+                        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            let mut a = adds[x];
+                            if a == [0.0; 3] && ink[x] == 0.0 {
+                                continue;
+                            }
+                            if body {
+                                let k = 1.0 - cloth(y * N + x);
+                                a = a.map(|v| v * k);
+                            }
+                            // Pale skin's shade is rosier: as deep a yellow would look sickly.
+                            let pale = pale(p[2]);
+                            for (c, k) in [(0, 0.25), (2, 0.45)] {
+                                if a[c] < 0.0 { a[c] *= 1.0 - k * pale }
+                            }
+                            let k = ink[x].min(1.0) * 0.96;
+                            for c in 0..3 {
+                                let was = p[c] as f32;
+                                let v = was * a[c].exp();
+                                // Light runs out toward white instead of stopping at it.
+                                let v = if v > was { was + (v - was) * ((255.0 - was) / 70.0).min(1.0) } else { v }.min(255.0);
+                                p[c] = (v + (paint::INK[c] * 0.6 - v) * k + 0.5) as u8;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// How pale skin is, by its blue: none of it up to a light brown.
+pub fn pale(blue: u8) -> f32 {
+    1.0 - ((255.0 - blue as f32) / 150.0).min(1.0)
+}
+
+/// Skin pinker (below zero) or more golden: what is left of red, green and blue.
+pub fn warmed(k: f32) -> [f32; 3] {
+    if k < 0.0 { [1.0 - 0.02 * k, 1.0 + 0.07 * k, 1.0 - 0.1 * k] } else { [1.0 + 0.07 * k, 1.0 + 0.02 * k, 1.0 - 0.27 * k] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Human;
+
+    fn picture(h: &mut Human) -> Vec<u8> {
+        h.paint();
+        h.model.images[0].as_ref().unwrap().levels[0].2.clone()
+    }
+
+    /// How much brighter one side of each seam of the skin is than the other, the worst first.
+    fn steps(px: &[u8]) -> Vec<f32> {
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let mut sides: std::collections::HashMap<u16, Vec<usize>> = Default::default();
+        for i in &body.indices[skin.start..skin.start + skin.len] {
+            let (i, all) = (*i as usize, sides.entry(body.verts[*i as usize]).or_default());
+            if !all.contains(&i) { all.push(i) }
+        }
+        let bright = |i: usize| {
+            let p = sheet::uv()[i] * Vec2::new(2.0, 1.0) * N as f32 - 0.5;
+            let at = |x: f32, y: f32| { let k = (y.clamp(0.0, N as f32 - 1.0) as usize * N * 2 + x.clamp(0.0, N as f32 * 2.0 - 1.0) as usize) * 4; px[k..k + 3].iter().map(|v| *v as f32).sum::<f32>() / 3.0 };
+            let (q, f) = (p.floor(), p - p.floor());
+            (at(q.x, q.y) * (1.0 - f.x) + at(q.x + 1.0, q.y) * f.x) * (1.0 - f.y) + (at(q.x, q.y + 1.0) * (1.0 - f.x) + at(q.x + 1.0, q.y + 1.0) * f.x) * f.y
+        };
+        // The neck's: where the two halves meet.
+        let mut out: Vec<f32> = sides.values().filter(|s| s.iter().any(|i| sheet::on_head(*i)) && s.iter().any(|i| !sheet::on_head(*i))).map(|s| {
+            let b: Vec<f32> = s.iter().map(|i| bright(*i)).collect();
+            b.iter().copied().fold(0.0, f32::max) - b.iter().copied().fold(f32::MAX, f32::min)
+        }).collect();
+        out.sort_by(|a, b| b.total_cmp(a));
+        out
+    }
+
+    fn all(s: Settings, k: f32) -> Settings {
+        SLIDERS.iter().fold(s, |s, id| s.with(id, k))
+    }
+
+    #[test]
+    fn no_edge_shows_where_the_head_meets_the_body() {
+        for tone in [0.55, 1.0, 1.35] {
+            let plain = Settings::default().with("painted", 1.0).with("tone", tone);
+            let of = |s| steps(&picture(&mut Human::new(s)));
+            let (was, is) = (of(plain), of(all(plain, 1.0)));
+            println!("{tone}: {} places, worst {:?} then {:?}", is.len(), &was[..4], &is[..4]);
+            assert!(is.len() > 40 && is[0] < was[0].max(4.0) + 3.0, "{tone}: {:?} after {:?}", &is[..4], &was[..4]);
+        }
+    }
+
+    /// Every part shows, on the darkest skin and the lightest, and with none there is nothing.
+    #[test]
+    fn each_part_paints_and_none_of_it_paints_nothing() {
+        for (tone, heritage) in [(0.55, "african"), (1.35, "caucasian")] {
+            let person = ["african", "asian", "caucasian"].iter().fold(Settings::default(), |s, id| s.with(id, (*id == heritage) as u8 as f32)).with("painted", 1.0).with("tone", tone);
+            let mut h = Human::new(person);
+            h.dress(&crate::Wear::default().with("hair", "base_undercut").with("brows", "base_brows"));
+            let plain = picture(&mut h);
+            h.set(all(person, 1.0).with("paint_all", 0.0));
+            assert!(picture(&mut h) == plain);
+            for id in SLIDERS {
+                h.set(person.with(id, 1.0));
+                let is = picture(&mut h);
+                let most = is.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                // The darkest has few levels to change: a blush on it is some of those.
+                assert!(most > if tone < 1.0 { 3 } else { 8 }, "{id} at {tone}: {most}");
+            }
+        }
+    }
+
+    /// The paint is the same picture on any shape: it lies on the mesh, which carries it.
+    #[test]
+    fn a_new_shape_carries_the_paint_with_it() {
+        let person = all(Settings::default().with("painted", 1.0), 1.0).with("paint_brow_shade", 0.0).with("paint_hair_shade", 0.0);
+        let mut h = Human::new(person);
+        let was = picture(&mut h);
+        h.set(person.with("eye_spacing", 1.0).with("nose_width", 1.0).with("mouth_width", -1.0));
+        assert!(picture(&mut h) == was);
+    }
+
+    /// Clothes have a slider of their own, and a file from before that means both by the one.
+    #[test]
+    fn skin_and_clothes_are_painted_apart() {
+        let mut h = Human::new(Settings::default().with("painted", 1.0).with("painted_clothes", 1.0));
+        h.dress(&crate::Wear::default().with("outer", "base_jacket"));
+        let mut of = |s: Settings| {
+            h.set(s);
+            h.paint();
+            h.model.images.iter().skip(crate::body::PICTURES).flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>()
+        };
+        let both = Settings::default().with("painted", 1.0).with("painted_clothes", 1.0);
+        let was = of(both);
+        assert!(of(both.with("painted", 0.0)) == was && of(both.with("painted_clothes", 0.0)) != was);
+        let old: Settings = serde_json::from_str(r#"{ "painted": 0.8 }"#).unwrap();
+        let new: Settings = serde_json::from_str(r#"{ "painted": 0.8, "painted_clothes": 0.0 }"#).unwrap();
+        assert_eq!((old.of("painted_clothes"), new.of("painted_clothes")), (0.8, 0.0));
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(again.of("painted_clothes"), 0.0);
+    }
+}

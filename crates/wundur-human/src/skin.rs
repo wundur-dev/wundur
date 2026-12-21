@@ -35,6 +35,9 @@ pub struct Look {
     moles: f32,
     /// How far it is from a photograph to a painting.
     painted: f32,
+    /// What is painted on it by hand, and how golden it is.
+    pub much: crate::painting::Amounts,
+    warmth: f32,
     /// How dark the line along the lashes is.
     pub ink: f32,
     /// What is worn under the clothes, above and below.
@@ -48,7 +51,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), ink: s.of("ink"), under, scalp: None }
+        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), ink: s.of("ink"), under, scalp: None }
     }
 
     /// Whether the light catches both alike.
@@ -137,7 +140,8 @@ impl Skins {
             // As it lies under cloth there, so nothing more than that is drawn.
             let metres: Vec<_> = crate::body::usual().iter().map(|p| *p * 0.1).collect();
             let form = paint::form(&metres, &tris);
-            let values: Vec<f32> = body.verts.iter().map(|v| form[*v as usize]).collect();
+            // The neck isn't a hollow, though it is behind the chin: its shade is painted apart.
+            let values: Vec<f32> = body.verts.iter().map(|v| form[*v as usize] * (1.0 - 0.8 * crate::painting::neck(crate::painting::stood()[*v as usize]))).collect();
             paint::spread(&body.uv, run, &values, self.relief.width() as usize)
         })
     }
@@ -154,7 +158,7 @@ impl Skins {
                     for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         let i = part * run * n + i;
                         let more = if inside(&depth[i]) > 20 { 0.0 } else { 0.2 * k };
-                        let left = paint::shaded(form[i], k);
+                        let left = paint::shaded(form[i], k, true);
                         let c: [f32; 3] = std::array::from_fn(|c| p[c] as f32 * left[c]);
                         let grey = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
                         (0..3).for_each(|j| p[j] = (grey + (c[j] - grey) * (1.0 + more)).clamp(0.0, 255.0) as u8);
@@ -164,8 +168,9 @@ impl Skins {
         });
     }
 
-    /// The skin for this look, darker for a `tone` under one and lighter over it.
-    pub fn mix(&self, look: &Look) -> Texture {
+    /// The skin for this look, darker for a `tone` under one and lighter over it, in MakeHuman's
+    /// layout (RGBA, [`crate::sheet::N`] wide).
+    pub fn mix(&self, look: &Look) -> Vec<u8> {
         let (shares, tone) = (look.shares, look.tone);
         let k = shares.map(|x| (x * 256.0).round() as u32);
         let toned: [u8; 256] = std::array::from_fn(|i| {
@@ -194,9 +199,9 @@ impl Skins {
                 })
                 .collect()
         });
-        let levels = (0..self.cover.len())
-            .map(|l| {
-                let (w, h, depth) = &self.cover[l];
+        let mut px = {
+                let l = 0;
+                let (w, _, depth) = &self.cover[l];
                 let details = &self.details[l].2;
                 let from = [0, 1, 2].map(|i| &self.skins[i][l].2);
                 let soft = (look.painted > 0.0).then(|| [0, 1, 2].map(|i| &self.brushed()[i][l].2));
@@ -238,14 +243,34 @@ impl Skins {
                     }
                 });
                 spot(&mut out, *w, look, depth.as_chunks::<4>().0);
-                (*w, *h, out)
-            });
+                out
+        };
         if look.painted > 0.0 {
-            let (w, h, mut px) = { levels }.next().unwrap();
-            self.painted(look, &mut px, w as usize);
-            return Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
+            self.painted(look, &mut px, self.cover[0].0 as usize);
         }
-        Texture::of(levels.collect())
+        if look.warmth != 0.0 {
+            let left = crate::painting::warmed(look.warmth);
+            for (p, _) in px.as_chunks_mut::<4>().0.iter_mut().zip(self.cover[0].2.as_chunks::<4>().0).filter(|x| inside(x.1) <= 20) {
+                let k = 1.0 - 0.85 * crate::painting::pale(p[2]);
+                (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 + (left[c] - 1.0) * k)).min(255.0) as u8);
+            }
+        }
+        px
+    }
+
+    /// The skin for this look, laid out as it is drawn ([`crate::sheet`]).
+    pub fn lay_out(&self, look: &Look) -> Vec<u8> {
+        let px = self.mix(look);
+        // Past its pieces, their usual colour: smaller sizes of it mix with that.
+        let at = |x: usize, y: usize| px.as_chunks::<4>().0[y * crate::sheet::N + x];
+        let usual = at(crate::sheet::N * 38 / 100, crate::sheet::N * 17 / 100);
+        crate::sheet::lay_out(&px, crate::sheet::N, false, usual)
+    }
+
+    /// Paint that by hand.
+    pub fn by_hand(&self, look: &Look, px: &mut [u8], cast: &crate::painting::Cast) {
+        let depth = self.cover[0].2.as_chunks::<4>().0;
+        crate::painting::lay(px, &look.much, cast, |i| ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0));
     }
 
     /// What catches the light: pores and creases, the lines, and the weave of the cloth, as a
@@ -261,7 +286,8 @@ impl Skins {
                 skin * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
             .collect();
-        normals(&height, n, 1.0)
+        let map = normals(&height, n, 1.0).levels.swap_remove(0).2;
+        picture(crate::sheet::lay_out(&map, n, true, [128, 128, 255, 255]))
     }
 
     /// Occlusion in red, roughness in green, metal (none) in blue.
@@ -269,14 +295,21 @@ impl Skins {
         let n = self.touch.height();
         let (w, _, depth) = &self.cover[1];
         assert_eq!(*w, n);
-        Texture::new(image::RgbaImage::from_fn(n, n, |x, y| {
+        let px = image::RgbaImage::from_fn(n, n, |x, y| {
             let i = (y * n + x) as usize * 4;
             let at: &[u8; 4] = depth[i..i + 4].try_into().unwrap();
             let cloth = inside(at) > 20;
             let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
             image::Rgba([self.touch.get_pixel(n + x, y)[0], rough, 0, 255])
-        }))
+        });
+        picture(crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]))
     }
+}
+
+/// A picture twice as wide as it is high.
+pub(crate) fn picture(px: Vec<u8>) -> Texture {
+    let h = (px.len() / 8).isqrt() as u32;
+    Texture::new(image::RgbaImage::from_raw(h * 2, h, px).expect("two squares"))
 }
 
 /// How far inside either a texel is.
@@ -361,7 +394,7 @@ mod tests {
         let under = [0, 1].map(|half| Some(under::cover(half, true)));
         skins.lay(&Look::of(&Settings::default(), under));
         let d = Settings::default();
-        let of = |s: Settings| skins.mix(&Look::of(&s, under)).levels[0].2.clone();
+        let of = |s: Settings| skins.mix(&Look::of(&s, under));
         let plain = of(d);
         let cloth = &skins.cover[0].2;
         let mut before = 0;
