@@ -119,6 +119,15 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   stubble darkens towards them without an edge, and their own ends turn in and out a little;
   `end_flick` turns them all. `strands` paints lighter and darker strands along the locks, for
   both meshes.
+- `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another
+  set (`DRAWN` in `src/locks.rs`), drawn after a picture: nine that fan out of one knot at the
+  hairline, cross over and under each other and end each by itself, and three behind them by the
+  ear. At 0 it is the front before, exactly; in between, each lock is part of the way. Their
+  places are in the picture's lengths (one is the distance between the pupils), and they lie on
+  the picture at the sliders in `AS_DRAWN`; the hair's other sliders move them from there. The
+  locks at the back keep their places but where they would fill the notch or the gaps between
+  the ends, as the outline from behind is the one from the front. It also has `strands` painted
+  another way: one broad light on each lock's bend, darker roots and ends, and a few thin lines.
 - `base_brows` ("Drawn", `src/brows.rs`): solid, thick, even brows. Lift, spacing, thickness, length,
   arch, the inner ends and the outer ends have sliders that work on all the brows, and
   `brow_soft` draws the inner ends out thin and fades them into the skin.

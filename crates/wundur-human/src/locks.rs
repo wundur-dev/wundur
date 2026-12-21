@@ -72,6 +72,128 @@ const LOCKS: [Lock; 22] = [
     lock(&[Skull(162.0, 40.0, 0.1), Skull(154.0, 15.0, 0.14), Hangs(152.0, 7.2, 1.04), Hangs(148.0, 6.65, 0.84)], (0.24, 0.1), (0.03, 0.8), -0.2, 0.0),
 ];
 
+/// A lock of the varied front. They are drawn from a picture seen from the front, in lengths
+/// between the pupils from the middle between them: to the person's left, up, and forward.
+struct Drawn {
+    /// Which lock it is with no variety: from [`LOCKS`], or one that isn't there then.
+    was: usize,
+    line: &'static [[f32; 3]],
+    /// Half as wide and half as thick as it is at its fullest.
+    wide: f32,
+    thick: f32,
+    /// How far it is rolled about its line at its root, half way and at its end (degrees).
+    roll: [f32; 3],
+    /// How far along the light lies on it: a bend that is seen.
+    light: f32,
+    /// How much it goes with the front lock's sliders.
+    front: f32,
+}
+
+const DRAWN: [Drawn; 12] = [
+    // The short one that ends by the eye, over all others.
+    Drawn { was: 0, line: &[[-0.54, 1.1, -0.45], [-0.36, 1.24, -0.1], [-0.06, 1.26, 0.1], [0.22, 1.11, 0.22], [0.45, 0.85, 0.29], [0.61, 0.46, 0.3], [0.57, 0.06, 0.3]], wide: 0.27, thick: 0.16, roll: [25.0, 5.0, 0.0], light: 0.4, front: 1.0 },
+    // The long one past the cheek: under the next one, and over it further down.
+    Drawn { was: 8, line: &[[-0.5, 1.08, -0.33], [-0.56, 1.42, -0.22], [-0.12, 1.56, -0.1], [0.35, 1.38, 0.0], [0.7, 1.0, -0.02], [0.87, 0.5, 0.12], [0.89, 0.0, 0.2], [0.86, -0.35, 0.14], [1.0, -0.75, 0.2], [1.07, -1.1, 0.22], [0.82, -1.42, 0.1]], wide: 0.2, thick: 0.13, roll: [40.0, 10.0, -10.0], light: 0.66, front: 0.7 },
+    Drawn { was: 1, line: &[[-0.56, 1.1, -0.36], [-0.68, 1.5, -0.3], [-0.2, 1.82, -0.17], [0.3, 1.6, 0.0], [0.8, 1.13, 0.02], [1.08, 0.6, -0.1], [1.1, 0.1, -0.2], [1.03, -0.35, -0.08], [1.15, -0.75, -0.02], [1.15, -1.12, -0.12]], wide: 0.26, thick: 0.15, roll: [40.0, 12.0, 0.0], light: 0.42, front: 0.5 },
+    Drawn { was: 9, line: &[[-0.6, 1.13, -0.42], [-0.8, 1.5, -0.45], [-0.42, 1.92, -0.5], [0.2, 1.96, -0.42], [0.8, 1.55, -0.38], [1.15, 1.03, -0.3], [1.31, 0.5, -0.2], [1.25, 0.05, -0.3], [1.27, -0.35, -0.46], [1.42, -0.7, -0.4], [1.4, -1.0, -0.28], [1.19, -1.26, -0.32]], wide: 0.17, thick: 0.14, roll: [40.0, 15.0, 0.0], light: 0.76, front: 0.3 },
+    // The widest, over the top and down outside.
+    Drawn { was: 2, line: &[[-0.66, 1.16, -0.48], [-0.88, 1.6, -0.6], [-0.1, 1.99, -0.68], [0.5, 1.82, -0.55], [1.02, 1.4, -0.5], [1.29, 0.95, -0.6], [1.38, 0.5, -0.75], [1.42, 0.2, -0.75], [1.62, -0.1, -0.6], [1.76, -0.45, -0.6], [1.72, -0.7, -0.72], [1.58, -0.88, -0.85]], wide: 0.32, thick: 0.18, roll: [40.0, 20.0, 0.0], light: 0.36, front: 0.1 },
+    // The outer flick: from under that one, and out over it.
+    Drawn { was: 14, line: &[[-0.6, 1.3, -0.65], [-0.2, 1.75, -0.9], [0.5, 1.7, -0.95], [1.1, 1.38, -0.95], [1.36, 0.98, -0.9], [1.52, 0.64, -0.8], [1.77, 0.42, -0.85], [1.95, 0.12, -1.0], [1.88, -0.31, -1.05]], wide: 0.16, thick: 0.12, roll: [30.0, 20.0, 0.0], light: 0.72, front: 0.0 },
+    // The highest, that goes behind them.
+    Drawn { was: 10, line: &[[-0.66, 1.12, -0.62], [-0.92, 1.62, -0.62], [-0.52, 1.95, -0.8], [0.1, 2.28, -0.95], [0.45, 2.18, -1.1], [0.75, 1.97, -1.25], [0.93, 1.5, -1.4], [1.03, 1.0, -1.5], [1.05, 0.5, -1.5]], wide: 0.32, thick: 0.16, roll: [40.0, 15.0, 0.0], light: 0.45, front: 0.0 },
+    // The lower bump on their right.
+    Drawn { was: 22, line: &[[-0.72, 1.2, -0.85], [-1.04, 1.56, -0.85], [-0.95, 1.82, -1.1], [-0.5, 2.0, -1.35], [0.0, 2.1, -1.55], [0.5, 1.9, -1.75], [0.88, 1.2, -2.0], [1.0, 0.7, -1.95]], wide: 0.28, thick: 0.17, roll: [30.0, 10.0, 0.0], light: 0.33, front: 0.0 },
+    // A thin one, loose across the others.
+    Drawn { was: 23, line: &[[-0.55, 1.12, -0.35], [-0.76, 1.62, -0.32], [-0.3, 2.0, -0.32], [0.3, 1.8, 0.02], [0.72, 1.3, 0.17], [0.92, 0.85, 0.2], [1.02, 0.4, 0.12]], wide: 0.09, thick: 0.07, roll: [30.0, 10.0, 0.0], light: 0.5, front: 0.4 },
+    // Behind those, over the ear and by it, where the outline leaves room.
+    Drawn { was: 3, line: &[[-0.9, 1.3, -0.9], [-0.85, 1.65, -1.2], [0.0, 1.95, -1.3], [0.7, 1.65, -1.3], [1.2, 1.05, -1.3], [1.42, 0.5, -1.2], [1.48, 0.1, -1.15], [1.44, -0.3, -1.35], [1.3, -0.72, -1.3], [1.1, -1.0, -1.15]], wide: 0.28, thick: 0.12, roll: [30.0, 10.0, 0.0], light: 0.62, front: 0.0 },
+    Drawn { was: 16, line: &[[0.7, 1.2, -0.85], [1.08, 0.75, -0.85], [1.2, 0.2, -0.95], [1.22, -0.3, -0.9], [1.15, -0.7, -1.0], [1.02, -1.0, -0.95]], wide: 0.22, thick: 0.09, roll: [0.0, 0.0, 0.0], light: 0.6, front: 0.0 },
+    Drawn { was: 17, line: &[[0.6, 1.4, -1.7], [1.15, 0.9, -1.75], [1.42, 0.35, -1.65], [1.45, -0.1, -1.7], [1.32, -0.6, -1.8], [1.1, -1.05, -1.7]], wide: 0.27, thick: 0.1, roll: [0.0, 0.0, 0.0], light: 0.55, front: 0.0 },
+];
+/// How many locks there are with those.
+const ALL: usize = LOCKS.len() + 2;
+
+/// The outline of that picture: what lies behind the varied front stays inside it, so that it
+/// doesn't fill its notch and the gaps between its ends.
+const OUTLINE: [[f32; 2]; 17] = [[-1.2, 1.2], [-1.12, 1.6], [-0.95, 1.86], [-0.55, 2.0], [0.1, 2.32], [0.5, 2.15], [0.75, 2.0], [0.92, 1.76], [1.28, 1.45], [1.46, 1.12], [1.5, 0.75], [1.5, 0.3], [1.5, -0.2], [1.38, -0.55], [1.15, -0.9], [0.95, -1.3], [0.8, -1.7]];
+const CENTRE: [f32; 2] = [0.0, 0.8];
+
+/// The sliders as the picture was matched with: the varied front is as drawn there.
+const AS_DRAWN: Shape = Shape { hairline: -0.5, sweep: 1.0, tip: 0.0, reach: 0.0, fade: 0.0, apart: 0.55, flick: 0.5, crown: -0.8, variety: 1.0, sits: crate::hairdo::Sits::sides(-1.0, 0.0) };
+/// A length between the pupils, on the packed body.
+const LONG: f32 = 0.68;
+
+/// Where a place in the picture is on the packed body, and back.
+fn from_picture([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3::new(0.6489 * x - 0.0101, 0.7074 * y - 0.0329 * z + 7.2724, 0.0327 * y + 0.7265 * z + 1.5092)
+}
+fn on_drawing(p: Vec3) -> [f32; 2] {
+    [(p.x + 0.0101) / 0.6489, (p.y - 7.2724 + 0.0329 * (p.z - 1.5092) / 0.7265) / 0.7074]
+}
+
+/// `p` moved by `by`, which is in: what hangs goes round the head rather than into it,
+/// to the `back` or to the front.
+fn moved_in(p: Vec3, by: Vec3, back: bool) -> Vec3 {
+    let to = p + by;
+    let (r, z) = (p.x.hypot(p.z - MIDDLE.z), p.z - MIDDLE.z);
+    let deep = (r * r - to.x * to.x).max(0.0).sqrt() * if back { -1.0 } else { 1.0 };
+    Vec3::new(to.x, to.y, MIDDLE.z + z + (deep - z) * smooth(0.0, 0.12, by.length()) * smooth(0.2, -0.2, p.y - MIDDLE.y))
+}
+
+/// How far that is outside the outline by `room` more, and which way is in.
+fn outside(p: Vec3, room: f32) -> Vec3 {
+    let [x, y] = on_drawing(p);
+    let d = Vec2::new(x - CENTRE[0], y - CENTRE[1]);
+    let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+    for w in OUTLINE.windows(2) {
+        let [a, b] = [w[0], w[1]].map(|p| Vec2::new(p[0] - CENTRE[0], p[1] - CENTRE[1]));
+        if cross(a, d) <= 0.0 && cross(d, b) <= 0.0 {
+            let far = cross(a, b) / cross(d, b - a) - room / d.length().max(1e-3);
+            return if far < 1.0 { Vec3::new(-d.x, -d.y, 0.0) * (1.0 - far) * LONG } else { Vec3::ZERO };
+        }
+    }
+    Vec3::ZERO
+}
+
+/// Where the middle line of a lock of the varied front goes.
+fn drawn_line(l: &Drawn, shape: &Shape) -> Vec<Vec3> {
+    let mut p = through(&l.line.iter().map(|p| from_picture(*p)).collect::<Vec<_>>(), ALONG);
+    let was = p.clone();
+    (1..ALONG - 1).for_each(|i| p[i] = was[i] * 0.5 + (was[i - 1] + was[i + 1]) * 0.25);
+    let by = |f: fn(&Shape) -> f32| f(shape) - f(&AS_DRAWN);
+    for (i, p) in p.iter_mut().enumerate() {
+        let t = i as f32 / (ALONG - 1) as f32;
+        let (az, el) = crate::hairdo::round(*p);
+        // The hairline, and how low it sweeps over the forehead.
+        let over = l.front * smooth(75.0, 40.0, az.abs()) * smooth(62.0, 38.0, el) * smooth(-25.0, 15.0, el);
+        let turn = over * (by(|s| s.hairline) * 9.0 - by(|s| s.sweep) * 9.0 * smooth(-20.0, 25.0, az));
+        *p = MIDDLE + way(az, el + turn) * (*p - MIDDLE).length() * (1.0 + 0.11 * by(|s| s.crown) * smooth(30.0, 58.0, el) * smooth(0.0, 0.15, t));
+        p.y -= by(|s| s.tip) * 0.45 * l.front * smooth(0.45, 1.0, t);
+        // Its end, in or out, and further from the others or closer.
+        let end = smooth(0.62, 1.0, t).powf(1.4);
+        let flat = Vec3::new(p.x, 0.0, p.z - MIDDLE.z).normalize_or_zero();
+        // In only as far as there is room by the head.
+        let flick = (by(|s| s.flick) * 0.75).max(-0.38);
+        *p += (flat * 0.42 * flick + Vec3::Y * 0.14 * flick.abs()) * end;
+        p.x += by(|s| s.apart) * 0.35 * ((l.was as f32 * 0.618).fract() - 0.4) * end;
+        let k = if p.x > 0.0 { by(|s| s.sits.left) } else { by(|s| s.sits.right) } * smooth(0.02, 0.22, t);
+        p.x *= 1.0 + if p.x > 0.0 { 0.17 } else { 0.25 } * k * smooth(0.95, 1.25, (*p - MIDDLE).length().max(p.x.hypot(p.z - MIDDLE.z)));
+    }
+    p
+}
+
+/// How wide such a lock is along it, of its fullest.
+fn drawn_full(t: f32) -> f32 {
+    let ends = ((t - 0.58) / 0.42).max(0.0);
+    ((0.12 + 0.88 * smooth(-0.04, 0.26, t)) * (1.0 - ends.powf(1.9))).max(if t < 1.0 { 0.05 } else { 0.0 })
+}
+
+/// Which way is out for its rings: towards who looks at the face as well as off the head.
+fn faces(p: Vec3) -> Vec3 {
+    (out(p) * 0.75 + Vec3::Z * 0.6 * smooth(-0.2, 0.9, p.z)).normalize_or(Vec3::Y)
+}
+
 /// Which way that is from the skull's middle (degrees).
 fn way(az: f32, el: f32) -> Vec3 {
     let (a, e) = (az.to_radians(), el.to_radians());
@@ -217,23 +339,53 @@ pub(crate) fn made(shape: &Shape) -> Made {
     let skin = crate::hairdo::skin();
     // Closed up they overlap; further apart they are narrower and skin and air show between.
     let wide = 1.32 - 0.74 * shape.apart;
-    for (k, l) in LOCKS.iter().enumerate() {
-        let p = line(l, shape);
+    let v = shape.variety;
+    // Not there without variety, so that it is then the same mesh as before there was any.
+    for (k, old) in LOCKS.iter().map(Some).chain([None; ALL - LOCKS.len()]).take(if v > 0.0 { ALL } else { LOCKS.len() }).enumerate() {
+        let new = DRAWN.iter().find(|d| d.was == k && v > 0.0);
+        let mut p = old.map_or(vec![], |l| line(l, shape));
+        match new.map(|d| drawn_line(d, shape)) {
+            Some(to) if old.is_some() => p.iter_mut().zip(to).for_each(|(p, to)| *p = p.lerp(to, v)),
+            Some(to) => p = to,
+            // Those behind keep inside the outline.
+            None if v > 0.0 => {
+                let l = &LOCKS[k];
+                let by: Vec<Vec3> = p.iter().enumerate().map(|(i, p)| outside(*p, l.wide * wide * full(i as f32 / (ALONG - 1) as f32) * 0.8 / LONG)).collect();
+                let back = p[ALONG * 2 / 3].z < MIDDLE.z + 0.25;
+                for (i, p) in p.iter_mut().enumerate().skip(1) {
+                    let near = i.saturating_sub(3)..(i + 4).min(ALONG);
+                    let by = near.clone().map(|j| by[j]).sum::<Vec3>() / near.len() as f32 * v;
+                    *p = moved_in(*p, by, back);
+                }
+            }
+            None => {}
+        }
         let first = m.at.len();
         for i in 0..ALONG {
             let t = i as f32 / (ALONG - 1) as f32;
             let along = (p[(i + 1).min(ALONG - 1)] - p[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
-            let o = out(p[i]);
+            let mut o = out(p[i]);
+            let (mut w, mut h) = old.map_or((0.0, 0.0), |l| (l.wide * wide * full(t), l.thick * full(t).powf(0.8) * (1.0 + 0.1 * shape.apart)));
+            let (mut roll, mut lean) = (0.0, 0.34);
+            if let Some(d) = new {
+                o = o.lerp(faces(p[i]), v).normalize_or(o);
+                let to = (d.wide * LONG * (1.32 - 0.58 * shape.apart), d.thick * LONG);
+                (w, h) = (w + (to.0 * drawn_full(t) - w) * v, h + (to.1 * drawn_full(t).powf(0.8) - h) * v);
+                let [a, b, c] = d.roll;
+                roll = v * if t < 0.5 { a + (b - a) * smooth(0.0, 0.5, t) } else { b + (c - b) * smooth(0.5, 1.0, t) };
+                lean *= 1.0 - v;
+            }
             let side = along.cross(o).normalize_or(Vec3::X);
             let up = side.cross(along);
-            let (w, h) = (l.wide * wide * full(t), l.thick * full(t).powf(0.8) * (1.0 + 0.1 * shape.apart));
+            let (s, c) = roll.to_radians().sin_cos();
+            let (side, up) = if roll == 0.0 { (side, up) } else { (side * c + up * s, up * c - side * s) };
             for j in 0..ROUND {
                 let a = j as f32 / ROUND as f32 * std::f32::consts::TAU;
                 // Rounder outside than in.
                 let (c, s) = (a.cos(), a.sin());
                 // Its back edge stands out and its front one goes in, under the lock before it, so
                 // that they lie like shingles and never run into each other.
-                let mut q = p[i] + side * c * w + up * (s * h * if s > 0.0 { 1.0 } else { 0.55 } - c * w * 0.34);
+                let mut q = p[i] + side * c * w + up * (s * h * if s > 0.0 { 1.0 } else { 0.55 } - c * w * lean);
                 if let Some(d) = skin.push_close(q * 0.1, 0.002, 0.03).filter(|_| i > 1) {
                     q += d * 10.0;
                 }
@@ -272,7 +424,7 @@ const GAP: f32 = 3.0;
 /// How many locks lie end to end across it, and how many rows of them there are: about as many
 /// pixels to a length round a lock as along it.
 const ACROSS: usize = 3;
-const DOWN: usize = LOCKS.len().div_ceil(ACROSS);
+const DOWN: usize = ALL.div_ceil(ACROSS);
 const PART: [f32; 2] = [N as f32 / ACROSS as f32, N as f32 / DOWN as f32];
 
 /// Where on the picture a place on lock `k` is: along it, then round it.
@@ -282,20 +434,20 @@ fn on_picture(k: usize, t: f32, round: f32) -> Vec2 {
 }
 
 /// Which lock a pixel is on, how far along it and round it.
-fn lock_at(x: usize, y: usize) -> (usize, f32, f32) {
+fn lock_at(x: usize, y: usize, varied: bool) -> (usize, f32, f32) {
     let of = |x: usize, part: f32| {
         let i = ((x as f32 + 0.5) / part) as usize;
         (i, ((x as f32 + 0.5 - i as f32 * part - GAP) / (part - 2.0 * GAP)).clamp(0.0, 1.0))
     };
     let ((i, t), (j, round)) = (of(x, PART[0]), of(y, PART[1]));
-    ((j * ACROSS + i).min(LOCKS.len() - 1), t, round)
+    ((j * ACROSS + i).min(if varied { ALL } else { LOCKS.len() } - 1), t, round)
 }
 
 /// How open to the light each drawn corner is, 0 to 1: less where other locks lie over it or
 /// close beside it. Worked out once, for them as they usually lie: it hardly changes with
 /// the sliders, and their picture needn't be drawn again for each.
-fn open() -> Vec<f32> {
-    let m = made(&Shape { apart: 0.5, sweep: 0.5, ..Shape::default() });
+fn open(shape: &Shape) -> Vec<f32> {
+    let m = made(shape);
     const NEAR: f32 = 0.3;
     let mut lock = vec![0; m.at.len()];
     let mut n = vec![Vec3::ZERO; m.at.len()];
@@ -325,30 +477,105 @@ fn open() -> Vec<f32> {
 
 /// Their picture, how light: darker at the roots, along the edges, and where a lock faces the
 /// head, so that each reads against the next.
-pub(crate) fn picture() -> image::RgbaImage {
-    static OPEN: OnceLock<Vec<f32>> = OnceLock::new();
-    let open = OPEN.get_or_init(open);
+pub(crate) fn picture(variety: f32) -> image::RgbaImage {
+    static OPEN: [OnceLock<Vec<f32>>; 2] = [const { OnceLock::new() }; 2];
+    let first = OPEN[0].get_or_init(|| open(&Shape { apart: 0.5, sweep: 0.5, ..Shape::default() }));
+    let varied = (variety > 0.0).then(|| OPEN[1].get_or_init(|| open(&AS_DRAWN)));
+    let open = |i: usize| varied.map_or(first[i], |to| first[i] + (to[i] - first[i]) * variety);
     let lightest = 255.0 / crate::wear::LIGHTEST;
     image::RgbaImage::from_fn(N as u32, N as u32, |x, y| {
-        let (k, t, round) = lock_at(x as usize, y as usize);
+        let (k, t, round) = lock_at(x as usize, y as usize, variety > 0.0);
         let up = (round * std::f32::consts::TAU).sin();
         let mut l = 0.42 + 0.66 * smooth(-0.15, 0.8, up);
         l *= 0.62 + 0.38 * smooth(0.0, 0.16, t);
         l *= 0.86 + 0.14 * smooth(1.0, 0.8, t);
-        if k >= 16 {
+        if (16..LOCKS.len()).contains(&k) {
             l *= 0.6;
         }
-        l *= 0.12 + 1.0 * open[(y as usize) * N + x as usize].clamp(0.0, 1.0);
+        l *= 0.12 + 1.0 * open((y as usize) * N + x as usize).clamp(0.0, 1.0);
         let l = (l * lightest).min(255.0) as u8;
         image::Rgba([l, l, l, 255])
     })
 }
 
 /// For each pixel of that picture, where it is across the strands and along them.
-pub(crate) fn strands() -> Vec<(f32, f32)> {
+pub(crate) fn strands(variety: f32) -> Vec<(f32, f32)> {
     (0..N * N).map(|i| {
-        let (k, t, round) = lock_at(i % N, i / N);
+        let (k, t, round) = lock_at(i % N, i / N, variety > 0.0);
         // Drawn together to the point, as the lock is.
         ((round - 0.25) * 9.0 + k as f32 * 37.3, t * 3.0 + k as f32 * 1.7)
     }).collect()
+}
+
+/// How light each pixel of that picture is with a varied front, by `much`: each lock with one
+/// broad soft light where it bends most, darker to its root and its end, and a few thin
+/// broken lines.
+pub(crate) fn shine(much: f32) -> Vec<f32> {
+    static BENDS: OnceLock<Vec<f32>> = OnceLock::new();
+    let bends = BENDS.get_or_init(|| (0..ALL).map(|k| {
+        if let Some(d) = DRAWN.iter().find(|d| d.was == k) {
+            return d.light;
+        }
+        let p = line(&LOCKS[k], &AS_DRAWN);
+        let t = |i: usize| i as f32 / (ALONG - 1) as f32;
+        let turn = |i: usize| (p[i + 3] - p[i]).normalize_or_zero().distance((p[i] - p[i - 3]).normalize_or_zero()) * (0.35 + out(p[i]).y.max(0.0));
+        let all = ALONG / 4..ALONG * 5 / 8;
+        let sum: f32 = all.clone().map(|i| turn(i).powi(3)).sum();
+        // Between where it bends, by how much.
+        all.map(|i| t(i) * turn(i).powi(3)).sum::<f32>() / sum.max(1e-6)
+    }).collect());
+    let rand = |k: usize, n: u32| crate::hairdo::hash(k as u32 * 31 + n, 77);
+    let bell = |x: f32| (-x * x).exp();
+    (0..N * N).map(|i| {
+        let (k, t, round) = lock_at(i % N, i / N, true);
+        let across = round - 0.25 - if round > 0.75 { 1.0 } else { 0.0 };
+        // It isn't straight over the lock, but further along on some strands.
+        let at = bends[k] + 0.035 * (across * 23.0 + k as f32).sin() + 0.02 * (across * 61.0 + k as f32 * 2.0).sin();
+        let light = 1.7 * bell((t - at) / 0.12) * bell((across - 0.02) / 0.15);
+        let dark = 0.5 * smooth(0.24, 0.0, t) + 0.45 * smooth(0.78, 1.0, t);
+        let lines: f32 = (0..4).map(|n| {
+            let c = (rand(k, n) - 0.5) * 0.46 + 0.025 * (t * 7.0 + rand(k, n + 8) * 6.0).sin();
+            let (from, long) = (0.08 + 0.6 * rand(k, n + 16), 0.12 + 0.16 * rand(k, n + 24));
+            let there = smooth(from, from + 0.04, t) * smooth(from + long, from + long - 0.05, t) * smooth(0.0, 0.02, (t - from - long * 0.55).abs() - 0.008);
+            bell((across - c) / 0.013) * there * if n % 2 == 0 { 0.8 } else { -0.6 }
+        }).sum();
+        (1.0 + much * (light - dark + lines)).max(0.05)
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where lock `k`'s end is in the picture the varied front was drawn from.
+    fn end(m: &Made, k: usize) -> [f32; 2] {
+        on_drawing(m.at[k * ((ALONG - 1) * ROUND + 1) + (ALONG - 1) * ROUND])
+    }
+
+    /// With all the variety there is, each end of the front is where it was drawn, and what
+    /// lies behind leaves the gaps between them and the notch in the outline free.
+    #[test]
+    fn a_varied_front_ends_where_it_was_drawn() {
+        let m = made(&AS_DRAWN);
+        for (k, to) in [(0, [0.57, 0.1]), (8, [0.83, -1.45]), (9, [1.2, -1.3]), (2, [1.6, -0.9]), (14, [1.85, -0.25])] {
+            let at = end(&m, k);
+            assert!((at[0] - to[0]).hypot(at[1] - to[1]) < 0.15, "lock {k} ends at {at:?}, not {to:?}");
+        }
+        let places: Vec<[f32; 2]> = m.at.iter().map(|p| on_drawing(*p)).collect();
+        // Nothing in the gap to the outer flick, nor over the notch.
+        let there = |x: [f32; 2], y: [f32; 2]| places.iter().filter(|p| (x[0]..x[1]).contains(&p[0]) && (y[0]..y[1]).contains(&p[1])).count();
+        assert_eq!((there([1.72, 1.86], [0.1, 0.2]), there([0.98, 1.3], [1.95, 3.0])), (0, 0));
+        let top = places.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        assert!(top[0].abs() < 0.3 && (2.2..2.6).contains(&top[1]), "{top:?}");
+    }
+
+    /// With none it is what it was before there was any, and a little moves it only a little.
+    #[test]
+    fn a_varied_front_grows_from_the_one_before() {
+        let with = |variety: f32| made(&Shape { apart: 0.5, variety, ..Shape::default() });
+        let (was, little) = (with(0.0), with(0.001));
+        assert_eq!(was.at.len(), LOCKS.len() * ((ALONG - 1) * ROUND + 1));
+        assert_eq!(little.at.len(), ALL * ((ALONG - 1) * ROUND + 1));
+        assert!(was.at.iter().zip(&little.at).all(|(a, b)| a.distance(*b) < 0.02));
+    }
 }

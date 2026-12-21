@@ -346,7 +346,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 5]>,
+    drawn: Option<[f32; 6]>,
     /// What each thing Wundur makes was last painted for.
     finished: Vec<Option<Finished>>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
@@ -442,8 +442,8 @@ impl Human {
         if settings == self.settings {
             return false;
         }
-        // The undercut in separate locks is another mesh.
-        let apart = |s: &Settings| s.of("lock_separation") > 0.0;
+        // The undercut in separate locks is another mesh, and with a varied front one more.
+        let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0);
         let other = apart(&settings) != apart(&self.settings) && self.wears_undercut();
         self.settings = settings;
         if other {
@@ -802,8 +802,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).min(1.0);
         let strands = self.worn.iter().map(|p| p.strands).fold(0.0, f32::max);
         let soft = self.settings.of("brow_soft");
-        let now = [drawn.0, drawn.1, lashes, strands, soft];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 5]) {
+        let variety = self.worn.iter().map(|p| p.styled.hair.variety).fold(0.0, f32::max);
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 6]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
                 let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
@@ -1383,7 +1384,9 @@ mod tests {
                     };
                     let worn = |h: &Human| h.model.meshes[0].prims[OWN..].iter().flat_map(|p| p.positions.clone()).collect::<Vec<Vec3>>();
                     let pictures = |h: &mut Human| { h.paint(); h.model.images.iter().flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>() };
-                    let (mut to, mut was) = (on(s), on(d));
+                    // The front varies in separate locks only.
+                    let apart = |s: Settings| if sl.id == "front_variety" { s.with("lock_separation", 0.5) } else { s };
+                    let (mut to, mut was) = (on(apart(s)), on(apart(d)));
                     assert!(worn(&to) != worn(&was) || pictures(&mut to) != pictures(&mut was), "{} at {at}", sl.id);
                     continue;
                 }

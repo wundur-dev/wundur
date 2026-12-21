@@ -413,7 +413,7 @@ pub(crate) struct Piece {
     /// For that: what it is made of.
     pub(crate) finish: Option<Finish>,
     /// For hair and brows: how its places were last laid, and what they were at first.
-    styled: Styled,
+    pub(crate) styled: Styled,
     first: Vec<Vec3>,
     /// For hair: how far off the skin its places were made, and the middles of its triangles.
     clear: OnceLock<(Vec<f32>, Vec<f32>)>,
@@ -443,7 +443,7 @@ impl Piece {
             return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0 };
         }
         if item.is_made() {
-            let shape = crate::hairdo::Shape { apart: if item.is_undercut() { to.hair.apart } else { 0.0 }, ..Default::default() };
+            let shape = crate::hairdo::Shape { apart: if item.is_undercut() { to.hair.apart } else { 0.0 }, variety: if item.is_undercut() { to.hair.variety } else { 0.0 }, ..Default::default() };
             let made = if item.is_undercut() { crate::hairdo::mesh(&shape) } else { std::borrow::Cow::Borrowed(crate::brows::drawn()) };
             let places = if shape.apart > 0.0 { on_skull(&made.at) } else { on_head(&made.at) };
             let styled = Styled { hair: shape, ..Default::default() };
@@ -944,9 +944,13 @@ impl Piece {
             return from;
         }
         let (w, h, mut px) = from.levels.into_iter().next().unwrap();
-        let at = if self.styled.hair.apart > 0.0 { crate::locks::strands() } else { self.across(w as usize) };
-        for (p, (across, along)) in px.as_chunks_mut::<4>().0.iter_mut().zip(at) {
-            let k = crate::hairdo::strand(across, along, self.strands) / self.room();
+        let at = if self.styled.hair.apart > 0.0 { crate::locks::strands(self.styled.hair.variety) } else { self.across(w as usize) };
+        // A varied front has them painted another way, and the rest of the hair with it.
+        let variety = self.styled.hair.variety;
+        let shine = if variety > 0.0 { crate::locks::shine(self.strands) } else { vec![] };
+        for (i, (p, (across, along))) in px.as_chunks_mut::<4>().0.iter_mut().zip(at).enumerate() {
+            let k = crate::hairdo::strand(across, along, self.strands);
+            let k = shine.get(i).map_or(k, |to| k + (to - k) * variety) / self.room();
             (0..3).for_each(|c| p[c] = (p[c] as f32 * k).min(255.0) as u8);
         }
         Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
@@ -969,7 +973,7 @@ impl Piece {
 
     pub(crate) fn picture(&self) -> Texture {
         if self.item.is_undercut() && self.styled.hair.apart > 0.0 {
-            return Texture::new(crate::locks::picture());
+            return Texture::new(crate::locks::picture(self.styled.hair.variety));
         }
         if self.item.is_made() {
             return Texture::new(if self.item.is_undercut() { crate::hairdo::picture() } else { crate::brows::picture(if self.styled.brows.soft > 0.0 { 256 } else { 16 }) });
