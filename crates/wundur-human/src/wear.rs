@@ -82,7 +82,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut"), own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
+        [own("hair", "base_undercut", "Undercut"), own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")].into_iter().chain(items).collect()
     })
 }
 
@@ -223,6 +223,48 @@ impl Under {
     /// [`Under::push`] for what may be near something it is nowhere inside of.
     pub(crate) fn push_close(&self, p: Vec3, off: f32, within: f32) -> Option<Vec3> {
         self.nearest(p).filter(|n| n.0 < within && n.2 < off).map(|(_, n, there)| n * (off - there))
+    }
+
+    /// What of `at` (with its triangles `tris`) lies over it or comes through it, close by,
+    /// moved in under it by `gap`; those round them go a little way in too, so that no triangle
+    /// between stands out. Not what is beside it, past its edge. How many were moved.
+    pub(crate) fn press(&self, at: &mut [Vec3], tris: &[u32], gap: f32) -> usize {
+        const REACH: f32 = 0.025;
+        let mut push: Vec<Vec3> = at.iter().map(|p| {
+            let c = self.cell(*p);
+            let run = |k: usize| (c[k] - 1).max(0) as usize..(c[k] + 2).clamp(0, self.size[k] as i32) as usize;
+            let (x, mut best) = (run(0), (REACH * REACH, Vec3::ZERO, Vec3::ZERO));
+            if x.is_empty() {
+                return Vec3::ZERO;
+            }
+            for y in run(1) {
+                for z in run(2) {
+                    let (a, b) = (self.starts[self.index([x.start, y, z])], self.starts[self.index([x.end - 1, y, z]) + 1]);
+                    for (q, n) in &self.sorted[a as usize..b as usize] {
+                        if q.distance_squared(*p) < best.0 {
+                            best = (q.distance_squared(*p), *q, *n);
+                        }
+                    }
+                }
+            }
+            let out = (*p - best.1).dot(best.2);
+            let aside = (*p - best.1 - best.2 * out).length();
+            if best.2 != Vec3::ZERO && out > -gap && aside < 0.006 { -best.2 * (out + gap) } else { Vec3::ZERO }
+        }).collect();
+        let moved = push.iter().filter(|p| **p != Vec3::ZERO).count();
+        for _ in 0..3 {
+            let was = push.clone();
+            for t in tris.as_chunks::<3>().0 {
+                for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)] {
+                    let (a, b) = (t[a] as usize, t[b] as usize);
+                    if (was[b] * 0.7).length_squared() > push[a].length_squared() {
+                        push[a] = was[b] * 0.7;
+                    }
+                }
+            }
+        }
+        at.iter_mut().zip(push).for_each(|(p, d)| *p += d);
+        moved
     }
 
     /// How `p` is to move to be `off` outside it, if it isn't.
@@ -637,7 +679,7 @@ impl Piece {
 
     /// Whether it is worn over `other` where both cover the body: tops over bottoms; of
     /// trousers and boots, the one further from the leg.
-    fn over(&self, other: &Piece, bodies: usize) -> bool {
+    pub(crate) fn over(&self, other: &Piece, bodies: usize) -> bool {
         let rank = |p: &Piece| match p.slot() {
             "top" => 2,
             "bottom" | "whole" | "shoes" => 1,
@@ -1524,7 +1566,10 @@ mod tests {
             if i.is_cut() {
                 for (name, _, material) in crate::Fabric::ALL {
                     let [pic, _] = p.finished(&Finish { material, ..Default::default() }, 0.0);
-                    let px = pic.levels[0].2.as_chunks::<4>().0;
+                    let (w, _, px) = &pic.levels[0];
+                    // Not a boot's sole, which is rubber, at the top of its picture.
+                    let sole = if i.slot == "shoes" { ((crate::tailor::PICTURE - crate::tailor::SOLES + 0.01) / crate::tailor::PICTURE * *w as f32) as usize * *w as usize } else { 0 };
+                    let px = &px.as_chunks::<4>().0[sole..];
                     let mean = px.iter().map(|p| p[0] as f32).sum::<f32>() / px.len() as f32;
                     assert!((mean - 110.0).abs() < 8.0, "{} of {name} shows {mean}", i.id);
                 }

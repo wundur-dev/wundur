@@ -134,7 +134,12 @@ const SECOND: usize = 100;
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 10] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "pattern_scale", "worn"];
+const SITS: [&str; 12] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "sole", "toe", "pattern_scale", "worn"];
+
+/// Whether what is in a slot can have sliders for how it sits: shoes when Wundur cuts them.
+fn sits_in(slot: &str) -> bool {
+    has_fit(slot) || slot == "shoes"
+}
 
 fn sits(wear: &Wear, slot: &str, name: &str) -> f32 {
     wear.sits(slot).iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
@@ -402,7 +407,7 @@ impl CharacterView {
                 state
             })
             .collect();
-        let fits = (SLOTS.iter().map(|s| s.0).filter(|s| has_fit(s)).flat_map(|s| SITS.map(|n| (s, n))))
+        let fits = (SLOTS.iter().map(|s| s.0).filter(|s| sits_in(s)).flat_map(|s| SITS.map(|n| (s, n))))
             .map(|(slot, name)| {
                 let at = sits(&doc.wear, slot, name);
                 let state = cx.new(|_| SliderState::new().min(if name == "worn" { 0.0 } else { -1.0 }).max(1.0).step(0.01).default_value(at));
@@ -1892,7 +1897,7 @@ impl CharacterView {
                 } else if let Some(i) = SLOTS.iter().position(|s| s.0 == self.outfit) {
                     rows.push(self.heading("Item and colour", cx));
                     rows.push(self.slot_row(i, cx).into_any_element());
-                    if has_fit(self.outfit) && self.doc.wear.get(self.outfit).is_some_and(|w| item(self.outfit, &w.id).is_some()) {
+                    if sits_in(self.outfit) && self.doc.wear.get(self.outfit).is_some_and(|w| item(self.outfit, &w.id).is_some()) {
                         rows.extend(self.fit_rows(SLOTS[i].0, cx));
                     }
                 }
@@ -2000,11 +2005,13 @@ impl CharacterView {
             Button::new(format!("cv-pattern-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.pattern == *p).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.pattern = *p, window, cx)))
         });
         rows.push(row("Pattern").children(patterns).into_any_element());
-        if f.pattern != Pattern::Solid
+        // A boot's sole has the pattern's other colour, whatever the pattern.
+        let soled = slot == "shoes";
+        if (f.pattern != Pattern::Solid || soled)
             && let Some((_, state)) = self.seconds.iter().find(|s| SLOTS[s.0].0 == slot)
         {
-            let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The pattern's other colour");
-            rows.push(row("Other colour").child(picker).into_any_element());
+            let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label(if soled { "The sole's colour" } else { "The pattern's other colour" });
+            rows.push(row(if soled { "Sole colour" } else { "Other colour" }).child(picker).into_any_element());
         }
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.

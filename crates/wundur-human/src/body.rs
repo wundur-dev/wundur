@@ -617,7 +617,18 @@ impl Human {
             figure = Some(Figure::new(&self.bare, self.ways_out()));
         }
         let mut order: Vec<usize> = (0..self.worn.len()).collect();
-        order.sort_by_key(|i| match self.worn[*i].slot() { "top" => 1, "outer" => 2, _ => 0 });
+        order.sort_by_key(|i| match self.worn[*i].slot() { "shoes" => -1, "top" => 1, "outer" => 2, _ => 0 });
+        // Trousers and shoes: which is over the other, and the shoes' outside.
+        let shoes = self.worn.iter().position(|p| p.slot() == "shoes");
+        let bottom = self.worn.iter().position(|p| matches!(p.slot(), "bottom" | "whole"));
+        let into = match (shoes, bottom) {
+            (Some(s), Some(b)) => Some(match self.worn[b].cut {
+                Some(c) => c.boots,
+                None => self.worn[s].over(&self.worn[b], self.bare.len()),
+            }),
+            _ => None,
+        };
+        let (mut boot, mut in_legs) = (None, None);
         // A shirt is drawn in under a jacket that is closer than it.
         let over = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.cut);
         // Those that aren't yet in what the next is cut over.
@@ -648,7 +659,9 @@ impl Human {
                 }
                 p.sew(f, &under, tucked, tuck.as_ref().filter(|_| p.slot() == "top"), prim);
                 p.cut = Some(cut);
-                if !tucked && p.slot() != "outer" {
+                // Trousers over boots are cut round them, whatever is tucked; not those that go in.
+                let round = if p.slot() == "shoes" { into != Some(true) } else { !tucked && p.slot() != "outer" };
+                if round {
                     f.add(prim.indices.as_chunks::<3>().0.split_at(p.sewn.as_ref().unwrap().outer).0, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
                 }
             } else {
@@ -658,6 +671,34 @@ impl Human {
                 }
                 p.fit(&self.bare, SCALE, &under, prim);
                 p.sits = sits;
+            }
+            if p.slot() == "shoes" && into.is_some() {
+                let n = prim.normals.as_ref().unwrap();
+                // Its outside: what is folded in faces the other way.
+                let outer = p.sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
+                let tris = prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i])));
+                let mut of = Under::default();
+                if into == Some(true) {
+                    of.add(tris);
+                } else {
+                    // Trousers over them are cut round them.
+                    under.add(tris);
+                }
+                boot = Some((i, of));
+            }
+            if matches!(p.slot(), "bottom" | "whole") && let Some((s, of)) = &boot {
+                if into == Some(true) {
+                    // In the boots, out of sight.
+                    let tris = prim.indices.clone();
+                    of.press(&mut prim.positions, &tris, 0.002);
+                } else {
+                    // Over them: what of them still comes through goes in.
+                    let n = prim.normals.as_ref().unwrap();
+                    let mut legs = Under::default();
+                    let outer = p.sewn.as_ref().map_or(prim.indices.len() / 3, |g| g.outer);
+                    legs.add(prim.indices.as_chunks::<3>().0[..outer].iter().map(|t| t.map(|i| i as usize)).map(|t| (t.map(|i| prim.positions[i]), t.map(|i| n[i]))));
+                    in_legs = Some((*s, legs));
+                }
             }
             if over.is_some() && matches!(p.slot(), "top" | "bottom" | "whole") {
                 left.push((i, p.cut.is_some() && !tucked, p.slot() == "bottom" && !tucked));
@@ -677,6 +718,16 @@ impl Human {
                 let shut = (-self.settings.of("eye_open")).max(0.0);
                 prim.positions.iter_mut().for_each(|q| q.z -= shut * 0.0016);
             }
+        }
+        if let Some((s, legs)) = in_legs {
+            let shoe = &mut self.model.meshes[0].prims[own + s];
+            let tris = shoe.indices.clone();
+            // Well in, to stay in as the foot bends.
+            legs.press(&mut shoe.positions, &tris, 0.006);
+        }
+        if let (Some(s), Some(b), Some(inside)) = (shoes, bottom, into) {
+            let [shoe, legs] = self.model.meshes[0].prims.get_disjoint_mut([own + s, own + b]).expect("shoes and trousers apart");
+            follow(legs, shoe, inside);
         }
         self.waist = tuck.map(|t| (t.rim, t.deep));
         self.leave_out();
@@ -702,6 +753,8 @@ impl Human {
             // Its hem is level.
             prim.positions.iter().zip(&part).zip(&mut gone).for_each(|((p, k), gone)| *gone |= deep(*p, k[0]) < 0.0 && p.y > low + 0.012);
             prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|v| gone[*v as usize])).flatten().copied().collect();
+            // And what still stands out through it goes in under it.
+            g.press_in(&mut prim.positions, &part, &prim.indices.clone());
         }
     }
 
@@ -1252,6 +1305,35 @@ fn filled(body: &Body) -> Vec<(usize, Vec<(usize, f32)>)> {
     (0..n).map(|i| (body.flat[i], round.iter().enumerate().map(|(k, v)| (*v, (m[i][n + k] / m[i][i]) as f32)).filter(|x| x.1.abs() > 1e-5).collect())).collect()
 }
 
+/// What of trousers is in shoes, or lies over their tops, goes with them as the foot bends,
+/// and less so going up: else a boot's front comes out through the cloth, or the cloth out
+/// through the boot.
+fn follow(legs: &mut Prim, shoe: &Prim, inside: bool) {
+    let (Some(sj), Some(sw)) = (shoe.joints.as_ref(), shoe.weights.as_ref()) else { return };
+    let (Some(lj), Some(lw)) = (legs.joints.as_mut(), legs.weights.as_mut()) else { return };
+    let fade = |lo: f32, hi: f32, x: f32| { let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) };
+    for side in [1.0f32, -1.0] {
+        let of: Vec<usize> = (0..shoe.positions.len()).filter(|v| shoe.positions[*v].x * side > 0.0).collect();
+        let Some(top) = of.iter().map(|v| shoe.positions[*v].y).reduce(f32::max) else { continue };
+        for (v, p) in legs.positions.iter().enumerate().filter(|x| x.1.x * side > 0.0 && x.1.y < top + 0.05) {
+            let (far, q) = of.iter().map(|q| (shoe.positions[*q].distance_squared(*p), *q)).fold((f32::MAX, 0), |a, b| if b.0 < a.0 { b } else { a });
+            let much = if inside { fade(top - 0.02, top + 0.02, p.y) } else { fade(top - 0.015, top + 0.04, p.y) * fade(0.02, 0.05, far.sqrt()) };
+            if much <= 0.0 {
+                continue;
+            }
+            let mut held: Vec<(u16, f32)> = vec![];
+            let mut add = |j: u16, w: f32| match held.iter_mut().find(|h| h.0 == j) { Some(h) => h.1 += w, None => held.push((j, w)) };
+            (0..4).for_each(|k| add(lj[v][k], lw[v][k] * (1.0 - much)));
+            (0..4).for_each(|k| add(sj[q][k], sw[q][k] * much));
+            held.sort_by(|a, b| b.1.total_cmp(&a.1));
+            held.resize(4, (0, 0.0));
+            let sum: f32 = held.iter().map(|h| h.1).sum();
+            lj[v] = std::array::from_fn(|k| held[k].0);
+            lw[v] = Vec4::from_array(std::array::from_fn(|k| held[k].1 / sum.max(1e-6)));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1540,3 +1622,4 @@ mod tests {
         }
     }
 }
+

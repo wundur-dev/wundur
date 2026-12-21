@@ -532,12 +532,18 @@ pub struct Cut {
     pub leg: f32,
     /// Of what goes under the clothes: small to full.
     pub size: f32,
+    /// Of boots: how thick the sole is, thin to chunky.
+    pub sole: f32,
+    /// Of boots: the toe, round to square.
+    pub toe: f32,
     /// A collar that folds over the neckline.
     pub collar: bool,
     /// Sleeves end in a cuff, and legs are turned up.
     pub cuff: bool,
     /// A top goes inside the bottom, when there is one, and is as long as that needs.
     pub tucked: bool,
+    /// Trousers go into boots, not over them.
+    pub boots: bool,
     /// A jacket worn open.
     pub open: bool,
     /// A hood, lying down the back.
@@ -556,6 +562,7 @@ impl Cut {
             "base_hoodie" => Some(Cut { sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
             "base_under_top" => Some(Cut { length: -0.75, ..Default::default() }),
             "base_under_bottom" => Some(Cut { size: -0.5, ..Default::default() }),
+            "base_boots" => Some(Cut { length: -0.4, sole: 0.3, ..Default::default() }),
             _ => None,
         }
     }
@@ -567,6 +574,7 @@ impl Cut {
             "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs")],
             "base_under_top" => &[("size", "Small / full"), ("length", "Short / long")],
             "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
+            "base_boots" => &[("fit", "Tight / roomy"), ("length", "Low / high shaft"), ("sole", "Thin / chunky sole"), ("toe", "Round / square toe")],
             _ => &[],
         }
     }
@@ -575,7 +583,7 @@ impl Cut {
     pub fn switches(id: &str) -> &'static [(&'static str, &'static str)] {
         match id {
             "base_top" => &[("collar", "Collar"), ("cuff", "Cuffs"), ("tucked", "Tucked in")],
-            "base_bottom" => &[("cuff", "Turned up")],
+            "base_bottom" => &[("cuff", "Turned up"), ("boots", "Into boots")],
             "base_jacket" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Ribbed cuffs and hem")],
             "base_overshirt" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Cuffs")],
             "base_hoodie" => &[("open", "Open"), ("hood", "Hood"), ("cuff", "Ribbed cuffs and hem")],
@@ -604,6 +612,7 @@ impl Cut {
             "collar" => self.collar,
             "cuff" => self.cuff,
             "tucked" => self.tucked,
+            "boots" => self.boots,
             _ => false,
         }
     }
@@ -613,6 +622,7 @@ impl Cut {
             "collar" => self.collar = on,
             "cuff" => self.cuff = on,
             "tucked" => self.tucked = on,
+            "boots" => self.boots = on,
             "open" => self.open = on,
             "hood" => self.hood = on,
             _ => return false,
@@ -628,6 +638,8 @@ impl Cut {
             "rise" => self.rise,
             "leg" => self.leg,
             "size" => self.size,
+            "sole" => self.sole,
+            "toe" => self.toe,
             _ => return None,
         })
     }
@@ -640,6 +652,8 @@ impl Cut {
             "rise" => &mut self.rise,
             "leg" => &mut self.leg,
             "size" => &mut self.size,
+            "sole" => &mut self.sole,
+            "toe" => &mut self.toe,
             _ => return false,
         };
         if value.is_finite() {
@@ -721,6 +735,7 @@ impl Finish {
     pub fn usual(id: &str) -> Finish {
         let material = match id {
             "base_jacket" => Fabric::Shell,
+            "base_boots" => Fabric::Leather,
             "base_overshirt" => Fabric::Canvas,
             _ => Fabric::Cotton,
         };
@@ -799,11 +814,17 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    sole: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    toe: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     collar: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cuff: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tucked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boots: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -838,13 +859,13 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("sole", self.sole), ("toe", self.toe)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
         }
         c.neck = self.neck.unwrap_or_default();
-        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("open", self.open), ("hood", self.hood)] {
+        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood)] {
             // Only what there is on this.
             if let Some(on) = on.filter(|_| Cut::switches(&self.id).iter().any(|s| s.0 == name)) {
                 c.switch(name, on);
@@ -966,10 +987,10 @@ impl Wear {
         let Some(usual) = Cut::usual(&p.id) else { return };
         let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
-        (p.length, p.sleeve, p.rise, p.leg, p.size) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"));
+        (p.length, p.sleeve, p.rise, p.leg, p.size, p.sole, p.toe) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"), of("sole"), of("toe"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
         let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name) != usual.has(name)).then(|| cut.has(name));
-        (p.collar, p.cuff, p.tucked, p.open, p.hood) = (has("collar"), has("cuff"), has("tucked"), has("open"), has("hood"));
+        (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"));
         p.front = Some(cut.front).filter(|f| *f != usual.front && Cut::has_front(&p.id));
     }
 
@@ -992,7 +1013,8 @@ impl Wear {
 
     /// How what is in a slot sits, whoever cut it: each control's name, its words and its value.
     pub fn sits(&self, slot: &str) -> Vec<(&'static str, &'static str, f32)> {
-        let Some(w) = self.get(slot).filter(|w| has_fit(w.slot)) else { return vec![] };
+        // Shoes only when Wundur cut them.
+        let Some(w) = self.get(slot).filter(|w| has_fit(w.slot) || w.cut.is_some()) else { return vec![] };
         match w.cut {
             Some(c) => {
                 let cut = Cut::controls(&w.id).iter().map(|(n, label)| (*n, *label, c.get(n).unwrap_or(0.0)));
@@ -1209,6 +1231,21 @@ mod tests {
         let mut w = Wear::default().with("top", "base_top");
         w.recut("top", Cut { tucked: true, ..usual("base_top") });
         assert!(!w.tucked() && w.with("bottom", "base_bottom").tucked());
+    }
+
+    #[test]
+    fn boots_keep_their_cut_and_trousers_go_into_them() {
+        let text = r##"{"format":"wundur-character","version":1,"wear":{"shoes":{"id":"base_boots","sole":0.8,"toe":-0.5,"pattern_color":"#a06a3a"},"bottom":{"id":"base_bottom","boots":true}}}"##;
+        let mut d = CharacterDoc::parse(text).unwrap();
+        let boots = d.wear.get("shoes").unwrap();
+        assert_eq!(boots.cut, Some(Cut { sole: 0.8, toe: -0.5, ..Cut::usual("base_boots").unwrap() }));
+        assert_eq!(boots.finish.unwrap().material, Fabric::Leather);
+        assert!(d.wear.get("bottom").unwrap().cut.unwrap().boots);
+        assert_eq!(CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        // Shoes Wundur cuts have sliders; others none.
+        assert!(d.wear.sits("shoes").iter().any(|s| s.0 == "sole") && d.wear.sit("shoes", "length", 1.0));
+        assert!(serde_json::to_string(&d.wear).unwrap().contains(r#""length":1.0"#));
+        assert!(Wear::default().with("shoes", "shoes01").sits("shoes").is_empty());
     }
 
     #[test]

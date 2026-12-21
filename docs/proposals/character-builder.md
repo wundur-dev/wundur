@@ -237,7 +237,22 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
     `measure_jackets` prints it for heavy and slim bodies and over every top there is. Community tops
     show a few millimetres in places; a polo's own collar and a hooded sweater's hood do more.
 - With everything on, a garment is up to 5,300 triangles (a long overshirt with buttons).
-- Not yet: shoes, logos and tattoos. Sleeves hung wide flare when arms go up:
+- `shoes`: `base_boots` (added 2026-12-21), flat ankle boots cut round the feet as they are: rings
+  round the foot by height (each takes in all of the foot above it, to the ankle, as a last does), a
+  box over the toes, a shaft that goes up as a tube, and a flat rubber sole under a welt. Sliders:
+  `fit`, `length` (just over the ankle to mid-calf), `sole` (thin to chunky; it lifts the body by its
+  thickness, as any shoe's lowest point does) and `toe` (rounder than the foot, as it is, or
+  square). Leather unless chosen; the sole is `pattern_color`, nearly black unless given.
+  - Trousers and shoes: Wundur's trousers go over shoes, cut round boots, or into them with
+    `boots: true`. The layer beneath is pressed in under the other, against its outside only (what
+    is folded in at a hem faces the other way and pushed shoes out), and what of the trousers is in
+    a shoe or lies over its top moves as the shoe does, so a bending foot doesn't push one through
+    the other. `nothing_comes_through_shoes_as_they_move` checks ours and three community pairs,
+    either way: 3 mm at most, a toe under a hem sitting down.
+  - A trouser waistband can stand further out than the shirt a close jacket was cut over: what of
+    a top or a bottom still lies outside the jacket is pressed in under it
+    (`nothing_stands_out_of_a_jacket_at_rest`).
+- Not yet: logos and tattoos. Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
 
 ### What they are made of
