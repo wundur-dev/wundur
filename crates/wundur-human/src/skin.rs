@@ -40,7 +40,7 @@ pub struct Look {
     /// What is worn under the clothes, above and below.
     under: [Option<Layer>; 2],
     /// Hair painted on the scalp, in its colour: stubble where it is shaved.
-    pub scalp: Option<[u8; 3]>,
+    pub scalp: Option<([u8; 3], f32, crate::hairdo::Shape)>,
 }
 
 impl Look {

@@ -77,6 +77,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Speaking a message (src/voice.rs): Apple's speech recognition on the microphone's audio.
 objc2-speech = "0.3"
 objc2-avf-audio = "0.3"
+# Finding a face's marks in a picture (src/face_finder.rs): Apple's Vision, on this machine.
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNDetectFaceLandmarksRequest", "VNFaceLandmarks", "VNObservation", "VNRequest", "VNRequestHandler", "VNTypes", "VNFaceObservationAccepting", "VNDetectFaceRectanglesRequest", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 block2 = "0.6"
 raw-window-handle = "0.6"
 

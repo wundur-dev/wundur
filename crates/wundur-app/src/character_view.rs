@@ -35,6 +35,9 @@ use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{look_of, renderer, saved_look, thousands};
 use crate::panels::{LIST_SMALL, section_header};
 
+mod matching;
+use matching::{FaceAt, on_view};
+
 /// Whether `path` is a character file.
 pub fn is_character(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase().ends_with(".character.json"))
@@ -72,6 +75,8 @@ struct Frame {
     orbit: Option<Orbit>,
     /// Where it is framed from, then.
     from: (f32, f32),
+    /// From far off through a long lens, as the pictures faces are matched to are drawn.
+    long: bool,
     /// What the camera goes along with.
     part: Part,
     look: Look,
@@ -87,7 +92,7 @@ enum Ask {
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion> },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>> },
     Clips(Result<Vec<(String, f32)>, String>),
 }
 
@@ -268,6 +273,8 @@ pub struct CharacterView {
     /// The last frame's.
     motion: Option<Motion>,
     grip: Option<Grip>,
+    /// Matching a picture, and shaping by hand.
+    matching: matching::State,
     orbit: Option<Orbit>,
     /// Where the body is framed from, while `orbit` is none.
     from: (f32, f32),
@@ -298,6 +305,9 @@ pub struct CharacterView {
     _draw: Task<()>,
     _subs: Vec<Subscription>,
 }
+
+/// How many times further off the camera is for a long lens.
+const LONG: f32 = 8.0;
 
 /// The drawing thread: it ends when the view (the only asker) is gone.
 fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
@@ -349,15 +359,22 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         if clip.is_some() {
             seen.target += f.part.moved(human, &scene);
         }
-        let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera: seen.camera() });
-        let mut img = r.render(&human.model, &scene, &seen.camera(), &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
+        let mut camera = seen.camera();
+        if f.long {
+            let wide = (camera.fov * 0.5).tan();
+            camera.fov = 2.0 * (wide / LONG).atan();
+            camera.eye = camera.target + (camera.eye - camera.target) * LONG;
+        }
+        let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera });
+        let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils() }));
+        let mut img = r.render(&human.model, &scene, &camera, &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         // gpui keeps images as BGRA.
         for p in img.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face }).is_err() {
             return;
         }
     }
@@ -453,6 +470,7 @@ impl CharacterView {
             v.time = x.end() * v.clip_len();
             v.request(cx);
         }));
+        let matching = matching::State::new(&mut subs, window, cx);
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
         // Not in tests: gpui's test scheduler refuses to be woken from another thread. `draw`
@@ -499,6 +517,7 @@ impl CharacterView {
             fit: true,
             motion: None,
             grip: None,
+            matching,
             orbit: None,
             from: HOME,
             part: Part::Body,
@@ -512,7 +531,7 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).collect(),
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE]).collect(),
             note: None,
             with_clips: true,
             exporting: false,
@@ -521,6 +540,10 @@ impl CharacterView {
             _subs: subs,
             path,
         };
+        if v.doc.picture.is_none() {
+            v.folded.push(matching::MATCH);
+        }
+        v.load_picture(cx);
         v.read_clips();
         v.show_colors(None, window, cx);
         v
@@ -700,6 +723,11 @@ impl CharacterView {
         }
         self.show_colors(None, window, cx);
         self.show_fits(window, cx);
+        self.show_shape(window, cx);
+        if self.doc.picture.is_some() && old.picture.is_none() {
+            self.folded.retain(|g| *g != matching::MATCH);
+        }
+        self.load_picture(cx);
         if self.doc.clips != old.clips {
             (self.clips, self.clip) = (Clips::built_in().list(), None);
             self.pause(cx);
@@ -913,13 +941,8 @@ impl CharacterView {
     /// Where a hand is in the view, from its top left; only while it can be taken hold of.
     fn hand_at(&self, side: usize) -> Option<Point<Pixels>> {
         let m = self.motion.as_ref().filter(|m| Some(m.clip) == self.clip && m.fitted.is_some() && !self.playing)?;
-        let (w, h) = (self.size.0 as f32 / self.scale.max(0.1), self.size.1 as f32 / self.scale.max(0.1));
-        let (fwd, right, up) = axes(&m.camera);
-        let to = m.held.hands[side] - m.camera.eye;
-        let deep = to.dot(fwd);
-        let k = h * 0.5 / (m.camera.fov * 0.5).tan() / deep;
-        let (x, y) = (w * 0.5 + to.dot(right) * k, h * 0.5 - to.dot(up) * k);
-        (deep > 0.01 && (0.0..w).contains(&x) && (0.0..h).contains(&y)).then(|| point(px(x), px(y)))
+        let (w, h) = self.view_size();
+        on_view(&m.camera, m.held.hands[side], (w, h)).filter(|p| (px(0.)..px(w)).contains(&p.x) && (px(0.)..px(h)).contains(&p.y))
     }
 
     fn take(&mut self, side: usize, from: Point<Pixels>, cx: &mut Context<Self>) {
@@ -962,13 +985,14 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion } => {
+            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face } => {
                 self.motion = motion;
+                self.matching.face = face;
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas: this window's too, which gpui
                     // passes over while it is being updated unless it is given.
@@ -1150,7 +1174,9 @@ impl CharacterView {
     /// `scroll <px>` (the panel), `clips <path>`, `clip <name>|rest`,
     /// `play`, `pause`, `time <seconds>`, `adapt on|off`, `touch left|right <place>|nothing|auto`,
     /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
-    /// `redo`, `save`, `state`.
+    /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
+    /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
+    /// `pull <handle> <px right> <px down>`.
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1229,6 +1255,11 @@ impl CharacterView {
                 None => return format!("no group {arg}"),
             },
             "panel" => return self.panel_text(),
+            "picture" | "match" | "over" | "handles" | "mark" | "shape" | "pull" => {
+                if let Err(e) = self.match_command(cmd, arg, window, cx) {
+                    return e;
+                }
+            }
             "style" => match STYLES.iter().find(|s| s.0.eq_ignore_ascii_case(arg)) {
                 Some(s) => self.change(CharacterDoc { settings: self.doc.settings.styled(s.1), ..self.doc.clone() }, window, cx),
                 None => return format!("no style {arg}"),
@@ -1543,6 +1574,8 @@ impl CharacterView {
             self.query.clear();
         }
         (self.tab, self.changed_only) = (tab, false);
+        // The picture beside the face comes and goes with its tab, and the lens with it.
+        self.request(cx);
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -1675,16 +1708,17 @@ impl CharacterView {
             "face_age" | "height" => "Held back: these are adults",
             "waist" => "Held back: no narrower on a body this thin",
             "legs" => "Held back by the height",
+            id if held && sections::place(id).is_some_and(|p| p.tab == Tab::Face) => &format!("Held at {}: any further, the face would cross itself", self.value_text(sl, limited(&self.doc.settings).settings.of(id), false)),
             _ => "Held back: it wouldn't fit this body",
         };
         let small = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground);
-        self.slider_row(sl.label, &self.sliders[i], self.value_text(sl, value, true), changed, cx).when(held, |d| d.child(small.child(why)))
+        self.slider_row(sl.label, &self.sliders[i], self.value_text(sl, value, true), changed, cx).when(held, |d| d.child(small.child(why.to_string())))
     }
 
     /// A group of sliders in a tab.
     fn section_rows(&self, sec: &'static Section, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let limits = limited(&self.doc.settings);
-        let eyes = sec.title == "Eyes and brows";
+        let eyes = sec.title == "Eyes";
         if !self.group(sec.title, sec.sliders.len() + usize::from(eyes), sec.sliders, rows, cx) {
             return;
         }
@@ -1839,6 +1873,12 @@ impl CharacterView {
                 if self.group("Hair, brows and lashes", hair.len(), &[], rows, cx) {
                     rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
                 }
+                for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Hair) {
+                    // The undercut's own, while it is worn.
+                    if sec.title != "Undercut" || self.doc.wear.get("hair").is_some_and(|w| w.id == "base_undercut") {
+                        self.section_rows(sec, rows, cx);
+                    }
+                }
                 self.credit_rows(rows, cx);
             }
             Tab::Outfit => {
@@ -1869,6 +1909,10 @@ impl CharacterView {
                 }
             }
             tab => {
+                if tab == Tab::Face {
+                    self.match_rows(rows, cx);
+                    self.shape_rows(rows, cx);
+                }
                 for sec in SECTIONS.iter().filter(|s| s.tab == tab && !s.sliders.is_empty()) {
                     self.section_rows(sec, rows, cx);
                 }
@@ -2126,6 +2170,9 @@ impl CharacterView {
         let me = cx.entity().downgrade();
         let frame = self.frame.clone();
         let narrow = self.narrow;
+        // The picture takes half of what is beside the sliders.
+        let beside = self.beside();
+        let shares = if beside && !self.matching.stacked { 2.0 } else { 1.0 };
         let canvas = canvas(
             move |bounds, window, cx| {
                 let s = window.scale_factor();
@@ -2133,9 +2180,15 @@ impl CharacterView {
                 let size = (dots(bounds.size.width), dots(bounds.size.height));
                 let me = me.clone();
                 // The whole tab's width, whichever way it is laid out now.
-                let tab = bounds.size.width + if narrow { px(0.) } else { PANEL };
+                let tab = bounds.size.width * shares + if narrow { px(0.) } else { PANEL };
                 cx.defer(move |cx| {
                     let _ = me.update(cx, |v, cx| {
+                        let tall = bounds.size.height * if beside && shares == 1.0 { 2.0 } else { 1.0 };
+                        let stacked = tall > bounds.size.width * shares;
+                        if beside && v.matching.stacked != stacked {
+                            v.matching.stacked = stacked;
+                            return cx.notify();
+                        }
                         if v.narrow != is_narrow(tab) {
                             v.narrow = is_narrow(tab);
                             return cx.notify();
@@ -2151,6 +2204,7 @@ impl CharacterView {
             },
         )
         .size_full();
+        let handles = self.handle_dots(cx);
         let press = |pan: bool| {
             cx.listener(move |v: &mut Self, e: &MouseDownEvent, window, cx| {
                 window.focus(&v.focus, cx);
@@ -2165,6 +2219,7 @@ impl CharacterView {
         let release = || {
             cx.listener(|v: &mut Self, _: &MouseUpEvent, _, cx| {
                 v.let_go_hand(cx);
+                v.let_go_handle(cx);
                 if v.drag.take().is_some() {
                     cx.notify();
                 }
@@ -2203,14 +2258,19 @@ impl CharacterView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .map(|d| if self.narrow { d.w_full() } else { d.h_full() })
+            .map(|d| if self.narrow || self.beside() && self.matching.stacked { d.w_full() } else { d.h_full() })
             .overflow_hidden()
             .cursor(if self.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .child(canvas)
+            .children(self.laid_over())
             .children(dots)
+            .children(handles)
             .on_mouse_down(MouseButton::Left, left)
             .on_mouse_down(MouseButton::Right, right)
-            .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
+                if v.pulling() {
+                    return if e.pressed_button.is_some() { v.drag_handle(e.position, window, cx) } else { v.let_go_handle(cx) };
+                }
                 if v.grip.is_some() {
                     return if e.pressed_button.is_some() { v.drag_hand(e.position, cx) } else { v.let_go_hand(cx) };
                 }
@@ -2293,7 +2353,8 @@ impl Render for CharacterView {
         let (bar, panel, stage) = (self.toolbar(cx), self.panel(cx), self.stage(cx));
         let body = div().flex_1().min_h_0().flex();
         let stage = stage.child(foot);
-        root.child(bar).child(if self.narrow { body.flex_col().child(stage).child(panel) } else { body.child(panel).child(stage) })
+        let seen = if self.beside() { div().flex_1().min_w_0().min_h_0().flex().when(self.matching.stacked, |d| d.flex_col()).child(self.picture_pane(cx)).child(stage).into_any_element() } else { stage.into_any_element() };
+        root.child(bar).child(if self.narrow { body.flex_col().child(seen).child(panel) } else { body.child(panel).child(seen) })
     }
 }
 
@@ -2351,7 +2412,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();

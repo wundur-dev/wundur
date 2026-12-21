@@ -55,8 +55,10 @@ In groups, all in one table (`SLIDERS` in `doc.rs`) that the packer, the body, t
 and the file read. A new detail slider is a line there and a run of `examples/pack.rs`.
 
 - Alone, every slider has its whole range. What others are set to can stop one (a waist on a
-  thin body, legs on a tall one), and a group is eased off when many of its sliders are far
-  out. The tab says which, and the file keeps what was asked for.
+  thin body, legs on a tall one), and a group of the body's is eased off when many of its
+  sliders are far out. The face's are not: one is held only where the lids, the lips or the skin
+  would cross itself (`whole.rs`). The tab says which and at what, and the file keeps what was
+  asked for.
 - Posture is in "Body shape": `neck_angle`, `head_forward`, `shoulder_roll` and `upper_back`
   (`body::stand`). The spine bends as one curve from the small of the back to the skull, the
   shoulders ride on it and the face stays level. It changes the rest pose, skin and bones together,
@@ -66,6 +68,22 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
 - Adults: age starts at 18, and near it neither the face nor the height can be made younger.
 - Three CC0 skins are mixed by heritage; the skin tone leaves the underwear alone.
 - The body is a woman's. A man's needs its targets and skins packed and a slider.
+
+## The face: shaped by hand, and matched to a picture
+
+- 27 handles (`handles.rs`) move a place on the face and what is round it, up to 25 mm out, up
+  and forward, the same on both sides. They are added after the sliders, so later slider changes
+  still work, kept in the file as `settings.shape`, and part of every export. The mesh, its
+  pictures, skeleton and weights are the same whatever the face.
+- `likeness.rs` compares 24 marks on a picture from the front with the same places on the
+  character, in distances between the pupils, and works out the sliders (then, for what is left,
+  up to 6 mm by hand) that bring them together: from the face as it is, staying near it.
+- Marks are found with macOS Vision, on the machine (`face_finder.rs`); elsewhere they are placed by
+  hand. It finds no ears, skull or hairline, and is a little out on drawn faces, so every mark can
+  be dragged. The picture and its marks are in the character's file (`picture`).
+- The front says nothing about depth: nothing is moved forward or back by a match, except to keep
+  room between the nose and the lip.
+- Not there: expressions, a blink, and a face that differs from side to side.
 
 ## Hair, brows and lashes
 
@@ -86,6 +104,13 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   with it, and it is opaque. The shaved right side and back are painted on the scalp as stubble
   in the hair's colour, wherever the locks don't lie close over it, fading in from the hairline
   and on into the dark just under them.
+
+- "Hair position" sliders turn, tilt, raise and size any hair. Wherever it is put, and however
+  wide the skull, hair is kept as far off the skin as it was made (`Piece::lift`).
+- `base_undercut` has sliders for its hairline, how low its front lock sweeps and its tip hangs,
+  and how far forward, how dark and how crisp the stubble is.
+- `base_brows` ("Drawn", `src/brows.rs`): solid, thick, even brows. Lift, spacing, thickness, length,
+  arch, the inner ends and the outer ends have sliders that work on all the brows.
 
 ## Skin details
 
@@ -298,7 +323,7 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.
-- `character_new`, `character_edit`, `character_view`, `character_motion`, `character_export`, `character_options` and
+- `character_new`, `character_edit`, `character_match`, `character_view`, `character_motion`, `character_export`, `character_options` and
   `show_character`
   (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
 - The tab is where the work happens. A change by the agent goes into the open tab (opened if

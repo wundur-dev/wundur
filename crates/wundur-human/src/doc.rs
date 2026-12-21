@@ -9,6 +9,7 @@
 //! ```
 //!
 //! - A setting left out has its usual value; one out of range is brought into it.
+//! - `settings.shape`: how far handles on the face were moved by hand ([`crate::handles`]).
 //! - `wear`: what is worn in each slot; `null` for nothing, left out for the usual.
 //! - `clips`: a GLB whose animations it plays, relative to this file (or absolute).
 //! - `motion`: by clip, only what differs from how it is fitted to the body by itself
@@ -22,6 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::contact::{ClipRules, Motion};
+use crate::handles::HANDLES;
 
 pub const FORMAT: &str = "wundur-character";
 pub const VERSION: u32 = 1;
@@ -49,7 +51,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 60;
+const COUNT: usize = 114;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -103,6 +105,64 @@ pub const SLIDERS: [Slider; COUNT] = [
     moves("Head and face", "chin_forward", "Chin forward", &["chin/chin-prominent-incr"], &["chin/chin-prominent-decr"]),
     moves("Head and face", "cheeks", "Cheek fullness", &["cheek/?-cheek-volume-incr"], &["cheek/?-cheek-volume-decr"]),
     moves("Head and face", "cheekbones", "Cheekbones", &["cheek/?-cheek-bones-incr"], &["cheek/?-cheek-bones-decr"]),
+    // Where the features sit in it, and how wide it is round them: head size apart.
+    moves("Face proportions", "eye_spacing", "Eye spacing", &["eyes/?-eye-trans-out"], &["eyes/?-eye-trans-in"]),
+    moves("Face proportions", "eye_height", "Eye height", &["eyes/?-eye-trans-up"], &["eyes/?-eye-trans-down"]),
+    moves("Face proportions", "eye_width", "Eye width", &["eyes/?-eye-push1-out", "eyes/?-eye-push2-out"], &["eyes/?-eye-push1-in", "eyes/?-eye-push2-in"]),
+    moves("Face proportions", "temple_width", "Temple width", &["face/face-temple-incr"], &["face/face-temple-decr"]),
+    moves("Face proportions", "cheek_width", "Cheek width", &["face/face-cheek-incr"], &["face/face-cheek-decr"]),
+    moves("Face proportions", "jaw_taper", "Jaw tapered", &["face/face-taper-incr"], &["face/face-taper-decr"]),
+    moves("Face proportions", "nose_height", "Nose height", &["nose/nose-trans-up"], &["nose/nose-trans-down"]),
+    moves("Face proportions", "nose_mouth", "Nose to mouth", &["face/face-philtrum-incr"], &["face/face-philtrum-decr"]),
+    moves("Face proportions", "mouth_height", "Mouth height", &["mouth/mouth-trans-up"], &["mouth/mouth-trans-down"]),
+    moves("Face proportions", "chin_length", "Chin length", &["chin/chin-height-incr"], &["chin/chin-height-decr"]),
+    moves("Face proportions", "ear_size", "Ear size", &["ears/?-ear-scale-incr"], &["ears/?-ear-scale-decr"]),
+    moves("Face proportions", "ear_height", "Ear height", &["ears/?-ear-trans-up"], &["ears/?-ear-trans-down"]),
+    // More of the face's own shape, part by part.
+    moves("Face proportions", "head_width", "Head width", &["head/head-scale-horiz-incr"], &["head/head-scale-horiz-decr"]),
+    moves("Face proportions", "head_height", "Head height", &["head/head-scale-vert-incr"], &["head/head-scale-vert-decr"]),
+    moves("Face proportions", "skull_width", "Skull width", &["face/face-skull-incr"], &["face/face-skull-decr"]),
+    moves("Face proportions", "forehead_height", "Forehead height", &["forehead/forehead-scale-vert-incr"], &["forehead/forehead-scale-vert-decr"]),
+    moves("Face proportions", "forehead_forward", "Forehead forward", &["forehead/forehead-trans-forward"], &["forehead/forehead-trans-backward"]),
+    moves("Face proportions", "jaw_width", "Jaw corner width", &["face/face-jaw-incr"], &["face/face-jaw-decr"]),
+    moves("Face proportions", "jaw_drop", "Jaw corners low", &["chin/chin-jaw-drop-incr"], &["chin/chin-jaw-drop-decr"]),
+    moves("Face proportions", "chin_point", "Chin pointed", &["face/face-point-incr"], &["face/face-point-decr"]),
+    moves("Face proportions", "chin_cleft", "Chin cleft", &["chin/chin-cleft-incr"], &["chin/chin-cleft-decr"]),
+    moves("Face proportions", "cheek_hollow", "Cheeks filled", &["cheek/?-cheek-inner-incr"], &["cheek/?-cheek-inner-decr"]),
+    moves("Face proportions", "cheek_height", "Cheek height", &["cheek/?-cheek-trans-up"], &["cheek/?-cheek-trans-down"]),
+    moves("Face proportions", "eye_inner", "Inner eye corner", &["eyes/?-eye-corner1-up"], &["eyes/?-eye-corner1-down"]),
+    moves("Face proportions", "eye_fold", "Eyelid fold", &["eyes/?-eye-eyefold-up"], &["eyes/?-eye-eyefold-down"]),
+    moves("Face proportions", "nose_bridge", "Nose bridge high", &["nose/nose-greek-incr"], &["nose/nose-greek-decr"]),
+    moves("Face proportions", "nose_bridge_width", "Nose bridge width", &["nose/nose-width1-incr"], &["nose/nose-width1-decr"]),
+    moves("Face proportions", "nose_tip_width", "Nose tip width", &["nose/nose-point-width-incr"], &["nose/nose-point-width-decr"]),
+    moves("Face proportions", "nostrils", "Nostril flare", &["nose/nose-flaring-incr"], &["nose/nose-flaring-decr"]),
+    moves("Face proportions", "nose_forward", "Nose forward", &["nose/nose-scale-depth-incr"], &["nose/nose-scale-depth-decr"]),
+    moves("Face proportions", "upper_lip_height", "Upper lip height", &["mouth/mouth-upperlip-height-incr"], &["mouth/mouth-upperlip-height-decr"]),
+    moves("Face proportions", "lower_lip_height", "Lower lip height", &["mouth/mouth-lowerlip-height-incr"], &["mouth/mouth-lowerlip-height-decr"]),
+    moves("Face proportions", "cupids_bow", "Cupid's bow", &["mouth/mouth-cupidsbow-incr"], &["mouth/mouth-cupidsbow-decr"]),
+    moves("Face proportions", "mouth_forward", "Mouth forward", &["mouth/mouth-trans-forward"], &["mouth/mouth-trans-backward"]),
+    moves("Face proportions", "ear_out", "Ears flat / out", &["ears/?-ear-wing-incr"], &["ears/?-ear-wing-decr"]),
+    scale("Face proportions", "iris", "Iris size", -1.0, 1.0, 0.0),
+    // Where brows and hair sit, whichever are worn (`brows`, `hairdo`).
+    scale("Brows", "brow_lift", "Brows down / up", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_apart", "Brows apart", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_thick", "Brow thickness", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_long", "Brow length", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_inner", "Inner ends raised", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_outer", "Outer ends down", -1.0, 1.0, 0.0),
+    scale("Brows", "brow_arch", "Brows arched", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_up", "Hair down / up", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_forward", "Hair forward", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_turn", "Hair turned", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_lean", "Hair tilted", -1.0, 1.0, 0.0),
+    scale("Hair position", "hair_size", "Hair size", -1.0, 1.0, 0.0),
+    // Hair Wundur makes (`hairdo`).
+    scale("Undercut", "hairline", "Hairline height", -1.0, 1.0, 0.0),
+    scale("Undercut", "sweep", "Front lock across", 0.0, 1.0, 0.0),
+    scale("Undercut", "lock_tip", "Lock tip down", -1.0, 1.0, 0.0),
+    scale("Undercut", "stubble_reach", "Stubble forward", -1.0, 1.0, 0.0),
+    scale("Undercut", "stubble_fade", "Stubble edge soft", 0.0, 1.0, 0.0),
+    scale("Undercut", "stubble", "Stubble darkness", 0.0, 1.0, 0.6),
     // Heritage and skin
     scale("Heritage and skin", "african", "African", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "asian", "Asian", 0.0, 1.0, 0.5),
@@ -126,13 +186,14 @@ pub fn slider(id: &str) -> Option<&'static Slider> {
     SLIDERS.iter().find(|s| s.id == id)
 }
 
-/// Every slider's value, in `SLIDERS`' order. In a file, an object by slider id.
+/// Every slider's value, in `SLIDERS`' order, and how far each of [`HANDLES`] was moved (out, up
+/// and forward, millimetres). In a file, an object by slider id, and the handles in its `shape`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Settings([f32; COUNT]);
+pub struct Settings([f32; COUNT], [[f32; 3]; crate::handles::COUNT]);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings(std::array::from_fn(|i| SLIDERS[i].usual))
+        Settings(std::array::from_fn(|i| SLIDERS[i].usual), [[0.0; 3]; crate::handles::COUNT])
     }
 }
 
@@ -160,6 +221,28 @@ impl Settings {
         self
     }
 
+    /// How far each handle was moved, in `HANDLES`' order (out, up, forward: millimetres).
+    pub fn shape(&self) -> &[[f32; 3]; crate::handles::COUNT] {
+        &self.1
+    }
+
+    /// Move a handle to so far from where the sliders have it. Whether there is one called `id`.
+    pub fn put(&mut self, id: &str, to: [f32; 3]) -> bool {
+        let Some(i) = crate::handles::find(id) else { return false };
+        let far = crate::handles::FAR;
+        self.1[i] = to.map(|v| if v.is_finite() { (v.clamp(-far, far) * 100.0).round() / 100.0 } else { 0.0 });
+        if !HANDLES[i].paired() {
+            self.1[i][0] = 0.0;
+        }
+        true
+    }
+
+    /// With no handle moved.
+    pub fn unshaped(mut self) -> Settings {
+        self.1 = [[0.0; 3]; crate::handles::COUNT];
+        self
+    }
+
     /// The shares of African, Asian and Caucasian, adding up to one (even when all are zero).
     pub fn heritage(&self) -> [f32; 3] {
         let of = ["african", "asian", "caucasian"].map(|id| self.of(id));
@@ -175,15 +258,37 @@ impl Settings {
 
 impl Serialize for Settings {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_map(SLIDERS.iter().zip(&self.0).map(|(s, v)| (s.id, v)))
+        use serde::ser::SerializeMap;
+        let shape: BTreeMap<&str, [f32; 3]> = HANDLES.iter().zip(self.1).filter(|h| h.1 != [0.0; 3]).map(|(h, d)| (h.id, d)).collect();
+        let mut map = to.serialize_map(None)?;
+        for (s, v) in SLIDERS.iter().zip(&self.0) {
+            map.serialize_entry(s.id, v)?;
+        }
+        if !shape.is_empty() {
+            map.serialize_entry("shape", &shape)?;
+        }
+        map.end()
     }
 }
 
 impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let mut out = Settings::default();
-        for (id, v) in BTreeMap::<String, f32>::deserialize(from)? {
-            out.set(&id, v);
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Set {
+            To(f32),
+            Shape(BTreeMap<String, [f32; 3]>),
+        }
+        for (id, v) in BTreeMap::<String, Set>::deserialize(from)? {
+            match v {
+                Set::To(v) => {
+                    out.set(&id, v);
+                }
+                Set::Shape(of) => of.iter().filter(|_| id == "shape").for_each(|(id, to)| {
+                    out.put(id, *to);
+                }),
+            }
         }
         Ok(out)
     }
@@ -893,6 +998,15 @@ impl Wear {
     }
 }
 
+/// A picture of the face it is made to look like: its file, from the character file's folder or
+/// in full, and what is marked on it, in its pixels ([`crate::likeness`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: crate::likeness::Marks,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CharacterDoc {
     pub format: String,
@@ -905,13 +1019,15 @@ pub struct CharacterDoc {
     pub clips: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub motion: Motion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, other: Map::new() }
     }
 }
 
@@ -949,6 +1065,11 @@ impl CharacterDoc {
         }
     }
 
+    /// Where the picture it is matched to is, for a character file in `dir`.
+    pub fn picture_path(&self, dir: &Path) -> Option<PathBuf> {
+        self.picture.as_ref().map(|p| dir.join(&p.file))
+    }
+
     /// Where its clips are, for a character file in `dir`.
     pub fn clips_path(&self, dir: &Path) -> Option<PathBuf> {
         self.clips.as_ref().map(|c| dir.join(c))
@@ -967,6 +1088,20 @@ mod tests {
         let again = CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap();
         assert_eq!(again, d);
         assert_eq!(again.other["mood"], "calm");
+        // Handles, only those moved.
+        assert!(!serde_json::to_string(&d).unwrap().contains("shape"));
+        // The picture it is matched to, with its marks.
+        let mut matched = d.clone();
+        matched.picture = Some(Picture { file: "ref.png".into(), marks: [("chin".to_string(), [10.0, 20.5])].into() });
+        let text = serde_json::to_string(&matched).unwrap();
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), matched);
+        assert_eq!(matched.picture_path(Path::new("/a")).unwrap(), Path::new("/a/ref.png"));
+        assert!(!serde_json::to_string(&d).unwrap().contains("picture"));
+        let mut by_hand = d.clone();
+        assert!(by_hand.settings.put("chin", [5.0, -2.5, 99.0]) && !by_hand.settings.put("wing", [0.0; 3]));
+        let text = serde_json::to_string(&by_hand).unwrap();
+        assert!(text.contains(r#""shape":{"chin":[0.0,-2.5,25.0]}"#), "{text}");
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), by_hand);
         // What was decided about an animation, in words; nothing decided isn't written.
         assert!(!serde_json::to_string(&d).unwrap().contains("motion"));
         d.motion_of("Sitting", |r| {

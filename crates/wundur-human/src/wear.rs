@@ -82,7 +82,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
+        [own("hair", "base_undercut", "Undercut"), own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain")].into_iter().chain(items).collect()
     })
 }
 
@@ -96,8 +96,14 @@ impl Item {
         Cut::usual(&self.id).is_some()
     }
 
-    /// Whether it is hair Wundur makes ([`crate::hairdo`]): solid locks, not packed.
+    /// Whether it is hair or brows Wundur makes ([`crate::hairdo`], `crate::brows`): solid, not
+    /// packed.
     pub fn is_made(&self) -> bool {
+        self.is_undercut() || self.id == "base_brows"
+    }
+
+    /// Whether it is the undercut, which is painted on the scalp too.
+    pub fn is_undercut(&self) -> bool {
         self.id == "base_undercut"
     }
 
@@ -225,6 +231,14 @@ impl Under {
     }
 }
 
+/// `f` of each of `items`, worked out side by side.
+fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let parts: Vec<_> = items.chunks(items.len().div_ceil(8).max(1)).map(|c| s.spawn(|| c.iter().map(&f).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    })
+}
+
 /// How far cloth that hangs is from what it would cling to, round the body and down it: a
 /// straight line from what stands out above to what stands out below.
 struct Hang {
@@ -350,6 +364,21 @@ const CLOSE: [&str; 5] = ["toigo_bodice-style_top", "toigo_camisole_top", "toigo
 /// Clothes of fewer triangles are made finer.
 const COARSE: usize = 1000;
 
+/// How hair and brows are laid: their sliders.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Styled {
+    pub hair: crate::hairdo::Shape,
+    pub brows: crate::brows::Shape,
+    /// How large the iris is, smaller (-1) to larger (1).
+    pub iris: f32,
+}
+
+impl Styled {
+    pub fn of(s: &crate::Settings) -> Styled {
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris") }
+    }
+}
+
 struct Place {
     on: [usize; 3],
     shares: Vec3,
@@ -381,6 +410,11 @@ pub(crate) struct Piece {
     pub(crate) sewn: Option<Garment>,
     /// For that: what it is made of.
     pub(crate) finish: Option<Finish>,
+    /// For hair and brows: how its places were last laid, and what they were at first.
+    styled: Styled,
+    first: Vec<Vec3>,
+    /// For hair: how far off the skin its places were made, and the middles of its triangles.
+    clear: OnceLock<(Vec<f32>, Vec<f32>)>,
     /// Its triangles that are drawn, before what is over it for this body is known.
     pub(crate) shown: Vec<u32>,
 }
@@ -397,12 +431,12 @@ struct Cropped {
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         if item.is_cut() {
-            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), shown: vec![] };
+            return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         }
         if item.is_made() {
-            let made = crate::hairdo::undercut();
+            let made = if item.is_undercut() { crate::hairdo::undercut() } else { crate::brows::drawn() };
             let places = on_head(&made.at);
-            return Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, shown: vec![] };
+            return Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         }
         let mut raw = vec![];
         flate2::read::ZlibDecoder::new(&WEAR[item.at..item.at + item.mesh]).read_to_end(&mut raw).expect("a packed mesh");
@@ -432,7 +466,7 @@ impl Piece {
         if is_clothes(&item.slot) {
             trunk = places.iter().map(|p| 1.0 - arms()[p.on[0]]).collect();
         }
-        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None, shown: vec![] };
+        let mut piece = Piece { item, places, verts, uv, indices, group: 3, hides, near, color, sits, trunk, made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![] };
         while piece.slot() != "shoes" && !piece.near.is_empty() && piece.indices.len() / 3 < COARSE {
             piece.split();
         }
@@ -440,6 +474,42 @@ impl Piece {
             piece.made = piece.as_made().0.iter().map(|p| p.y).collect();
         }
         piece
+    }
+
+    /// Lay hair and brows as the sliders say; nothing is done when they are so already.
+    /// Whether its picture changed with them (an iris).
+    pub(crate) fn style(&mut self, to: &Styled) -> bool {
+        let same = match self.slot() {
+            "brows" => self.styled.brows == to.brows,
+            "hair" if self.item.is_undercut() => self.styled.hair == to.hair,
+            "hair" => self.styled.hair.sits == to.hair.sits,
+            "eyes" => {
+                let same = self.styled.iris == to.iris;
+                self.styled = *to;
+                return !same;
+            }
+            _ => true,
+        };
+        if same {
+            return false;
+        }
+        let (now, size) = self.as_made();
+        if self.first.is_empty() {
+            self.first = now.clone();
+        }
+        if self.item.is_undercut() {
+            self.places = on_head(&crate::hairdo::places(to.hair));
+        } else if self.slot() == "brows" {
+            // On the skin it is over now, so that it moves as that does.
+            let plain = to.brows == Default::default();
+            self.places = on_head(&if plain { self.first.clone() } else { crate::brows::lay(&self.first, to.brows) });
+            self.places.iter_mut().for_each(|p| p.off /= size);
+        } else {
+            let at = crate::hairdo::sit(&self.first, to.hair.sits);
+            self.places.iter_mut().zip(at.iter().zip(&now)).for_each(|(p, (to, now))| p.off += (*to - *now) / size);
+        }
+        self.styled = *to;
+        false
     }
 
     /// Where each place is on the packed body, and how its offsets are scaled there.
@@ -603,6 +673,9 @@ impl Piece {
         let (w, h, mut px) = from.levels.into_iter().next().unwrap();
         let n = w as usize;
         if w != h {
+            return Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
+        }
+        if self.slot() == "brows" && self.item.is_made() {
             return Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
         }
         if matches!(self.slot(), "brows" | "lashes") {
@@ -800,7 +873,7 @@ impl Piece {
 
     pub(crate) fn picture(&self) -> Texture {
         if self.item.is_made() {
-            return Texture::new(crate::hairdo::picture());
+            return Texture::new(if self.item.is_undercut() { crate::hairdo::picture() } else { crate::brows::picture() });
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture");
@@ -822,11 +895,29 @@ impl Piece {
     pub(crate) fn eyes(&self) -> image::RgbaImage {
         let from = self.item.at + self.item.mesh;
         let mut img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_rgba8();
-        let Some(Color(to)) = self.color else { return img };
         let n = img.height() as f32;
+        let iris = if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { 1.0 + 0.4 * self.styled.iris };
+        if self.styled.iris != 0.0 {
+            // The iris and its pupil larger or smaller, the white round them drawn in or out.
+            let k = IRIS * iris;
+            let from = img.clone();
+            for (x, y, p) in img.enumerate_pixels_mut() {
+                let eye = (x as f32 / n).floor();
+                let d = Vec2::new((x as f32 + 0.5) / n - eye - 0.5, (y as f32 + 0.5) / n - 0.5);
+                let r = d.length();
+                if r < 0.499 {
+                    let was = if r < k { r / k * IRIS } else { IRIS + (r - k) / (0.5 - k) * (0.5 - IRIS) };
+                    let at = (d / r.max(1e-6) * was + Vec2::new(eye + 0.5, 0.5)) * n - Vec2::splat(0.5);
+                    if let Some(c) = image::imageops::interpolate_bilinear(&from, at.x.max(0.0), at.y.max(0.0)) {
+                        *p = c;
+                    }
+                }
+            }
+        }
+        let Some(Color(to)) = self.color else { return img };
         let light = |p: &image::Rgba<u8>| (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 255.0;
         // How far from the middle of its eye, as a share of the iris.
-        let out = |x: u32, y: u32| ((x as f32 + 0.5) % n / n - 0.5).hypot((y as f32 + 0.5) / n - 0.5) / IRIS;
+        let out = |x: u32, y: u32| ((x as f32 + 0.5) % n / n - 0.5).hypot((y as f32 + 0.5) / n - 0.5) / (IRIS * iris);
         let ring: Vec<f32> = img.enumerate_pixels().filter(|(x, y, _)| (0.45..0.85).contains(&out(*x, *y))).map(|(.., p)| light(p)).collect();
         let mid = (ring.iter().sum::<f32>() / ring.len() as f32).max(0.02);
         for (x, y, p) in img.enumerate_pixels_mut() {
@@ -973,6 +1064,44 @@ impl Piece {
         }
     }
 
+    /// Hair back out of the skin wherever a wider skull, or where it is put, has it go in:
+    /// as far off as it was made, and no closer to it than that in the middle of a lock.
+    fn lift(&self, at: &mut [Vec3], skin: &Under) {
+        const OFF: f32 = 0.002;
+        let corners = |t: &[u32; 3]| t.map(|i| self.verts[i as usize]);
+        let middle = |at: &[Vec3], t: &[u32; 3]| corners(t).iter().map(|v| at[*v]).sum::<Vec3>() / 3.0;
+        let tris = self.indices.as_chunks::<3>().0;
+        let (places, middles) = self.clear.get_or_init(|| {
+            let now = self.as_made().0;
+            let made: Vec<Vec3> = if self.first.is_empty() { &now } else { &self.first }.iter().map(|p| *p * 0.1).collect();
+            let off = |p: Vec3| crate::hairdo::skin().near(p).map_or(OFF, |n| n.1.min(OFF));
+            (over(&made, |p| off(*p)), over(tris, |t| off(middle(&made, t))))
+        });
+        for _ in 0..4 {
+            let by = over(at, |p| skin.nearest(*p));
+            let mut moved = false;
+            for ((p, near), off) in at.iter_mut().zip(by).zip(places) {
+                if let Some((_, n, there)) = near.filter(|n| n.2 < off - 1e-4) {
+                    *p += n * (off - there);
+                    moved = true;
+                }
+            }
+            let by = over(tris, |t| skin.near(middle(at, t)));
+            let mut more = vec![Vec3::ZERO; at.len()];
+            for ((t, near), off) in tris.iter().zip(by).zip(middles) {
+                if let Some((n, there)) = near.filter(|n| n.1 < off - 1e-4) {
+                    let d = n * (off - there);
+                    corners(t).iter().filter(|v| d.length_squared() > more[**v].length_squared()).copied().collect::<Vec<_>>().into_iter().for_each(|v| more[v] = d);
+                    moved = true;
+                }
+            }
+            at.iter_mut().zip(&more).for_each(|(p, d)| *p += *d);
+            if !moved {
+                break;
+            }
+        }
+    }
+
     /// The body's positions it hides, as it sits: not those a shorter hem or a lower neck bares.
     pub(crate) fn hides(&self) -> Vec<usize> {
         if self.length() >= 0.0 && self.sits.raise == 0.0 {
@@ -1047,6 +1176,9 @@ impl Piece {
                 at.iter_mut().zip(&kept).filter(|x| !x.1).for_each(|x| *x.0 = some);
             }
         }
+        if self.slot() == "hair" {
+            self.lift(&mut at, &crate::hairdo::skin_of(pos, 1.0));
+        }
         let left = cut.as_ref().map_or(&self.indices, |c| &c.left);
         if is_clothes(self.slot()) {
             let mut uv = self.uv.clone();
@@ -1104,6 +1236,11 @@ impl Piece {
     }
 }
 
+/// Brows' places on the packed body, as they were made.
+pub(crate) fn brow_places(item: &'static Item) -> Vec<Vec3> {
+    Piece::new(item, None, Fit::default()).as_made().0
+}
+
 /// Places for points round the packed body's head, each on the skin nearest it that moves with
 /// the head alone: hair made for it then moves as the head does.
 fn on_head(points: &[Vec3]) -> Vec<Place> {
@@ -1116,9 +1253,7 @@ fn on_head(points: &[Vec3]) -> Vec<Place> {
         .filter(|t| t.iter().all(|v| on(*v)))
         .map(|t| (t, t.iter().map(|v| body.base[*v]).sum::<Vec3>() / 3.0))
         .collect();
-    points
-        .iter()
-        .map(|m| {
+    let place = |m: &Vec3| {
             let (t, _) = tris.iter().min_by(|a, b| a.1.distance_squared(*m).total_cmp(&b.1.distance_squared(*m))).expect("the head has skin");
             let [a, b, c] = t.map(|v| body.base[v]);
             let n = (b - a).cross(c - a);
@@ -1127,8 +1262,11 @@ fn on_head(points: &[Vec3]) -> Vec<Place> {
             let shares = shares / shares.element_sum().max(1e-6);
             let foot = a * shares.x + b * shares.y + c * shares.z;
             Place { on: *t, shares, off: *m - foot }
-        })
-        .collect()
+    };
+    std::thread::scope(|s| {
+        let parts: Vec<_> = points.chunks(points.len().div_ceil(8).max(1)).map(|c| s.spawn(|| c.iter().map(place).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    })
 }
 
 /// Everything in `wear` there is, in the order it is drawn.
@@ -1309,7 +1447,7 @@ mod tests {
                 let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {
                     // From the crown down to the hips at most.
-                    "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.12, 0.4),
+                    "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.17, 0.4),
                     "top" => (top * 0.35, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
                     "outer" => (top * 0.35, top * 0.95, 1.0),

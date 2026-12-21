@@ -130,7 +130,7 @@ Its tools:\n\
 - list_sessions, send_message: reach the person's other open sessions (other agents, other folders); the person sees every message and may have to allow it.\n\
 - look_at_model: look at 3D models (GLB/glTF) yourself, from fixed angles, several side by side, with their facts and warnings; check every model you make or change with it. show_model: open one in the person's model viewer.\n\
 - voxel_new, voxel_edit, voxel_script, voxel_view, voxel_export: build a game asset from voxels with shape ops or a short script (props, kits, weapons, towers), look at it as you go, and write it as a low-poly GLB.\n\
-- character_new, character_edit, character_view, character_motion, character_options, character_export, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change, and write it as a rigged GLB.\n\
+- character_new, character_edit, character_match, character_view, character_motion, character_options, character_export, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change, and write it as a rigged GLB.\n\
 - pack_sprites: cut the sprites out of a sheet (one you made, with a plain or transparent background) and pack them into a game-ready sheet with its JSON; it opens for the person. show_sprite_sheet: open an existing sheet.\n\
 - The person's tool packs (make_image, edit_image, model_from_*, rig_model, music, sound_effect, voice_line and others) make game assets and more: search for them when a task needs one.\n\
 - ask_to_choose: when the person should pick between pictures or models you made (variants, an edit and its original), or confirm one, show them with this rather than describing them or asking in text. Ask when it is a matter of their taste or you are unsure; skip it when they said to just go ahead.\n\
@@ -281,6 +281,7 @@ fn tools() -> Value {
                 "properties": {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "settings": { "type": "object", "description": "Sliders to set, by id, like { \"jaw\": 0.4, \"freckles\": 0.6 }: the new value, not how much to add. null: back to usual." },
+                    "shape": { "type": "object", "description": "The face shaped by hand, on top of the sliders: { \"chin\": [0, 1.5, 0] }, how far a handle goes [out, up, forward] in millimetres (both sides alike; null: back). Skin follows smoothly, the other handles stay. For what no slider reaches; character_options lists the handles." },
                     "wear": { "type": "object", "description": "Slots to change: an item's id, an object, or null for nothing; give only what changes. Wundur's own clothes fit any body: top { id: \"base_top\", color, fit, length, sleeve, neck: \"crew\" | \"scoop\" | \"v\" | \"high\", collar, cuff, tucked, front: \"plain\" | \"zip\" | \"buttons\" }, bottom { id: \"base_bottom\", color, fit, length, rise, leg, cuff }; collar, cuff (sleeves' cuffs, legs turned up) and tucked (into the bottom) are true or false, every number from -1 to 1 (fit: -1 tight, 0 regular, 1 baggy; null: as usual). Over them outer { id: \"base_jacket\" | \"base_overshirt\" | \"base_hoodie\", color, fit, length, sleeve, open, collar (the hoodie: hood), cuff, front }, usually open. All also take material (cotton, denim, knit, leather, canvas, shell), pattern (solid, stripes, pinstripes, plaid, camo, two-tone) with pattern_color and pattern_scale (-1 to 1), and worn (0 new to 1 worn out). Under the clothes, usually nothing: under_top { id: \"base_under_top\", color, size: -1 small to 1 full, length }, under_bottom { id: \"base_under_bottom\", color, size, rise }. Other items: { id, color, fit }, with { color } to recolour what is there (\"original\": the colours it was made in), { fit: { loose: -1 tight to 1 loose, length: -1 short (cut off, like a cropped shirt) to 1 long, raise: -1 lower to 1 higher } } for how one sits." },
                     "animations": { "type": "string", "description": "A GLB with animations of your own (a skeleton with Mixamo's bone names, or Unreal's), besides those that come with Wundur." },
                     "motion": { "type": "object", "description": "What hands do in animations, by animation: { \"Sitting\": { \"touch\": { \"left hand\": \"left thigh\" }, \"move\": { \"right hand\": [0, 0.02, 0] } } }. touch: left or right thigh or lower leg, hips, belly, chest or head (add \" when near\" to touch it only while the animation brings the hand there), nothing, or automatic. move: [out from the body, up, forward] in metres on a body 1.7 m tall, through the whole animation. null for an animation: automatic again. Hands are kept out of the body and feet on the floor without any of this; see character_motion for what is left." },
@@ -288,6 +289,24 @@ fn tools() -> Value {
                     "undo": { "type": "boolean", "description": "Take back your last change instead. Refused if the person has changed something since." },
                     "show": { "type": "boolean", "description": "Open it in the person's tab if it isn't (default true)." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view: pick what the change shows in (\"face, face left\" for a nose). none for no picture." },
+                    "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
+                },
+                "required": ["character"],
+            },
+        },
+        {
+            "name": "character_match",
+            "description": "Match a character's face to a picture of one, seen straight from the front: finds the pupils, eye corners, lids, brows, nose, lips and jaw in it (on this machine; on a Mac), works out the face's and the brows' sliders that put the same places there, and shapes by hand a little what no slider reaches. Then it is a change like character_edit's: shown at once, saved, one step to undo. Answers with every mark in the picture's pixels, a table of what was measured in the picture and on the face, and pictures. LOOK at the picture yourself and check the marks: a drawn face is often marked a little wrong, and the ears and the outline of the head above them aren't found at all. Put them right with marks and call it again; it fits from scratch each time. It says nothing about depth (check the face from the side and set nose_forward, chin_forward, forehead_forward yourself), hair, or colours. Not for making a private person's likeness without their say.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character": { "type": "string", "description": "The .character.json path." },
+                    "picture": { "type": "string", "description": "A picture (PNG or JPEG) with one face, straight from the front. Default: the one it was last matched to." },
+                    "marks": { "type": "object", "description": "Marks to put right, by name, like { \"chin\": [382, 707], \"left face_jaw\": [473, 664] }: [x, y] in the picture's pixels from its top left; null takes one off. Left and right are the character's own: their left is on the picture's right. The names are in the answer." },
+                    "find": { "type": "boolean", "description": "Look for the face again (default: only when nothing is marked yet)." },
+                    "by_hand": { "type": "number", "description": "How far the shape by hand may go for what the sliders leave, in millimetres (default 6; 0: sliders alone)." },
+                    "show": { "type": "boolean", "description": "Open it in the person's tab if it isn't (default true)." },
+                    "views": { "type": "string", "description": "Pictures to answer with, as in character_view (default face front, face three-quarter, face left). none for no picture." },
                     "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                 },
                 "required": ["character"],
