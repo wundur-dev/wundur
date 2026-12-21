@@ -56,6 +56,9 @@ pub(crate) struct Shape {
     pub flick: f32,
     /// How high the crown stands, for those: other hair has it from `sits`.
     pub crown: f32,
+    /// How far the front is the varied one, of locks that cross and end each by itself: for
+    /// separate locks.
+    pub variety: f32,
     pub sits: Sits,
 }
 
@@ -78,6 +81,11 @@ pub(crate) struct Sits {
 impl Sits {
     pub fn of(s: &crate::Settings) -> Sits {
         Sits { forward: s.of("hair_forward"), turn: s.of("hair_turn"), lean: s.of("hair_lean"), up: s.of("hair_up"), size: s.of("hair_size"), left: s.of("hair_left"), right: s.of("hair_right"), crown: s.of("hair_crown") }
+    }
+
+    /// Only as full to their left and right as that.
+    pub const fn sides(left: f32, right: f32) -> Sits {
+        Sits { forward: 0.0, turn: 0.0, lean: 0.0, up: 0.0, size: 0.0, left, right, crown: 0.0 }
     }
 
     fn turned(&self) -> Quat {
@@ -128,7 +136,7 @@ pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), sits: Sits::of(s) }
+        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), sits: Sits::of(s) }
     }
 
     /// How far up (degrees) the hairline is moved, `az` round the head: over the forehead
@@ -331,7 +339,7 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     let az = if az > 165.0 { az - 360.0 } else { az };
     // Separate locks leave no hard edge: the stubble darkens towards them, over a finger's
     // width, wherever they are.
-    if shape.apart > 0.0 && (az < -14.0 || d.z < 0.3) {
+    if shape.apart > 0.0 && (az < -14.0 || d.z < 0.3 || shape.variety > 0.0) {
         let deep = smooth(0.034, 0.002, near);
         return if deep > 0.0 { Scalp::Covered(grown, deep) } else { Scalp::Shaved(grown) };
     }
@@ -473,7 +481,7 @@ fn head_at(n: usize) -> &'static [(usize, Vec3)] {
     })
 }
 
-fn hash(x: u32, y: u32) -> f32 {
+pub(crate) fn hash(x: u32, y: u32) -> f32 {
     let mut h = x.wrapping_mul(0x8da6_b343) ^ y.wrapping_mul(0xd816_3841);
     h = (h ^ (h >> 13)).wrapping_mul(0x85eb_ca6b);
     (h ^ (h >> 16)) as f32 / u32::MAX as f32
@@ -559,7 +567,7 @@ mod tests {
         let skull = skull();
         let middle = MIDDLE * 0.1;
         let head = Body::get().joint("mixamorig:Head").unwrap() as u16;
-        let cases: [&[(&str, f32)]; 7] = [&[("lock_separation", 0.5)], &[("lock_separation", 0.02)], &[("lock_separation", 1.0), ("end_flick", 1.0)], &[("lock_separation", 0.5), ("end_flick", -1.0)], &[("lock_separation", 0.5), ("hair_left", -1.0), ("hair_right", -1.0)], &[("lock_separation", 0.5), ("hair_crown", -1.0), ("hairline", -1.0), ("sweep", 1.0)], &[("lock_separation", 0.5), ("hair_size", -1.0), ("lock_tip", 1.0)]];
+        let cases: [&[(&str, f32)]; 10] = [&[("lock_separation", 0.5), ("front_variety", 1.0)], &[("lock_separation", 0.5), ("front_variety", 1.0), ("end_flick", -1.0), ("hair_left", -1.0), ("hairline", -1.0)], &[("lock_separation", 0.5), ("front_variety", 0.4), ("hair_crown", -1.0)], &[("lock_separation", 0.5)], &[("lock_separation", 0.02)], &[("lock_separation", 1.0), ("end_flick", 1.0)], &[("lock_separation", 0.5), ("end_flick", -1.0)], &[("lock_separation", 0.5), ("hair_left", -1.0), ("hair_right", -1.0)], &[("lock_separation", 0.5), ("hair_crown", -1.0), ("hairline", -1.0), ("sweep", 1.0)], &[("lock_separation", 0.5), ("hair_size", -1.0), ("lock_tip", 1.0)]];
         for set in cases {
             let (h, at) = hair(set);
             let p = &h.model.meshes[0].prims[at];

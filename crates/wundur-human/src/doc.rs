@@ -51,7 +51,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 145;
+const COUNT: usize = 146;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -166,6 +166,7 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Undercut", "sweep", "Front lock across", 0.0, 1.0, 0.0),
     scale("Undercut", "lock_tip", "Lock tip down", -1.0, 1.0, 0.0),
     scale("Undercut", "lock_separation", "Locks apart", 0.0, 1.0, 0.0),
+    scale("Undercut", "front_variety", "Front varied (locks apart)", 0.0, 1.0, 0.0),
     scale("Undercut", "end_flick", "Ends in / out", -1.0, 1.0, 0.0),
     scale("Undercut", "strands", "Strands light / dark", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble_reach", "Stubble forward", -1.0, 1.0, 0.0),

@@ -54,7 +54,7 @@ pub const SECTIONS: [Section; 19] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
-    section(Tab::Hair, "Undercut", &["lock_separation", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble"], false),
+    section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
     section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "blush", "tired"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
@@ -79,13 +79,14 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 80] = [
+const ALIASES: [(&str, &str); 81] = [
     ("lid_heavy", "eyelids hooded sleepy tired eyes"),
     ("brow_soft", "eyebrows taper fade blunt"),
     ("hair_left", "width volume side wide"),
     ("hair_right", "width volume side wide"),
     ("hair_crown", "volume top tall lift"),
     ("lock_separation", "strands clumps loose separate"),
+    ("front_variety", "fringe bangs loose messy crossing locks notch"),
     ("end_flick", "tips curl turn outward inward"),
     ("strands", "highlights streaks lighter darker lines"),
     ("age", "old young years"),
