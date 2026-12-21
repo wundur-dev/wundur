@@ -12,7 +12,7 @@ use wundur_render::gltf::Texture;
 
 use crate::data::Body;
 use crate::doc::{Color, Fabric, Finish, Front, Pattern};
-use crate::tailor::{APART, BUTTONS, Garment, HOOD, PICTURE, RIBS, STRIPS, TRIMS, TURNED};
+use crate::tailor::{APART, BUTTONS, Garment, HOOD, PICTURE, RIBS, SOLES, STRIPS, TRIMS, TURNED};
 
 /// How wide a garment's pictures are.
 const N: usize = 2048;
@@ -221,6 +221,10 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
     let print = |x: usize, y: usize, at: Option<&At>| -> Vec3 {
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
         let along = u;
+        // A boot's sole is rubber: the pattern's colour if one is given, else nearly black.
+        if slot == "shoes" && v > SOLES - 0.01 {
+            return f.second.map_or(Vec3::new(31.0, 29.0, 27.0), vec);
+        }
         let u = (u / apart).fract() * apart - apart / 2.0;
         // The band round the neck is cut from plain cloth, and with stripes so are a collar and cuffs.
         let trim = v > if slot == "bottom" { TRIMS - 0.03 } else { HOOD - 0.015 };
@@ -275,6 +279,9 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
         if slot != "bottom" && (BUTTONS - 0.02..HOOD - 0.015).contains(&v) && (0.88..0.93).contains(&u) {
             rough = 0.35;
+        }
+        if slot == "shoes" && v > SOLES - 0.01 {
+            rough = 0.82;
         }
         let mut undyed = kind.undyed;
         if let Some(a) = at.filter(|_| f.worn > 0.0) {

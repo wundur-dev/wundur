@@ -351,6 +351,8 @@ enum Part {
     /// Left is 1.
     Arm(f32),
     Leg(f32),
+    /// A boot: the foot and the leg above it.
+    Foot(f32),
 }
 
 impl Garment {
@@ -925,6 +927,7 @@ impl Garment {
                     Part::Trunk => k[0] < 0.7,
                     Part::Arm(s) => k[0] > 0.1 && p.x * s > 0.0,
                     Part::Leg(s) => k[0] < 0.3 && p.x * s > -0.01,
+                    Part::Foot(s) => k[0] < 0.3 && p.x * s > 0.0,
                 };
                 let c = cell(p);
                 let mut best = (CELL * CELL, None);
@@ -940,6 +943,61 @@ impl Garment {
                 best.1.is_some_and(|i| self.edge[i] > deep(p, k[0]) + best.0.sqrt() && (inside && self.edge[i] > 0.12 || (p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
             })
             .collect()
+    }
+
+    /// What of the trunk of something under it still lies outside it, well in from its edges,
+    /// moved in under it: a waistband or a hem can stand out further than the cloth it was cut
+    /// over. Each with what it is part of, as [`Garment::covers_of`] has it. How many moved.
+    pub(crate) fn press_in(&self, at: &mut [Vec3], part: &[[f32; 4]], tris: &[u32]) -> usize {
+        const NEAR: f32 = 0.04;
+        let cell = |p: Vec3| (p / NEAR).floor().as_ivec3();
+        let n = self.normals();
+        let mut by = std::collections::HashMap::<_, Vec<usize>>::new();
+        for (k, t) in self.tris[..self.plain].iter().enumerate() {
+            let t = t.map(|v| self.verts[v as usize].0);
+            if t.iter().all(|i| self.part[*i] == Part::Trunk && self.edge[*i] > 0.003) {
+                by.entry(cell(t.iter().map(|i| self.at[*i]).sum::<Vec3>() / 3.0)).or_default().push(k);
+            }
+        }
+        let mut push = vec![Vec3::ZERO; at.len()];
+        for ((p, k), push) in at.iter().zip(part).zip(&mut push) {
+            if k[0] >= 0.2 {
+                continue;
+            }
+            let c = cell(*p);
+            let mut best = (NEAR * NEAR, Vec3::ZERO, Vec3::ZERO);
+            for d in 0..27 {
+                for t in by.get(&(c + wundur_render::glam::IVec3::new(d % 3, d / 3 % 3, d / 9) - 1)).into_iter().flatten() {
+                    let t = self.tris[*t].map(|v| self.verts[v as usize].0);
+                    let w = nearest(t.map(|i| self.at[i]), *p);
+                    let q = self.at[t[0]] * w.x + self.at[t[1]] * w.y + self.at[t[2]] * w.z;
+                    if q.distance_squared(*p) < best.0 {
+                        best = (q.distance_squared(*p), q, (n[t[0]] * w.x + n[t[1]] * w.y + n[t[2]] * w.z).normalize_or_zero());
+                    }
+                }
+            }
+            let out = (*p - best.1).dot(best.2);
+            // Only what is straight under the cloth, not beside it past an edge.
+            let aside = (*p - best.1 - best.2 * out).length();
+            if best.2 != Vec3::ZERO && out > -0.003 && aside < 0.006 {
+                *push = -best.2 * (out + 0.003);
+            }
+        }
+        let moved = push.iter().filter(|p| **p != Vec3::ZERO).count();
+        // Those round them go a little way in too, so that no triangle between still stands out.
+        for _ in 0..3 {
+            let was = push.clone();
+            for t in tris.as_chunks::<3>().0 {
+                for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)] {
+                    let (a, b) = (t[a] as usize, t[b] as usize);
+                    if (was[b] * 0.7).length_squared() > push[a].length_squared() {
+                        push[a] = was[b] * 0.7;
+                    }
+                }
+            }
+        }
+        at.iter_mut().zip(push).for_each(|(p, d)| *p += d);
+        moved
     }
 
     /// Draw what has no room on the picture a little smaller.
@@ -1078,6 +1136,7 @@ impl Garment {
                     Part::Trunk => k[0] < 0.6 && k[3] < 0.6,
                     Part::Arm(side) => k[0] > 0.15 && x * side > 0.0,
                     Part::Leg(side) => k[0] < 0.1 && k[2] < 0.5 && x * side > -0.002,
+                    Part::Foot(side) => k[0] < 0.1 && x * side > 0.0,
                 }
             };
             let mut best: Vec<(f32, usize)> = vec![];
@@ -1280,6 +1339,7 @@ pub(crate) const RIBS: f32 = 0.048;
 /// Cut something for this body. `c.tucked` for a bottom: that a top goes in it.
 pub(crate) fn cut(id: &str, c: &Cut, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
     let g = match id {
+        "base_boots" => return boots(c, f, under),
         "base_bottom" => blend(c.fit, |r| trousers(c, f, r)),
         _ => {
             let over = if Cut::is_outer(id) { [Room { drop: 0.008, deep: 0.012, ..TIGHT }, Room { body: 0.016, limb: 0.014, drop: 0.014, ..REGULAR }, Room { body: 0.042, limb: 0.034, ..BAGGY }] } else { [TIGHT, REGULAR, BAGGY] };
@@ -1736,6 +1796,204 @@ fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garm
     g
 }
 
+/// Columns round a boot, from its outside over the toe.
+const BOOT: usize = 48;
+/// Ways round a slice of a foot, and from one slice to the next.
+const FOOT_WAYS: usize = 72;
+const FINE: f32 = 0.004;
+/// Where a boot's soles are on its picture, over its uppers: the painter makes them rubber.
+pub(crate) const SOLES: f32 = 0.7;
+
+/// A foot by height, as how far it reaches every way round (in x and z): what is lower takes in
+/// all above it to the ankle, as a boot's last does.
+struct Last {
+    floor: f32,
+    reach: Vec<[f32; FOOT_WAYS]>,
+}
+
+impl Last {
+    fn ways() -> [Vec2; FOOT_WAYS] {
+        std::array::from_fn(|k| Vec2::from_angle(k as f32 / FOOT_WAYS as f32 * TAU))
+    }
+
+    fn middle(h: &[f32; FOOT_WAYS]) -> Vec2 {
+        let q = FOOT_WAYS / 4;
+        Vec2::new(h[0] - h[2 * q], h[q] - h[3 * q]) / 2.0
+    }
+
+    /// Round the slice of `h`, from `side` over the front: `BOOT` places evenly along it.
+    fn ring(h: &[f32; FOOT_WAYS], side: f32, y: f32) -> Vec<Vec3> {
+        let ways = Last::ways();
+        let c = Last::middle(h);
+        const DENSE: usize = 240;
+        let line: Vec<Vec2> = (0..=DENSE)
+            .map(|i| {
+                let a = i as f32 / DENSE as f32 * TAU;
+                let d = Vec2::new(side * a.cos(), a.sin());
+                let r = ways.iter().zip(h).filter_map(|(w, h)| { let k = d.dot(*w); (k > 0.08).then(|| (h - c.dot(*w)) / k) }).fold(f32::MAX, f32::min);
+                c + d * r.max(0.0)
+            })
+            .collect();
+        let mut along = vec![0.0];
+        (1..line.len()).for_each(|i| along.push(along[i - 1] + line[i].distance(line[i - 1])));
+        let all = *along.last().unwrap();
+        let mut k = 0;
+        (0..BOOT)
+            .map(|i| {
+                let s = all * i as f32 / BOOT as f32;
+                while along[k + 1] < s {
+                    k += 1;
+                }
+                let p = line[k].lerp(line[k + 1], (s - along[k]) / (along[k + 1] - along[k]).max(1e-9));
+                Vec3::new(p.x, y, p.y)
+            })
+            .collect()
+    }
+}
+
+/// Ankle boots with a flat, thick sole, cut round the feet as they are.
+#[allow(clippy::needless_range_loop)]
+fn boots(c: &Cut, f: &Figure, under: &crate::wear::Under) -> Garment {
+    let mut g = Garment { round: f32::MIN, ..Default::default() };
+    let room = three(c.fit, [0.002, 0.006, 0.014]);
+    let thick = three(c.sole, [0.01, 0.022, 0.042]);
+    let welt = three(c.sole, [0.0015, 0.003, 0.007]);
+    let ways = Last::ways();
+    let mut top_ring = vec![];
+    for (n, (side, name)) in [(1.0f32, "Left"), (-1.0, "Right")].into_iter().enumerate() {
+        let ankle = f.joint(&format!("{name}Foot")).y;
+        let top = ankle + three(c.length, [0.025, 0.085, 0.2]);
+        let mine: Vec<Vec3> = f.points[..f.skin].iter().filter(|p| p.at.x * side > 0.0 && p.arm < 0.3 && p.at.y < top + 0.02).map(|p| p.at).collect();
+        let floor = mine.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let m = ((top - floor) / FINE) as usize + 2;
+        let mut reach = vec![[f32::MIN; FOOT_WAYS]; m];
+        for p in &mine {
+            let s = (p.y - floor) / FINE;
+            for j in [s.floor(), s.ceil()] {
+                if j >= 0.0 && (j as usize) < m {
+                    reach[j as usize].iter_mut().zip(&ways).for_each(|(r, w)| *r = r.max(p.xz().dot(*w)));
+                }
+            }
+        }
+        for j in 1..m {
+            if reach[j][0] == f32::MIN {
+                reach[j] = reach[j - 1];
+            }
+        }
+        // Below the ankle, round all of the foot above.
+        let at_ankle = (((ankle - floor) / FINE) as usize).min(m - 1);
+        for j in (0..at_ankle).rev() {
+            for k in 0..FOOT_WAYS {
+                reach[j][k] = reach[j][k].max(reach[j + 1][k]);
+            }
+        }
+        // A toe rounder or squarer than the foot's, and a box over the toes as high as one.
+        let mut base = reach[0];
+        let mid = Last::middle(&base);
+        let (tip, wide) = (base[FOOT_WAYS / 4], (base[0] + base[FOOT_WAYS / 2]) / 2.0);
+        let round = Vec2::new(mid.x, tip - wide * 1.1);
+        let corners = [-1.0, 1.0].map(|s| Vec2::new(mid.x + s * wide * 0.97, tip - 0.005));
+        for (h, w) in base.iter_mut().zip(&ways).filter(|x| x.1.y > 0.2) {
+            *h = if c.toe < 0.0 { mix(*h, h.min(round.dot(*w) + wide * 1.1), -c.toe) } else { mix(*h, corners.iter().map(|c| c.dot(*w)).fold(*h, f32::max), c.toe) };
+        }
+        const TOE_BOX: f32 = 0.05;
+        for (j, r) in reach.iter_mut().enumerate() {
+            let t = j as f32 * FINE / TOE_BOX;
+            if t >= 1.0 {
+                break;
+            }
+            let fall = 0.03 * (1.0 - (1.0 - t * t).sqrt());
+            for k in 0..FOOT_WAYS {
+                // What is rounder in front is so all the way up.
+                r[k] = if ways[k].y > 0.2 && c.toe < 0.0 { r[k].min(base[k]) } else { r[k] }.max(base[k] - fall);
+            }
+        }
+        // The shaft as a tube going up, not into every hollow of the ankle.
+        for j in at_ankle + 1..m {
+            for k in 0..FOOT_WAYS {
+                reach[j][k] = reach[j][k].max(reach[j - 1][k] - FINE * 0.6);
+            }
+        }
+        for _ in 0..4 {
+            let was = reach.clone();
+            for j in 0..m {
+                let (a, b) = (&was[j.saturating_sub(1)], &was[(j + 1).min(m - 1)]);
+                for k in 0..FOOT_WAYS {
+                    reach[j][k] = was[j][k] * 0.5 + (a[k] + b[k]) * 0.25;
+                }
+            }
+        }
+        reach.iter_mut().flatten().for_each(|r| *r += room);
+        let last = Last { floor, reach };
+
+        // The upper: from where the sole comes up to, rows evenly up it.
+        let lip = 0.009;
+        let from = (lip / FINE) as usize;
+        let fine: Vec<Vec<Vec3>> = (from..m).map(|j| Last::ring(&last.reach[j], side, last.floor + j as f32 * FINE)).collect();
+        let mut up = vec![0.0f32];
+        for j in 1..fine.len() {
+            let most = fine[j].iter().zip(&fine[j - 1]).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            up.push(up[j - 1] + most);
+        }
+        let all = *up.last().unwrap();
+        let rows = ((all / 0.011).ceil() as usize).clamp(8, 80);
+        let mut k = 0;
+        let upper: Vec<Vec<usize>> = (0..=rows)
+            .map(|r| {
+                let s = all * r as f32 / rows as f32;
+                while k + 2 < up.len() && up[k + 1] < s {
+                    k += 1;
+                }
+                let t = ((s - up[k]) / (up[k + 1] - up[k]).max(1e-9)).clamp(0.0, 1.0);
+                let ring: Vec<usize> = (0..BOOT).map(|i| g.place(fine[k][i].lerp(fine[k + 1][i], t), Part::Foot(side))).collect();
+                ring.iter().chain(&ring[..1]).copied().collect()
+            })
+            .collect();
+        top_ring.extend(upper[rows].iter().copied());
+        let x = 0.5 + n as f32;
+        g.face(upper.clone(), (rows / 2, 0), Vec3::X * side, Vec2::new(x, 0.03));
+
+        // The sole: out from the upper a little, down and flat underneath.
+        let mut out = last.reach[from];
+        out.iter_mut().for_each(|r| *r += welt);
+        let (high, low) = (last.floor + lip, last.floor - thick);
+        let edge = |g: &mut Garment, y: f32| -> Vec<usize> { Last::ring(&out, side, y).into_iter().map(|p| g.place(p, Part::Foot(side))).collect() };
+        let sole = g.at.len();
+        let seam: Vec<usize> = upper[0][..BOOT].iter().map(|i| g.place(g.at[*i], Part::Foot(side))).collect();
+        let rows: Vec<Vec<usize>> = [seam, edge(&mut g, high), edge(&mut g, low + 0.003)].into_iter().map(|r| r.iter().chain(&r[..1]).copied().collect()).collect();
+        let first = g.at.len() - 2 * BOOT;
+        g.face(rows.clone(), (1, 0), Vec3::X * side, Vec2::new(x, SOLES + 0.02));
+        // Underneath, a little in from its edge, to its middle.
+        let c = Last::middle(&out);
+        let under_edge: Vec<usize> = (first + BOOT..first + 2 * BOOT).map(|i| { let p = g.at[i]; g.place(Vec3::new(p.x + (c.x - p.x) * 0.02, low, p.z + (c.y - p.z) * 0.02), Part::Foot(side)) }).collect();
+        let middle = vec![g.place(Vec3::new(c.x, low, c.y), Part::Foot(side)); BOOT];
+        let rows: Vec<Vec<usize>> = [under_edge, middle].into_iter().map(|r| r.iter().chain(&r[..1]).copied().collect()).collect();
+        g.face(rows, (0, 0), Vec3::NEG_Y, Vec2::new(x, SOLES + 0.12));
+        // Only the tops are edges one sees: the soles are closed.
+        g.shut.extend(upper[0].iter().copied().chain(sole..g.at.len()));
+    }
+    let mut top = vec![false; g.at.len()];
+    top_ring.iter().for_each(|i| top[*i] = true);
+    g.clear(under);
+    g.plain = g.tris.len();
+    g.flatten();
+    // How far from the opening at the top, along the boot.
+    let near = g.around();
+    let mut far: Vec<f32> = top.iter().map(|t| if *t { 0.0 } else { 1.0 }).collect();
+    for _ in 0..80 {
+        for i in 0..far.len() {
+            for q in &near[i] {
+                far[i] = far[i].min(far[*q] + g.at[i].distance(g.at[*q]));
+            }
+        }
+    }
+    g.edge = far;
+    g.fold();
+    g.edge.resize(g.at.len(), 0.0);
+    g.hang(f, false);
+    g
+}
+
 /// Columns round half a leg: from the outer seam over the front to the inner one.
 const HALF: usize = 12;
 
@@ -1939,6 +2197,7 @@ pub(crate) mod tests {
         let mut first = vec![0];
         prims.iter().for_each(|p| first.push(first.last().unwrap() + p.positions.len()));
         let slots: Vec<&str> = h.slots().collect();
+        let into = h.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.cut).is_some_and(|c| c.boots);
         let body = Body::get();
         let skin = &body.parts[0];
         let lo = *body.indices[skin.start..skin.start + skin.len].iter().min().unwrap() as usize;
@@ -1957,6 +2216,9 @@ pub(crate) mod tests {
                 ("outer", "top" | "bottom") => true,
                 ("bottom", "top") => h.tucked(),
                 ("top", "bottom") => !h.tucked(),
+                // Trousers in boots, or boots under trousers.
+                ("shoes", "bottom") => into,
+                ("bottom", "shoes") => !into,
                 _ => false,
             }).map(|x| 1 + x.0));
             for q in low {
@@ -2215,6 +2477,100 @@ pub(crate) mod tests {
             for (fit, neck) in [-1.0, 0.0, 1.0].into_iter().flat_map(|f| ["crew", "scoop", "v", "high"].map(|n| (f, n))) {
                 let wear = format!(r#"{{"top":{{"id":"base_top","fit":{fit},"neck":"{neck}"}},"bottom":{{"id":"base_bottom","fit":{fit}}}}}"#);
                 println!("{body} {fit} {neck}: {}", through(s, &wear, &clips).iter().filter(|x| x.1 > 0).map(|x| format!("{} {} {:.0}mm {:.2?}", x.0, x.1, x.2 * 1000.0, x.3.to_array())).collect::<Vec<_>>().join(" | "));
+            }
+        }
+    }
+
+    /// Boots of any cut, on any body: whole, the right way out, on their picture, and as thick
+    /// underneath as they are cut, which lifts the body that much.
+    #[test]
+    fn boots_are_whole_and_stand_on_their_soles() {
+        let wide = Settings::default().with("weight", 0.95);
+        let narrow = Settings::default().with("weight", 0.05);
+        for s in [Settings::default(), wide, narrow] {
+            let mut lift = vec![];
+            for wear in [
+                r#"{"shoes":{"id":"base_boots","sole":-1}}"#,
+                r#"{"shoes":{"id":"base_boots"}}"#,
+                r#"{"shoes":{"id":"base_boots","sole":1,"length":1,"toe":1,"fit":1}}"#,
+                r#"{"shoes":{"id":"base_boots","length":-1,"toe":-1,"fit":-1},"bottom":{"id":"base_bottom","boots":true}}"#,
+            ] {
+                let mut h = Human::new(s);
+                h.dress(&serde_json::from_str(wear).unwrap());
+                let k = h.worn.iter().position(|p| p.slot() == "shoes").unwrap();
+                let g = h.worn[k].sewn.as_ref().unwrap();
+                assert!((1500..=9000).contains(&g.tris.len()), "{wear}: {} triangles", g.tris.len());
+                assert!(g.at.iter().all(|p| p.is_finite()) && g.weights.iter().all(|w| (w.element_sum() - 1.0).abs() < 1e-3));
+                assert!(g.verts.iter().all(|v| v.1.cmpge(Vec2::ZERO).all() && v.1.cmple(Vec2::splat(PICTURE)).all()), "{wear}: off its picture");
+                let mut edges = std::collections::HashSet::new();
+                for t in &g.tris {
+                    let t = t.map(|v| g.verts[v as usize].0);
+                    (0..3).for_each(|k| assert!(edges.insert((t[k], t[(k + 1) % 3])), "{wear}: {:?}", g.at[t[k]]));
+                }
+                // Out from the middle of each foot, the right way round.
+                let n = g.normals();
+                for side in [1.0f32, -1.0] {
+                    let of: Vec<usize> = (0..g.at.len()).filter(|i| g.at[*i].x * side > 0.0 && g.at[*i].y > 0.0).collect();
+                    let mid = of.iter().map(|i| g.at[*i]).sum::<Vec3>() / of.len() as f32;
+                    let out = of.iter().filter(|i| (g.at[**i] - mid).dot(n[**i]) > 0.0).count();
+                    assert!(out as f32 > of.len() as f32 * 0.85, "{wear}: {out} of {} face out", of.len());
+                }
+                let rest = h.pose(None);
+                let skin = rest.pos[..h.model.meshes[0].prims[0].positions.len()].iter().map(|p| p.y).fold(f32::MAX, f32::min);
+                let sole = rest.pos.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+                assert!(sole.abs() < 1e-4, "{wear}: stands {sole} off the floor");
+                lift.push(skin);
+            }
+            assert!((0.008..0.02).contains(&lift[0]) && lift[0] < lift[1] && lift[1] < lift[2] && lift[2] < 0.05, "lifted by {lift:?}");
+        }
+    }
+
+    /// The feet stay in boots as they move, and trousers in shoes or over them, ours or not.
+    #[test]
+    fn nothing_comes_through_shoes_as_they_move() {
+        let clips = Clips::built_in();
+        let ours = [("base_boots", ""), ("base_boots", r#","fit":-1,"length":1"#), ("base_boots", r#","fit":1,"length":-1,"sole":1"#)];
+        let theirs = ["toigo_ankle_boots_male", "shoes01", "mindfront_shoes_biker_boots_female"].map(|id| (id, ""));
+        for (id, shoes) in ours.into_iter().chain(theirs) {
+            for more in ["", r#","boots":true"#, r#","fit":1,"leg":1"#, r#","fit":-1,"boots":true"#] {
+                let wear = format!(r#"{{"shoes":{{"id":"{id}"{shoes}}},"bottom":{{"id":"base_bottom"{more}}}}}"#);
+                for (clip, n, far, at) in through(Settings::default(), &wear, &clips) {
+                    // A sliver of a toe under a hem, sitting down.
+                    assert!(n <= 3 && far < 0.003, "{clip}, {wear}: {n} places, {:.1} mm at {at}", far * 1000.0);
+                }
+            }
+        }
+    }
+
+    /// At rest, nothing of a shirt or trousers stands out of a close jacket: not a waistband
+    /// that stood further out than the shirt the jacket was cut over.
+    #[test]
+    fn nothing_stands_out_of_a_jacket_at_rest() {
+        let wear = r#"{"bottom":{"id":"base_bottom","fit":-0.77,"length":0.93,"rise":-0.59,"leg":0.37,"material":"canvas"},"outer":{"id":"base_jacket","fit":-1,"length":-0.19,"cuff":false},"top":{"id":"base_top","fit":-1,"length":-0.59,"sleeve":-0.96,"neck":"scoop","cuff":true,"tucked":true,"material":"knit"}}"#;
+        for s in [Settings::default(), Settings::default().with("weight", 0.95), Settings::default().with("weight", 0.05).with("bust", 1.0)] {
+            let mut h = Human::new(s);
+            h.dress(&serde_json::from_str(wear).unwrap());
+            let rest = h.pose(None);
+            let prims = &h.model.meshes[0].prims;
+            let mut first = vec![0];
+            prims.iter().for_each(|p| first.push(first.last().unwrap() + p.positions.len()));
+            let slots: Vec<&str> = h.slots().collect();
+            let j = slots.iter().position(|s| *s == "outer").unwrap();
+            let g = h.worn[j].sewn.as_ref().unwrap();
+            let own = first[1 + j];
+            let mut edge = vec![f32::MAX; rest.pos.len()];
+            g.verts.iter().enumerate().for_each(|(v, p)| edge[own + v] = g.edge[p.0]);
+            let tris: Vec<[usize; 3]> = g.tris[..g.plain].iter().map(|t| t.map(|v| own + v as usize)).collect();
+            let cloth: Vec<[Vec3; 3]> = prims[1 + j].indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| rest.pos[own + v as usize])).collect();
+            for (q, name) in slots.iter().enumerate().filter(|x| matches!(*x.1, "top" | "bottom")) {
+                let of: std::collections::BTreeSet<u32> = prims[1 + q].indices.iter().copied().collect();
+                let out: Vec<(f32, Vec3)> = of.into_iter().filter_map(|v| {
+                    let (p, n) = (rest.pos[first[1 + q] + v as usize], rest.nrm[first[1 + q] + v as usize]);
+                    let near: Vec<[usize; 3]> = tris.iter().filter(|t| t.iter().any(|c| rest.pos[*c].distance_squared(p) < 0.0016)).copied().collect();
+                    out(&rest.pos, &rest.nrm, &edge, &near, p).filter(|d| *d > SEEN && !bared(&cloth, p, n)).map(|d| (d, p))
+                }).collect();
+                let worst = out.iter().map(|x| x.0).fold(0.0, f32::max);
+                assert!(out.len() <= 2 && worst < 0.0025, "{name}: {} out, the worst {:.1} mm", out.len(), worst * 1000.0);
             }
         }
     }

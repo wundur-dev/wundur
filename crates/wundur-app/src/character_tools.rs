@@ -544,7 +544,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             if let Some(f) = finish {
                 doc.wear.refinish(slot, f);
             }
-        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "length" | "size" | "collar" | "cuff" | "tucked" | "open" | "hood" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
             return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut() && i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
         } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
@@ -1071,7 +1071,8 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                     let has = Cut::switches(&i.id).iter().map(|(n, label)| format!("{n} ({label}; usual {})", usual.has(n))).collect::<Vec<_>>().join(", ");
                     out.push_str(&format!("  Goes over a top or a whole-body piece, which is drawn in under it and shows where it is open. true or false: {has}. A hood lies on the back; it can't be put up\n  front: plain, zip, buttons (usual {}): what closes it, and it stays at the edges when open\n", usual.front.name()));
                 }
-                "bottom" => out.push_str("  true or false (usual false): cuff (the legs' ends are turned up; denim shows its pale side)\n"),
+                "bottom" => out.push_str("  true or false (usual false): cuff (the legs' ends are turned up; denim shows its pale side), boots (the legs go into the shoes, out of sight; else they go over them)\n"),
+                "shoes" => out.push_str("  Flat ankle boots with a thick rubber sole, which lifts the character by its thickness. length runs from just over the ankle to mid-calf. pattern_color is the sole's colour (nearly black unless given). Trousers go over them unless the bottom has boots: true\n"),
                 _ => {}
             }
             if !is_under(slot) {
@@ -1081,7 +1082,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                     of(&Fabric::ALL.map(|n| n.0)),
                     Finish::usual(&i.id).material.name(),
                     of(&Pattern::ALL.map(|n| n.0)),
-                    if *slot == "top" { "sleeves, neckband, collar and cuffs" } else if *slot == "outer" { "sleeves, collar or hood, cuffs and ribs" } else { "a band down the outside of each leg" },
+                    if *slot == "top" { "sleeves, neckband, collar and cuffs" } else if *slot == "outer" { "sleeves, collar or hood, cuffs and ribs" } else if *slot == "shoes" { "nothing on boots, whose sole has pattern_color" } else { "a band down the outside of each leg" },
                 ));
             }
         }
