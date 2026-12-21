@@ -625,8 +625,10 @@ mod tests {
         known.extend(wundur_human::SLOTS.iter().map(|s| s.0.to_string()));
         known.extend(wundur_human::wear::items().iter().map(|i| i.id.clone()));
         // Said of a wardrobe item, inside `wear`.
-        known.extend(["fit", "material", "pattern", "front"].map(String::from));
-        known.extend(["base_top", "base_bottom", "base_jacket", "base_hoodie"].iter().flat_map(|id| wundur_human::Cut::switches(id)).map(|s| s.0.to_string()));
+        known.extend(["fit", "material", "pattern", "pattern_color", "front"].map(String::from));
+        // What each thing Wundur cuts can be set to, and has or hasn't.
+        let cut: Vec<&str> = wundur_human::wear::items().iter().filter(|i| i.is_cut()).map(|i| i.id.as_str()).collect();
+        known.extend(cut.iter().flat_map(|id| wundur_human::Cut::controls(id).iter().chain(wundur_human::Cut::switches(id))).map(|s| s.0.to_string()));
         known.extend(wundur_human::Finish::NUMBERS.iter().map(|n| n.0.to_string()));
         for t in tools().as_array().unwrap().iter().chain(pack["tools"].as_array().unwrap()) {
             known.insert(t["name"].as_str().unwrap().into());

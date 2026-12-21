@@ -1021,13 +1021,18 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
     let what = text(args, "what").unwrap_or("all");
     let mut out = String::new();
     if matches!(what, "all" | "sliders") {
-        let mut group = "";
+        // By group, in the order each first comes: a slider added later is with its own.
+        let mut groups: Vec<&str> = vec![];
         for s in &SLIDERS {
-            if s.group != group {
-                group = s.group;
-                out.push_str(&format!("\n{group} (slider, from to, usual: what it is)\n"));
+            if !groups.contains(&s.group) {
+                groups.push(s.group);
             }
-            out.push_str(&format!("{} {} to {}, {}: {}\n", s.id, s.min, s.max, s.usual, s.label));
+        }
+        for group in groups {
+            out.push_str(&format!("\n{group} (slider, from to, usual: what it is)\n"));
+            for s in SLIDERS.iter().filter(|s| s.group == group) {
+                out.push_str(&format!("{} {} to {}, {}: {}\n", s.id, s.min, s.max, s.usual, s.label));
+            }
         }
     }
     if matches!(what, "all" | "sliders") {

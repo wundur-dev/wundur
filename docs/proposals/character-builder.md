@@ -144,6 +144,13 @@ Added 2026-12-20: wrinkles, freckles and how dark they are, moles, blush and tir
 - Freckles and moles are made by us: a fixed list with a rank each, so a slider adds to the
   ones already there.
 - Wrinkles are in the normal map too, so light catches in them; freckles and the rest are paint.
+- `abs` ("Ab definition", 0 to 1, added 2026-12-21, in Body: Torso and hips): MakeHuman has no shape
+  for them and its belly is too coarse to carve, so they are relief in the skin's normal map, a few
+  millimetres deep: two columns of rounded blocks, three pairs over the navel growing shorter
+  toward the ribs and a longer, softer one under it, the lines between rising to the sides and
+  a little uneven, and lines from the hips toward the groin (`painting::abs`, on the body as it
+  usually stands, so they sit right on any shape). With a painted skin they are painted too,
+  as much as the skin is. Not on the silhouette: from the side nothing changes.
 
 ## Clothes and credits
 

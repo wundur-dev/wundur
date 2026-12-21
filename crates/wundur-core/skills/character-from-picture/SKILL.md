@@ -55,7 +55,7 @@ Start with `character_new`, then change it with `character_edit`. Every answer b
 
 In this order, as each step moves what the later ones are judged by:
 
-1. **Build:** `age`, heritage, `height`, `weight`, `muscle`. Views: front, left, three-quarter.
+1. **Build:** `age`, heritage, `height`, `weight`, `muscle`, and `abs` (0 to 1) for a defined stomach where it shows. Views: front, left, three-quarter.
 2. **Proportions:** `shoulders`, `waist`, `hips`, `legs`, `head`, `neck_length`.
 3. **Face, with the hair off** (`"hair": null`), because hair hides its outline: first the outline (`round`, `oval`, `jaw`, `chin_width`, `cheeks`, `cheekbones`), then the eyes and brows, nose, mouth. Views: face, face left, face three-quarter.
    With a picture of the face straight from the front, don't do this by eye: `character_match` finds the eyes, brows, nose, mouth and jaw in it and works out the sliders. See below.

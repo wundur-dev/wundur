@@ -51,7 +51,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 146;
+const COUNT: usize = 147;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -213,6 +213,8 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Style", "ink", "Ink", 0.0, 1.0, 0.0),
     scale("Style", "outline", "Outline", 0.0, 1.0, 0.0),
     scale("Style", "bold", "Bold features", 0.0, 1.0, 0.0),
+    // Added later, kept last: what is laid out by the order of these stays as it was.
+    scale("Body shape", "abs", "Ab definition", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
