@@ -14,6 +14,49 @@ use wundur_human::SLIDERS;
 use wundur_human::body::sides;
 use wundur_render::glam::{Vec2, Vec3};
 
+/// 0 at `a` to 1 at `b` (either way round), eased.
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much of a place is the lips, fading out over the cheeks and the chin round them.
+fn lips(p: Vec3) -> f32 {
+    smooth(6.27, 6.50, p.y) * smooth(0.95, 1.25, p.z) * (1.0 - smooth(0.16, 0.56, p.x.abs()))
+}
+
+/// The targets MakeHuman has none for: how far each moves a place on the head (decimetres).
+/// Smooth all over, nothing at the eyes, the nose and the lips, and nothing behind the ears, so
+/// that the profile stays as it was sculpted.
+fn made(name: &str, p: Vec3) -> Vec3 {
+    let (kind, way) = name.strip_prefix("face-").and_then(|n| n.rsplit_once('-')).unwrap_or_else(|| panic!("no such target {name}"));
+    let way = if way == "incr" { 1.0 } else { -1.0 };
+    let (x, front) = (p.x.abs(), smooth(-0.5, 0.2, p.z));
+    let out = Vec3::X * p.x.signum() * way;
+    match kind {
+        "temple" => out * 0.10 * smooth(0.40, 0.72, x) * smooth(7.15, 7.6, p.y) * smooth(8.6, 8.0, p.y) * front,
+        "cheek" => out * 0.10 * smooth(0.46, 0.76, x) * smooth(6.3, 6.85, p.y) * smooth(7.85, 7.35, p.y) * front,
+        // To a V: in proportion to how far out it is, but for the lips.
+        "taper" => {
+            let keep = 1.0 - lips(p);
+            -out * x * 0.26 * keep * smooth(7.15, 6.5, p.y) * smooth(5.85, 6.15, p.y) * smooth(0.25, 0.7, p.z)
+        }
+        "skull" => out * 0.13 * smooth(0.30, 0.70, x) * smooth(7.45, 7.95, p.y) * smooth(-0.9, -0.2, p.z),
+        "jaw" => out * 0.10 * smooth(0.36, 0.62, x) * smooth(6.0, 6.35, p.y) * smooth(7.15, 6.8, p.y) * smooth(0.0, 0.35, p.z),
+// The jaw line from its corners to the chin, in and up to a V, or out and down.
+        "point" => {
+            let line = smooth(6.78, 6.34, p.y) * smooth(5.85, 6.1, p.y) * smooth(0.45, 0.9, p.z) * (1.0 - lips(p));
+            (-out * x * 0.28 + Vec3::Y * way * 0.07 * smooth(0.10, 0.34, x)) * line
+        }
+        // The mouth and all below it, down from the nose.
+        "philtrum" => {
+            let from = smooth(6.8 + 0.3 * x, 6.69 - 0.3 * x, p.y);
+            -Vec3::Y * way * 0.1 * from * smooth(5.6, 6.1, p.y) * smooth(0.4, 1.1, p.z)
+        }
+        _ => panic!("no such target {name}"),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (data, skins, out) = (Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]));
@@ -146,9 +189,19 @@ fn main() {
     files.sort();
     files.dedup();
     let (mut targets, mut idx, mut d) = (vec![], Vec::<u16>::new(), [vec![], vec![], vec![]]);
+    let skin: std::collections::BTreeSet<usize> = body.iter().flatten().map(|c| c.0).collect();
     for (name, path) in &files {
         let mut text = String::new();
-        flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap_or_else(|_| panic!("{}", path.display()))).read_to_string(&mut text).unwrap();
+        if name.starts_with("face-") {
+            for v in &skin {
+                let d = made(name, obj.pos[*v]);
+                if d.length() > 5e-4 {
+                    text += &format!("{v} {} {} {}\n", d.x, d.y, d.z);
+                }
+            }
+        } else {
+            flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap_or_else(|_| panic!("{}", path.display()))).read_to_string(&mut text).unwrap();
+        }
         let mut rows: Vec<(u16, [i16; 3])> = text
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))

@@ -90,21 +90,21 @@ pub struct Limited {
     pub eased: Vec<&'static str>,
 }
 
-/// How far a group's sliders can go together: the root of their squares' sum. Any two at
-/// their ends fit, or all of them about halfway; every one at its end isn't a person.
-fn room(group: &str) -> f32 {
-    if group == "Body shape" { 1.6 } else { 2.0 }
-}
+/// How far the body's sliders can go together: the root of their squares' sum. Any two at
+/// their ends fit, or all of them about halfway; every one at its end isn't a person. The
+/// face's go as far as it stays whole ([`crate::whole`]).
+const ROOM: f32 = 1.6;
 
 /// On an average body every slider has its whole range; a narrow waist on a thin body, a large
 /// head on a slight one or a small head on a heavy one add up to something that isn't a
 /// person, and so do long legs on a very tall one.
 pub fn limited(s: &Settings) -> Limited {
-    let mut out = *s;
+    let mut out = crate::whole::whole(s);
+    let faced = out;
     let mut eased: Vec<&'static str> = vec![];
     let far = |group: &str| SLIDERS.iter().filter(|x| x.group == group && !x.pos.is_empty()).map(|x| s.of(x.id).powi(2)).sum::<f32>().sqrt();
-    for x in SLIDERS.iter().filter(|x| !x.pos.is_empty()) {
-        let k = room(x.group) / far(x.group).max(1e-3);
+    for x in SLIDERS.iter().filter(|x| !x.pos.is_empty() && !crate::whole::of_face(x)) {
+        let k = ROOM / far(x.group).max(1e-3);
         if k < 1.0 {
             out.set(x.id, s.of(x.id) * k);
             if eased.last() != Some(&x.group) {
@@ -124,7 +124,8 @@ pub fn limited(s: &Settings) -> Limited {
     let grown = ((s.of("age") - 18.0) / 7.0).clamp(0.0, 1.0);
     within("face_age", -grown, 1.0);
     within("height", 0.45 - 0.2 * grown, 1.0);
-    let held = SLIDERS.iter().map(|x| x.id).filter(|id| (before.of(id) - out.of(id)).abs() > 0.1).collect();
+    // (Easing the body's off is said once, for all of them.)
+    let held = SLIDERS.iter().map(|x| x.id).filter(|id| (before.of(id) - out.of(id)).abs() > 0.1 || (s.of(id) - faced.of(id)).abs() > 0.02).collect();
     Limited { settings: out, held, eased }
 }
 
@@ -207,7 +208,7 @@ const SHOULDERS: f32 = 8.0;
 /// Hold the body as the posture sliders say, the face level throughout. The spine bends as one
 /// curve, from the small of the back to the skull, and the shoulders ride on it. It is the rest
 /// pose that changes, so clothes sit on it and every animation, made by anyone, starts from it.
-fn stand(body: &Body, s: &Settings, pos: &mut [Vec3]) {
+pub(crate) fn stand(body: &Body, s: &Settings, pos: &mut [Vec3]) {
     let (neck, glide, shoulders, back) = (s.of("neck_angle"), s.of("head_forward") * 0.025 / SCALE, s.of("shoulder_roll"), s.of("upper_back"));
     let find = |n: &str| body.joints.iter().position(|j| j.name.trim_start_matches("mixamorig:") == n).expect("the body has a spine");
     let spine = ["Spine", "Spine1", "Spine2", "Neck", "Head"].map(find);
@@ -556,9 +557,13 @@ impl Human {
         for i in of {
             let mut p = prims[i].clone();
             let normals = p.normals.take().unwrap();
+            let way = |at: &[Vec3], t: &[u32; 3]| { let [a, b, c] = t.map(|i| at[i as usize]); (b - a).cross(c - a) };
+            let was = p.positions.clone();
             p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide);
             p.normals = Some(normals.iter().map(|n| -*n).collect());
-            p.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+            // In a tight corner some turn over as they grow, and would show as dark flecks.
+            let grown = &p.positions;
+            p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| way(&was, t).dot(way(grown, t)) > 0.0).flat_map(|t| [t[0], t[2], t[1]]).collect();
             p.uv0 = None;
             p.material = Some(things);
             prims.push(p);
@@ -584,6 +589,12 @@ impl Human {
             }
             nrm.iter_mut().for_each(|n| *n = n.normalize_or_zero());
             under.add(self.body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| self.body.verts[i as usize] as usize)).map(|t| (t.map(|v| self.bare[v]), t.map(|v| nrm[v]))));
+        }
+        let styled = crate::wear::Styled::of(&self.settings);
+        for p in &mut self.worn {
+            if p.style(&styled) {
+                self.eyes = (p.eyes(), vec![]);
+            }
         }
         let mut figure = None;
         if self.worn.iter().any(|p| p.cut.is_some()) {
@@ -739,7 +750,7 @@ impl Human {
     pub fn paint(&mut self) {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
-        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_made())).map(|h| h.color.map_or([74, 48, 33], |c| c.0));
+        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
         if self.painted != Some(want) {
             let skins = self.skins.get_or_insert_with(Skins::read);
             skins.lay(&want);
@@ -748,8 +759,8 @@ impl Human {
             if want.ink > 0.0 {
                 skin = lash_line(self.body, skin, want.ink);
             }
-            if let Some(color) = want.scalp {
-                skin = crate::hairdo::paint_scalp(skin, color);
+            if let Some((color, dark, shape)) = want.scalp {
+                skin = crate::hairdo::paint_scalp(skin, color, dark, shape);
             }
             self.model.images[0] = Some(skin);
             if was.is_none_or(|w| !w.same_relief(&want)) {
@@ -912,6 +923,25 @@ impl Human {
         self.worn.iter().map(Piece::slot)
     }
 
+    /// Where each of [`crate::HANDLES`] is as they stand, on their left and on their right (the
+    /// same for one on the middle), and which way the skin faces there.
+    pub fn handles(&self) -> Vec<[(Vec3, Vec3); 2]> {
+        static AT: std::sync::OnceLock<Vec<[usize; 2]>> = std::sync::OnceLock::new();
+        let at = AT.get_or_init(|| {
+            let skin = &self.body.parts[0];
+            let drawn: std::collections::BTreeMap<u16, usize> = self.body.indices[skin.start..skin.start + skin.len].iter().map(|i| (self.body.verts[*i as usize], *i as usize)).collect();
+            crate::handles::places().iter().map(|p| p.map(|v| drawn[&(v as u16)])).collect()
+        });
+        let skin = &self.model.meshes[0].prims[0];
+        let normals = skin.normals.as_ref().expect("the skin has normals");
+        at.iter().map(|p| p.map(|i| (self.bare[self.body.verts[i] as usize], normals[i]))).collect()
+    }
+
+    /// The pupils, their left and their right, as they stand.
+    pub fn pupils(&self) -> [Vec3; 2] {
+        crate::likeness::pupils(&self.bare, SCALE)
+    }
+
     /// From the floor to the top of the head, standing (metres).
     pub fn height(&self) -> f32 {
         self.model.meshes[0].prims[0].positions.iter().map(|p| p.y).fold(0.0, f32::max)
@@ -994,8 +1024,11 @@ impl Human {
 
     fn reshape(&mut self) {
         let body = self.body;
-        let mut pos = blend(body, &targets(&self.settings));
+        let used = limited(&self.settings).settings;
+        let mut pos = blend(body, &asked(&used));
+        crate::handles::push(&mut pos, &used);
         stand(body, &self.settings, &mut pos);
+        crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];
         let floor = body.indices[skin.start..skin.start + skin.len].iter().map(|&i| pos[body.verts[i as usize] as usize].y).fold(f32::MAX, f32::min);
         for p in &mut pos {
@@ -1308,6 +1341,19 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
+                if matches!(sl.group, "Brows" | "Hair position" | "Undercut") || sl.id == "iris" {
+                    // These are in what is worn, and what is painted under it.
+                    let on = |s: Settings| {
+                        let mut h = Human::new(s);
+                        h.dress(&Wear::default().with("hair", "base_undercut").with("brows", "base_brows").with("eyes", "brown"));
+                        h
+                    };
+                    let worn = |h: &Human| h.model.meshes[0].prims[OWN..].iter().flat_map(|p| p.positions.clone()).collect::<Vec<Vec3>>();
+                    let pictures = |h: &mut Human| { h.paint(); h.model.images.iter().flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>() };
+                    let (mut to, mut was) = (on(s), on(d));
+                    assert!(worn(&to) != worn(&was) || pictures(&mut to) != pictures(&mut was), "{} at {at}", sl.id);
+                    continue;
+                }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
                 assert!(far > 0.001 || sl.id == "tone", "{} at {at} moves {far}", sl.id);
             }
@@ -1417,11 +1463,11 @@ mod tests {
 
     #[test]
     fn a_group_is_eased_off_when_many_of_its_sliders_are_far_out() {
-        let all = |v: f32| SLIDERS.iter().filter(|s| s.group == "Head and face").fold(Settings::default(), |s, x| s.with(x.id, v));
+        let all = |v: f32| SLIDERS.iter().filter(|s| s.group == "Body shape" && !s.pos.is_empty()).fold(Settings::default(), |s, x| s.with(x.id, v));
         assert!(limited(&all(0.4)).eased.is_empty());
         let l = limited(&all(1.0));
-        assert_eq!((l.eased, l.held.len()), (vec!["Head and face"], 0));
-        assert!((0.4..0.5).contains(&l.settings.of("nose_width")));
+        assert_eq!((l.eased, l.held.len()), (vec!["Body shape"], 0));
+        assert!((0.3..0.6).contains(&l.settings.of("hips")), "{}", l.settings.of("hips"));
     }
 
     #[test]

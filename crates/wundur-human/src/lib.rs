@@ -12,6 +12,7 @@
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
 
 pub mod body;
+mod brows;
 pub mod clips;
 pub mod contact;
 pub mod data;
@@ -19,12 +20,16 @@ pub mod doc;
 pub mod export;
 pub mod fabric;
 mod hairdo;
+pub mod handles;
+pub mod likeness;
 mod paint;
 mod skin;
 mod tailor;
 mod under;
 pub mod wear;
+mod whole;
 
 pub use body::Human;
 pub use clips::Clips;
+pub use handles::{HANDLES, Handle};
 pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_under, own_colors};

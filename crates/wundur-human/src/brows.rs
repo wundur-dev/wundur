@@ -1,0 +1,245 @@
+//! Brows: where they sit and how they are shaped, whichever are worn, and the ones Wundur draws
+//! itself, one solid stroke each. A brow is laid out on the packed body's face as a middle line
+//! and how far each place is from it, moved as the sliders say, and put back on the skin: it
+//! then follows any face as the skin under it does.
+
+use std::sync::OnceLock;
+
+use wundur_render::glam::{Vec2, Vec3};
+
+use crate::data::Body;
+use crate::hairdo::{MIDDLE, Made, round, smooth};
+
+/// What a person can change about the brows: the "Brows" sliders. All zero: as they were made.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shape {
+    lift: f32,
+    apart: f32,
+    thick: f32,
+    long: f32,
+    inner: f32,
+    outer: f32,
+    arch: f32,
+}
+
+impl Shape {
+    pub fn of(s: &crate::Settings) -> Shape {
+        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch") }
+    }
+}
+
+/// How finely a brow's middle is known along it.
+const STEPS: usize = 24;
+
+/// A brow's middle line, in degrees from the skull's middle: where it starts and ends beside
+/// the nose, and its height from the inner end to the outer.
+struct Line {
+    from: f32,
+    to: f32,
+    high: [f32; STEPS + 1],
+}
+
+impl Line {
+    /// Through the middle of these places, on their left or right alike.
+    fn of(at: &[(f32, f32)]) -> Line {
+        let (from, to) = at.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.0), r.1.max(p.0)));
+        let near = |t: f32| {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for (_, el) in at.iter().filter(|p| ((p.0 - from) / (to - from) - t).abs() < 0.06) {
+                (lo, hi) = (lo.min(*el), hi.max(*el));
+            }
+            (lo <= hi).then_some((lo + hi) * 0.5)
+        };
+        let mut high: [Option<f32>; STEPS + 1] = std::array::from_fn(|i| near(i as f32 / STEPS as f32));
+        for i in 1..=STEPS {
+            high[i] = high[i].or(high[i - 1]);
+        }
+        let known = high.map(|h| h.or(high[STEPS]).unwrap_or(0.0));
+        // Smooth: the ends of a brow's mesh are ragged.
+        let high = std::array::from_fn(|i| { let r = i.saturating_sub(2)..=(i + 2).min(STEPS); known[r.clone()].iter().sum::<f32>() / r.count() as f32 });
+        Line { from, to, high }
+    }
+
+    fn at(&self, t: f32) -> f32 {
+        let x = t.clamp(0.0, 1.0) * STEPS as f32;
+        let i = (x as usize).min(STEPS - 1);
+        self.high[i] + (self.high[i + 1] - self.high[i]) * (x - i as f32)
+    }
+
+    /// Where a place on it goes.
+    fn lay(&self, (az, el): (f32, f32), s: &Shape) -> (f32, f32) {
+        let long = self.to - self.from;
+        let t = (az - self.from) / long;
+        // The straight line between its ends, and how far it bows over that.
+        let straight = self.high[0] + (self.high[STEPS] - self.high[0]) * t;
+        let bow = self.at(t) - straight;
+        let off = el - straight - bow;
+        // From flat, through as it was, to twice as high; a brow without a bow gets one too.
+        let bow = bow * (1.0 + s.arch) + if s.arch > 0.0 { s.arch * 5.0 * t * (1.0 - t) } else { 0.0 };
+        let thick = if s.thick < 0.0 { 1.0 + 0.6 * s.thick } else { 1.0 + 1.1 * s.thick };
+        let to = self.from + 4.0 * s.apart + t * long * (1.0 + 0.35 * s.long);
+        let end = |t: f32| t.clamp(0.0, 1.0).powf(1.5);
+        (to, straight + bow + off * thick + s.lift * 7.0 + s.inner * 8.0 * end(1.0 - t) - s.outer * 8.0 * end(t))
+    }
+}
+
+/// Places of a brow made for the packed body, shaped, and as far off its skin as they were.
+pub(crate) fn lay(places: &[Vec3], shape: Shape) -> Vec<Vec3> {
+    let at: Vec<(f32, f32)> = places.iter().map(|p| round(*p)).map(|(az, el)| (az.abs(), el)).collect();
+    let line = Line::of(&at);
+    (places.iter().zip(&at))
+        .map(|(p, from)| {
+            let (az, el) = line.lay(*from, &shape);
+            // It never crosses the nose to the other.
+            let (was, to) = (on_skin(from.0, from.1), on_skin(az.max(1.0), el));
+            let to = to + way(az, el) * ((*p - MIDDLE).length() - (was - MIDDLE).length());
+            Vec3::new(to.x * p.x.signum(), to.y, to.z)
+        })
+        .collect()
+}
+
+fn way(az: f32, el: f32) -> Vec3 {
+    let (a, e) = (az.to_radians(), el.to_radians());
+    Vec3::new(a.sin() * e.cos(), e.sin(), a.cos() * e.cos())
+}
+
+/// A patch of the face: the body's places at its corners, and where those are.
+type Patch = ([usize; 3], [Vec3; 3]);
+
+/// The packed body's skin that way from the skull's middle, on the left of the face: how far,
+/// the patch it is in, and how much of its second and third corner.
+fn hit(az: f32, el: f32) -> Option<(f32, [usize; 3], f32, f32)> {
+    static FACE: OnceLock<Vec<Patch>> = OnceLock::new();
+    let face = FACE.get_or_init(|| {
+        let near = |p: Vec3| { let (az, el) = round(p); (-8.0..85.0).contains(&az) && (-32.0..45.0).contains(&el) && p.y > 5.2 };
+        let body = Body::get();
+        let skin = &body.parts[0];
+        body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).map(|t| (t, t.map(|v| body.base[v]))).filter(|t| t.1.iter().any(|p| near(*p))).collect()
+    });
+    let d = way(az, el);
+    (face.iter())
+        .filter_map(|(t, [a, b, c])| {
+            let (e1, e2) = (*b - *a, *c - *a);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            let s = MIDDLE - *a;
+            let q = s.cross(e1);
+            let (u, v) = (s.dot(p) / det, d.dot(q) / det);
+            (det.abs() > 1e-9 && u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002).then(|| (e2.dot(q) / det, *t, u, v))
+        })
+        .filter(|h| h.0 > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+fn on_skin(az: f32, el: f32) -> Vec3 {
+    MIDDLE + way(az, el) * hit(az, el).map_or(0.95, |h| h.0)
+}
+
+/// Brows as they are worn: where their middle line is, on any face.
+pub(crate) struct Worn(Line);
+
+impl Worn {
+    pub fn new(id: &str) -> Worn {
+        let places = crate::wear::item("brows", id).map_or_else(|| drawn().at.clone(), crate::wear::brow_places);
+        Worn(Line::of(&places.iter().map(|p| round(*p)).map(|(az, el)| (az.abs(), el)).collect::<Vec<_>>()))
+    }
+
+    /// The left one's inner end, middle and outer end, on a mesh blended as `s` says.
+    pub fn points(&self, s: &crate::Settings, pos: &[Vec3]) -> [Vec3; 3] {
+        let (line, shape) = (&self.0, Shape::of(s));
+        [0.02, 0.5, 0.98].map(|t| {
+            let (az, el) = line.lay((line.from + (line.to - line.from) * t, line.at(t)), &shape);
+            match hit(az.max(1.0), el) {
+                Some((_, [a, b, c], u, v)) => pos[a] * (1.0 - u - v) + pos[b] * u + pos[c] * v,
+                None => MIDDLE,
+            }
+        })
+    }
+}
+
+/// Places along a drawn brow, and across it.
+const ALONG: usize = 26;
+const ACROSS: usize = 5;
+
+/// The brows Wundur draws: thick at the inner end, blunt there, and drawn out to a point.
+pub(crate) fn drawn() -> &'static Made {
+    static MADE: OnceLock<Made> = OnceLock::new();
+    MADE.get_or_init(|| {
+        const FROM: f32 = 7.0;
+        const TO: f32 = 43.0;
+        let mut m = Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] };
+        for side in [1.0f32, -1.0] {
+            let first = m.at.len() as u32;
+            for i in 0..ALONG {
+                // Closer together at the ends, which are round.
+                let t = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / (ALONG - 1) as f32).cos();
+                let (az, el) = (FROM + (TO - FROM) * t, -8.5 - 1.0 * t + 6.0 * t * (1.0 - t));
+                let blunt = (1.0 - (1.0 - (t / 0.05).min(1.0)).powi(2)).sqrt();
+                let wide = 1.35 * (0.35 + 0.65 * blunt) * (1.0 - 0.94 * smooth(0.45, 1.0, t));
+                for j in 0..ACROSS {
+                    let s = j as f32 / (ACROSS - 1) as f32 * 2.0 - 1.0;
+                    // A little fuller in the middle, its edges down on the skin.
+                    let p = on_skin(az, el + s * wide) + way(az, el) * (0.012 + 0.012 * (1.0 - s * s));
+                    m.at.push(Vec3::new(p.x * side, p.y, p.z));
+                    m.uv.push(Vec2::new(t, 0.5 + 0.5 * s));
+                }
+            }
+            for i in 0..ALONG as u32 - 1 {
+                for j in 0..ACROSS as u32 - 1 {
+                    let at = |i: u32, j: u32| first + i * ACROSS as u32 + j;
+                    let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                    m.indices.extend(if side > 0.0 { [a, b, c, a, c, d] } else { [a, c, b, a, d, c] });
+                }
+            }
+        }
+        m.verts = (0..m.at.len()).collect();
+        m
+    })
+}
+
+/// Their picture: the colour chosen as it is, one flat stroke of it.
+pub(crate) fn picture() -> image::RgbaImage {
+    let l = (255.0 / crate::wear::LIGHTEST) as u8;
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([l, l, l, 255]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Human, Settings, Wear};
+
+    /// Each brow's own middle and extent, on their left: inner x, outer x, inner and outer
+    /// height, thickness halfway.
+    fn seen(set: &[(&str, f32)], id: &str) -> [f32; 5] {
+        let mut s = Settings::default();
+        set.iter().for_each(|(k, v)| { s.set(k, *v); });
+        let mut h = Human::new(s);
+        h.dress(&Wear::default().with("brows", id));
+        let at = 1 + h.slots().position(|s| s == "brows").unwrap();
+        let left: Vec<Vec3> = h.model.meshes[0].prims[at].positions.iter().filter(|p| p.x > 0.0).copied().collect();
+        let (lo, hi) = left.iter().fold((f32::MAX, f32::MIN), |r, p| (r.0.min(p.x), r.1.max(p.x)));
+        // (Of a packed one's mesh, across a short run: it is a bent card.)
+        let between = |a: f32, b: f32| left.iter().filter(move |p| (lo + (hi - lo) * a..=lo + (hi - lo) * b).contains(&p.x)).map(|p| p.y);
+        let mean = |a: f32, b: f32| between(a, b).sum::<f32>() / between(a, b).count() as f32;
+        let tall = between(0.3, 0.55).fold(f32::MIN, f32::max) - between(0.3, 0.55).fold(f32::MAX, f32::min);
+        [lo, hi, mean(0.0, 0.15), mean(0.85, 1.0), tall]
+    }
+
+    #[test]
+    fn each_brow_slider_does_what_it_says_to_drawn_and_packed_brows() {
+        for id in ["base_brows", "eyebrow001"] {
+            let was = seen(&[], id);
+            let up = seen(&[("brow_lift", 1.0)], id);
+            assert!(up[2] > was[2] + 0.004 && up[3] > was[3] + 0.004, "{id} {was:?} {up:?}");
+            let apart = seen(&[("brow_apart", 1.0)], id);
+            assert!(apart[0] > was[0] + 0.003, "{id} {was:?} {apart:?}");
+            let long = seen(&[("brow_long", 1.0)], id);
+            assert!(long[1] > was[1] + 0.003 && (long[0] - was[0]).abs() < 0.001, "{id} {was:?} {long:?}");
+            let thick = seen(&[("brow_thick", 1.0), ("brow_arch", -1.0)], id);
+            let flat = seen(&[("brow_arch", -1.0)], id);
+            assert!(thick[4] > flat[4] * 1.4, "{id} {flat:?} {thick:?}");
+            let sad = seen(&[("brow_inner", 1.0), ("brow_outer", 1.0)], id);
+            assert!(sad[2] > was[2] + 0.005 && sad[3] < was[3] - 0.004, "{id} {was:?} {sad:?}");
+        }
+    }
+}
