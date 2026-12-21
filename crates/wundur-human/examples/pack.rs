@@ -87,6 +87,26 @@ fn main() {
             by_vert[e[0].as_u64().unwrap() as usize].push((b, e[1].as_f64().unwrap() as f32));
         }
     }
+    // The rig's right hand isn't its left one's mirror, though the mesh is: the markers its first
+    // index and middle joints are placed by go half with the shoulder, so any posture pulls those
+    // knuckles off the fingers. The right hand is weighted as the left is; and so are the ends
+    // of the right arm's bones placed (`mirrored`).
+    let key = |p: Vec3| (p * 1000.0).round().to_array().map(|x| x as i32);
+    let places: HashMap<[i32; 3], usize> = (0..n).map(|v| (key(obj.pos[v]), v)).collect();
+    let across = |v: usize| {
+        let [x, y, z] = key(obj.pos[v]);
+        // Rounding may go either way.
+        const NEAR: [i32; 3] = [0, 1, -1];
+        NEAR.iter().flat_map(|a| NEAR.iter().flat_map(move |b| NEAR.iter().map(move |c| [a - x, y + b, z + c]))).find_map(|k| places.get(&k).copied())
+    };
+    let other = |name: &str| if name.contains("Left") { name.replace("Left", "Right") } else { name.replace("Right", "Left") };
+    let flipped: Vec<usize> = order.iter().map(|b| order.iter().position(|x| *x == other(b)).expect("a bone's mirror")).collect();
+    let of_hand = |v: usize| by_vert[v].iter().any(|(b, _)| order[*b].contains("RightHand"));
+    let hand: Vec<(usize, Vec<(usize, f32)>)> = (0..n)
+        .filter(|&v| obj.pos[v].x < 0.0 && of_hand(v))
+        .map(|v| (v, by_vert[across(v).expect("the hands are mirrored")].iter().map(|(b, w)| (flipped[*b], *w)).collect()))
+        .collect();
+    hand.into_iter().for_each(|(v, w)| by_vert[v] = w);
     let end = |e: &Value| -> Vec<usize> {
         match e["strategy"].as_str().unwrap() {
             "CUBE" => {
@@ -103,7 +123,13 @@ fn main() {
         .iter()
         .map(|name| {
             let b = &bones[name];
-            json!({ "name": name, "parent": order.iter().position(|x| Some(x.as_str()) == b["parent"].as_str()), "head": end(&b["head"]), "tail": end(&b["tail"]) })
+            let mirrored = matches!(name.as_str(), "mixamorig:RightShoulder" | "mixamorig:RightHand");
+            let from = if mirrored { &bones[&other(name)] } else { b };
+            let at = |e: &str| -> Vec<usize> {
+                let v = end(&from[e]);
+                if mirrored { v.into_iter().map(|v| across(v).expect("the arms are mirrored")).collect() } else { v }
+            };
+            json!({ "name": name, "parent": order.iter().position(|x| Some(x.as_str()) == b["parent"].as_str()), "head": at("head"), "tail": at("tail") })
         })
         .collect();
 

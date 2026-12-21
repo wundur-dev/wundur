@@ -1284,7 +1284,10 @@ impl CharacterView {
                 self.colors[i].update(cx, |s, cx| s.toggle_open(cx));
             }
             "credits" => return credit_lines(credits(&self.doc.wear)),
-            "scroll" => self.scroll.set_offset(point(px(0.), px(-arg.parse::<f32>().unwrap_or(0.0)))),
+            "scroll" => {
+                self.scroll.set_offset(point(px(0.), px(-arg.parse::<f32>().unwrap_or(0.0))));
+                cx.notify();
+            }
             "clips" => self.use_clips(PathBuf::from(arg), window, cx),
             "clip" => {
                 let found = self.clips.iter().position(|c| c.0.eq_ignore_ascii_case(arg));
