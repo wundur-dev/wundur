@@ -792,6 +792,19 @@ impl Wear {
         self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, ..Default::default() }));
     }
 
+    /// What is in a slot goes back to what `from` has there, colour, fit and all. A top, a
+    /// bottom and something for the whole body take each other's place, so they go back
+    /// together.
+    pub fn restore(&mut self, slot: &str, from: &Wear) {
+        let slots: &[&str] = if matches!(slot, "top" | "bottom" | "whole") { &["top", "bottom", "whole"] } else { &[slot] };
+        for s in slots {
+            match from.0.get(*s) {
+                Some(p) => drop(self.0.insert(s.to_string(), p.clone())),
+                None => drop(self.0.remove(*s)),
+            }
+        }
+    }
+
     pub fn with(mut self, slot: &str, id: &str) -> Wear {
         self.put(slot, Some(id));
         self
@@ -1023,6 +1036,25 @@ mod tests {
         let mut w = Wear::default().with("top", "base_top");
         w.recut("top", Cut { tucked: true, ..usual("base_top") });
         assert!(!w.tucked() && w.with("bottom", "base_bottom").tucked());
+    }
+
+    #[test]
+    fn a_slot_goes_back_without_touching_the_others() {
+        let saved = Wear::default().with("top", "base_top").with("bottom", "base_bottom").with("outer", "base_hoodie");
+        let mut w = saved.clone().with("whole", "male_worksuit01");
+        let usual = Cut::usual("base_hoodie").unwrap();
+        w.recut("outer", Cut { open: false, ..usual });
+        w.put("hair", Some("base_undercut"));
+        let mut back = w.clone();
+        // The whole body gives way to the top and bottom it replaced; the jacket stays as it is.
+        back.restore("top", &saved);
+        assert!(back.get("whole").is_none() && back.get("top").is_some() && back.get("bottom").is_some());
+        assert_eq!(back.get("outer"), w.get("outer"));
+        back.restore("outer", &saved);
+        assert_eq!(back.get("outer"), saved.get("outer"));
+        assert_eq!(back.get("hair").unwrap().id, "base_undercut");
+        back.restore("hair", &saved);
+        assert_eq!(back, saved);
     }
 
     #[test]
