@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -27,6 +28,8 @@ use wundur_render::glam::Vec3;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
 
+use crate::character_sections::{self as sections, SECTIONS, Section, TABS, Tab, slot_tab};
+use wundur_human::Slider as Setting;
 use crate::character_tools::{Panel as Seen, find_clip};
 use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{look_of, renderer, saved_look, thousands};
@@ -121,6 +124,9 @@ type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
 
 /// In `painting`, this and a slot is its pattern's other colour.
 const SECOND: usize = 100;
+
+/// The Outfit tab's tile that shows every garment's colour.
+const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
 const SITS: [&str; 10] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "pattern_scale", "worn"];
@@ -228,8 +234,15 @@ pub struct CharacterView {
     fits: Vec<(&'static str, &'static str, Entity<SliderState>)>,
     /// The other colour of what is in a slot, for those Wundur makes.
     seconds: Vec<(usize, Entity<ColorPickerState>)>,
-    /// Slots whose fit is shown.
-    fitting: Vec<&'static str>,
+    /// The tab of the panel shown.
+    tab: Tab,
+    /// The garment chosen in the Outfit tab (`COLORS`: every garment's colour).
+    outfit: &'static str,
+    /// Only what changed since the last save is shown.
+    changed_only: bool,
+    /// Search all controls: what is typed, and where.
+    query: String,
+    find: Entity<InputState>,
     /// The slot being given a colour: one step to undo, until its picker closes.
     painting: Option<usize>,
     /// The character before the drag going on.
@@ -425,6 +438,14 @@ impl CharacterView {
                 (i, state)
             })
             .collect();
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search all controls  /"));
+        subs.push(cx.subscribe_in(&find, window, |v, input, ev: &InputEvent, _, cx| {
+            if let InputEvent::Change = ev {
+                v.query = input.read(cx).value().to_string();
+                v.scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+        }));
         let scrub = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.));
         subs.push(cx.subscribe_in(&scrub, window, |v, _, ev: &SliderEvent, _, cx| {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
@@ -455,7 +476,11 @@ impl CharacterView {
             colors,
             fits,
             seconds,
-            fitting: vec![],
+            tab: Tab::Body,
+            outfit: "top",
+            changed_only: false,
+            query: String::new(),
+            find,
             painting: None,
             scroll: ScrollHandle::new(),
             before: None,
@@ -487,7 +512,7 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: vec![],
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).collect(),
             note: None,
             with_clips: true,
             exporting: false,
@@ -1179,7 +1204,31 @@ impl CharacterView {
                     },
                 }
             }
-            "fitting" => self.open_fit(SLOTS.iter().find(|s| s.0 == arg).map_or("top", |s| s.0), cx),
+            "fitting" | "outfit" => self.choose_outfit(SLOTS.iter().find(|s| s.0 == arg && slot_tab(s.0) == Tab::Outfit).map_or(COLORS, |s| s.0), cx),
+            "tab" => match Tab::parse(arg) {
+                Some(t) => self.open_tab(t, window, cx),
+                None => return format!("no tab {arg}"),
+            },
+            // Set by hand, the field doesn't say it changed.
+            "find" => {
+                self.find.update(cx, |s, cx| s.set_value(arg.to_string(), window, cx));
+                self.query = arg.to_string();
+                cx.notify();
+            }
+            "changed" => {
+                self.changed_only = arg != "off";
+                cx.notify();
+            }
+            "restore" => match (SLIDERS.iter().any(|s| s.id == arg), SLOTS.iter().any(|s| s.0 == arg)) {
+                (true, _) => self.restore(arg, window, cx),
+                (_, true) => self.restore_slot(arg, window, cx),
+                _ => return format!("nothing called {arg}"),
+            },
+            "reset" => match SECTIONS.iter().find(|s| s.title.eq_ignore_ascii_case(arg)) {
+                Some(s) => self.reset(s.sliders, window, cx),
+                None => return format!("no group {arg}"),
+            },
+            "panel" => return self.panel_text(),
             "style" => match STYLES.iter().find(|s| s.0.eq_ignore_ascii_case(arg)) {
                 Some(s) => self.change(CharacterDoc { settings: self.doc.settings.styled(s.1), ..self.doc.clone() }, window, cx),
                 None => return format!("no style {arg}"),
@@ -1485,8 +1534,107 @@ impl CharacterView {
         rows
     }
 
-    /// Whether a group is open, with its header put in `rows`.
-    fn group(&self, n: usize, group: &'static str, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> bool {
+    // ------------------------------------------------------------------ the panel's places
+
+    /// Show a tab: what was being searched for or only what changed gives way to it.
+    fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query.is_empty() {
+            self.find.update(cx, |s, cx| s.set_value("", window, cx));
+            self.query.clear();
+        }
+        (self.tab, self.changed_only) = (tab, false);
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// Choose a tile of the Outfit tab: a garment, or `COLORS`.
+    fn choose_outfit(&mut self, slot: &'static str, cx: &mut Context<Self>) {
+        (self.tab, self.outfit, self.changed_only) = (Tab::Outfit, slot, false);
+        cx.notify();
+    }
+
+    /// Go to a garment's own place in the Outfit tab, from a search or a list.
+    fn edit_garment(&mut self, slot: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(Tab::Outfit, window, cx);
+        self.choose_outfit(slot, cx);
+    }
+
+    /// Whether a garment is shown in its own place in the Outfit tab.
+    fn editing(&self, slot: &str) -> bool {
+        self.query.trim().is_empty() && !self.changed_only && self.tab == Tab::Outfit && self.outfit == slot
+    }
+
+    /// Sliders not where the last save left them, in the order the tabs show them.
+    fn changed_sliders(&self) -> Vec<&'static Setting> {
+        let (now, saved) = (&self.doc.settings, &self.saved.settings);
+        SECTIONS.iter().flat_map(|s| s.sliders.iter()).filter(|id| (now.of(id) - saved.of(id)).abs() > 1e-4).filter_map(|id| wundur_human::doc::slider(id)).collect()
+    }
+
+    /// Slots whose garment, colour, fit or cut isn't what the last save had.
+    fn changed_slots(&self) -> Vec<&'static str> {
+        SLOTS.iter().map(|s| s.0).filter(|s| self.doc.wear.get(s) != self.saved.wear.get(s)).collect()
+    }
+
+    /// A slider goes back to where the last save had it: one step to undo.
+    fn restore(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        doc.settings.set(id, self.saved.settings.of(id));
+        self.change(doc, window, cx);
+    }
+
+    /// What is in a slot goes back to what the last save had there: one step to undo.
+    fn restore_slot(&mut self, slot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut doc = self.doc.clone();
+        doc.wear.restore(slot, &self.saved.wear);
+        self.change(doc, window, cx);
+    }
+
+    /// A group's sliders go back to average: one step to undo.
+    fn reset(&mut self, ids: &[&str], window: &mut Window, cx: &mut Context<Self>) {
+        let (usual, mut doc) = (Settings::default(), self.doc.clone());
+        for id in ids {
+            doc.settings.set(id, usual.of(id));
+        }
+        self.change(doc, window, cx);
+    }
+
+    /// The sliders the panel shows open, by id: for the `panel` command and its tests.
+    fn shown_sliders(&self) -> Vec<&'static str> {
+        if !self.query.trim().is_empty() {
+            return sections::search(&self.query).iter().map(|s| s.id).collect();
+        }
+        if self.changed_only {
+            return self.changed_sliders().iter().map(|s| s.id).collect();
+        }
+        SECTIONS.iter().filter(|s| s.tab == self.tab && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied()).collect()
+    }
+
+    fn panel_text(&self) -> String {
+        format!(
+            "tab {} · outfit {} · changed only {} ({} sliders, {} slots) · find {:?} · shows {}",
+            self.tab.name(),
+            self.outfit,
+            self.changed_only,
+            self.changed_sliders().len(),
+            self.changed_slots().len(),
+            self.query,
+            self.shown_sliders().join(" ")
+        )
+    }
+
+    /// Whether a slot has what the last save had in it: only then is a fit "changed".
+    fn same_garment(&self, slot: &str) -> bool {
+        self.saved.wear.get(slot).map(|w| w.id) == self.doc.wear.get(slot).map(|w| w.id)
+    }
+
+    /// A small heading inside a group.
+    fn heading(&self, title: &'static str, cx: &Context<Self>) -> AnyElement {
+        div().flex_none().px(px(6.)).pt_2().pb_0p5().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(title).into_any_element()
+    }
+
+    /// A group's header, which folds it, with how many controls it has while folded, and a
+    /// Reset while any of `reset` is off average. Whether the group is open.
+    fn group(&self, group: &'static str, count: usize, reset: &'static [&'static str], rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> bool {
         let open = !self.folded.contains(&group);
         let fold = cx.listener(move |v, _: &ClickEvent, _, cx| {
             let before = v.folded.len();
@@ -1497,23 +1645,242 @@ impl CharacterView {
             cx.notify();
         });
         let first = rows.is_empty();
-        rows.push(section_header(format!("cv-group-{n}").into(), None, group, None, Some(open), first, cx).flex_none().on_click(fold).into_any_element());
+        let usual = Settings::default();
+        let off = reset.iter().any(|id| (self.doc.settings.of(id) - usual.of(id)).abs() > 1e-4);
+        let header = section_header(format!("cv-group-{group}").into(), None, group, (!open && count > 0).then(|| count.to_string()), Some(open), first, cx).flex_1().min_w_0().on_click(fold);
+        let reset = off.then(|| {
+            Button::new(format!("cv-reset-{group}")).ghost().xsmall().label("Reset").tooltip("This group back to average").on_click(cx.listener(move |v, _, window, cx| v.reset(reset, window, cx)))
+        });
+        rows.push(div().flex_none().flex().items_end().gap_1().child(header).children(reset).into_any_element());
         open
     }
 
-    /// Show or hide how what is in a slot sits.
-    fn open_fit(&mut self, slot: &'static str, cx: &mut Context<Self>) {
-        let before = self.fitting.len();
-        self.fitting.retain(|s| *s != slot);
-        if self.fitting.len() == before {
-            self.fitting.push(slot);
+    /// What a slider's value is shown as (`now`: the value it has, which for the height is
+    /// measured).
+    fn value_text(&self, sl: &Setting, value: f32, now: bool) -> String {
+        match sl.id {
+            "age" => format!("{value:.0}"),
+            "height" if now => format!("{:.2}m", self.height),
+            _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
+            _ => format!("{:.0}", value * 100.0),
         }
-        cx.notify();
+    }
+
+    /// A slider's row, with why it is held back when it is.
+    fn setting_row(&self, sl: &'static Setting, held: bool, cx: &Context<Self>) -> Div {
+        let i = SLIDERS.iter().position(|s| s.id == sl.id).unwrap_or(0);
+        let value = self.doc.settings.of(sl.id);
+        let changed = (value - self.saved.settings.of(sl.id)).abs() > 1e-4;
+        let why = match sl.id {
+            "face_age" | "height" => "Held back: these are adults",
+            "waist" => "Held back: no narrower on a body this thin",
+            "legs" => "Held back by the height",
+            _ => "Held back: it wouldn't fit this body",
+        };
+        let small = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground);
+        self.slider_row(sl.label, &self.sliders[i], self.value_text(sl, value, true), changed, cx).when(held, |d| d.child(small.child(why)))
+    }
+
+    /// A group of sliders in a tab.
+    fn section_rows(&self, sec: &'static Section, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let limits = limited(&self.doc.settings);
+        let eyes = sec.title == "Eyes and brows";
+        if !self.group(sec.title, sec.sliders.len() + usize::from(eyes), sec.sliders, rows, cx) {
+            return;
+        }
+        let of = |id: &&str| wundur_human::doc::slider(id);
+        if sec.sliders.iter().filter_map(of).any(|s| limits.eased.contains(&s.group)) {
+            rows.push(div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground).child("Eased off: so many of these this far out don't make a person").into_any_element());
+        }
+        if eyes && let Some(i) = SLOTS.iter().position(|s| s.0 == "eyes") {
+            rows.push(self.slot_row(i, cx).into_any_element());
+        }
+        for sl in sec.sliders.iter().filter_map(of) {
+            rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
+        }
+    }
+
+    /// Who must be credited for what is worn, when anyone must.
+    fn credit_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let owed = credits(&self.doc.wear);
+        if owed.is_empty() || !self.group("Credits", owed.len(), &[], rows, cx) {
+            return;
+        }
+        let muted = cx.theme().muted_foreground;
+        rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Any game or work with this character in it must credit:").into_any_element());
+        rows.extend(owed.iter().map(|i| div().flex_none().px(px(6.)).text_xs().child(format!("{}, by {} ({})", i.name, i.author, i.licence)).into_any_element()));
+        let copy = Button::new("cv-credits").ghost().xsmall().label("Copy credits").tooltip("The lines to put in your game's credits").on_click(cx.listener(|v, _, _, cx| v.copy_credits(cx)));
+        rows.push(div().flex_none().flex().child(copy).into_any_element());
+    }
+
+    /// The Outfit tab's tiles: a garment slot each, and every garment's colour.
+    fn outfit_tiles(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (border, ring, muted, hover) = (theme.border, theme.ring, theme.muted_foreground, theme.secondary_hover);
+        let changed = self.changed_slots();
+        let mut tiles: Vec<(&'static str, &'static str, String)> = SLOTS
+            .iter()
+            .filter(|s| slot_tab(s.0) == Tab::Outfit)
+            .map(|(slot, label, _)| {
+                let name = match self.doc.wear.get(slot) {
+                    None if self.doc.wear.get("whole").is_some() && matches!(*slot, "top" | "bottom") => "In whole body".to_string(),
+                    // What is drawn there all the same.
+                    None if is_under(slot) && ["whole", &slot["under_".len()..]].iter().all(|s| self.doc.wear.get(s).is_none()) => "Plain cover".to_string(),
+                    None => "None".to_string(),
+                    Some(w) => item(slot, &w.id).map_or(w.id.clone(), |x| x.name.clone()),
+                };
+                (*slot, *label, name)
+            })
+            .collect();
+        let worn = SLOTS.iter().filter(|s| slot_tab(s.0) == Tab::Outfit && self.doc.wear.get(s.0).is_some()).count();
+        tiles.push((COLORS, "Colours", format!("{worn} worn")));
+        let tile = |(slot, label, name): (&'static str, &'static str, String)| {
+            let on = self.outfit == slot;
+            let dot = div().flex_none().size(px(5.)).rounded_full().when(changed.contains(&slot), |d| d.bg(ring));
+            div()
+                .id(SharedString::from(format!("cv-tile-{slot}")))
+                .flex_1()
+                .min_w_0()
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(if on { ring } else { border })
+                .when(on, |d| d.bg(ring.opacity(0.12)))
+                .hover(|d| d.bg(hover))
+                .cursor_pointer()
+                .child(div().flex().items_center().gap(px(4.)).text_xs().text_color(muted).child(label).child(dot))
+                .child(div().truncate().child(name))
+                .on_click(cx.listener(move |v, _, _, cx| v.choose_outfit(slot, cx)))
+        };
+        let mut grid = div().flex_none().flex().flex_col().gap_1().px(px(6.)).pb_1();
+        let mut it = tiles.into_iter();
+        while let Some(a) = it.next() {
+            let b = it.next();
+            grid = grid.child(div().flex().gap_1().child(tile(a)).children(b.map(tile)));
+        }
+        grid.into_any_element()
+    }
+
+    /// What the search finds: each control under where it lives, with a way there.
+    fn found_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let (q, muted) = (self.query.trim(), cx.theme().muted_foreground);
+        let limits = limited(&self.doc.settings);
+        let place = |rows: &mut Vec<AnyElement>, key: String, where_: String, tab: Tab, unfold: Option<&'static str>, slot: Option<&'static str>, cx: &mut Context<Self>| {
+            let open = Button::new(SharedString::from(format!("cv-open-{key}"))).ghost().xsmall().label("Open").on_click(cx.listener(move |v, _, window, cx| {
+                if let Some(g) = unfold {
+                    v.folded.retain(|f| *f != g);
+                }
+                match slot {
+                    Some(s) => v.edit_garment(s, window, cx),
+                    None => v.open_tab(tab, window, cx),
+                }
+            }));
+            rows.push(div().flex_none().mt_2().px(px(6.)).flex().items_center().gap_1().text_xs().text_color(muted).child(div().flex_1().min_w_0().truncate().child(where_)).child(open).into_any_element());
+        };
+        let found = sections::search(q);
+        let mut any = false;
+        for sec in SECTIONS.iter() {
+            let here: Vec<_> = found.iter().filter(|s| sec.sliders.contains(&s.id)).collect();
+            if here.is_empty() {
+                continue;
+            }
+            any = true;
+            place(rows, sec.title.replace(' ', "-"), format!("{} › {}", sec.tab.name(), sec.title), sec.tab, Some(sec.title), None, cx);
+            for &sl in here {
+                rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
+            }
+        }
+        for (i, (slot, label, _)) in SLOTS.iter().enumerate().filter(|s| sections::finds_slot(q, s.1.0)) {
+            any = true;
+            let tab = slot_tab(slot);
+            place(rows, slot.to_string(), format!("{} › {label}", tab.name()), tab, None, (tab == Tab::Outfit).then_some(*slot), cx);
+            rows.push(self.slot_row(i, cx).into_any_element());
+        }
+        if !any {
+            rows.push(div().px(px(6.)).pt_2().text_xs().text_color(muted).child(format!("Nothing is called anything like “{q}”.")).into_any_element());
+        }
+    }
+
+    /// What changed since the last save, each with what it was and a way back.
+    fn changed_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let muted = cx.theme().muted_foreground;
+        let (sliders, slots) = (self.changed_sliders(), self.changed_slots());
+        let was = |said: String, restore: Button| {
+            div().flex_none().px(px(6.)).pl(px(15.)).flex().items_center().gap_1().text_xs().text_color(muted).child(div().flex_1().min_w_0().truncate().child(said)).child(restore).into_any_element()
+        };
+        let restore = |key: &str| Button::new(SharedString::from(format!("cv-restore-{key}"))).ghost().xsmall().label("Restore");
+        rows.push(self.heading("Changed since the last save", cx));
+        if sliders.is_empty() && slots.is_empty() {
+            rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Nothing has changed since it was saved.").into_any_element());
+        }
+        let limits = limited(&self.doc.settings);
+        for sl in sliders {
+            rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
+            let at = self.value_text(sl, self.saved.settings.of(sl.id), false);
+            let place = sections::place(sl.id).map_or(String::new(), |p| format!("{} › {} · ", p.tab.name(), p.title));
+            rows.push(was(format!("{place}Saved {at}"), restore(sl.id).on_click(cx.listener(move |v, _, window, cx| v.restore(sl.id, window, cx)))));
+        }
+        for slot in slots {
+            let Some(i) = SLOTS.iter().position(|s| s.0 == slot) else { continue };
+            rows.push(self.slot_row(i, cx).into_any_element());
+            let then = self.saved.wear.get(slot).map_or("None".to_string(), |w| item(slot, &w.id).map_or(w.id.clone(), |x| x.name.clone()));
+            let same = self.saved.wear.get(slot).map(|w| w.id) == self.doc.wear.get(slot).map(|w| w.id);
+            let said = if same { format!("Saved {then}, coloured or fitted otherwise") } else { format!("Saved {then}") };
+            rows.push(was(said, restore(slot).on_click(cx.listener(move |v, _, window, cx| v.restore_slot(slot, window, cx)))));
+        }
+    }
+
+    /// What a tab shows.
+    fn tab_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Hair => {
+                let hair: Vec<usize> = (0..SLOTS.len()).rev().filter(|i| slot_tab(SLOTS[*i].0) == Tab::Hair).collect();
+                if self.group("Hair, brows and lashes", hair.len(), &[], rows, cx) {
+                    rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
+                }
+                self.credit_rows(rows, cx);
+            }
+            Tab::Outfit => {
+                rows.push(self.outfit_tiles(cx));
+                if self.outfit == COLORS {
+                    rows.push(self.heading("Every garment", cx));
+                    rows.extend((0..SLOTS.len()).filter(|i| slot_tab(SLOTS[*i].0) == Tab::Outfit).map(|i| self.slot_row(i, cx).into_any_element()));
+                } else if let Some(i) = SLOTS.iter().position(|s| s.0 == self.outfit) {
+                    rows.push(self.heading("Item and colour", cx));
+                    rows.push(self.slot_row(i, cx).into_any_element());
+                    if has_fit(self.outfit) && self.doc.wear.get(self.outfit).is_some_and(|w| item(self.outfit, &w.id).is_some()) {
+                        rows.extend(self.fit_rows(SLOTS[i].0, cx));
+                    }
+                }
+                self.credit_rows(rows, cx);
+            }
+            Tab::Style => {
+                if self.group("Presets", STYLES.len(), &[], rows, cx) {
+                    let s = self.doc.settings;
+                    let looks = STYLES.iter().enumerate().map(|(i, (name, style))| {
+                        let to = s.styled(*style);
+                        Button::new(("cv-style", i)).ghost().xsmall().label(*name).selected(to == s).on_click(cx.listener(move |v, _, window, cx| v.change(CharacterDoc { settings: to, ..v.doc.clone() }, window, cx)))
+                    });
+                    rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().gap_1().children(looks).into_any_element());
+                }
+                for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Style) {
+                    self.section_rows(sec, rows, cx);
+                }
+            }
+            tab => {
+                for sec in SECTIONS.iter().filter(|s| s.tab == tab && !s.sliders.is_empty()) {
+                    self.section_rows(sec, rows, cx);
+                }
+            }
+        }
     }
 
     /// A name, a slider and its value, as wide as the panel lets it.
-    fn slider_row(&self, label: &str, state: &Entity<SliderState>, value: String, cx: &Context<Self>) -> Div {
-        let label = div().flex_none().truncate().child(label.to_string());
+    fn slider_row(&self, label: &str, state: &Entity<SliderState>, value: String, changed: bool, cx: &Context<Self>) -> Div {
+        // A dot: not as it was saved.
+        let dot = div().flex_none().size(px(5.)).rounded_full().when(changed, |d| d.bg(cx.theme().ring));
+        let label = div().flex_none().flex().items_center().gap(px(4.)).overflow_hidden().child(dot).child(div().min_w_0().truncate().child(label.to_string()));
         let value = div().flex_none().w(px(40.)).text_right().text_color(cx.theme().muted_foreground).child(value);
         let line = div().flex().items_center().gap_2();
         let d = div().flex_none().px(px(6.));
@@ -1527,30 +1894,36 @@ impl CharacterView {
 
     /// How what is in a slot sits, while it is shown.
     fn fit_rows(&self, slot: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !self.fitting.contains(&slot) {
-            return vec![];
-        }
         let mut rows: Vec<AnyElement> = vec![];
         let of_finish = |name: &str| Finish::NUMBERS.iter().any(|n| n.0 == name);
         // Tucked in, it is as long as that takes.
         let tucked = slot == "top" && self.doc.wear.tucked();
         for (name, label, value) in self.doc.wear.sits(slot).into_iter().filter(|s| !of_finish(s.0) && !(tucked && s.0 == "length")) {
             if let Some((.., state)) = self.fits.iter().find(|f| f.0 == slot && f.1 == name) {
-                rows.push(self.slider_row(&format!("   {label}"), state, format!("{:+.0}", value * 100.0), cx).into_any_element());
+                if rows.is_empty() {
+                    rows.push(self.heading("Fit", cx));
+                }
+                let changed = self.same_garment(slot) && (sits(&self.saved.wear, slot, name) - value).abs() > 1e-4;
+                rows.push(self.slider_row(label, state, format!("{:+.0}", value * 100.0), changed, cx).into_any_element());
             }
+        }
+        let worn = self.doc.wear.get(slot);
+        let cut_of = worn.as_ref().and_then(|w| Some((w.id.clone(), w.cut?)));
+        if cut_of.as_ref().is_some_and(|(id, _)| slot == "top" || Cut::has_front(id) || !Cut::switches(id).is_empty()) {
+            rows.push(self.heading("Cut and details", cx));
         }
         if let Some(cut) = self.doc.wear.get(slot).and_then(|w| w.cut).filter(|_| slot == "top") {
             let necks = Neck::ALL.iter().enumerate().map(|(i, (_, label, neck))| {
                 Button::new(("cv-neck", i)).ghost().xsmall().label(*label).selected(cut.neck == *neck).on_click(cx.listener(move |v, _, window, cx| v.neck(*neck, window, cx)))
             });
-            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Neck");
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("Neck");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(necks).into_any_element());
         }
         if let Some((_, cut)) = self.doc.wear.get(slot).and_then(|w| Some((w.id, w.cut?))).filter(|w| Cut::has_front(&w.0)) {
             let fronts = Front::ALL.iter().map(|(name, label, front)| {
                 Button::new(format!("cv-front-{slot}-{name}")).ghost().xsmall().label(*label).selected(cut.front == *front).on_click(cx.listener(move |v, _, window, cx| v.front(slot, *front, window, cx)))
             });
-            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Front");
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("Front");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(fronts).into_any_element());
         }
         if let Some((id, cut)) = self.doc.wear.get(slot).and_then(|w| Some((w.id, w.cut?))).filter(|w| !Cut::switches(&w.0).is_empty()) {
@@ -1561,7 +1934,7 @@ impl CharacterView {
                 let button = Button::new(format!("cv-has-{slot}-{name}")).ghost().xsmall().label(*label).selected(on).when(idle, |b| b.tooltip("Once there is a bottom to tuck it into"));
                 button.on_click(cx.listener(move |v, _, window, cx| v.switch(slot, name, !on, window, cx)))
             });
-            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("   Details");
+            let label = div().flex_none().when(!self.narrow, |d| d.w(px(112.))).child("Details");
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(label).children(has).into_any_element());
         }
         rows.extend(self.finish_rows(slot, cx));
@@ -1575,16 +1948,16 @@ impl CharacterView {
         let fabrics = Fabric::ALL.iter().map(|(id, label, m)| {
             Button::new(format!("cv-fabric-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.material == *m).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.material = *m, window, cx)))
         });
-        let mut rows = vec![row("   Fabric").children(fabrics).into_any_element()];
+        let mut rows = vec![self.heading("Material", cx), row("Fabric").children(fabrics).into_any_element()];
         let patterns = Pattern::ALL.iter().map(|(id, label, p)| {
             Button::new(format!("cv-pattern-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.pattern == *p).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.pattern = *p, window, cx)))
         });
-        rows.push(row("   Pattern").children(patterns).into_any_element());
+        rows.push(row("Pattern").children(patterns).into_any_element());
         if f.pattern != Pattern::Solid
             && let Some((_, state)) = self.seconds.iter().find(|s| SLOTS[s.0].0 == slot)
         {
             let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The pattern's other colour");
-            rows.push(row("   Other colour").child(picker).into_any_element());
+            rows.push(row("Other colour").child(picker).into_any_element());
         }
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.
@@ -1594,7 +1967,8 @@ impl CharacterView {
             }
             if let Some((.., state)) = self.fits.iter().find(|x| x.0 == slot && x.1 == name) {
                 let value = f.get(name).unwrap_or(0.0) * 100.0;
-                rows.push(self.slider_row(&format!("   {label}"), state, if name == "worn" { format!("{value:.0}") } else { format!("{value:+.0}") }, cx).into_any_element());
+                let changed = self.same_garment(slot) && (sits(&self.saved.wear, slot, name) - value / 100.0).abs() > 1e-4;
+                rows.push(self.slider_row(label, state, if name == "worn" { format!("{value:.0}") } else { format!("{value:+.0}") }, changed, cx).into_any_element());
             }
         }
         rows
@@ -1672,91 +2046,80 @@ impl CharacterView {
             .map(|d| if self.narrow { d.gap_0p5() } else { d.gap_2() })
             .child(div().flex_none().w(px(if self.narrow { 80. } else { 112. })).truncate().child(label))
             .child(div().flex_1().min_w_0().flex().overflow_hidden().child(pick))
-            .when(has_fit(slot) && known.flatten().is_some(), |d| {
-                let open = self.fitting.contains(&slot);
+            // Elsewhere than its own place in the Outfit tab: a way there.
+            .when(slot_tab(slot) == Tab::Outfit && known.flatten().is_some() && !self.editing(slot), |d| {
                 let made = worn.as_ref().is_some_and(|w| w.finish.is_some());
-                d.child(Button::new(("cv-fit", i)).ghost().xsmall().label(if made { "Edit" } else { "Fit" }).selected(open).tooltip(if made { "Its fit, fabric, pattern and wear" } else { "How it sits: tighter or looser, shorter or longer" }).on_click(cx.listener(move |v, _, _, cx| v.open_fit(slot, cx))))
+                let tip = if made { "Its fit, cut, fabric, pattern and wear" } else { "How it sits: tighter or looser, shorter or longer" };
+                d.child(Button::new(("cv-fit", i)).ghost().xsmall().label("Edit").tooltip(tip).on_click(cx.listener(move |v, _, window, cx| v.edit_garment(slot, window, cx))))
             })
             .when(known.flatten().is_some(), |d| d.child(div().flex_none().child(color)))
     }
 
     fn panel(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let border = cx.theme().border;
         let s = &self.doc.settings;
-        let limits = limited(s);
-        let small = |text: String| div().text_xs().text_color(muted).child(text);
-        let mut groups: Vec<&'static str> = SLIDERS.iter().map(|x| x.group).collect();
-        groups.dedup();
+        let searching = !self.query.trim().is_empty();
         let mut rows: Vec<AnyElement> = vec![];
-        if self.clip.is_some() && self.group(99, "Animation", &mut rows, cx) {
-            rows.extend(self.motion_rows(cx));
-        }
-        if self.group(0, "Hair and eyes", &mut rows, cx) {
-            rows.extend((0..SLOTS.len()).rev().filter(|i| !is_clothes(SLOTS[*i].0)).map(|i| self.slot_row(i, cx).into_any_element()));
-        }
-        if self.group(1, "Clothes", &mut rows, cx) {
-            for i in (0..SLOTS.len()).filter(|i| is_clothes(SLOTS[*i].0)) {
-                rows.push(self.slot_row(i, cx).into_any_element());
-                rows.extend(self.fit_rows(SLOTS[i].0, cx));
+        if searching {
+            self.found_rows(&mut rows, cx);
+        } else if self.changed_only {
+            self.changed_rows(&mut rows, cx);
+        } else {
+            if self.clip.is_some() && self.group("Animation", 0, &[], &mut rows, cx) {
+                rows.extend(self.motion_rows(cx));
             }
+            self.tab_rows(&mut rows, cx);
         }
-        let owed = credits(&self.doc.wear);
-        if !owed.is_empty() && self.group(2, "Credits", &mut rows, cx) {
-            rows.push(small("Any game or work with this character in it must credit:".into()).px(px(6.)).into_any_element());
-            rows.extend(owed.iter().map(|i| div().flex_none().px(px(6.)).text_xs().child(format!("{}, by {} ({})", i.name, i.author, i.licence)).into_any_element()));
-            let copy = Button::new("cv-credits").ghost().xsmall().label("Copy credits").tooltip("The lines to put in your game's credits").on_click(cx.listener(|v, _, _, cx| v.copy_credits(cx)));
-            rows.push(div().flex_none().flex().child(copy).into_any_element());
-        }
-        for (n, group) in groups.into_iter().enumerate() {
-            if !self.group(n + 3, group, &mut rows, cx) {
-                continue;
-            }
-            if limits.eased.contains(&group) {
-                rows.push(small("Eased off: so many of these this far out don't make a person".into()).px(px(6.)).into_any_element());
-            }
-            if group == "Style" {
-                let looks = STYLES.iter().enumerate().map(|(i, (name, style))| {
-                    let to = (*s).styled(*style);
-                    let on = to == *s;
-                    Button::new(("cv-style", i)).ghost().xsmall().label(*name).selected(on).on_click(cx.listener(move |v, _, window, cx| v.change(CharacterDoc { settings: to, ..v.doc.clone() }, window, cx)))
-                });
-                rows.push(div().flex_none().flex().flex_wrap().gap_1().children(looks).into_any_element());
-            }
-            for (sl, state) in SLIDERS.iter().zip(&self.sliders).filter(|x| x.0.group == group) {
-                let value = s.of(sl.id);
-                let shown = match sl.id {
-                    "age" => format!("{value:.0}"),
-                    "height" => format!("{:.2}m", self.height),
-                    _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
-                    _ => format!("{:.0}", value * 100.0),
-                };
-                let why = match sl.id {
-                    "face_age" | "height" => "Held back: these are adults",
-                    "waist" => "Held back: no narrower on a body this thin",
-                    "legs" => "Held back by the height",
-                    _ => "Held back: it wouldn't fit this body",
-                };
-                rows.push(
-                    self.slider_row(sl.label, state, shown, cx)
-                        .when(limits.held.contains(&sl.id), |d| d.child(small(why.into())))
-                        .into_any_element(),
-                );
-            }
-        }
+        let changes = self.changed_sliders().len() + self.changed_slots().len();
+        let changed = Button::new("cv-changed")
+            .ghost()
+            .xsmall()
+            .label(format!("Changed {changes}"))
+            .selected(self.changed_only && !searching)
+            .tooltip("Only what changed since the last save, each with a way back")
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.changed_only = !v.changed_only;
+                v.scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }));
+        let tabs = TABS.iter().enumerate().map(|(i, (tab, name))| {
+            let tab = *tab;
+            Button::new(("cv-tab", i)).ghost().xsmall().label(*name).selected(!searching && !self.changed_only && self.tab == tab).on_click(cx.listener(move |v, _, window, cx| v.open_tab(tab, window, cx)))
+        });
+        let top = div()
+            .flex_none()
+            .px_2()
+            .pt_2()
+            .pb_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_b_1()
+            .border_color(border)
+            .child(div().flex().items_center().gap_1().child(div().flex_1().min_w_0().child(Input::new(&self.find).xsmall().cleanable(true))).child(changed))
+            .child(div().flex().flex_wrap().gap_0p5().children(tabs));
         let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), ..v.doc.clone() }, window, cx));
+        let body = div()
+            .id("cv-rows")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p_2()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .child(div().flex_none().pt_2().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").tooltip("Every slider back to average; what is worn stays").disabled(*s == Settings::default()).on_click(usual)));
         div()
             .id("cv-panel")
             .flex_none()
             .map(|d| if self.narrow { d.w_full().h(relative(0.45)).border_t_1() } else { d.w(PANEL).h_full().border_r_1() })
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .border_color(border)
-            .p_2()
             .flex()
             .flex_col()
             .text_size(px(LIST_SMALL))
-            .children(rows)
-            .child(div().flex_none().pt_2().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").disabled(*s == Settings::default()).on_click(usual)))
+            .child(top)
+            .child(body)
     }
 
     fn stage(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1895,6 +2258,13 @@ impl Render for CharacterView {
             .on_action(cx.listener(|v, _: &PoseUndo, window, cx| v.undo(window, cx)))
             .on_action(cx.listener(|v, _: &PoseRedo, window, cx| v.redo(window, cx)))
             .on_action(cx.listener(|v, _: &Save, _, cx| v.save(cx)))
+            // "/" searches all controls, unless something that takes typing has the keys.
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "/" && !e.keystroke.modifiers.modified() && v.focus.is_focused(window) {
+                    v.find.update(cx, |s, cx| s.focus(window, cx));
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -1966,7 +2336,7 @@ mod tests {
     use std::sync::mpsc;
 
     use gpui_kit::{AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions, px, size};
-    use wundur_human::{CharacterDoc, Settings};
+    use wundur_human::{CharacterDoc, Settings, Wear};
 
     use super::{Answer, Ask, CharacterView, Frame, HOME, Look, Part, Path, draw, is_character};
 
@@ -2138,6 +2508,85 @@ mod tests {
         run(&broken, "set age 50", cx);
         run(&broken, "save", cx);
         assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    async fn the_panel_finds_shows_what_changed_and_takes_it_back(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-character-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.character.json");
+        let start = CharacterDoc { settings: Settings::default().with("waist", -0.35).with("hips", 0.4), wear: Wear::default().with("top", "base_top").with("bottom", "base_bottom"), ..CharacterDoc::default() };
+        start.write(&path).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        let mut views = vec![];
+        let handle = cx.update(|cx| {
+            let bounds = Bounds { origin: Default::default(), size: size(px(900.), px(600.)) };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                let v = cx.new(|cx| CharacterView::new(path.clone(), window, cx));
+                views.push(v.clone());
+                v
+            })
+            .unwrap()
+            .0
+        });
+        let v = views[0].clone();
+        let run = |line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap();
+        let shows = |cx: &mut TestAppContext| run("panel", cx).rsplit_once("shows ").map(|x| x.1.to_string()).unwrap();
+        // Every tab and garment visited: nothing changes, and saving writes the same file.
+        for t in ["face", "hair", "skin", "outfit", "style", "body"] {
+            run(&format!("tab {t}"), cx);
+            cx.run_until_parked();
+        }
+        for g in ["top", "bottom", "outer", "whole", "shoes", "colors"] {
+            run(&format!("outfit {g}"), cx);
+            cx.run_until_parked();
+        }
+        assert!(run("panel", cx).contains("(0 sliders, 0 slots)"));
+        run("save", cx);
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+        // Body starts with two groups open; a search finds across tabs, by other words too.
+        run("tab body", cx);
+        assert_eq!(shows(cx), "age height muscle weight proportions bust firmness waist hips shoulders back seat");
+        run("find neck sloped", cx);
+        assert_eq!(shows(cx), "neck_angle");
+        run("tab face", cx);
+        assert!(run("panel", cx).contains("find \"\""));
+        // What changed, and a way back for each: restoring the waist leaves the hips.
+        run("set waist 0.2", cx);
+        run("set hips 0.6", cx);
+        run("set nose_tip 0.5", cx);
+        run("fit top sleeve 0.4", cx);
+        run("wear outer base_jacket", cx);
+        run("fit outer sleeve -0.5", cx);
+        let sleeve = |slot: &str, cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get(slot).and_then(|w| w.cut).map(|c| c.sleeve));
+        // The jacket's sleeves are its own.
+        assert_eq!((sleeve("top", cx), sleeve("outer", cx)), (Some(0.4), Some(-0.5)));
+        run("changed on", cx);
+        assert_eq!(shows(cx), "waist hips nose_tip");
+        assert!(run("panel", cx).contains("(3 sliders, 2 slots)"));
+        let steps = cx.update(|cx| v.read(cx).undo.len());
+        run("restore waist", cx);
+        let s = cx.update(|cx| v.read(cx).doc.settings);
+        assert_eq!((s.of("waist"), s.of("hips")), (-0.35, 0.6));
+        run("restore outer", cx);
+        assert_eq!((sleeve("top", cx), sleeve("outer", cx)), (Some(0.4), None));
+        cx.update(|cx| assert_eq!(v.read(cx).undo.len(), steps + 2));
+        run("undo", cx);
+        assert_eq!(sleeve("outer", cx), Some(-0.5));
+        // A group back to average is one step; Back to average leaves what is worn.
+        run("reset Torso and hips", cx);
+        let s = cx.update(|cx| v.read(cx).doc.settings);
+        assert_eq!((s.of("waist"), s.of("hips"), s.of("nose_tip")), (0.0, 0.0, 0.5));
+        run("undo", cx);
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("hips"), 0.6));
+        // Changing what is shown never changes the character.
+        let before = cx.update(|cx| v.read(cx).doc.clone());
+        ["changed off", "tab outfit", "outfit outer", "find jacket", "find", "tab skin"].iter().for_each(|c| drop(run(c, cx)));
+        cx.update(|cx| assert_eq!(v.read(cx).doc, before));
+        assert!(run("tab hats", cx).starts_with("no tab") && run("restore ears", cx).starts_with("nothing"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
