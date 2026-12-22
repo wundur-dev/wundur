@@ -26,6 +26,8 @@ pub(crate) struct Style {
     /// How soft its edge is over the forehead, and over the ears and the neck, in degrees.
     pub fade: f32,
     pub taper: f32,
+    /// And down the neck.
+    pub nape: f32,
     /// How light and dark the strands are.
     pub stripes: f32,
     /// How many columns and rows the cap has.
@@ -65,6 +67,16 @@ pub(crate) struct Group {
     /// down the middle of the back.
     pub face: f32,
     pub vee: f32,
+    /// How far the hem of a sheet goes up and down, how far the part beside the face is tucked
+    /// back as it goes down (degrees), and how close it comes to the neck below the head.
+    pub hem: f32,
+    pub tuck: f32,
+    pub rest: f32,
+    /// Short tufts all over instead, this long, above `low`; how far they point every way
+    /// (degrees) and how far they rise.
+    pub tuft: f32,
+    pub spread: f32,
+    pub raise: f32,
     /// Ends turned in (-) or out, and off the head.
     pub flick: f32,
     pub wave: f32,
@@ -76,13 +88,13 @@ pub(crate) struct Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, fade: 5.0, taper: 10.0, stripes: 0.5, cap: (32, 9), groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 0.5, cap: (32, 9), groups: vec![] }
     }
 }
 
 impl Default for Group {
     fn default() -> Group {
-        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, flick: 0.0, wave: 0.0, length: 1.4, joined: false, feather: 0.12 }
+        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, joined: false, feather: 0.12 }
     }
 }
 
@@ -104,13 +116,13 @@ fn grows(az: f32) -> f32 {
 /// How much hair there is at a place on the scalp: none at the edge to all of it a little further in.
 fn there(s: &Style, p: Vec3) -> f32 {
     let (az, el) = round(p);
-    let soft = s.fade + (s.taper - s.fade) * smooth(50.0, 75.0, az.abs());
+    let soft = s.fade + (s.taper - s.fade) * smooth(50.0, 75.0, az.abs()) + (s.nape - s.taper) * smooth(100.0, 135.0, az.abs());
     (el - grows(az)) / soft
 }
 
 /// How dark the scalp is there.
 pub(crate) fn covered(p: Vec3) -> f32 {
-    style().map_or(0.0, |s| smooth(0.0, 1.0, there(s, p)))
+    style().map_or(0.0, |s| smooth(-0.15, 1.1, there(s, p)))
 }
 
 fn on_skull(az: f32, el: f32) -> Vec3 {
@@ -182,6 +194,38 @@ fn cap_off(s: &Style, az: f32, el: f32) -> f32 {
 
 const FINE: usize = 48;
 
+/// The middle line of one of many tufts: from its place on the cap a little way over it.
+fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
+    let rand = |n: u32| hash(k as u32 * 23 + n, 733);
+    let az = (i as f32 * 137.507_77 + 14.0 * (rand(1) - 0.5)).rem_euclid(360.0) - 180.0;
+    // Even over the head above that height, which is lower behind.
+    let low = g.low.unwrap_or(40.0) - 15.0 * smooth(105.0, 150.0, az.abs());
+    let (low, high) = (low.max(grows(az) + 6.0).to_radians().sin(), 0.995);
+    let el = (high + (low - high) * (i as f32 + 0.5) / g.n as f32).asin().to_degrees();
+    let mut d = way(az, el);
+    let up = 0.4 + 0.6 * smooth(20.0, 58.0, el);
+    let front = smooth(58.0, 30.0, az.abs()) * smooth(64.0, 50.0, el);
+    let turn = (g.spread * (rand(2) - 0.5) * (1.0 - 0.6 * front)).to_radians();
+    let long = g.tuft * (0.7 + 0.6 * rand(3)) * (1.0 + 0.55 * front * rand(8)) * (0.6 + 0.4 * up);
+    let raise = g.raise * (0.6 + 0.8 * rand(4)) * up * (1.0 - 0.5 * front);
+    let step = long / FINE as f32;
+    let skull = Skull::get();
+    let mut at = vec![];
+    for j in 0..=FINE {
+        let u = j as f32 / FINE as f32;
+        let (az, el) = round(MIDDLE + d);
+        let off = cap_off(s, az, el) - 0.015 + raise * (smooth(0.0, 0.65, u) - 0.45 * smooth(0.55, 1.0, u)) + 0.03 * front * u;
+        let mut p = MIDDLE + d;
+        for _ in 0..4 {
+            p += d * (off - skull.off(p));
+        }
+        at.push(p);
+        let way = wundur_render::glam::Quat::from_axis_angle(d, turn * (0.6 + 0.6 * u)) * combed(s, p);
+        d = (d + way * step / (p - MIDDLE).length()).normalize();
+    }
+    (0..g.along).map(|i| at[i * FINE / (g.along - 1)]).collect()
+}
+
 /// A lock's middle line: from the parting or the crown over the head, then hanging.
 fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     let az = (az + 180.0).rem_euclid(360.0) - 180.0;
@@ -225,18 +269,28 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         on(d, off)
     }).collect();
     if g.low.is_none() {
-        let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()));
+        let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()) + g.hem * ((az * 0.07 + 1.0).sin() * 0.5 + (az * 0.173 + 2.3).sin() * 0.35 + (az * 0.31).sin() * 0.25));
         let mut p = at[FINE];
         let first = p;
         let step = 0.05;
+        let mut pull = 0.0;
         let r0 = Vec3::new(p.x, 0.0, p.z - MIDDLE.z);
         while p.y > level {
             p.y -= step;
             let t = (first.y - p.y) / (first.y - level).max(0.1);
-            let turn = ((g.toward - az.abs()) * az.signum() * g.gather * smooth(MIDDLE.y - 0.5, MIDDLE.y - 1.45, p.y)).to_radians();
+            let turn = ((g.toward - az.abs()) * az.signum() * g.gather * smooth(MIDDLE.y - 0.5, MIDDLE.y - 1.45, p.y) + az.signum() * g.tuck * smooth(95.0, 45.0, az.abs()) * smooth(MIDDLE.y + 0.1, MIDDLE.y - 1.0, p.y)).to_radians();
             let r = Vec3::new(r0.x * turn.cos() + r0.z * turn.sin(), 0.0, r0.z * turn.cos() - r0.x * turn.sin());
             let end = smooth(0.35, 1.0, t);
             let mut q = Vec3::new(0.0, p.y, MIDDLE.z) + r * (1.0 + g.flick * 0.4 * end * end);
+            if g.rest > 0.0 {
+                // In to the neck, and below it to the back.
+                let (o, clear) = (out(q), 0.014 + beside * 0.02);
+                let most = (Vec3::new(q.x, 0.0, q.z - MIDDLE.z).length() - 0.3).max(0.0);
+                let room = (0..=(most / 0.04) as usize).map(|j| j as f32 * 0.04)
+                    .find(|x| body().push_close((q - o * *x) * 0.1, clear, 0.1).is_some());
+                pull = room.unwrap_or(pull);
+                q -= o * pull * g.rest * smooth(MIDDLE.y - 0.35, MIDDLE.y - 1.2, q.y);
+            }
             let (off, least) = (skull.off(q), beside * 0.5);
             if q.y > MIDDLE.y - 1.5 && off < least {
                 q += out(q) * (least - off);
@@ -313,7 +367,7 @@ pub(crate) fn made(s: &Style) -> Made {
     for (j, g) in s.groups.iter().enumerate() {
         let (n, a) = (g.along, g.over + 1);
         let span = (g.to - g.from) / (g.n.max(2) - 1) as f32;
-        let line_at = |i: f32, k: usize| line(s, g, g.from + i * span, k);
+        let line_at = |i: f32, k: usize| if g.tuft > 0.0 { tuft(s, g, k, i as usize) } else { line(s, g, g.from + i * span, k) };
         if g.joined {
             let first = m.verts.len() as u32;
             for i in 0..g.n {
@@ -346,7 +400,8 @@ pub(crate) fn made(s: &Style) -> Made {
                 let side = along.cross(o).normalize_or(Vec3::X);
                 let up = side.cross(along);
                 let point = if g.point > 0.0 { 1.0 - smooth(1.0 - g.point, 1.0, t).powf(1.3) * 0.96 } else { 1.0 };
-                let w = (sides[0][i].distance(sides[1][i]) * 0.5).clamp(0.03, 0.3) * g.wide * own * point;
+                let room = if g.tuft > 0.0 { 0.1 * (0.6 + 0.4 * smooth(0.0, 0.3, t)) } else { (sides[0][i].distance(sides[1][i]) * 0.5).clamp(0.03, 0.3) };
+                let w = room * g.wide * own * point;
                 let h = w * g.thick * smooth(0.0, 0.2, t);
                 for j in 0..a {
                     let x = j as f32 / (a - 1) as f32 * 2.0 - 1.0;
@@ -458,6 +513,22 @@ fn strand(s: &Style, p: Vec3) -> f32 {
     ((sum / many - 0.5) * 7.5 + 0.5).clamp(0.0, 1.0)
 }
 
+/// Lighter strands: some narrow and some broad, each from somewhere near the root to somewhere
+/// before the end, finer as it goes. `v`: across them, about one to each.
+fn lights(v: f32, t: f32, seed: u32) -> f32 {
+    let at = |i: i32, n: u32| hash((i + 512) as u32 * 13 + n, seed + 401);
+    (-1..=1).map(|n| {
+        let i = v.floor() as i32 + n;
+        if at(i, 0) > 0.72 {
+            return 0.0;
+        }
+        let there = smooth(0.25 * at(i, 1) - 0.05, 0.25 * at(i, 1) + 0.2, t) * smooth(0.55 + 0.4 * at(i, 2), 0.15 + 0.3 * at(i, 2), t);
+        let wide = (0.08 + 0.5 * at(i, 3).powi(2)) * (0.35 + 0.65 * there);
+        let x = (v - i as f32 - 0.15 - 0.7 * at(i, 4) - 0.06 * (t * 6.0 + at(i, 5) * 6.0).sin()) / wide;
+        (1.0 - x * x).max(0.0) * there * (0.45 + 0.55 * at(i, 6))
+    }).sum()
+}
+
 pub(crate) fn picture(s: &Style) -> image::RgbaImage {
     let open = open(&made(s));
     let lightest = 255.0 / crate::wear::LIGHTEST;
@@ -472,7 +543,7 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             }
             let p = on_skull(az, el);
             let hair = strand(s, p);
-            let mut l = 0.98 + s.stripes * (hair - 0.5) * 0.55;
+            let mut l = 0.98 + s.stripes * (hair - 0.5) * 0.42 * (0.35 + 0.65 * smooth(0.6, 3.0, there(s, p)));
             if let Some(part) = s.part {
                 let d = p - MIDDLE;
                 l *= 1.0 - 0.35 * (-((d.x - part) / 0.05).powi(2)).exp() * smooth(-0.4, 0.0, d.z);
@@ -486,7 +557,7 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             // A strand wanders a little on its way down.
             let v = over * (to - from) / 4.5 + 0.12 * (t * 5.0 + over * 40.0).sin();
             let hair = crate::hairdo::thread(v * 1.1) * 0.4 + crate::hairdo::thread(v * 3.3 + 7.0) * 0.35 + crate::hairdo::thread(v * 8.0 + 31.0) * 0.25;
-            let mut l = 1.0 + s.stripes * (hair - 0.5) * 0.55;
+            let mut l = 0.95 + s.stripes * ((hair - 0.5) * 0.2 + 0.3 * lights(over * (to - from) / 8.0 + 0.1 * (t * 4.0).sin(), t, 3));
             l *= 0.86 + 0.14 * smooth(0.0, 0.2, t);
             l *= 1.0 - 0.1 * smooth(0.75, 1.0, t);
             // Its ends and its two edges go strand by strand.
@@ -498,7 +569,7 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let x = over * 2.0 - 1.0;
             let v = k as f32 * 37.3;
             let hair = crate::hairdo::thread(over * 7.0 + v) * 0.6 + crate::hairdo::thread(over * 17.0 + v + 5.0) * 0.4;
-            let mut l = 1.02 + s.stripes * (hair - 0.5) * 0.55;
+            let mut l = 0.96 + s.stripes * ((hair - 0.5) * 0.2 + 0.26 * lights(over * 2.4 + k as f32 * 5.0, t, 9));
             l *= 1.0 - 0.2 * x * x;
             l *= 0.8 + 0.2 * smooth(0.0, 0.25, t);
             // Its end goes strand by strand too.
@@ -521,4 +592,43 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
 /// Its strands are in its picture.
 pub(crate) fn strands(_: &Style) -> Vec<(f32, f32)> {
     vec![(0.0, 0.0); N * N]
+}
+
+/// What a place on the hair moves with: the head, and what hangs lower the neck and then the chest.
+/// It stands in for bones of its own.
+pub(crate) fn held(p: Vec3) -> ([u16; 4], wundur_render::glam::Vec4) {
+    let body = Body::get();
+    let of = |n: &str| body.joint(n).expect("a joint") as u16;
+    let down = MIDDLE.y - p.y;
+    let chest = smooth(1.0, 2.3, down);
+    let neck = smooth(0.55, 1.5, down) * (1.0 - chest);
+    ([of("mixamorig:Head"), of("mixamorig:Neck"), of("mixamorig:Spine2"), 0], wundur_render::glam::Vec4::new(1.0 - neck - chest, neck, chest, 0.0))
+}
+
+/// What of the body (three of its points, and how much of each) a place hangs from: the head,
+/// where `on` it is, and lower down the neck and then the chest or the back it lies on.
+pub(crate) fn hangs(p: Vec3, on: usize) -> Option<([usize; 3], Vec3)> {
+    static SKIN: OnceLock<Vec<usize>> = OnceLock::new();
+    let down = MIDDLE.y - p.y;
+    if style().is_none() || down < 0.5 {
+        return None;
+    }
+    let body = Body::get();
+    let skin = SKIN.get_or_init(|| {
+        let part = &body.parts[0];
+        let mut all: Vec<usize> = body.indices[part.start..part.start + part.len].iter().map(|i| body.verts[*i as usize] as usize).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.retain(|v| (1.5..MIDDLE.y - 0.9).contains(&body.base[*v].y) && body.base[*v].x.abs() < 1.9);
+        all
+    });
+    let near = |to: Vec3, below: f32| {
+        skin.iter().copied().filter(|v| body.base[*v].y < below).min_by(|a, b| body.base[*a].distance_squared(to).total_cmp(&body.base[*b].distance_squared(to))).expect("skin there")
+    };
+    let o = Vec3::new(p.x, 0.0, p.z - MIDDLE.z).normalize_or(Vec3::NEG_Z);
+    let neck = near(Vec3::new(o.x * 0.55, MIDDLE.y - 1.35, MIDDLE.z - 0.1 + o.z * 0.55), f32::MAX);
+    let chest = near(p, MIDDLE.y - 1.5);
+    let c = smooth(1.1, 1.9, down);
+    let n = smooth(0.5, 1.2, down) * (1.0 - c);
+    Some(([on, neck, chest], Vec3::new(1.0 - n - c, n, c)))
 }

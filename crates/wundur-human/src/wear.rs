@@ -959,7 +959,10 @@ impl Piece {
 
     /// What it draws, before it is fitted.
     pub(crate) fn prim(&self, material: usize) -> Prim {
-        let held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
+        let mut held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
+        if self.item.is_undercut() && crate::grown::style().is_some() {
+            held = self.as_made().0.into_iter().map(crate::grown::held).collect();
+        }
         Prim {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
@@ -1555,6 +1558,10 @@ fn on_skull(points: &[Vec3]) -> Vec<Place> {
             let (u, v, far) = (s.dot(p) / det, d.dot(q) / det, e2.dot(q) / det);
             (det.abs() > 1e-9 && u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002 && far > 0.0).then_some((*t, Vec3::new(1.0 - u - v, u, v), far))
         }).max_by(|a, b| a.2.total_cmp(&b.2)).expect("skin all round the skull");
+        if let Some((on, shares)) = crate::grown::hangs(*m, hit.0[hit.1.max_position()]) {
+            let at: Vec3 = on.iter().zip(shares.to_array()).map(|(v, s)| body.base[*v] * s).sum();
+            return Place { on, shares, off: *m - at };
+        }
         Place { on: hit.0, shares: hit.1, off: *m - (middle + d * hit.2) }
     };
     over(points, place)
