@@ -131,7 +131,9 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
 - `neckline_shape` ("Shape in a low neckline") gives the chest its shape where a top is cut low;
   the skin is otherwise smoothed flat there, as cloth would lie. It works only under a top or a
   whole outfit, goes by how far the bust stands out, and is less in loose clothes. The clothes are
-  fitted first and the skin only goes in behind them, so nothing comes through.
+  fitted first and the skin only goes in behind them, so nothing comes through. The crease itself
+  is a little darker in the skin's picture, as deep as it goes: light from all round would leave
+  it as bright as the rest.
 - `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
   clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another
