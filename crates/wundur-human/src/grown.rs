@@ -72,6 +72,8 @@ pub(crate) struct Group {
     pub hem: f32,
     pub tuck: f32,
     pub rest: f32,
+    /// How far what hangs beside the face comes in to the cheek, in front of the ears.
+    pub hug: f32,
     /// Short tufts all over instead, this long, above `low`; how far they point every way
     /// (degrees) and how far they rise.
     pub tuft: f32,
@@ -94,7 +96,7 @@ impl Default for Style {
 
 impl Default for Group {
     fn default() -> Group {
-        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, joined: false, feather: 0.12 }
+        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, joined: false, feather: 0.12 }
     }
 }
 
@@ -199,7 +201,7 @@ fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
     let rand = |n: u32| hash(k as u32 * 23 + n, 733);
     let az = (i as f32 * 137.507_77 + 14.0 * (rand(1) - 0.5)).rem_euclid(360.0) - 180.0;
     // Even over the head above that height, which is lower behind.
-    let low = g.low.unwrap_or(40.0) - 9.0 * smooth(95.0, 140.0, az.abs());
+    let low = g.low.unwrap_or(40.0) + 6.0 * smooth(105.0, 150.0, az.abs());
     let (low, high) = (low.max(grows(az) + 6.0).to_radians().sin(), 0.995);
     let el = (high + (low - high) * (i as f32 + 0.5) / g.n as f32).asin().to_degrees();
     let mut d = way(az, el);
@@ -293,6 +295,8 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
                 pull = room.unwrap_or(pull);
                 q -= o * pull * g.rest * smooth(MIDDLE.y - 0.35, MIDDLE.y - 1.2, q.y);
             }
+            let hug = g.hug * smooth(104.0, 72.0, az.abs()) * smooth(MIDDLE.y + 0.15, MIDDLE.y - 0.6, q.y);
+            q -= out(q) * (skull.off(q) - beside * 0.5 - 0.03).max(0.0) * hug;
             let (off, least) = (skull.off(q), beside * 0.5);
             if q.y > MIDDLE.y - 1.5 && off < least {
                 q += out(q) * (least - off);
@@ -556,7 +560,10 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
                 l *= 1.0 - 0.35 * (-((d.x - part) / 0.05).powi(2)).exp() * smooth(-0.4, 0.0, d.z);
             }
             // The edge goes strand by strand.
-            (l, smooth(0.0, 1.0, there(s, p) * 1.1 + (hair - 0.55) * 0.9))
+            // Down the neck in a few uneven points, which stay soft where the picture is cut hard.
+            let points = crate::hairdo::thread(az * 0.11 + 3.0) * 0.7 + hair * 0.3;
+            let behind = smooth(98.0, 125.0, az.abs());
+            (l, smooth(0.0, 1.0, there(s, p) * 1.1 + (hair + (points - hair) * behind - 0.55) * (0.9 - 0.35 * behind)))
         } else if y < CAP {
             let Some(g) = s.groups.iter().find(|g| g.joined) else { return [0, 0, 0, 0] };
             let (over, t) = (((x - CAP - 2.0) / (N as f32 - CAP - 4.0)).clamp(0.0, 1.0), ((y - 2.0) / (CAP - 4.0)).clamp(0.0, 1.0));
@@ -570,7 +577,9 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             // Its ends and its two edges go strand by strand.
             let ends = if g.feather > 0.0 { (1.0 - t) / g.feather } else { 1.0 };
             let edge = if to - from < 200.0 { over.min(1.0 - over) / 0.12 + smooth(0.6, 0.2, t) } else { 1.0 };
-            (l, smooth(0.0, 1.0, ends.min(edge) * 1.3 + (hair - 0.5) * 1.3))
+            // Not hair by hair, which is noise where the picture is cut hard: a few larger points.
+            let points = crate::hairdo::thread(v * 0.42 + 11.0) * 0.8 + hair * 0.2;
+            (l, smooth(0.0, 1.0, ends.min(edge) * 1.3 + (points - 0.5) * 1.3))
         } else {
             let (k, t, over) = lock_at(x, y, locks);
             let x = over * 2.0 - 1.0;
