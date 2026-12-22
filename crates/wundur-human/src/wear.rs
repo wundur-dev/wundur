@@ -430,15 +430,15 @@ struct Barbered {
     anchors: Vec<([usize; 3], Vec3)>,
     /// Which places are cut off.
     gone: Vec<bool>,
-    /// Which copy of the picture each vertex is on, for a streak.
-    steps: Vec<u8>,
+    /// Its picture's pieces, when it is greyer in some places.
+    sheet: Option<barber::Sheet>,
     grey: Grey,
     fine: f32,
 }
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands") }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands") }
     }
 }
 
@@ -514,7 +514,7 @@ impl Piece {
             if shape.mirror {
                 piece.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
             }
-            piece.streak(&to.grey);
+            piece.greying(&to.grey);
             return piece;
         }
         let mut raw = vec![];
@@ -558,7 +558,7 @@ impl Piece {
             piece.places.iter_mut().for_each(|p| (p.on, p.off.x) = (p.on.map(|v| twins[v]), -p.off.x));
             piece.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
         }
-        piece.streak(&to.grey);
+        piece.greying(&to.grey);
         piece
     }
 
@@ -574,30 +574,14 @@ impl Piece {
         })
     }
 
-    /// Have each of its triangles on the copy of its picture with as much of the streak as there
-    /// is where it grows.
-    fn streak(&mut self, grey: &Grey) {
-        if self.slot() != "hair" || grey.place().is_none() {
+    /// Have what is greyer than the rest on pieces of its picture of its own.
+    fn greying(&mut self, grey: &Grey) {
+        if self.slot() != "hair" || !grey.is_part() {
             return;
         }
-        let much: Vec<f32> = self.locks().roots(&self.as_made().0).into_iter().map(|p| grey.streaked(p)).collect();
-        let mut new = std::collections::HashMap::new();
-        let (mut verts, mut uv, mut steps) = (vec![], vec![], vec![]);
-        for t in self.indices.as_chunks_mut::<3>().0 {
-            // Halfway between its least and its most: the two halves of a square are alike.
-            let of = t.map(|i| much[self.verts[i as usize]]);
-            let k = (of[0].min(of[1]).min(of[2]) + of[0].max(of[1]).max(of[2])) / 2.0;
-            let step = (k * (barber::STEPS - 1) as f32).round() as u8;
-            for i in t {
-                *i = *new.entry((*i, step)).or_insert_with(|| {
-                    verts.push(self.verts[*i as usize]);
-                    uv.push(self.uv[*i as usize]);
-                    steps.push(step);
-                    verts.len() as u32 - 1
-                });
-            }
-        }
-        (self.verts, self.uv, self.barber.steps) = (verts, uv, steps);
+        let much = self.locks().greying(&self.as_made().0, grey);
+        let n = self.picture().levels[0].0 as usize;
+        self.barber.sheet = Some(barber::Sheet::new(&self.uv, &self.indices, self.verts.iter().map(|v| much[*v]).collect(), n, self.item.is_undercut()));
     }
 
     /// Lay hair and brows as the sliders say; nothing is done when they are so already.
@@ -973,21 +957,13 @@ impl Piece {
         &self.uv
     }
 
-    /// Where each vertex is on its picture as it is drawn: with a streak, on one of its copies.
-    fn on_picture(&self) -> Vec<Vec2> {
-        if self.barber.steps.is_empty() {
-            return self.uv.clone();
-        }
-        self.uv.iter().zip(&self.barber.steps).map(|(p, s)| (p.clamp(Vec2::splat(0.001), Vec2::splat(0.999)) + Vec2::new((s % 2) as f32, (s / 2) as f32)) / 2.0).collect()
-    }
-
     /// What it draws, before it is fitted.
     pub(crate) fn prim(&self, material: usize) -> Prim {
         let held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
         Prim {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
-            uv0: Some(self.on_picture()),
+            uv0: Some(self.barber.sheet.as_ref().map_or(&self.uv, |s| &s.uv).clone()),
             uv1: None,
             colors: None,
             joints: Some(self.verts.iter().map(|v| held[*v].0).collect()),
@@ -1126,7 +1102,7 @@ impl Piece {
         let mut wide = n;
         if grey.is_any() {
             let color = self.color.map_or(Vec3::splat(255.0), |c| Vec3::from(c.0.map(|c| c as f32)) * LIGHTEST) * self.room();
-            (px, wide) = barber::greyed(&px, n, color, self.room(), grey, &flow);
+            (px, wide) = barber::greyed(&px, n, color, self.room(), grey, &flow, self.barber.sheet.as_ref().map(|s| (s, self.indices.as_slice())));
         }
         Texture::new(image::RgbaImage::from_raw(wide as u32, wide as u32, px).unwrap())
     }
