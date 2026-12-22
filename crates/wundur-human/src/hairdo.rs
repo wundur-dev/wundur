@@ -117,15 +117,95 @@ impl Sits {
     }
 }
 
+/// How far the skull goes from its middle, each way round and up, and under that the head and
+/// neck from the line straight down from it: the ears left off, which hair goes behind and over.
+struct Skull(Vec<f32>);
+
+impl Skull {
+    /// Degrees from one to the next.
+    const STEP: usize = 3;
+    const ROUND: usize = 360 / Self::STEP;
+    /// Rows up from the middle, and those down from it, with how far apart they are.
+    const UP: usize = 90 / Self::STEP;
+    const DOWN: usize = 36;
+    const DROP: f32 = 0.05;
+    const ROWS: usize = Self::DOWN + Self::UP + 1;
+
+    /// Where `p` is measured from.
+    fn from(p: Vec3) -> Vec3 {
+        Vec3::new(MIDDLE.x, p.y.min(MIDDLE.y), MIDDLE.z)
+    }
+
+    fn get() -> &'static Skull {
+        static SKULL: OnceLock<Skull> = OnceLock::new();
+        SKULL.get_or_init(|| {
+            let tris: Vec<[Vec3; 3]> = skin_tris();
+            let row = |r: usize| -> Vec<f32> {
+                let el = ((r.max(Self::DOWN) - Self::DOWN) as f32 * Self::STEP as f32).to_radians();
+                let from = MIDDLE - Vec3::Y * (Self::DOWN - r.min(Self::DOWN)) as f32 * Self::DROP;
+                let far: Vec<f32> = (0..Self::ROUND).map(|c| {
+                    let az = ((c * Self::STEP) as f32).to_radians();
+                    let d = Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos());
+                    tris.iter().filter_map(|[a, b, c]| {
+                        let (e1, e2) = (*b - *a, *c - *a);
+                        let p = d.cross(e2);
+                        let det = e1.dot(p);
+                        let s = from - *a;
+                        let q = s.cross(e1);
+                        let (u, v) = (s.dot(p) / det, d.dot(q) / det);
+                        (det.abs() > 1e-9 && u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002).then(|| e2.dot(q) / det)
+                    }).fold(0.0, f32::max)
+                }).collect();
+                // What stands out no wider than an ear isn't skull.
+                const EAR: usize = 15 / Skull::STEP;
+                let of = |from: &[f32], f: fn(f32, f32) -> f32| -> Vec<f32> { (0..Self::ROUND).map(|c| (0..=2 * EAR).map(|k| from[(c + Self::ROUND + k - EAR) % Self::ROUND]).reduce(f).unwrap()).collect() };
+                of(&of(&far, f32::min), f32::max)
+            };
+            let row = &row;
+            Skull(std::thread::scope(|s| {
+                let rows: Vec<_> = (0..Self::ROWS).step_by(8).map(|from| s.spawn(move || (from..(from + 8).min(Self::ROWS)).flat_map(row).collect::<Vec<_>>())).collect();
+                rows.into_iter().flat_map(|r| r.join().unwrap()).collect()
+            }))
+        })
+    }
+
+    /// How far off it `p` is, straight out.
+    fn off(&self, p: Vec3) -> f32 {
+        let (az, el) = round(p);
+        let up = if el < 0.0 { (p.y - MIDDLE.y) / Self::DROP } else { el / Self::STEP as f32 };
+        let (x, y) = (az.rem_euclid(360.0) / Self::STEP as f32, (up + Self::DOWN as f32).max(0.0));
+        let (c, r) = (x as usize, (y as usize).min(Self::ROWS - 2));
+        let (fx, fy) = (x - c as f32, y - r as f32);
+        let at = |c: usize, r: usize| self.0[r * Self::ROUND + c % Self::ROUND];
+        let across = |r: usize| at(c, r) * (1.0 - fx) + at(c + 1, r) * fx;
+        p.distance(Self::from(p)) - (across(r) * (1.0 - fy) + across(r + 1) * fy)
+    }
+
+    /// `to`, where hair made at `from` was moved, brought back out if that took it in towards
+    /// the skull: it lies closer then, never in it, and what lay over it still does.
+    fn keep_out(&self, from: Vec3, to: Vec3) -> Vec3 {
+        // The nearest it comes, of how far off it was.
+        const LEAST: f32 = 0.4;
+        let (was, now) = (self.off(from), self.off(to));
+        if now >= was {
+            return to;
+        }
+        let share = if was <= 0.0 { 1.0 } else { (((now / was).max(0.0).powi(4) + LEAST.powi(4)) / (1.0 + LEAST.powi(4))).powf(0.25) };
+        // What hangs as low as the shoulders is left.
+        let on = smooth(-1.7, -1.2, to.y - MIDDLE.y);
+        to + (to - Self::from(to)).normalize_or_zero() * (was * share - now) * on
+    }
+}
+
 /// Places of hair where `sits` puts them: out of the skin, those that were.
 pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
     if sits == Sits::default() {
         return places.to_vec();
     }
-    let skin = skin();
+    let (skin, skull) = (skin(), Skull::get());
     let dips = |p: Vec3| skin.push_close(p * 0.1, 0.002, 0.03).map(|d| d * 10.0);
     let each = |p: &Vec3| {
-        let to = sits.lay(*p);
+        let to = skull.keep_out(*p, sits.lay(*p));
         dips(to).filter(|_| dips(*p).is_none()).map_or(to, |d| to + d)
     };
     std::thread::scope(|s| {

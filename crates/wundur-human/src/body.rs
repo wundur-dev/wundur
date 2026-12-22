@@ -1655,5 +1655,26 @@ mod tests {
             }
         }
     }
+
+    /// Hair made slimmer, smaller or lower stays in one piece on the skull: none of it is drawn
+    /// out to shreds, and it still covers the scalp.
+    #[test]
+    fn slimmer_hair_lies_on_the_skull() {
+        let sides = |id: &str, s: Settings| -> Vec<f32> {
+            let mut h = Human::new(s);
+            h.dress(&Wear::default().with("hair", id));
+            let hair = &h.model.meshes[0].prims[OWN + h.worn.iter().position(|p| p.slot() == "hair").unwrap()];
+            hair.indices.as_chunks::<3>().0.iter().flat_map(|t| [(0, 1), (1, 2), (2, 0)].map(|(a, b)| hair.positions[t[a] as usize].distance(hair.positions[t[b] as usize]))).collect()
+        };
+        let d = Settings::default();
+        let slim = d.with("hair_left", -1.0).with("hair_right", -1.0);
+        for id in ["elvs_braid_bun", "elvs_50s_updo", "short02", "bob01", "base_undercut"] {
+            let made = sides(id, d);
+            for s in [slim, d.with("hair_size", -1.0), slim.with("hair_up", -0.35).with("hair_size", -0.25)] {
+                let torn = made.iter().zip(sides(id, s)).filter(|(was, now)| *now > **was * 2.0 + 0.004).count();
+                assert!(torn * 200 < made.len(), "{id}: {torn} of {}", made.len());
+            }
+        }
+    }
 }
 
