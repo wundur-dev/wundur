@@ -992,6 +992,24 @@ impl Human {
         self.inks.all()
     }
 
+    /// Make ready what painting such a character takes, while it is shaped and dressed: on
+    /// another thread, which this doesn't wait for.
+    pub fn warm(settings: Settings, wear: &Wear) {
+        let undercut = wear.get("hair").is_some_and(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut()));
+        std::thread::spawn(move || {
+            let look = Look::of(&settings, [None; 2]);
+            std::thread::scope(|s| {
+                s.spawn(|| crate::skin::Packed::warm(&look));
+                if undercut {
+                    s.spawn(|| crate::hairdo::warm(crate::hairdo::Shape::of(&settings)));
+                }
+                if look.much.iter().any(|k| *k > 0.0) {
+                    s.spawn(crate::painting::warm);
+                }
+            });
+        });
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {

@@ -203,6 +203,9 @@ impl Fine {
             Edge { a: *c, b: *d, long: ((s - t).powi(2) + (h + k).powi(2)).sqrt() * more(*c, *d) }
         }).collect();
 
+        // Those held at both ends pull nothing, and so does what is as long as it may be.
+        let pulls = |e: &&Edge| (1.0 - held[e.a as usize]) + (1.0 - held[e.b as usize]) >= 1e-4;
+        let (bent, pulled): (Vec<&Edge>, Vec<&Edge>) = (bends.iter().filter(pulls).collect(), sides.iter().filter(pulls).collect());
         let mut was = self.at.clone();
         const TIMES: usize = 5;
         // Gently: what matters is where it ends, and the cloth must keep its length on the way.
@@ -235,9 +238,13 @@ impl Fine {
                 let mut pull = |e: &Edge, stretched: f32, pressed: f32| {
                     let (a, b) = (e.a as usize, e.b as usize);
                     let d = at[b] - at[a];
-                    let l = d.length();
+                    let far = d.length_squared();
+                    if stretched == 0.0 && far > e.long * e.long * 1.0001 {
+                        return;
+                    }
+                    let l = far.sqrt();
                     let (wa, wb) = (1.0 - held[a], 1.0 - held[b]);
-                    if l < 1e-7 || wa + wb < 1e-4 {
+                    if l < 1e-7 {
                         return;
                     }
                     let k = if l > e.long { stretched } else { pressed };
@@ -245,8 +252,8 @@ impl Fine {
                     at[a] += d * wa;
                     at[b] -= d * wb;
                 };
-                bends.iter().for_each(|e| pull(e, 0.0, bend));
-                sides.iter().for_each(|e| pull(e, 1.0, 0.6));
+                bent.iter().for_each(|e| pull(e, 0.0, bend));
+                pulled.iter().for_each(|e| pull(e, 1.0, 0.6));
                 for (&i, f) in on.iter().zip(&floor) {
                     let far = self.at[i] - start[i];
                     // Least where there is none to spare, or all of it would slide down into one fold.

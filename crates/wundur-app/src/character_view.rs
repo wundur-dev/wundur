@@ -397,7 +397,10 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         }
         let Some(f) = newest else { continue };
         let t = Instant::now();
-        let human = human.get_or_insert_with(|| Human::new(f.settings));
+        let human = human.get_or_insert_with(|| {
+            Human::warm(f.settings, &f.wear);
+            Human::new(f.settings)
+        });
         human.set(f.settings);
         human.dress(&f.wear);
         let wrong = human.tattoo(&f.tattoos, &f.dir);
@@ -2556,7 +2559,10 @@ impl Render for CharacterView {
             .child(div().flex_none().child(format!("{:.2} m · {} triangles · {:.0} ms", self.height, thousands(self.triangles), self.ms)));
         let (bar, panel, stage) = (self.toolbar(cx), self.panel(cx), self.stage(cx));
         let body = div().flex_1().min_h_0().flex();
-        let stage = stage.child(foot);
+        let stage = stage.child(foot).when(self.frame.is_none(), |d| {
+            // Their first picture takes a moment: skin, hair and clothes are made for them.
+            d.child(div().absolute().inset_0().flex().items_center().justify_center().text_sm().text_color(muted).child("Getting them ready…"))
+        });
         let seen = if self.beside() { div().flex_1().min_w_0().min_h_0().flex().when(self.matching.stacked, |d| d.flex_col()).child(self.picture_pane(cx)).child(stage).into_any_element() } else { stage.into_any_element() };
         root.child(bar).children(self.naming_row(cx)).child(if self.narrow { body.flex_col().child(seen).child(panel) } else { body.child(panel).child(seen) })
     }

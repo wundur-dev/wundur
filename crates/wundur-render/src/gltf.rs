@@ -158,18 +158,25 @@ impl Texture {
             let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
             let src = &levels.last().unwrap().2;
             let mut out = vec![0u8; (nw * nh * 4) as usize];
-            for y in 0..nh {
-                for x in 0..nw {
-                    for c in 0..4 {
-                        let mut sum = 0u32;
-                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                            let sx = (x * 2 + dx).min(w - 1);
-                            let sy = (y * 2 + dy).min(h - 1);
-                            sum += src[((sy * w + sx) * 4 + c) as usize] as u32;
-                        }
-                        out[((y * nw + x) * 4 + c) as usize] = (sum / 4) as u8;
-                    }
+            let row = |y: u32, out: &mut [u8]| {
+                let line = |y: u32| src[(y.min(h - 1) * w * 4) as usize..][..(w * 4) as usize].as_chunks::<4>().0;
+                let (a, b) = (line(y * 2), line(y * 2 + 1));
+                for (x, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (l, r) = (x * 2, (x * 2 + 1).min(w as usize - 1));
+                    *o = std::array::from_fn(|c| ((a[l][c] as u32 + a[r][c] as u32 + b[l][c] as u32 + b[r][c] as u32) / 4) as u8);
                 }
+            };
+            let wide = nw as usize * 4;
+            if nw * nh >= 1 << 18 {
+                let run = nh.div_ceil(8);
+                std::thread::scope(|s| {
+                    for (part, out) in out.chunks_mut(run as usize * wide).enumerate() {
+                        let row = &row;
+                        s.spawn(move || out.chunks_mut(wide).enumerate().for_each(|(y, o)| row(part as u32 * run + y as u32, o)));
+                    }
+                });
+            } else {
+                out.chunks_mut(wide).enumerate().for_each(|(y, o)| row(y as u32, o));
             }
             levels.push((nw, nh, out));
             (w, h) = (nw, nh);
