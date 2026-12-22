@@ -644,11 +644,13 @@ mod tests {
             let far = |p: &(Vec<Vec3>, Vec<u32>, usize)| { let c = seen(p).map(|p| p.y).fold(0.0, f32::max) - 0.12; seen(p).map(|p| p.distance(Vec3::new(0.0, c, 0.0))).fold(0.0, f32::max) };
             // The undercut only as separate locks: whole, its picture is in pieces that run no one way.
             let [all, some, short] = [0.0, -0.5, -1.0].map(|l| worn(id, &[("hair_length", l), ("lock_separation", 0.5)]));
-            assert!(far(&short) < far(&some) + 1e-3 && far(&some) < far(&all) + 1e-3, "{id}: {} {} {}", far(&all), far(&some), far(&short));
-            // What ends at the ears already stays as it is.
             // Hair that ends there and is grown is shorter on top: there is less of it.
             let much = |p: &(Vec<Vec3>, Vec<u32>, usize)| p.1.as_chunks::<3>().0.iter().map(|t| { let [a, b, c] = t.map(|i| p.0[i as usize]); (b - a).cross(c - a).length() }).sum::<f32>();
-            assert!(if matches!(id, "base_crop" | "base_side_part") { much(&short) < much(&all) * 0.95 } else if id == "short02" { short.0.iter().zip(&all.0).all(|(a, b)| a.distance(*b) < 1e-4) } else { far(&short) < far(&all) - 0.01 }, "{id}");
+            let grown = matches!(id, "base_crop" | "base_side_part");
+            let [x, y, z] = [&all, &some, &short].map(|p| if grown { much(p) } else { far(p) });
+            assert!(z < y + 1e-3 && y < x + 1e-3, "{id}: {x} {y} {z}");
+            // What ends at the ears already stays as it is.
+            assert!(if grown { much(&short) < much(&all) * 0.95 } else if id == "short02" { short.0.iter().zip(&all.0).all(|(a, b)| a.distance(*b) < 1e-4) } else { far(&short) < far(&all) - 0.01 }, "{id}");
             // There is still hair on the head.
             assert!(short.1.len() > all.1.len() / 6, "{id}: {} of {}", short.1.len(), all.1.len());
         }
