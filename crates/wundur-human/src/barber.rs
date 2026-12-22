@@ -25,7 +25,9 @@ pub(crate) struct Trim {
 pub(crate) struct Grey {
     /// All of it, 0 to 1.
     pub all: f32,
-    /// A streak, 0 to 1: from their right ear (-1) over the parting to their left (1), and its width.
+    /// The sides, 0 to 1, with the top as it was.
+    pub temples: f32,
+    /// A streak, 0 to 1: beside the face from their right ear (-1) to their left (1), and its width.
     pub streak: f32,
     pub side: f32,
     pub width: f32,
@@ -33,21 +35,30 @@ pub(crate) struct Grey {
 
 impl Grey {
     pub fn is_any(&self) -> bool {
-        self.all > 0.0 || self.streak > 0.0
+        self.all > 0.0 || self.is_part()
     }
 
-    /// Where the streak is, for telling whether it moved: how strong it is doesn't count.
-    pub fn place(&self) -> Option<(f32, f32)> {
-        (self.streak > 0.0).then_some((self.side, self.width))
+    /// Only some of it is, or some more than the rest.
+    pub fn is_part(&self) -> bool {
+        self.temples > 0.0 || self.streak > 0.0
     }
 
-    /// How much of the streak hair that grows at `p` is in.
-    pub fn streaked(&self, p: Vec3) -> f32 {
-        let d = p - MIDDLE;
-        // Over the head from ear to ear; it starts at the front.
-        let over = d.x.atan2(d.y.max(0.05)).to_degrees();
+    /// Where it is greyer than the rest, for telling whether that moved: how much doesn't count.
+    pub fn place(&self) -> (bool, Option<(f32, f32)>) {
+        (self.temples > 0.0, (self.streak > 0.0).then_some((self.side, self.width)))
+    }
+
+    /// How much of the sides hair at `p` is in: from over the temples down, to behind the ears.
+    fn beside(p: Vec3) -> f32 {
+        let (az, el) = crate::hairdo::round(p);
+        smooth(62.0, 4.0, el) * smooth(30.0, 66.0, az.abs()) * smooth(160.0, 95.0, az.abs())
+    }
+
+    /// How much of the streak hair is in that is this far round the head from its front, in
+    /// degrees.
+    fn streaked(&self, round: f32) -> f32 {
         let half = 3.0 + 26.0 * self.width;
-        smooth(half + 5.0, half - 3.0, (over - self.side * 78.0).abs()) * smooth(0.25, 0.6, d.z)
+        smooth(half + 5.0, half - 3.0, (round - self.side * 78.0).abs())
     }
 }
 
@@ -79,8 +90,6 @@ pub(crate) fn twins() -> &'static [usize] {
 pub(crate) struct Locks {
     /// How far each place is from where its lock grows (0) to its tip (1).
     down: Vec<f32>,
-    /// And the place there it runs down from.
-    root: Vec<u32>,
     /// How far across its lock each is, in tenths of a metre.
     across: Vec<f32>,
     locks: Vec<Lock>,
@@ -172,13 +181,6 @@ impl Locks {
     /// picture, and which way that runs if known.
     pub fn of(at: &[Vec3], tris: &[[usize; 3]], uv: &[Vec2], upright: Option<bool>) -> Locks {
         let mut up: Vec<u32> = (0..at.len() as u32).collect();
-        fn top(up: &mut [u32], mut i: u32) -> u32 {
-            while up[i as usize] != i {
-                up[i as usize] = up[up[i as usize] as usize];
-                i = up[i as usize];
-            }
-            i
-        }
         for t in tris {
             for k in 1..3 {
                 let (a, b) = (top(&mut up, t[0] as u32), top(&mut up, t[k] as u32));
@@ -195,7 +197,7 @@ impl Locks {
             let share = all.iter().filter(|l| tall(&l.0)).count() as f32 / all.len().max(1) as f32;
             if share > 0.7 { Some(true) } else if share < 0.3 { Some(false) } else { None }
         });
-        let (mut down, mut across, mut root) = (vec![0.0f32; at.len()], vec![0.0f32; at.len()], (0..at.len() as u32).collect::<Vec<_>>());
+        let (mut down, mut across) = (vec![0.0f32; at.len()], vec![0.0f32; at.len()]);
         let locks = all.into_iter().map(|(places, tris)| {
             let upright = upright.unwrap_or_else(|| tall(&places));
             let on = |p: u32| { let q = uv[p as usize]; if upright { (q.y, q.x) } else { (q.x, q.y) } };
@@ -205,10 +207,6 @@ impl Locks {
             let high = |end: f32| { let of: Vec<f32> = places.iter().filter(|p| (share(**p) - end).abs() < 0.12).map(|p| at[*p as usize].y).collect(); of.iter().sum::<f32>() / of.len().max(1) as f32 };
             let turned = high(1.0) > high(0.0);
             places.iter().for_each(|p| down[*p as usize] = if turned { 1.0 - share(*p) } else { share(*p) });
-            let first: Vec<u32> = places.iter().copied().filter(|p| down[*p as usize] < 0.06).collect();
-            for p in &places {
-                root[*p as usize] = first.iter().copied().min_by(|a, b| (on(*a).1 - on(*p).1).abs().total_cmp(&(on(*b).1 - on(*p).1).abs())).unwrap_or(*p);
-            }
             let (mut far, mut wide) = (0.0, 1e-6);
             for (a, b) in tris.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]) {
                 let ((l, s), (m, t)) = (on(a as u32), on(b as u32));
@@ -220,7 +218,7 @@ impl Locks {
             places.iter().for_each(|p| across[*p as usize] = on(*p).1 * far / wide);
             Lock { places, tris, upright, size: far / wide, long }
         }).collect();
-        Locks { down, root, across, locks }
+        Locks { down, across, locks }
     }
 
     /// Where hair laid at `at` goes, and for each place the one whose place it takes: it moves
@@ -278,6 +276,10 @@ impl Locks {
     /// own surface, and what is over its ends is as it was.
     fn shorter(&self, lock: &Lock, at: &[Vec3], past: impl Fn(Vec3) -> f32) -> Vec<(usize, Vec3, u32, bool)> {
         let line = Line::of(&lock.places, &self.down, at);
+        // One that only begins below the cut, over others that are longer, goes with what it lay on.
+        if line.at.iter().all(|p| past(*p) > 0.0) {
+            return lock.places.iter().map(|p| (*p as usize, at[*p as usize], *p, true)).collect();
+        }
         // A cap or a sheet is cut a column at a time, a lock all across.
         let (lo, hi) = lock.places.iter().map(|p| self.across[*p as usize]).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
         let columns = if hi - lo > 0.4 * line.long { 12 } else { 1 };
@@ -342,24 +344,56 @@ impl Locks {
         }).collect()
     }
 
-    /// Where the hair at each place grows from: for a cap, where it is itself.
-    pub fn roots(&self, at: &[Vec3]) -> Vec<Vec3> {
-        let mut to = at.to_vec();
-        for lock in self.locks.iter().map(|l| &l.places).filter(|l| !Line::of(l, &self.down, at).wide) {
-            // Between those it grows from, by how far across it is.
-            let mut from: Vec<(f32, Vec3)> = lock.iter().map(|p| self.root[*p as usize]).collect::<std::collections::BTreeSet<_>>().into_iter().map(|r| (self.across[r as usize], at[r as usize])).collect();
-            from.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for p in lock {
-                let x = self.across[*p as usize];
-                let k = from.partition_point(|f| f.0 < x);
-                to[*p as usize] = match (k.checked_sub(1).map(|k| from[k]), from.get(k)) {
-                    (Some(a), Some(b)) => a.1.lerp(b.1, (x - a.0) / (b.0 - a.0).max(1e-6)),
-                    (Some(a), None) => a.1,
-                    (None, b) => b.map_or(at[*p as usize], |b| b.1),
-                };
+    /// How far round the head from its front the strands at each place are where they come down
+    /// off the top of it, in degrees to their left: the same all along a strand, wherever it is
+    /// parted.
+    fn passes(&self, at: &[Vec3]) -> Vec<f32> {
+        let mut to = vec![0.0; at.len()];
+        for lock in &self.locks {
+            let all = Line::of(&lock.places, &self.down, at);
+            let (lo, hi) = lock.places.iter().map(|p| at[*p as usize] - MIDDLE).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+            if all.wide || lo.x.max(lo.z) < -0.6 && hi.x.min(hi.z) > 0.6 {
+                // A cap over the head, whose strands run back over it.
+                lock.places.iter().for_each(|p| {
+                    let d = at[*p as usize] - MIDDLE;
+                    let over = d.x.atan2(d.y.max(0.05)).to_degrees();
+                    let over = over + (180.0 * over.signum() - over) * smooth(0.6, 0.25, d.z);
+                    // Where it hangs, down it.
+                    let (az, el) = crate::hairdo::round(at[*p as usize]);
+                    to[*p as usize] = over + (az - over) * smooth(TOP + 12.0, TOP - 14.0, el);
+                });
+                continue;
+            }
+            let round = |line: &Line| {
+                // It may grow low, and go up over the top first.
+                let i = (0..=SPANS).rev().find(|i| crate::hairdo::round(line.at[*i]).1 >= TOP).map_or(0, |i| (i + 1).min(SPANS));
+                crate::hairdo::round(line.at[i]).0
+            };
+            let middle = round(&all);
+            let (lo, hi) = lock.places.iter().map(|p| self.across[*p as usize]).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            // Strand by strand across a wide one.
+            let columns = ((hi - lo) / 0.12).round().clamp(1.0, 12.0) as usize;
+            let column = |p: u32| (self.across[p as usize] - lo) / (hi - lo).max(1e-6) * columns as f32;
+            let of: Vec<f32> = (0..=columns).map(|c| {
+                let near: Vec<u32> = lock.places.iter().copied().filter(|p| (column(*p) - c as f32).abs() <= 1.0).collect();
+                if columns == 1 || near.len() < 4 { return middle }
+                // The short way round from the lock's middle.
+                middle + (round(&Line::of(&near, &self.down, at)) - middle + 540.0).rem_euclid(360.0) - 180.0
+            }).collect();
+            for p in &lock.places {
+                let c = column(*p);
+                let i = (c as usize).min(columns - 1);
+                to[*p as usize] = of[i] + (of[i + 1] - of[i]) * (c - i as f32);
             }
         }
         to
+    }
+
+    /// How much of the grey sides and of the streak each place is in.
+    pub fn greying(&self, at: &[Vec3], grey: &Grey) -> Vec<Vec2> {
+        let beside = at.iter().map(|p| if grey.temples > 0.0 { Grey::beside(*p) } else { 0.0 });
+        let streak = if grey.streak > 0.0 { self.passes(at).into_iter().map(|r| grey.streaked(r)).collect() } else { vec![0.0; at.len()] };
+        beside.zip(streak).map(Vec2::from).collect()
     }
 
     /// For each vertex, how far it is across its lock's strands (one is about 1 wide) and along
@@ -395,36 +429,160 @@ const STRAND: f32 = 0.034;
 /// cheeks are, on the packed body.
 const EARS: f32 = 1.3;
 const CHEEK: f32 = 6.85;
+/// How far up from the middle of the skull the top of the head begins, in degrees.
+const TOP: f32 = 40.0;
 
 /// The colour of a grey hair.
 const GREY: Vec3 = Vec3::new(142.0, 140.0, 137.0);
-/// How many steps from none of the streak to all of it, each a copy of the picture: two by two.
-pub(crate) const STEPS: usize = 4;
+/// A hair's picture with room beside it for what is greyer in some places than others: locks
+/// share a picture, and one that is partly grey has a piece of its own.
+#[derive(Default)]
+pub(crate) struct Sheet {
+    /// How wide it is: the picture itself, first, or twice that.
+    wide: usize,
+    /// How much of the grey sides and of the streak each vertex is in.
+    pub much: Vec<Vec2>,
+    /// Where each vertex is on it.
+    pub uv: Vec<Vec2>,
+    pieces: Vec<Copied>,
+    /// How large those are to what they are of.
+    scale: f32,
+}
+
+/// A part of the picture laid out again: its corner there and here, in pixels, and its size here.
+struct Copied {
+    from: Vec2,
+    to: [usize; 2],
+    size: [usize; 2],
+}
+
+/// Pixels round what is copied, for it not to run into its neighbours far off.
+const ROOM: f32 = 3.0;
+
+impl Sheet {
+    /// `own`: every lock has its own place on the picture already.
+    pub fn new(uv: &[Vec2], indices: &[u32], much: Vec<Vec2>, n: usize, own: bool) -> Sheet {
+        if own {
+            return Sheet { wide: n, much, uv: uv.to_vec(), pieces: vec![], scale: 1.0 };
+        }
+        let mut up: Vec<u32> = (0..uv.len() as u32).collect();
+        for t in indices.as_chunks::<3>().0 {
+            for k in 1..3 {
+                let (a, b) = (top(&mut up, t[0]), top(&mut up, t[k]));
+                up[a.max(b) as usize] = a.min(b);
+            }
+        }
+        let mut of = std::collections::BTreeMap::<u32, Vec<usize>>::new();
+        (0..uv.len()).for_each(|i| of.entry(top(&mut up, i as u32)).or_default().push(i));
+        let on = |i: usize| uv[i].clamp(Vec2::splat(0.001), Vec2::splat(0.999)) * n as f32;
+        let mut parts: Vec<(Vec<usize>, Vec2, Vec2)> = of.into_values().filter(|l| l.iter().any(|i| much[*i].max_element() > 0.004)).map(|l| {
+            let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), i| (a.min(on(*i)), b.max(on(*i))));
+            (l, lo, hi - lo)
+        }).collect();
+        // The tallest first, in rows: the first half of the sheet is beside the picture, the rest
+        // under it.
+        parts.sort_by(|a, b| b.2.y.total_cmp(&a.2.y).then(a.0[0].cmp(&b.0[0])));
+        let laid = |scale: f32| {
+            let (mut x, mut y, mut high) = (n, 0, 0);
+            parts.iter().map(|(_, _, size)| {
+                let [w, h] = (*size * scale + 2.0 * ROOM).ceil().to_array().map(|v| v as usize);
+                if x + w > 2 * n {
+                    (y, high) = (y + high, 0);
+                    x = if y < n { n } else { 0 };
+                }
+                if y < n && y + h > n && x >= n {
+                    // It would hang over into the rows under the picture.
+                    (x, y, high) = (0, n, 0);
+                }
+                let at = [x, y];
+                (x, high) = (x + w, high.max(h));
+                (at[0] + w <= 2 * n && y + h <= 2 * n).then_some((at, [w, h]))
+            }).collect::<Option<Vec<_>>>()
+        };
+        let (scale, laid) = (0..60).map(|k| 0.94f32.powi(k)).find_map(|s| laid(s).map(|l| (s, l))).unwrap_or((0.0, vec![]));
+        let wide = 2 * n;
+        let mut to: Vec<Vec2> = (0..uv.len()).map(|i| on(i) / wide as f32).collect();
+        let mut much = much;
+        if laid.is_empty() {
+            much.fill(Vec2::ZERO);
+        }
+        let pieces = parts.iter().zip(&laid).map(|((l, lo, size), (at, room))| {
+            // As large as fits its room, a piece may be a little less than a pixel off.
+            debug_assert!((*size * scale).cmple(Vec2::new(room[0] as f32, room[1] as f32)).all());
+            let corner = Vec2::new(at[0] as f32, at[1] as f32) + ROOM;
+            l.iter().for_each(|i| to[*i] = (corner + (on(*i) - *lo) * scale) / wide as f32);
+            Copied { from: *lo - ROOM / scale, to: *at, size: *room }
+        }).collect();
+        Sheet { wide, much, uv: to, pieces, scale }
+    }
+}
+
+fn top(up: &mut [u32], mut i: u32) -> u32 {
+    while up[i as usize] != i {
+        up[i as usize] = up[up[i as usize] as usize];
+        i = up[i as usize];
+    }
+    i
+}
 
 /// Hair's picture gone grey, in the colour it is to be drawn in: strand by strand, the first ones
-/// first. `flow`: across and along its strands at each texel. With a streak it is [`STEPS`]
-/// copies, each with more of it. `room`: how much darker the picture is than it is drawn.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn greyed(px: &[u8], n: usize, color: Vec3, room: f32, grey: Grey, flow: &[(f32, f32)]) -> (Vec<u8>, usize) {
-    let tiles = if grey.streak > 0.0 { 2 } else { 1 };
-    let wide = n * tiles;
-    let mut out = vec![0u8; wide * wide * 4];
-    let turned: Vec<f32> = flow.iter().map(|(a, _)| if a.is_finite() { crate::hairdo::thread(*a * 1.4) } else { 0.5 }).collect();
-    let much = |of: f32, when: f32| smooth(when * 0.72, when * 0.72 + 0.28, of);
+/// first. `flow`: across and along its strands at each texel. `room`: how much darker the picture
+/// is than it is drawn. `part`: its sheet and triangles, for hair that is greyer in some places.
+pub(crate) fn greyed(px: &[u8], n: usize, color: Vec3, room: f32, grey: Grey, flow: &[(f32, f32)], part: Option<(&Sheet, &[u32])>) -> (Vec<u8>, usize) {
+    // A strand's own hairs among its neighbours'.
+    let turned: Vec<f32> = flow.iter().map(|(a, _)| if a.is_finite() { crate::hairdo::thread(*a * 1.4) * 0.55 + crate::hairdo::thread(*a * 3.7 + 90.0) * 0.45 } else { 0.5 }).collect();
+    let much = |of: f32, when: f32| smooth(when * 0.6, when * 0.6 + 0.4, of);
+    // Some hairs before others, but all of it a little: a few white ones alone look like scratches.
+    let some = |of: f32, when: f32| of * 0.5 + much(of, when) * 0.5;
+    let to = (GREY * crate::wear::LIGHTEST * room).max(color);
+    let ink = |i: usize, more: Vec2| {
+        let t = turned[i];
+        let k = 1.0 - (1.0 - some(grey.all, t)) * (1.0 - some(grey.temples * more.x, t)) * (1.0 - grey.streak * much(more.y, t));
+        color.lerp(to, k) / 255.0
+    };
+    let Some((sheet, indices)) = part else {
+        let mut out = px.to_vec();
+        out.as_chunks_mut::<4>().0.iter_mut().enumerate().for_each(|(i, p)| {
+            let c = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * ink(i, Vec2::ZERO);
+            *p = [c.x.min(255.0) as u8, c.y.min(255.0) as u8, c.z.min(255.0) as u8, p[3]];
+        });
+        return (out, n);
+    };
+    let wide = sheet.wide;
+    // What has a piece of its own is only drawn there.
+    let of = |k: usize| crate::paint::spread(&sheet.uv, indices, &sheet.much.iter().map(|m| m[k]).collect::<Vec<_>>(), wide);
+    let (beside, streak) = std::thread::scope(|s| { let one = s.spawn(|| of(0)); let two = of(1); (one.join().unwrap(), two) });
+    let mut out = [color.x.min(255.0) as u8 / 2, color.y.min(255.0) as u8 / 2, color.z.min(255.0) as u8 / 2, 0].repeat(wide * wide);
+    let whole = Copied { from: Vec2::ZERO, to: [0, 0], size: [n, n] };
     let rows = wide.div_ceil(8);
+    let (beside, streak, ink) = (&beside, &streak, &ink);
     std::thread::scope(|s| {
         for (part, out) in out.chunks_mut(rows * wide * 4).enumerate() {
-            let turned = &turned;
+            let whole = &whole;
             s.spawn(move || {
-                for (i, to) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let (x, y) = (i % wide, part * rows + i / wide);
-                    let from = y % n * n + x % n;
-                    let step = (y / n * tiles + x / n) as f32 / (STEPS - 1) as f32;
-                    let k = 1.0 - (1.0 - much(grey.all, turned[from])) * (1.0 - grey.streak * much(step, turned[from]));
-                    let p = &px[from * 4..from * 4 + 4];
-                    let light = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 255.0;
-                    let c = light * color.lerp((GREY * crate::wear::LIGHTEST * room).max(color), k);
-                    *to = [c.x.min(255.0) as u8, c.y.min(255.0) as u8, c.z.min(255.0) as u8, p[3]];
+                let (first, last) = (part * rows, (part + 1) * rows);
+                for (k, piece) in std::iter::once(whole).chain(&sheet.pieces).enumerate() {
+                    let each = if k == 0 { 1.0 } else { 1.0 / sheet.scale };
+                    for y in piece.to[1].max(first)..(piece.to[1] + piece.size[1]).min(last) {
+                        for x in piece.to[0]..piece.to[0] + piece.size[0] {
+                            let q = piece.from + (Vec2::new((x - piece.to[0]) as f32, (y - piece.to[1]) as f32) + 0.5) * each - 0.5;
+                            let q = q.clamp(Vec2::ZERO, Vec2::splat(n as f32 - 1.0));
+                            let (i, j) = (q.x as usize, q.y as usize);
+                            let f = q.fract();
+                            let more = Vec2::new(beside[y * wide + x], streak[y * wide + x]);
+                            // Between the four it is among.
+                            let mut sum = [0.0f32; 4];
+                            for (dx, dy, w) in [(0, 0, (1.0 - f.x) * (1.0 - f.y)), (1, 0, f.x * (1.0 - f.y)), (0, 1, (1.0 - f.x) * f.y), (1, 1, f.x * f.y)] {
+                                if w > 1e-4 {
+                                    let at = (j + dy).min(n - 1) * n + (i + dx).min(n - 1);
+                                    let c = ink(at, more);
+                                    (0..3).for_each(|k| sum[k] += px[at * 4 + k] as f32 * c[k] * w);
+                                    sum[3] += px[at * 4 + 3] as f32 * w;
+                                }
+                            }
+                            out[((y - first) * wide + x) * 4..][..4].copy_from_slice(&sum.map(|v| (v + 0.01).min(255.0) as u8));
+                        }
+                    }
                 }
             });
         }
@@ -481,6 +639,10 @@ mod tests {
             // There is still hair on the head.
             assert!(short.1.len() > all.1.len() / 6, "{id}: {} of {}", short.1.len(), all.1.len());
         }
+        // Nothing is left hanging in the air: this one has a lock that begins at the shoulders.
+        let short = worn(SOME[0], &[("hair_length", -0.7)]);
+        let low = |p: &(Vec<Vec3>, Vec<u32>, usize)| { let top = seen(p).map(|p| p.y).fold(0.0, f32::max); top - seen(p).map(|p| p.y).fold(f32::MAX, f32::min) };
+        assert!(low(&short) < 0.3, "{}", low(&short));
         // And back it is as it was.
         let mut h = Human::new(Settings::default().with("hair_length", -0.7));
         h.dress(&Wear::default().with("hair", SOME[0]));
@@ -503,17 +665,71 @@ mod tests {
         for id in SOME {
             let plain = worn(id, &[]);
             assert_eq!(worn(id, &[("hair_grey", 0.5)]).2, plain.2);
-            let streak = worn(id, &[("grey_streak", 1.0), ("grey_streak_width", 0.5)]);
-            assert_eq!((streak.2, streak.1.len()), (plain.2 * 2, plain.1.len()), "{id}");
+            for part in ["grey_streak", "grey_temples"] {
+                let some = worn(id, &[(part, 1.0)]);
+                let twice = if id == "base_undercut" { 1 } else { 2 };
+                assert_eq!((some.2, some.1.len()), (plain.2 * twice, plain.1.len()), "{id}");
+            }
         }
         let px = [128u8, 128, 128, 255].repeat(64);
         let flow = vec![(0.3, 0.0); 64];
-        let of = |all: f32, streak: f32| greyed(&px, 8, Vec3::new(80.0, 50.0, 30.0), 1.0, Grey { all, streak, side: 0.0, width: 0.5 }, &flow);
-        let (none, grey, streak) = (of(0.0, 0.0), of(1.0, 0.0), of(0.0, 1.0));
+        let of = |all: f32| greyed(&px, 8, Vec3::new(80.0, 50.0, 30.0), 1.0, Grey { all, ..Default::default() }, &flow, None);
+        let (none, grey) = (of(0.0), of(1.0));
         assert_eq!(none.0[..4], [40, 25, 15, 255]);
         assert!(grey.0[0] > 80 && grey.0[0].abs_diff(grey.0[2]) < 8);
-        // The first copy has none of it and the last all.
-        assert!(streak.0[..3] == none.0[..3] && streak.0[streak.0.len() - 4..] == grey.0[..4]);
+    }
+
+    /// Where the grey is on someone's head: how much lighter each place is than without it, and
+    /// where that is.
+    fn grey(id: &str, with: &[(&str, f32)], part: (&str, f32)) -> Vec<(Vec3, f32)> {
+        let of = |s: Settings| {
+            let mut h = Human::new(s);
+            h.dress(&Wear::default().with("hair", id));
+            h.paint();
+            let i = 1 + h.slots().position(|s| s == "hair").unwrap();
+            let p = &h.model.meshes[0].prims[i];
+            let m = &h.model.materials[i];
+            let (n, _, px) = h.model.images[m.base_tex.as_ref().unwrap().image.unwrap()].as_ref().unwrap().levels[0].clone();
+            let uv = p.uv0.as_ref().unwrap();
+            p.indices.as_chunks::<3>().0.iter().map(|t| {
+                let q = t.iter().map(|i| uv[*i as usize]).sum::<Vec2>() / 3.0 * n as f32;
+                let at = (q.y as usize).min(n as usize - 1) * n as usize + (q.x as usize).min(n as usize - 1);
+                (t.iter().map(|i| p.positions[*i as usize]).sum::<Vec3>() / 3.0, (px[at * 4 + 2] as f32 / 255.0).powf(2.2))
+            }).collect::<Vec<_>>()
+        };
+        let s = with.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v));
+        // Both with a little grey, which is then drawn the same way.
+        let (was, now) = (of(s.with("hair_grey", 0.001)), of(s.with("hair_grey", 0.001).with(part.0, part.1)));
+        was.into_iter().zip(now).map(|(a, b)| (a.0, (b.1 - a.1).max(0.0))).collect()
+    }
+
+    /// A streak is on the side it is asked for, whichever way round the hair is.
+    #[test]
+    fn a_streak_is_on_its_side() {
+        for id in SOME {
+            for mirror in [0.0, 1.0] {
+                for side in [-0.6, 0.6] {
+                    let of = grey(id, &[("hair_mirror", mirror), ("grey_streak_side", side), ("lock_separation", 0.5)], ("grey_streak", 1.0));
+                    let all = of.iter().map(|p| p.1).sum::<f32>();
+                    let there = of.iter().filter(|p| p.0.x * side > 0.0).map(|p| p.1).sum::<f32>();
+                    // An undercut's hair is nearly all on one side.
+                    let least = if id == "base_undercut" { 0.2 } else { 0.8 };
+                    assert!(all > 0.0 && there > least * all, "{id} mirrored {mirror}, at {side}: {there} there of {all}");
+                }
+            }
+        }
+    }
+
+    /// Grey temples leave the top as it was.
+    #[test]
+    fn temples_are_grey_at_the_sides() {
+        for id in ["short02", "culturalibre_hair_17"] {
+            let of = grey(id, &[], ("grey_temples", 1.0));
+            let top = of.iter().map(|p| p.0.y).fold(0.0, f32::max);
+            let mean = |on: &dyn Fn(Vec3) -> bool| { let l: Vec<f32> = of.iter().filter(|p| on(p.0)).map(|p| p.1).collect(); l.iter().sum::<f32>() / l.len().max(1) as f32 };
+            let (sides, up) = (mean(&|p| p.y < top - 0.09 && p.y > top - 0.16 && p.x.abs() > 0.06 && p.z > -0.02), mean(&|p| p.y > top - 0.03));
+            assert!(sides > 0.02 && sides > 5.0 * up, "{id}: {sides} at the sides, {up} on top");
+        }
     }
 
     /// Clothes are not cut again for another face, and are what they would be if they were.

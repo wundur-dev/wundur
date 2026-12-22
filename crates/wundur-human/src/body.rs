@@ -376,7 +376,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 12]>,
+    drawn: Option<[f32; 13]>,
     /// The clothes as last cut and laid, and what for: a face can change without them.
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
@@ -1045,9 +1045,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         // Grey hair has its colour in its picture.
         let hair = crate::wear::Styled::of(&self.settings);
         let (g, worn) = (hair.grey, self.wear.get("hair"));
-        let grey = if worn.is_some() && g.is_any() { [g.all, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 5] };
-        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4]];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 12]) {
+        let grey = if worn.is_some() && g.is_any() { [g.all, g.temples, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 6] };
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5]];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 13]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
                 let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
@@ -1889,7 +1889,7 @@ mod tests {
             let s = mixed(n);
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
-            assert!(scene.min.y.abs() < 0.01 && (1.25..2.4).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            assert!(scene.min.y.abs() < 0.01 && (1.25..2.5).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
     }
 

@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 180;
+const COUNT: usize = 181;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -168,6 +168,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair cut and colour", "hair_front", "Front close to the face / out", -1.0, 1.0, 0.0),
     scale("Hair cut and colour", "hair_strands", "Finer strands", 0.0, 1.0, 0.0),
     scale("Hair cut and colour", "hair_grey", "Grey", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "grey_temples", "Grey at the temples", 0.0, 1.0, 0.0),
     scale("Hair cut and colour", "grey_streak", "Grey streak", 0.0, 1.0, 0.0),
     scale("Hair cut and colour", "grey_streak_side", "Streak on their right / left", -1.0, 1.0, 0.4),
     scale("Hair cut and colour", "grey_streak_width", "Streak width", 0.0, 1.0, 0.3),
