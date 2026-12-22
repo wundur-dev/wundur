@@ -540,7 +540,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             let has = Cut::controls(&id);
             let mut finish = doc.wear.get(slot).and_then(|w| w.finish);
             for (name, value) in v.as_object().into_iter().flatten().filter(|x| !matches!(x.0.as_str(), "id" | "color")) {
-                if name == "neck" && slot == "top" {
+                if name == "neck" && Cut::has_neck(&id) {
                     let neck = if value.is_null() { Some(usual.neck) } else { value.as_str().and_then(Neck::parse) };
                     cut.neck = neck.ok_or_else(|| format!("neck is one of {}.", Neck::ALL.map(|n| n.0).join(", ")))?;
                     continue;
@@ -561,7 +561,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
                     continue;
                 }
                 if !has.iter().any(|c| c.0 == name) {
-                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if slot == "top" { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, worn" } else { "" }));
+                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if Cut::has_neck(&id) { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, worn" } else { "" }));
                 }
                 let value = if value.is_null() { usual.get(name) } else { number(value).filter(|x| (-1.0..=1.0).contains(x)) };
                 cut.set(name, value.ok_or_else(|| format!("{slot}'s {name} is a number from -1 to 1 (null: its usual {})", self::value(usual.get(name).unwrap_or_default())))?);
@@ -570,7 +570,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             if let Some(f) = finish {
                 doc.wear.refinish(slot, f);
             }
-        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
             return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut() && i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
         } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
@@ -973,7 +973,7 @@ fn worn(w: &wundur_human::doc::Worn) -> String {
     }
     let fit: Vec<String> = match w.cut {
         Some(c) => {
-            let neck = (w.slot == "top").then(|| format!("neck {}", c.neck.name()));
+            let neck = Cut::has_neck(&w.id).then(|| format!("neck {}", c.neck.name()));
             let front = (c.front != Front::Plain).then(|| format!("front {}", c.front.name()));
             Cut::controls(&w.id).iter().filter_map(|(n, _)| Some(format!("{n} {}", value(c.get(n)?)))).chain(neck).chain(front).chain(Cut::switches(&w.id).iter().filter(|s| c.has(s.0)).map(|s| s.0.to_string())).chain(w.finish.iter().flat_map(|f| said_finish(&w.id, f))).collect()
         }
@@ -1270,7 +1270,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         for i in items().iter().filter(|i| i.slot == *slot && i.is_cut()) {
             let usual = Cut::usual(&i.id).unwrap_or_default();
             let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| format!("{n} ({label}; {})", if *n == "folds" { "0 when put on, -1 none: loose cloth hangs and gathers where it would".into() } else { format!("usual {}", value(usual.get(n).unwrap_or(0.0))) })).collect();
-            let neck = if *slot == "top" { format!(", neck: {}", Neck::ALL.map(|n| n.0).join(", ")) } else { String::new() };
+            let neck = if Cut::has_neck(&i.id) { format!(", neck: {}", Neck::ALL.map(|n| n.0).join(", ")) } else { String::new() };
             out.push_str(&format!("{}: {}. {} Beside its id and color, each -1 to 1: {}{neck}\n", i.id, i.name, if is_under(slot) { "From small to full." } else { "START HERE: Wundur cuts it to the body, so it fits any shape and moves cleanly." }, controls.join(", ")));
             match *slot {
                 "top" => out.push_str("  true or false (usual false): collar (folds over the neckline: crew a shirt collar, v an open polo, scoop a flat round one, high a turned-over roll-neck), cuff (sleeves end in one), tucked (into the bottom, whose waist then shows with a waistband; length then has no effect), pockets (one on the chest)\n  front: plain (usual), zip, buttons: a strip down the middle; with a collar, buttons make it a shirt\n"),
@@ -1278,6 +1278,8 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                     let has = Cut::switches(&i.id).iter().map(|(n, label)| format!("{n} ({label}; usual {})", *n == "pockets" || usual.has(n))).collect::<Vec<_>>().join(", ");
                     out.push_str(&format!("  Goes over a top or a whole-body piece, which is drawn in under it and shows where it is open. true or false: {has}. A hood lies on the back; it can't be put up\n  front: plain, zip, buttons (usual {}): what closes it, and it stays at the edges when open\n", usual.front.name()));
                 }
+                "bottom" if Cut::is_skirt(&i.id) => out.push_str("  One skirt from a mini to the ankle, from a pencil's to a full one (leg). It goes with any top, tucked in or over it. The slit is on the character's left. true or false: pockets (usually true)\n"),
+                "whole" => out.push_str("  A dress in one piece, with a bodice as a T-shirt's and a skirt like base_skirt's, sewn on where rise puts the waist (1: under the bust). A jacket goes over it. The slit is on the character's left. sleeve -1: none. true or false (usual false): collar, cuff (sleeves end in one)\n  front: plain (usual), zip, buttons: a strip from the neck to the waist\n"),
                 "bottom" => out.push_str("  true or false (usual false): cuff (the legs' ends are turned up; denim shows its pale side), boots (the legs go into the shoes, out of sight; else they go over them), cargo (a pocket with a flap on each thigh); pockets (at the hips and behind) is usually true\n"),
                 "shoes" => out.push_str("  Flat ankle boots with a thick rubber sole, which lifts the character by its thickness. length runs from just over the ankle to mid-calf. pattern_color is the sole's colour (nearly black unless given). Trousers go over them unless the bottom has boots: true\n"),
                 _ => {}
@@ -1289,7 +1291,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                     of(&Fabric::ALL.map(|n| n.0)),
                     Finish::usual(&i.id).material.name(),
                     of(&Pattern::ALL.map(|n| n.0)),
-                    if *slot == "top" { "sleeves, neckband, collar and cuffs" } else if *slot == "outer" { "sleeves, collar or hood, cuffs and ribs" } else if *slot == "shoes" { "nothing on boots, whose sole has pattern_color" } else { "a band down the outside of each leg" },
+                    if matches!(*slot, "top" | "whole") { "sleeves, neckband, collar and cuffs" } else if *slot == "outer" { "sleeves, collar or hood, cuffs and ribs" } else if *slot == "shoes" { "nothing on boots, whose sole has pattern_color" } else { "a band down the outside of each leg, or down a skirt's sides" },
                 ));
             }
         }

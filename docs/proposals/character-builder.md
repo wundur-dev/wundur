@@ -316,6 +316,20 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   - A trouser waistband can stand further out than the shirt a close jacket was cut over: what of
     a top or a bottom still lies outside the jacket is pressed in under it
     (`nothing_stands_out_of_a_jacket_at_rest`).
+- `bottom`: `base_skirt`, and `whole`: `base_dress` (added 2026-12-22). A skirt is closed rings round
+  both legs together, from the waist to the hem; a dress is a T-shirt's cut whose lower part is the
+  same skirt. Sliders: `fit`, `length` (mini, the knee, the ankle), `rise`, `leg` (a pencil's to a full
+  one), `pleats`, `dip` (the hem longer in front or behind), `slit` (their left side), `folds`; a dress
+  also `sleeve` and `waist` (how far it is drawn in), with a neck, a collar, cuffs and a front to the
+  waist.
+  - Each place goes with the leg on its side, changing over only in the gap between them, or a knee
+    comes up through it. Below the knee it hangs from both legs more and more, so one shin going back
+    doesn't take the hem with it, and as they sit both do the same. A short one's hem in front stays
+    back a little and lies down on the thighs. There are no bones or simulation of its own: a long full
+    skirt in a sprint swings with the legs and no more.
+  - One can see up it: skin is left out only 20 cm in from the hem, and there is always cover below.
+  - A full one is wider than its half of the picture, so both panels are drawn smaller there, as much
+    (`zoom`), and a pattern on them with them, to be as large on the cloth as on a top.
 - `folds`, -1 (smooth) to 1: loose cloth falls. A garment is cut as an offset of the body, which
   looks blown up when it is wide; so a mesh of the same cloth 16 times as fine is let go
   (`drape.rs`): it can't stretch, bends as stiffly as its fabric, is held where it is sewn tight and

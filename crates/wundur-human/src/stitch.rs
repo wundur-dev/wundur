@@ -136,7 +136,7 @@ pub(crate) fn made(k: &Kind, m: &Marks, p: &Spot) -> Made {
             to.sew(p.seam - 0.0055, along, k.seams);
         }
     }
-    if k.id == "base_bottom" {
+    if matches!(k.id, "base_bottom" | "base_skirt") {
         bottom(k, m, p, two, &mut to);
     } else {
         top(k, m, p, two, &mut to);
@@ -157,7 +157,8 @@ fn hem(k: &Kind, p: &Spot, deep: f32, along: f32, two: bool, to: &mut Made) {
 fn bottom(k: &Kind, m: &Marks, p: &Spot, two: bool, to: &mut Made) {
     let (x, y) = (p.at.x, p.at.y);
     let down = m.high - y;
-    if y < m.knee && !k.cuff {
+    let skirt = k.id == "base_skirt";
+    if (if skirt { down > 0.12 } else { y < m.knee }) && !k.cuff {
         hem(k, p, if two { 0.014 } else { 0.026 }, p.across, two, to);
     }
     if k.seams > 0.0 && !k.tucked {
@@ -167,7 +168,9 @@ fn bottom(k: &Kind, m: &Marks, p: &Spot, two: bool, to: &mut Made) {
         to.groove(down - BAND - 0.001, k.seams);
         to.sew(down - BAND + 0.004, p.across, k.seams);
         to.sew(down - 0.004, p.across, k.seams);
-        if p.front {
+        if skirt && !two {
+            // Closed at the side, out of sight.
+        } else if p.front {
             if down > BAND && down < BAND + 0.15 {
                 let (tall, wide) = (BAND + 0.13, 0.034);
                 // Straight down, and round to the middle.
@@ -258,13 +261,18 @@ fn top(k: &Kind, m: &Marks, p: &Spot, two: bool, to: &mut Made) {
     let low = y < m.low + 0.05;
     if p.sleeve && !k.cuff || low && !k.ribbed && !k.tucked {
         hem(k, p, if p.sleeve { 0.018 } else { 0.022 }, x + if p.sleeve { y } else { 0.0 }, two, to);
-    } else if !p.sleeve && y > m.pit && k.seams > 0.0 && k.id == "base_top" {
+    } else if !p.sleeve && y > m.pit && k.seams > 0.0 && matches!(k.id, "base_top" | "base_dress") {
         // Round the neck.
         to.sew(p.edge - 0.0185, x + y, k.seams);
         to.groove(p.edge - 0.0145, k.seams);
     }
     if p.sleeve {
         return;
+    }
+    if k.id == "base_dress" && k.seams > 0.0 && m.waist > 0.0 {
+        // Where the skirt is sewn to the rest.
+        to.groove(y - m.waist, k.seams);
+        to.sew(y - m.waist - 0.005, x, k.seams);
     }
     let outer = k.id != "base_top";
     if k.id == "base_overshirt" && k.seams > 0.0 {
@@ -332,7 +340,7 @@ mod tests {
     /// Each setting draws something of its own, on what it is for, and none of them nothing.
     #[test]
     fn seams_and_pockets_are_drawn_where_they_are() {
-        let marks = Marks { low: 0.05, high: 1.0, pit: 1.3, knee: 0.5, hips: 0.95, wide: 0.17, side: vec![] };
+        let marks = Marks { low: 0.05, high: 1.0, pit: 1.3, knee: 0.5, hips: 0.95, waist: 0.0, wide: 0.17, side: vec![] };
         let none = Kind { id: "base_bottom", fabric: Fabric::Denim, pockets: false, cargo: false, open: false, ribbed: false, cuff: false, tucked: false, seams: 0.0 };
         let many = |k: Kind, marks: &Marks| {
             let mut n = 0;

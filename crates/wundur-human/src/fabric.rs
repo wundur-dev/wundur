@@ -305,6 +305,8 @@ pub(crate) struct Trims {
     pub tucked: bool,
     pub pockets: bool,
     pub cargo: bool,
+    /// How large its panels are drawn, if not as large as they are (0).
+    pub zoom: f32,
 }
 
 /// What is sewn on each texel of a garment's picture.
@@ -351,7 +353,7 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
     let thread = if f.material == Fabric::Denim { Vec3::new(198.0, 146.0, 78.0) } else if grey > 90.0 { Vec3::from(color.0.map(|c| c as f32)) * 0.72 } else { mix(Vec3::from(color.0.map(|c| c as f32)), Vec3::splat(215.0), 0.3) };
     let size = 2f32.powf(f.scale * 1.4);
     // The middles of the panels.
-    let apart = if slot == "bottom" { 0.5 } else { 1.0 };
+    let apart = if slot == "bottom" && id != "base_skirt" { 0.5 } else { 1.0 };
     let print = |x: usize, y: usize, at: Option<&At>| -> Vec3 {
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
         let along = u;
@@ -380,6 +382,8 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
         let band = slot != "bottom" && ((0.93..0.985).contains(&v) || front || trim && f.pattern == Pattern::Stripes);
         // What is turned up shows the cloth's other side, where denim is hardly dyed.
         let first = if slot == "bottom" && f.material == Fabric::Denim && !trim && v > TURNED - 0.03 { mix(first, Vec3::new(206.0, 210.0, 214.0), 0.5) } else { first };
+        // What is drawn smaller there has a smaller pattern, to be as large on the cloth.
+        let size = if trims.zoom > 0.0 && v < if slot == "bottom" { TURNED } else { STRIPS } - 0.03 { size * trims.zoom } else { size };
         match f.pattern {
             Pattern::Solid => first,
             Pattern::Stripes | Pattern::Pinstripes | Pattern::Plaid if band => first,

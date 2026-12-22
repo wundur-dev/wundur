@@ -83,7 +83,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(items).collect()
+        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("bottom", "base_skirt", "Skirt"), own("whole", "base_dress", "Dress"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(items).collect()
     })
 }
 
@@ -1044,10 +1044,15 @@ impl Piece {
         fabric::finish(finish, color, (self.slot(), &self.item.id), sheet.as_ref(), painted, self.trims(), self.sewn.as_ref(), relieved)
     }
 
+    /// Whether it hangs round both legs together.
+    pub(crate) fn is_skirt(&self) -> bool {
+        Cut::is_skirt(&self.item.id)
+    }
+
     /// What is sewn on it that is drawn otherwise: what closes it, whether it is open, and
     /// whether its hem and cuffs are ribbed.
     pub(crate) fn trims(&self) -> fabric::Trims {
-        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo })
+        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo, zoom: self.sewn.as_ref().map_or(0.0, |g| if g.zoom < 1.0 { g.zoom } else { 0.0 }) })
     }
 
     /// What those depend on beside its finish, its colour and the look.
