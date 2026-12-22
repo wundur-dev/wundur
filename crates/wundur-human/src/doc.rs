@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 172;
+const COUNT: usize = 180;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -162,6 +162,15 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair position", "hair_left", "Fuller on their left", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_right", "Fuller on their right", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_crown", "Crown height", -1.0, 1.0, 0.0),
+    // Any hair, as a barber would (`barber`).
+    scale("Hair cut and colour", "hair_mirror", "Other way round (from half on)", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_length", "Shorter", -1.0, 0.0, 0.0),
+    scale("Hair cut and colour", "hair_front", "Front close to the face / out", -1.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_strands", "Finer strands", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_grey", "Grey", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "grey_streak", "Grey streak", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "grey_streak_side", "Streak on their right / left", -1.0, 1.0, 0.4),
+    scale("Hair cut and colour", "grey_streak_width", "Streak width", 0.0, 1.0, 0.3),
     // Hair Wundur makes (`hairdo`).
     scale("Undercut", "hairline", "Hairline height", -1.0, 1.0, 0.0),
     scale("Undercut", "sweep", "Front lock across", 0.0, 1.0, 0.0),
@@ -563,6 +572,8 @@ pub struct Cut {
     pub leg: f32,
     /// Of what goes under the clothes: small to full.
     pub size: f32,
+    /// How much it falls into folds: -1, smooth as it is cut, to 1.
+    pub folds: f32,
     /// Of boots: how thick the sole is, thin to chunky.
     pub sole: f32,
     /// Of boots: the toe, round to square.
@@ -575,6 +586,9 @@ pub struct Cut {
     pub tucked: bool,
     /// Trousers go into boots, not over them.
     pub boots: bool,
+    /// Pockets where there usually are some, and large ones on the legs.
+    pub pockets: bool,
+    pub cargo: bool,
     /// A jacket worn open.
     pub open: bool,
     /// A hood, lying down the back.
@@ -586,14 +600,14 @@ impl Cut {
     /// As it is cut unless the file says.
     pub fn usual(id: &str) -> Option<Cut> {
         match id {
-            "base_top" => Some(Cut { sleeve: -0.32, ..Default::default() }),
-            "base_bottom" => Some(Cut { length: 1.0, ..Default::default() }),
-            "base_jacket" => Some(Cut { sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
-            "base_overshirt" => Some(Cut { sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
-            "base_hoodie" => Some(Cut { sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
-            "base_under_top" => Some(Cut { length: -0.75, sleeve: -1.0, ..Default::default() }),
-            "base_under_bottom" => Some(Cut { size: -0.5, ..Default::default() }),
-            "base_boots" => Some(Cut { length: -0.4, sole: 0.3, ..Default::default() }),
+            "base_top" => Some(Cut { folds: -1.0, sleeve: -0.32, ..Default::default() }),
+            "base_bottom" => Some(Cut { folds: -1.0, length: 1.0, ..Default::default() }),
+            "base_jacket" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
+            "base_overshirt" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
+            "base_hoodie" => Some(Cut { folds: -1.0, sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
+            "base_under_top" => Some(Cut { folds: -1.0, length: -0.75, sleeve: -1.0, ..Default::default() }),
+            "base_under_bottom" => Some(Cut { folds: -1.0, size: -0.5, ..Default::default() }),
+            "base_boots" => Some(Cut { folds: -1.0, length: -0.4, sole: 0.3, ..Default::default() }),
             _ => None,
         }
     }
@@ -601,8 +615,8 @@ impl Cut {
     /// What can be set from -1 to 1: its name in the file, and in words.
     pub fn controls(id: &str) -> &'static [(&'static str, &'static str)] {
         match id {
-            "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves")],
-            "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs")],
+            "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves"), ("folds", "Smooth / folded")],
+            "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs"), ("folds", "Smooth / folded")],
             "base_under_top" => &[("size", "Small / full"), ("length", "Short / long"), ("sleeve", "Straps / sleeves")],
             "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
             "base_boots" => &[("fit", "Tight / roomy"), ("length", "Low / high shaft"), ("sole", "Thin / chunky sole"), ("toe", "Round / square toe")],
@@ -613,12 +627,12 @@ impl Cut {
     /// What it has or hasn't: its name in the file, and in words.
     pub fn switches(id: &str) -> &'static [(&'static str, &'static str)] {
         match id {
-            "base_top" => &[("collar", "Collar"), ("cuff", "Cuffs"), ("tucked", "Tucked in")],
-            "base_bottom" => &[("cuff", "Turned up"), ("boots", "Into boots")],
-            "base_jacket" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Ribbed cuffs and hem")],
-            "base_overshirt" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Cuffs")],
+            "base_top" => &[("collar", "Collar"), ("cuff", "Cuffs"), ("tucked", "Tucked in"), ("pockets", "Chest pocket")],
+            "base_bottom" => &[("cuff", "Turned up"), ("boots", "Into boots"), ("pockets", "Pockets"), ("cargo", "Cargo pockets")],
+            "base_jacket" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Ribbed cuffs and hem"), ("pockets", "Pockets")],
+            "base_overshirt" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Cuffs"), ("pockets", "Pockets")],
             "base_under_bottom" => &[("cuff", "Waistband in another shade")],
-            "base_hoodie" => &[("open", "Open"), ("hood", "Hood"), ("cuff", "Ribbed cuffs and hem")],
+            "base_hoodie" => &[("open", "Open"), ("hood", "Hood"), ("cuff", "Ribbed cuffs and hem"), ("pockets", "Pockets")],
             _ => &[],
         }
     }
@@ -632,6 +646,11 @@ impl Cut {
         matches!(id, "base_jacket" | "base_overshirt" | "base_hoodie")
     }
 
+    /// Whether it falls in folds.
+    pub fn folds(id: &str) -> bool {
+        Cut::controls(id).iter().any(|c| c.0 == "folds")
+    }
+
     /// Whether its cuffs are ribbed, and its hem with them.
     pub(crate) fn is_ribbed(&self, id: &str) -> bool {
         self.cuff && matches!(id, "base_jacket" | "base_hoodie")
@@ -641,6 +660,8 @@ impl Cut {
         match name {
             "open" => self.open,
             "hood" => self.hood,
+            "pockets" => self.pockets,
+            "cargo" => self.cargo,
             "collar" => self.collar,
             "cuff" => self.cuff,
             "tucked" => self.tucked,
@@ -657,6 +678,8 @@ impl Cut {
             "boots" => self.boots = on,
             "open" => self.open = on,
             "hood" => self.hood = on,
+            "pockets" => self.pockets = on,
+            "cargo" => self.cargo = on,
             _ => return false,
         }
         true
@@ -670,6 +693,7 @@ impl Cut {
             "rise" => self.rise,
             "leg" => self.leg,
             "size" => self.size,
+            "folds" => self.folds,
             "sole" => self.sole,
             "toe" => self.toe,
             _ => return None,
@@ -684,6 +708,7 @@ impl Cut {
             "rise" => &mut self.rise,
             "leg" => &mut self.leg,
             "size" => &mut self.size,
+            "folds" => &mut self.folds,
             "sole" => &mut self.sole,
             "toe" => &mut self.toe,
             _ => return false,
@@ -760,6 +785,10 @@ pub struct Finish {
     pub scale: f32,
     /// New at 0 to worn out at 1: faded where it rubs, grimy at the hems.
     pub worn: f32,
+    /// How much its seams, hems and stitching show, 0 to 1.
+    pub seams: f32,
+    /// How strongly its cloth shows, 0 to 1: a deeper weave, and a colour that isn't quite even.
+    pub texture: f32,
 }
 
 impl Finish {
@@ -775,12 +804,14 @@ impl Finish {
     }
 
     /// Its numbers: name in the file, in words, and the least.
-    pub const NUMBERS: [(&str, &str, f32); 2] = [("pattern_scale", "Pattern size", -1.0), ("worn", "New / worn", 0.0)];
+    pub const NUMBERS: [(&str, &str, f32); 4] = [("seams", "Seams and stitching", 0.0), ("texture", "Fabric texture", 0.0), ("pattern_scale", "Pattern size", -1.0), ("worn", "New / worn", 0.0)];
 
     pub fn get(&self, name: &str) -> Option<f32> {
         match name {
             "pattern_scale" => Some(self.scale),
             "worn" => Some(self.worn),
+            "seams" => Some(self.seams),
+            "texture" => Some(self.texture),
             _ => None,
         }
     }
@@ -791,6 +822,8 @@ impl Finish {
         match name {
             "pattern_scale" => self.scale = value.clamp(-1.0, 1.0),
             "worn" => self.worn = value.clamp(0.0, 1.0),
+            "seams" => self.seams = value.clamp(0.0, 1.0),
+            "texture" => self.texture = value.clamp(0.0, 1.0),
             _ => return false,
         }
         true
@@ -846,6 +879,8 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    folds: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     sole: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     toe: Option<f32>,
@@ -874,15 +909,36 @@ struct Put {
     pattern_scale: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worn: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seams: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    texture: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pockets: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cargo: Option<bool>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
 
 impl Put {
+    /// Newly put on, what Wundur cuts falls in folds, with its seams, pockets and cloth to be
+    /// seen. It is written down, so that what was saved without them stays as it was.
+    fn sewn(mut self) -> Put {
+        if Cut::usual(&self.id).is_some_and(|_| Cut::folds(&self.id)) {
+            (self.folds, self.seams, self.texture) = (Some(0.0), Some(1.0), Some(0.4));
+            // A shirt's is a choice.
+            self.pockets = (self.id != "base_top").then_some(true);
+        }
+        self
+    }
+
     fn finish(&self) -> Finish {
         let mut f = Finish { material: self.material.unwrap_or(Finish::usual(&self.id).material), pattern: self.pattern.unwrap_or_default(), second: self.pattern_color, ..Default::default() };
         f.set("pattern_scale", self.pattern_scale.unwrap_or(0.0));
         f.set("worn", self.worn.unwrap_or(0.0));
+        f.set("seams", self.seams.unwrap_or(0.0));
+        f.set("texture", self.texture.unwrap_or(0.0));
         f
     }
 
@@ -891,13 +947,13 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("sole", self.sole), ("toe", self.toe)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("sole", self.sole), ("toe", self.toe)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
         }
         c.neck = self.neck.unwrap_or_default();
-        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood)] {
+        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood), ("pockets", self.pockets), ("cargo", self.cargo)] {
             // Only what there is on this.
             if let Some(on) = on.filter(|_| Cut::switches(&self.id).iter().any(|s| s.0 == name)) {
                 c.switch(name, on);
@@ -985,7 +1041,7 @@ impl Wear {
             _ => {}
         }
         let color = if own_colors(slot) { None } else { self.0.get(slot).and_then(|p| p.as_ref()?.color) };
-        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, ..Default::default() }));
+        self.0.insert(slot.into(), id.map(|id| Put { id: id.into(), color, ..Default::default() }.sewn()));
     }
 
     /// What is in a slot goes back to what `from` has there, colour, fit and all. A top, a
@@ -1019,10 +1075,10 @@ impl Wear {
         let Some(usual) = Cut::usual(&p.id) else { return };
         let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
-        (p.length, p.sleeve, p.rise, p.leg, p.size, p.sole, p.toe) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"), of("sole"), of("toe"));
+        (p.length, p.sleeve, p.rise, p.leg, p.size, p.folds, p.sole, p.toe) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"), of("folds"), of("sole"), of("toe"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
         let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name) != usual.has(name)).then(|| cut.has(name));
-        (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"));
+        (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood, p.pockets, p.cargo) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"), has("pockets"), has("cargo"));
         p.front = Some(cut.front).filter(|f| *f != usual.front && Cut::has_front(&p.id));
     }
 
@@ -1040,7 +1096,8 @@ impl Wear {
         p.material = Some(finish.material).filter(|m| *m != Finish::usual(&p.id).material);
         p.pattern = Some(finish.pattern).filter(|m| *m != Pattern::default());
         p.pattern_color = finish.second;
-        (p.pattern_scale, p.worn) = (Some(finish.scale).filter(|v| *v != 0.0), Some(finish.worn).filter(|v| *v != 0.0));
+        let set = |v: f32| Some(v).filter(|v| *v != 0.0);
+        (p.pattern_scale, p.worn, p.seams, p.texture) = (set(finish.scale), set(finish.worn), set(finish.seams), set(finish.texture));
     }
 
     /// How what is in a slot sits, whoever cut it: each control's name, its words and its value.
@@ -1308,8 +1365,13 @@ mod tests {
         // It goes over anything.
         assert!(w.get("whole").is_some());
         let usual = Cut::usual("base_hoodie").unwrap();
-        assert!(usual.hood && usual.open && usual.front == Front::Zip && w.get("outer").unwrap().cut == Some(usual));
-        assert_eq!(serde_json::to_string(&w.0["outer"]).unwrap(), r#"{"id":"base_hoodie"}"#);
+        assert!(usual.hood && usual.open && usual.front == Front::Zip && w.get("outer").unwrap().cut == Some(Cut { folds: 0.0, pockets: true, ..usual }));
+        // Newly put on it has folds, seams and pockets, which are written down: without them it
+        // is as it was before there were any.
+        assert_eq!(serde_json::to_value(&w.0["outer"]).unwrap(), serde_json::json!({ "id": "base_hoodie", "folds": 0.0, "pockets": true, "seams": 1.0, "texture": serde_json::json!(0.4f32) }));
+        let old: Wear = serde_json::from_str(r#"{"outer":{"id":"base_hoodie"}}"#).unwrap();
+        assert!(old.get("outer").unwrap().cut == Some(usual) && old.get("outer").unwrap().finish == Some(Finish::usual("base_hoodie")));
+        w = Wear(old.0.into_iter().chain(w.0.into_iter().filter(|x| x.0 != "outer")).collect());
         w.recut("outer", Cut { open: false, front: Front::Plain, ..usual });
         assert_eq!(serde_json::to_string(&w.0["outer"]).unwrap(), r#"{"id":"base_hoodie","open":false,"front":"plain"}"#);
         assert_eq!(w.get("outer").unwrap().cut, Some(Cut { open: false, front: Front::Plain, ..usual }));
@@ -1325,7 +1387,7 @@ mod tests {
     fn what_wundur_cuts_keeps_what_it_is_made_of() {
         let text = r##"{"format":"wundur-character","version":1,"wear":{"top":{"id":"base_top","material":"knit","pattern":"two-tone","pattern_color":"#102030","worn":3.0}}}"##;
         let mut d = CharacterDoc::parse(text).unwrap();
-        let f = Finish { material: Fabric::Knit, pattern: Pattern::TwoTone, second: Some(Color([16, 32, 48])), scale: 0.0, worn: 1.0 };
+        let f = Finish { material: Fabric::Knit, pattern: Pattern::TwoTone, second: Some(Color([16, 32, 48])), worn: 1.0, ..Default::default() };
         assert_eq!(d.wear.get("top").unwrap().finish, Some(f));
         d.wear.refinish("top", Finish { scale: -0.5, worn: 0.25, material: Fabric::Cotton, ..f });
         let text = serde_json::to_string(&d).unwrap();

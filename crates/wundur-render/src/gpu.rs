@@ -283,7 +283,7 @@ impl Shared {
                     address_mode_v: mode(r.wrap[1]),
                     mag_filter: f,
                     min_filter: f,
-                    mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                    mipmap_filter: if r.mipmaps { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
                     lod_max_clamp: if r.mipmaps { 32.0 } else { 0.0 },
                     ..Default::default()
                 })

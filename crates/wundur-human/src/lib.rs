@@ -14,6 +14,7 @@
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
 
 mod blink;
+mod barber;
 mod beard;
 pub mod mouth;
 pub mod body;
@@ -24,6 +25,7 @@ pub mod data;
 pub mod doc;
 pub mod export;
 pub mod fabric;
+mod drape;
 mod hairdo;
 pub mod handles;
 pub mod likeness;
@@ -32,6 +34,7 @@ mod paint;
 mod painting;
 mod sheet;
 mod skin;
+mod stitch;
 mod tailor;
 pub mod tattoo;
 mod under;

@@ -282,6 +282,68 @@ pub(crate) struct Garment {
     front: Vec<[Vec<usize>; 2]>,
     /// Rings from the top of a waist down.
     waist: Vec<Vec<usize>>,
+    /// How far each place is from the nearest seam, along the cloth.
+    pub(crate) seam: Vec<f32>,
+    pub(crate) marks: Marks,
+    /// Where each place was before the cloth fell, if it did.
+    pub(crate) rest: Vec<Vec3>,
+    /// Its cloth as it fell, if it did.
+    pub(crate) fine: Option<crate::drape::Fine>,
+    /// What that is on its picture, once it was asked for.
+    pub(crate) relief: std::sync::OnceLock<std::sync::Arc<crate::fabric::Folds>>,
+}
+
+/// Heights and a width to draw a garment's parts by, in metres.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Marks {
+    pub low: f32,
+    pub high: f32,
+    pub pit: f32,
+    pub knee: f32,
+    pub hips: f32,
+    /// Half as wide as a top is on the chest, or a bottom at the hips.
+    pub wide: f32,
+    /// How far ahead of the edge of the panels a leg's straight side seam runs, each centimetre
+    /// up from `low`: where the panels meet isn't quite
+    /// straight.
+    pub side: Vec<f32>,
+}
+
+impl Marks {
+    /// How far from the straight seam at the side of the leg a place `y` high is, ahead of it or
+    /// behind (less than 0), for one this far from the edge of its panel.
+    pub fn at_side(&self, across: f32, front: bool, y: f32) -> f32 {
+        let at = ((y - self.low) * 100.0).clamp(0.0, self.side.len().saturating_sub(1) as f32);
+        let of = |i: usize| self.side.get(i).or(self.side.last()).copied().unwrap_or(0.0);
+        (if front { across } else { -across }) - mix(of(at as usize), of(at as usize + 1), at.fract())
+    }
+
+    /// Find it, from the places on the edge.
+    fn straighten(&mut self, edge: impl Iterator<Item = Vec3>) {
+        let many = ((self.high - self.low) * 100.0).ceil() as usize + 1;
+        let mut at: Vec<Vec3> = edge.collect();
+        at.sort_by(|a, b| a.y.total_cmp(&b.y));
+        if at.len() < 4 {
+            return;
+        }
+        let z: Vec<f32> = (0..many).map(|i| {
+            let y = self.low + i as f32 / 100.0;
+            let k = at.partition_point(|p| p.y < y).clamp(1, at.len() - 1);
+            let (a, b) = (at[k - 1], at[k]);
+            mix(a.z, b.z, ((y - a.y) / (b.y - a.y).max(1e-4)).clamp(0.0, 1.0))
+        }).collect();
+        self.side = (0..many).map(|i| {
+            let near = (i as i32 - 24..=i as i32 + 24).filter(|k| (0..many as i32).contains(k)).map(|k| (z[k as usize], (-((k - i as i32) as f32 / 10.0).powi(2)).exp()));
+            let (sum, all) = near.fold((0.0, 0.0), |s, (z, w)| (s.0 + z * w, s.1 + w));
+            sum / all - z[i]
+        }).collect();
+    }
+
+
+    /// How high the middle of a pocket on the leg is.
+    pub fn cargo(&self) -> f32 {
+        mix(self.hips - 0.09, self.knee, 0.56)
+    }
 }
 
 /// The bottom a top is tucked into.
@@ -1070,6 +1132,21 @@ impl Garment {
             }
         }
         self.edge = far;
+        // A seam is where a place is on the picture twice.
+        let mut many = vec![0u32; self.at.len()];
+        self.verts.iter().for_each(|v| many[v.0] += 1);
+        let mut far: Vec<f32> = many.iter().map(|n| if *n > 1 { 0.0 } else { 1.0 }).collect();
+        for _ in 0..3 {
+            for i in 0..far.len() {
+                for q in &near[i] {
+                    far[i] = far[i].min(far[*q] + self.at[i].distance(self.at[*q]));
+                }
+            }
+        }
+        // A corner where seams meet is not a seam all over: they fade out there.
+        let all: Vec<usize> = self.tris.iter().map(|t| t.map(|v| self.verts[v as usize].0)).filter(|t| t.iter().all(|i| many[*i] > 1)).flatten().collect();
+        all.into_iter().for_each(|i| far[i] = 0.02);
+        self.seam = far;
     }
 
     /// A sleeve that lies on another goes with it as it moves, and where it hangs off it less
@@ -1117,6 +1194,111 @@ impl Garment {
                 s.spawn(move || some.iter_mut().enumerate().for_each(|(i, h)| one(n * each + i, h)));
             }
         });
+    }
+
+    /// Pockets on the legs stand off them.
+    fn bulge(&mut self) {
+        let (n, mid) = (self.normals(), self.marks.cargo());
+        let mut out = vec![0.0f32; self.at.len()];
+        for (v, across) in self.verts.iter().zip(&self.across) {
+            let half = crate::stitch::CARGO;
+            let k = smooth(half.x + 0.012, half.x - 0.02, *across) * smooth(half.y + 0.012, half.y - 0.02, (self.at[v.0].y - mid).abs());
+            out[v.0] = out[v.0].max(k);
+        }
+        self.at.iter_mut().zip(&n).zip(&out).for_each(|((p, n), k)| *p += n.with_y(0.0) * 0.011 * k);
+    }
+
+    /// How much each place is held where it is when the cloth falls: round the neck, at the
+    /// waistband, and where ribs or a cuff draw it in.
+    fn held_by_sewing(&self, c: &Cut, ribbed: bool, tuck: Option<&Tuck>) -> Vec<f32> {
+        let mut held = vec![0.0f32; self.at.len()];
+        let mut hold = |p: usize, k: f32| held[p] = held[p].max(k);
+        for line in &self.open {
+            line.iter().zip([1.0, 1.0, 0.7, 0.3]).for_each(|(p, k)| hold(*p, k));
+        }
+        for (ring, k) in self.waist.iter().zip([1.0, 1.0, 0.5, 0.15]) {
+            ring.iter().for_each(|p| hold(*p, k));
+        }
+        for rings in self.ends.iter().filter(|_| c.cuff) {
+            rings.iter().zip([1.0, 1.0, 0.6]).for_each(|(ring, k)| ring.iter().for_each(|p| hold(*p, k)));
+        }
+        // Heels are close inside a leg's hem.
+        for rings in self.ends.iter().filter(|e| !c.cuff && matches!(self.part[e[0][0]], Part::Leg(_))) {
+            rings.iter().zip([0.75, 0.5, 0.2]).for_each(|(ring, k)| ring.iter().for_each(|p| hold(*p, k)));
+        }
+        if ribbed {
+            let low = self.at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            (0..self.at.len()).filter(|i| self.part[*i] == Part::Trunk).for_each(|i| hold(i, 1.0 - smooth(low + RIBS, low + RIBS + 0.03, self.at[i].y)));
+        }
+        if let Some(t) = tuck {
+            (0..self.at.len()).filter(|i| self.part[*i] == Part::Trunk).for_each(|i| hold(i, 1.0 - smooth(0.0, 0.03, self.at[i].y - t.rim.at(self.at[i]))));
+        }
+        held
+    }
+
+    /// Where there is more cloth than its shape needs, 0 to 1: where a limb bends, over a cuff, a
+    /// waistband or a shoe, and at the crotch; little on the chest, the back and the thighs.
+    /// `drawn`: whether a top's hem is drawn in.
+    fn gathers(&self, f: &Figure, drawn: bool) -> Vec<[f32; 2]> {
+        let near = |p: Vec3, q: Vec3, far: f32| (-(p.distance(q) / far).powi(2)).exp();
+        let bottom = !self.part.iter().any(|p| matches!(p, Part::Arm(_))) && self.open.is_empty();
+        let low = self.at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let (hips, chest) = (f.joint("Hips").y, self.pit);
+        let limbs = [("Left", 1.0f32), ("Right", -1.0)].map(|(name, side)| (side, ["Arm", "ForeArm", "Hand", "Leg", "Foot"].map(|n| f.joint(&format!("{name}{n}")))));
+        (self.at.iter().zip(&self.part)).map(|(p, part)| {
+            let of = |side: f32| limbs[(side < 0.0) as usize].1;
+            let spare = match part {
+                Part::Arm(side) => {
+                    let [arm, elbow, hand, ..] = of(*side);
+                    0.22 + 0.75 * near(*p, elbow, 0.11) + 0.6 * near(*p, hand, 0.13) + 0.35 * near(*p, arm, 0.1)
+                }
+                Part::Leg(side) if p.y < hips - 0.02 => {
+                    let [.., knee, foot] = of(*side);
+                    let fork = Vec3::new(0.0, hips - 0.1, 0.0);
+                    0.14 + 0.5 * near(*p, knee, 0.13) + 0.8 * near(*p, foot, 0.17) + 0.5 * near(*p, fork, 0.13)
+                }
+                _ if bottom => 0.12,
+                _ => {
+                    // Down a top more and more, and most over what draws it in.
+                    let down = ((chest - p.y) / (chest - low).max(0.05)).clamp(0.0, 1.0);
+                    let side = smooth(0.06, 0.17, p.x.abs());
+                    0.1 + if drawn { 0.75 * down.powi(2) } else { 0.42 * down } + 0.22 * side * near(p.with_z(0.0), Vec3::new(p.x, chest, 0.0), 0.12)
+                }
+            }.min(1.0);
+            // What hangs free has no more length than it needs, only width: it falls straight.
+            [spare, if *part == Part::Trunk && !bottom && !drawn { 0.0 } else { spare }]
+        }).collect()
+    }
+
+    /// Let its cloth fall into folds, `much` from 0 to 1; what is sewn on it goes with it.
+    fn fall(&mut self, held: &[f32], gathers: &[[f32; 2]], much: f32, stiff: f32, under: &crate::wear::Under) {
+        let many = held.len();
+        self.rest = self.at.clone();
+        let tris: Vec<[usize; 3]> = self.tris[..self.plain].iter().map(|t| t.map(|v| self.verts[v as usize].0)).collect();
+        let (mut fine, on) = crate::drape::Fine::of(&self.at, &tris);
+        // How far off what is under it, the cloth has room to fold.
+        let room: Vec<f32> = (0..self.at.len()).map(|i| if i < many { mix(0.03, 1.0, smooth(0.006, 0.034, under.nearest(self.at[i]).map_or(1.0, |n| n.2))) } else { 0.0 }).collect();
+        let of = |v: &dyn Fn(usize) -> f32| -> Vec<f32> { on.iter().map(|o| o.iter().map(|(p, k)| v(*p) * k).sum()).collect() };
+        let [wide, tall] = [0, 1].map(|k| of(&|p| gathers.get(p).map_or(0.0, |g| g[k])));
+        let gathers: Vec<[f32; 2]> = wide.into_iter().zip(tall).map(|(a, b)| [a, b]).collect();
+        let (held, off, loose) = (of(&|p| held.get(p).copied().unwrap_or(1.0)), of(&|p| self.off[p] + 0.001), of(&|p| room[p]));
+        fine.fall(&held, &off, &loose, &gathers, under, crate::drape::Fall { slack: 0.27 * much, stiff, pull: 0.4, reach: 0.05 });
+        let mut moved = vec![Vec3::ZERO; self.at.len()];
+        let to = fine.broad(many);
+        let mut cloth = vec![false; self.at.len()];
+        tris.iter().flatten().for_each(|p| cloth[*p] = true);
+        for i in (0..many).filter(|i| cloth[*i]) {
+            let p = to[i] + under.push_close(to[i], self.off[i], CLOSE).unwrap_or_default();
+            moved[i] = p - self.at[i];
+        }
+        for (i, on) in &self.stuck {
+            moved[*i] = on.iter().map(|(p, k)| moved[*p] * *k).sum();
+        }
+        for (i, p) in &self.lips {
+            moved[*i] = moved[*p];
+        }
+        self.at.iter_mut().zip(moved).for_each(|(p, d)| *p += d);
+        self.fine = Some(fine);
     }
 
     /// Hold each place by the bones of the skin nearest to it, evenly from one to the next.
@@ -1306,16 +1488,41 @@ fn blend_of(fit: f32, [tight, regular, baggy]: [Room; 3], cut: impl Fn(Room) -> 
     one
 }
 
-fn finish(mut g: Garment, c: &Cut, outer: bool, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
+fn finish(mut g: Garment, c: &Cut, (outer, ribbed): (bool, bool), f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>, stiff: f32) -> Garment {
     g.clear(under);
     g.settle(4, under);
     tuck.iter().for_each(|t| g.tuck(t));
+    let held = g.held_by_sewing(c, ribbed, tuck);
+    let gathers = if c.folds > -1.0 { g.gathers(f, ribbed || tuck.is_some()) } else { vec![] };
     g.trim(c, outer, under);
     g.flatten();
     g.shrink();
     g.measure();
     g.fold();
     g.edge.resize(g.at.len(), 0.0);
+    g.seam.resize(g.at.len(), 1.0);
+    let of = &g.at[..held.len()];
+    let legs = g.part.iter().any(|p| matches!(p, Part::Leg(_)));
+    let trunk = |i: &usize| legs || g.part[*i] == Part::Trunk;
+    g.marks = Marks {
+        low: of.iter().map(|p| p.y).fold(f32::MAX, f32::min),
+        high: of.iter().map(|p| p.y).fold(f32::MIN, f32::max),
+        pit: g.pit,
+        knee: f.joint("LeftLeg").y,
+        hips: f.joint("Hips").y,
+        wide: (0..of.len()).filter(trunk).filter(|i| if legs { (of[*i].y - f.joint("Hips").y).abs() < 0.03 } else { of[*i].y < g.pit }).map(|i| of[i].x).fold(0.0, f32::max),
+        side: vec![],
+    };
+    if legs {
+        let edge: Vec<Vec3> = g.verts.iter().zip(&g.across).filter(|(v, far)| **far == 0.0 && v.0 < held.len() && g.at[v.0].x > 0.0).map(|(v, _)| g.at[v.0]).collect();
+        g.marks.straighten(edge.into_iter());
+    }
+    if c.cargo {
+        g.bulge();
+    }
+    if c.folds > -1.0 {
+        g.fall(&held, &gathers, (c.folds + 1.0) / 2.0, stiff, under);
+    }
     g.hang(f, outer);
     g
 }
@@ -1328,7 +1535,7 @@ pub(crate) const TURNED: f32 = 1.5;
 pub(crate) const TRIMS: f32 = 1.8;
 /// Its sleeves, the two halves of a hood, what runs down its front (in the middle, or this far to
 /// either side) and buttons.
-const SLEEVES: f32 = 1.02;
+pub(crate) const SLEEVES: f32 = 1.02;
 pub(crate) const HOOD: f32 = 1.71;
 pub(crate) const STRIPS: f32 = 0.9;
 pub(crate) const APART: f32 = 0.04;
@@ -1337,7 +1544,7 @@ pub(crate) const BUTTONS: f32 = 1.06;
 pub(crate) const RIBS: f32 = 0.048;
 
 /// Cut something for this body. `c.tucked` for a bottom: that a top goes in it.
-pub(crate) fn cut(id: &str, c: &Cut, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>) -> Garment {
+pub(crate) fn cut(id: &str, c: &Cut, f: &Figure, under: &crate::wear::Under, tuck: Option<&Tuck>, stiff: f32) -> Garment {
     let g = match id {
         "base_boots" => return boots(c, f, under),
         "base_bottom" => blend(c.fit, |r| trousers(c, f, r)),
@@ -1346,7 +1553,7 @@ pub(crate) fn cut(id: &str, c: &Cut, f: &Figure, under: &crate::wear::Under, tuc
             blend_of(c.fit, over, |r| shirt(id, c, f, r, tuck))
         }
     };
-    finish(g, c, Cut::is_outer(id), f, under, tuck)
+    finish(g, c, (Cut::is_outer(id), c.is_ribbed(id)), f, under, tuck, stiff)
 }
 
 /// Columns of a panel of a shirt, from side to side.
@@ -2582,5 +2789,53 @@ pub(crate) mod tests {
                 assert!(out.len() <= 2 && worst < 0.0025, "{name}: {} out, the worst {:.1} mm", out.len(), worst * 1000.0);
             }
         }
+    }
+
+    fn sewn(settings: Settings, wear: &str) -> Garment {
+        let mut h = Human::new(settings);
+        h.dress(&serde_json::from_str(wear).unwrap());
+        h.worn.iter().find_map(|p| p.sewn.clone()).unwrap()
+    }
+
+    /// Folds come of the room there is: none unless asked for, few in what fits close, and the
+    /// same ones each time.
+    #[test]
+    fn loose_cloth_folds_and_close_cloth_hardly() {
+        let deep = |fit: f32, folds: f32| {
+            let g = sewn(Settings::default(), &format!(r#"{{"bottom":{{"id":"base_bottom","fit":{fit},"folds":{folds}}}}}"#));
+            let high = g.fine.as_ref().map_or(0.0, |f| f.high.iter().map(|h| h * h).sum::<f32>() / f.high.len() as f32);
+            let far = g.at.iter().zip(&g.rest).map(|(p, q)| p.distance(*q)).fold(0.0, f32::max);
+            (high.sqrt(), far, g.at)
+        };
+        let [none, tight, loose, more, again] = [(1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 1.0)].map(|(a, b)| deep(a, b));
+        assert_eq!((none.0, none.1), (0.0, 0.0));
+        assert!(tight.0 < loose.0 && loose.0 < more.0, "{} {} {}", tight.0, loose.0, more.0);
+        assert!(more.1 > 0.008 && more.1 < 0.07, "{}", more.1);
+        assert!(more.2 == again.2);
+    }
+
+    /// Nothing comes through cloth that has fallen, on women and men, as they move.
+    #[test]
+    fn folds_keep_what_is_under_them_in() {
+        let clips = Clips::built_in();
+        const F: &str = r#""folds":0,"pockets":true"#;
+        let wear = [
+            format!(r#"{{"top":{{"id":"base_top","fit":0.8,"sleeve":1,{F}}},"bottom":{{"id":"base_bottom","fit":0.6,"cargo":true,{F}}}}}"#),
+            format!(r#"{{"top":{{"id":"base_top","tucked":true,{F}}},"outer":{{"id":"base_jacket",{F}}},"bottom":{{"id":"base_bottom","fit":-0.8,{F}}}}}"#),
+        ];
+        let man = Settings::default().with("masculine", 1.0);
+        std::thread::scope(|s| {
+            for (who, w) in [(Settings::default(), 0), (man, 0), (Settings::default(), 1), (man, 1)] {
+                let (clips, folded) = (&clips, &wear[w]);
+                s.spawn(move || {
+                    // No worse than the same clothes without.
+                    let plain = folded.replace(r#""folds":0,"#, "");
+                    let (now, was) = (through(who, folded, clips), through(who, &plain, clips));
+                    for (a, b) in now.iter().zip(&was) {
+                        assert!(a.2 < b.2.max(0.004) + 0.003, "{w} {}: {} by {} at {} (without folds {} by {})", a.0, a.1, a.2, a.3, b.1, b.2);
+                    }
+                });
+            }
+        });
     }
 }
