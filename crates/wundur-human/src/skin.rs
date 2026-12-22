@@ -42,6 +42,8 @@ pub struct Look {
     abs: f32,
     /// How dark the line along the lashes is.
     pub ink: f32,
+    /// How dark it is in between the breasts, in a neckline.
+    pub crease: f32,
     /// What is worn under the clothes, above and below.
     under: [Option<Layer>; 2],
     /// Hair painted on the scalp, in its colour: stubble where it is shaved.
@@ -53,7 +55,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), under, scalp: None }
+        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None }
     }
 
     /// Whether the light catches both alike.

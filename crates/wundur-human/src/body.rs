@@ -342,6 +342,8 @@ pub struct Human {
     /// the shape for that is known for this face.
     shut: f32,
     blinks: bool,
+    /// How deep the skin goes in in a neckline (metres).
+    dip: f32,
     skins: Option<Skins>,
     /// What is inked on it, and whether that has changed since it was painted.
     inks: crate::tattoo::Inks,
@@ -436,7 +438,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], shut: 0.0, blinks: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], dip: 0.0, shut: 0.0, blinks: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -540,7 +542,13 @@ impl Human {
                 self.hidden[v] |= over > -deep - 0.02 && over < 0.035;
             }
         }
-        let (body, hidden) = (self.body, &self.hidden);
+        let hidden = self.hidden.clone();
+        self.show_skin(&hidden);
+    }
+
+    /// Draw the skin but for the triangles whose corners are all `hidden`.
+    fn show_skin(&mut self, hidden: &[bool]) {
+        let body = self.body;
         let skin = &body.parts[0];
         let run = &body.indices[skin.start..skin.start + skin.len];
         let lo = run.iter().min().copied().unwrap_or(0);
@@ -839,6 +847,7 @@ impl Human {
     pub fn paint(&mut self) {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
+        want.crease = self.dip / DEEPEST;
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
         // Where the brows and the hair are now.
         let id = |slot: &str| self.wear.get(slot).map(|w| w.id.clone());
@@ -859,6 +868,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             }
             self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
+            if want.crease > 0.0 {
+                shade_crease(&mut px, want.crease);
+            }
             if want.ink > 0.0 {
                 lash_line(self.body, &mut px, want.ink);
             }
@@ -1171,6 +1183,13 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&self.cloth, k));
         // Clothes lie as they were fitted; the skin goes in behind them.
         let dipped = self.neckline(&pos);
+        self.dip = dipped.iter().map(|d| d.1).fold(0.0, f32::max);
+        if self.dip > 0.0 {
+            // Skin left out because cloth lies on it is seen past the cloth's edge once it goes in.
+            let mut hidden = self.hidden.clone();
+            dipped.iter().filter(|d| d.1 > 0.001).for_each(|d| hidden[d.0] = false);
+            self.show_skin(&hidden);
+        }
         dipped.iter().for_each(|(v, by)| pos[*v].z -= by);
         // Normals by position, so texture seams don't show.
         let prims = &mut self.model.meshes[0].prims;
@@ -1240,7 +1259,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             }
         }
         let out = (bust.0 / bust.1 - above.0 / above.1 - FLAT).max(0.0);
-        let deep = (0.002 + out * DEEP).min(0.024) * much * (1.0 - 0.5 * loose);
+        let deep = (0.004 + out * DEEP).min(DEEPEST) * much * (1.0 - 0.5 * loose);
         near.iter().filter(|x| x.1 > 0.0).map(|(v, k)| (*v, k * deep)).collect()
     }
 
@@ -1432,8 +1451,10 @@ fn follow(legs: &mut Prim, shoe: &Prim, inside: bool) {
     }
 }
 
+/// The furthest it goes in (metres).
+const DEEPEST: f32 = 0.034;
 /// How deep the skin goes in between the breasts, for how far they stand out.
-const DEEP: f32 = 1.1;
+const DEEP: f32 = 1.9;
 /// How far a chest without any stands out from below the neck, as it slopes (metres).
 const FLAT: f32 = 0.043;
 
@@ -1450,13 +1471,59 @@ fn dips() -> &'static [(usize, f32)] {
             .map(|v| (v, body.base[v]))
             .filter(|(_, p)| p.z > 0.6 && p.x.abs() < 1.2 && (2.9..5.0).contains(&p.y))
             .map(|(v, p)| {
-                let wide = 0.15 + 0.08 * smooth(4.0, 4.9, p.y);
-                let across = (-(p.x / wide).powi(2)).exp();
-                (v, across * smooth(3.0, 3.5, p.y) * ((5.0 - p.y) / 1.2).clamp(0.0, 1.0).powf(1.4))
+                let wide = 0.17 + 0.05 * smooth(4.0, 4.9, p.y);
+                // A crease, not a dent: steepest at the middle.
+                let across = (-(p.x.abs() / wide).powf(1.25)).exp();
+                (v, across * smooth(3.0, 3.5, p.y) * ((5.05 - p.y) / 0.95).clamp(0.0, 1.0).powf(1.2))
             })
             .map(|(v, k)| (v, if k < 0.005 { 0.0 } else { k }))
             .collect()
     })
+}
+
+/// Where little light gets in between the breasts: in the crease itself, which light from all
+/// round leaves as bright as the rest. Darker and warmer by `much`, in the skin's picture.
+fn shade_crease(px: &mut [u8], much: f32) {
+    static AT: std::sync::OnceLock<Vec<(u32, f32)>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| {
+        use crate::hairdo::smooth;
+        let body = Body::get();
+        let (skin, n) = (&body.parts[0], sheet::N);
+        let shade = |p: Vec3| {
+            let wide = 0.075 + 0.05 * smooth(3.9, 4.8, p.y);
+            let up = ((4.95 - p.y) / 1.0).clamp(0.0, 1.0);
+            if p.z < 0.6 { 0.0 } else { (-(p.x.abs() / wide).powf(1.4)).exp() * up * smooth(3.0, 3.4, p.y) }
+        };
+        let mut out = std::collections::BTreeMap::new();
+        for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let p = t.map(|i| body.base[body.verts[i as usize] as usize]);
+            if !p.iter().any(|p| p.x.abs() < 0.6 && p.z > 0.6 && (2.9..5.1).contains(&p.y)) {
+                continue;
+            }
+            let uv = t.map(|i| body.uv[i as usize] * n as f32);
+            let area = (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let (lo, hi) = (uv[0].min(uv[1]).min(uv[2]).max(Vec2::ZERO), uv[0].max(uv[1]).max(uv[2]));
+            for y in lo.y as usize..=(hi.y as usize).min(n - 1) {
+                for x in lo.x as usize..=(hi.x as usize).min(n - 1) {
+                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let w = [0, 1, 2].map(|k| (uv[(k + 1) % 3] - q).perp_dot(uv[(k + 2) % 3] - q) / area);
+                    let k = shade(p[0] * w[0] + p[1] * w[1] + p[2] * w[2]);
+                    if w.iter().all(|w| *w >= -1e-4) && k > 0.01 {
+                        out.insert((y * n * 2 + x) as u32, k);
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
+    });
+    let px = px.as_chunks_mut::<4>().0;
+    for (i, k) in at {
+        let p = &mut px[*i as usize];
+        [0.4, 0.5, 0.52].iter().enumerate().for_each(|(c, dark)| p[c] = (p[c] as f32 * (1.0 - dark * k * much)) as u8);
+    }
 }
 
 /// How far the light on the head is evened out at a place of the packed body: over the cheeks,
@@ -1704,15 +1771,33 @@ mod tests {
             for (i, (p, q)) in a[0].positions.iter().zip(&b[0].positions).enumerate() {
                 let (at, by) = (body.base[body.verts[lo + i] as usize], p.z - q.z);
                 assert!(p.x == q.x && p.y == q.y && by >= 0.0, "{at} goes out");
-                assert!(by == 0.0 || (at.x.abs() < 0.7 && (3.0..5.0).contains(&at.y) && at.z > 0.6), "{at} moves");
+                assert!(by == 0.0 || (at.x.abs() < 0.95 && (3.0..5.05).contains(&at.y) && at.z > 0.6), "{at} moves");
                 most = most.max(by);
             }
             most
         };
         let low = Wear::default().with("top", "punkduck_lace_up_blouse");
         let [small, usual, full] = [0.0, 0.5, 1.0].map(|b| deepest(b, &low));
-        assert!(small < usual * 0.5 && usual < full && full < 0.0245 && usual > 0.01, "{small} {usual} {full}");
+        assert!(small < usual * 0.5 && usual < full && full <= DEEPEST + 1e-6 && usual > 0.01, "{small} {usual} {full}");
         assert_eq!(deepest(0.5, &Wear::none()), 0.0);
+        // Skin that goes in is all there, for whoever looks past the cloth's edge.
+        let dress = Wear::default().with("whole", "toigo_cut_out_dress");
+        let h = of(0.8, 1.0, &dress);
+        let was = of(0.8, 0.0, &dress);
+        let drawn: std::collections::HashSet<u16> = h.model.meshes[0].prims[0].indices.iter().map(|i| body.verts[lo + *i as usize]).collect();
+        let mut bared = 0;
+        for (i, (p, q)) in was.model.meshes[0].prims[0].positions.iter().zip(&h.model.meshes[0].prims[0].positions).enumerate() {
+            if p.z - q.z > 0.0011 {
+                assert!(drawn.contains(&body.verts[lo + i]), "{} is left out", body.base[body.verts[lo + i] as usize]);
+                bared += 1;
+            }
+        }
+        assert!(bared > 50, "{bared}");
+        // And it is darker in the crease alone, in its picture.
+        let colour = |mut h: Human| { h.paint(); h.model.images[0].as_ref().unwrap().levels[0].clone() };
+        let ((w, _, a), (_, _, b)) = (colour(was), colour(h));
+        let darker: Vec<usize> = a.chunks(4).zip(b.chunks(4)).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
+        assert!(darker.len() > 300 && darker.iter().all(|i| i % (w as usize) < w as usize / 2 && a[i * 4] >= b[i * 4]), "{}", darker.len());
     }
 
     /// Defined abs are in the skin's relief on the belly, and nowhere else; painted, in its
