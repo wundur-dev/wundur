@@ -73,7 +73,11 @@ impl Face {
                     })
                 })
             };
-            let tris: Vec<[usize; 3]> = all.iter().filter(|t| seen(t)).copied().collect();
+            let tris: Vec<[usize; 3]> = std::thread::scope(|s| {
+                let seen = &seen;
+                let parts: Vec<_> = all.chunks(all.len().div_ceil(16).max(1)).map(|part| s.spawn(move || part.iter().filter(|t| seen(t)).copied().collect::<Vec<_>>())).collect();
+                parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+            });
             // The seen skin's own edge, round each eye and along the mouth.
             let mut edges = std::collections::HashMap::<[usize; 2], u32>::new();
             for t in &tris {

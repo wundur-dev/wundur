@@ -93,13 +93,18 @@ pub(crate) const MAN: f32 = 0.8;
 type Levels = Vec<(u32, u32, Vec<u8>)>;
 
 pub struct Skins {
+    packed: &'static Packed,
+    /// What is worn under the clothes ([`under::depths`]), and what it was laid for.
+    cover: Levels,
+    laid: Option<[Option<Layer>; 2]>,
+}
+
+/// What comes with Wundur, read once for every character.
+pub struct Packed {
     /// Each skin at every size, RGBA (nothing in A).
     skins: [Levels; 3],
     /// The men's, once one is drawn.
     men: OnceLock<[Levels; 3]>,
-    /// What is worn under the clothes ([`under::depths`]), and what it was laid for.
-    cover: Levels,
-    laid: Option<[Option<Layer>; 2]>,
     /// Lines, flush, tiredness and openness in R, G, B and A.
     details: Levels,
     /// Relief around a half, as wide as the skins.
@@ -115,6 +120,13 @@ pub struct Skins {
     abs: OnceLock<Vec<f32>>,
 }
 
+impl std::ops::Deref for Skins {
+    type Target = Packed;
+    fn deref(&self) -> &Packed {
+        self.packed
+    }
+}
+
 /// How deep the relief and the lines are, as slopes between texels.
 const RELIEF: f32 = 2.4;
 const LINE: f32 = 5.5;
@@ -126,8 +138,31 @@ fn read(of: [&'static [u8]; 3]) -> [Levels; 3] {
     std::thread::scope(|s| of.map(|b| s.spawn(move || Texture::new(image::load_from_memory(b).expect("a packed skin").to_rgba8()).levels)).map(|t| t.join().unwrap()))
 }
 
-impl Skins {
-    pub fn read() -> Skins {
+impl Packed {
+    fn get() -> &'static Packed {
+        static READ: OnceLock<Packed> = OnceLock::new();
+        READ.get_or_init(Packed::read)
+    }
+
+    /// Make ready what a skin of this look is painted with.
+    pub fn warm(look: &Look) {
+        let packed = Packed::get();
+        std::thread::scope(|s| {
+            for men in [false, true] {
+                if (if men { look.male } else { 1.0 - look.male }) > 0.0 {
+                    s.spawn(move || if look.painted > 0.0 || look.pores > 0.0 { packed.brushed(men); } else { packed.skins(men); });
+                }
+            }
+            if look.painted > 0.0 {
+                s.spawn(|| { packed.form(); });
+            }
+            if look.abs > 0.0 {
+                s.spawn(|| { packed.abs(); });
+            }
+        });
+    }
+
+    fn read() -> Packed {
         std::thread::scope(|s| {
             let surface = image::load_from_memory(SURFACE).expect("the packed surface").into_luma8();
             let n = surface.width();
@@ -141,16 +176,8 @@ impl Skins {
                 let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
-            Skins { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
+            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
         })
-    }
-
-    /// Lay out what this look has under the clothes: before painting it.
-    pub fn lay(&mut self, look: &Look) {
-        if self.laid.is_none_or(|l| !Layer::same_shape(&l, &look.under)) {
-            self.cover = under::depths(&look.under, self.relief.width() as usize);
-            self.laid = Some(look.under);
-        }
     }
 
     fn skins(&self, men: bool) -> &[Levels; 3] {
@@ -192,6 +219,21 @@ impl Skins {
             let (x, y, z) = (at(0), at(1), at(2));
             (0..n * n).map(|i| crate::painting::abs(wundur_render::glam::Vec3::new(x[i], y[i], z[i]))).collect()
         })
+    }
+
+}
+
+impl Skins {
+    pub fn read() -> Skins {
+        Skins { packed: Packed::get(), cover: vec![], laid: None }
+    }
+
+    /// Lay out what this look has under the clothes: before painting it.
+    pub fn lay(&mut self, look: &Look) {
+        if self.laid.is_none_or(|l| !Layer::same_shape(&l, &look.under)) {
+            self.cover = under::depths(&look.under, self.relief.width() as usize);
+            self.laid = Some(look.under);
+        }
     }
 
     /// Lay the painter's shadows and lights on the skin and the cloth, and stronger colour on the skin.

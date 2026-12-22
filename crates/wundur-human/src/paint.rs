@@ -141,12 +141,14 @@ pub fn lines(uv: &[Vec2], of: &[([u32; 2], f32)], n: usize) -> Vec<f32> {
 /// those round it that are nearly its colour. `px`: RGBA, `n` wide.
 pub fn brushed(px: &[u8], n: usize, reach: i32, like: f32) -> Vec<u8> {
     let mut from = px.to_vec();
+    // How much a colour this far (squared) from it counts.
+    let much: Vec<f32> = (0..=3 * 255 * 255).map(|far| (-(far as f32) / (like * like)).exp()).collect();
     for across in [true, false, true, false] {
         let mut out = from.clone();
         let run = n.div_ceil(12);
         std::thread::scope(|s| {
             for (part, out) in out.chunks_mut(run * n * 4).enumerate() {
-                let from = &from;
+                let (from, much) = (&from, &much);
                 s.spawn(move || {
                     for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         let (x, y) = ((i % n) as i32, (part * run + i / n) as i32);
@@ -158,8 +160,8 @@ pub fn brushed(px: &[u8], n: usize, reach: i32, like: f32) -> Vec<u8> {
                         let (mut sum, mut all) = ([0f32; 3], 0f32);
                         for d in -reach..=reach {
                             let j = at(d);
-                            let far: f32 = (0..3).map(|c| (from[j + c] as f32 - from[here + c] as f32).powi(2)).sum();
-                            let k = (-far / (like * like)).exp();
+                            let far: i32 = (0..3).map(|c| (from[j + c] as i32 - from[here + c] as i32).pow(2)).sum();
+                            let k = much[far as usize];
                             (0..3).for_each(|c| sum[c] += from[j + c] as f32 * k);
                             all += k;
                         }

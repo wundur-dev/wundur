@@ -462,38 +462,43 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
     if !done.is_empty() {
         head_at(n).iter().for_each(|(i, _)| done[*i] = 0.0);
     }
-    for (i, m) in marks.iter().enumerate() {
-        let k = match m {
-            Scalp::Bare | Scalp::Shaved(0.0) | Scalp::Covered(0.0, _) => continue,
-            Scalp::Shaved(g) | Scalp::Covered(g, _) => {
-                // Fine dark dots that get closer, the skin between them shadowed: the
-                // stubble. Under the locks it runs together.
-                let Some(at) = sheet::from_head(i % n, i / n, n) else { continue };
-                let (x, y) = ((at.x * n as f32) as u32, (at.y * n as f32) as u32);
-                let deep = if let Scalp::Covered(_, d) = m { *d } else { 0.0 };
-                // A few short strokes stand out, as an artist would flick them in.
-                let (cx, cy) = (x / 9, y / 13);
-                let r = |k: u32| hash(cx.wrapping_mul(7) + k, cy.wrapping_mul(3) + k * 5);
-                let (sx, sy) = (cx * 9 + (r(1) * 6.0) as u32, cy * 13 + (r(2) * 6.0) as u32);
-                let flick = r(3) < 0.4 && y >= sy && y < sy + 7 && x == sx + (y - sy) / 3;
-                let grain = 0.92 + 0.1 * hash(x / 2, y / 2);
-                if shape.dots > 0.0 && deep < 1.0 {
-                    let k = dotted(at, *g, dark, n) * (1.0 - deep) + 0.9 * deep;
-                    let plain = (g * dark * grain).min(0.95);
-                    let plain = plain + (0.9 - plain) * deep;
-                    lay(i, plain + (k - plain) * shape.dots);
-                    if let Some(d) = done.get_mut(i) {
-                        *d = k;
-                    }
-                    continue;
-                }
-                let stubble = (g * dark * grain * if flick { 1.35 } else { 1.0 }).min(0.95);
-                stubble + (0.9 - stubble) * deep
-            }
-        };
+    // How much is laid on a pixel, and how much of that is carried on.
+    let much = |i: usize, m: &Scalp| -> Option<(f32, f32)> {
+        let (Scalp::Shaved(g) | Scalp::Covered(g, _)) = m else { return None };
+        if *g == 0.0 {
+            return None;
+        }
+        // Fine dark dots that get closer, the skin between them shadowed: the
+        // stubble. Under the locks it runs together.
+        let at = sheet::from_head(i % n, i / n, n)?;
+        let (x, y) = ((at.x * n as f32) as u32, (at.y * n as f32) as u32);
+        let deep = if let Scalp::Covered(_, d) = m { *d } else { 0.0 };
+        // A few short strokes stand out, as an artist would flick them in.
+        let (cx, cy) = (x / 9, y / 13);
+        let r = |k: u32| hash(cx.wrapping_mul(7) + k, cy.wrapping_mul(3) + k * 5);
+        let (sx, sy) = (cx * 9 + (r(1) * 6.0) as u32, cy * 13 + (r(2) * 6.0) as u32);
+        let flick = r(3) < 0.4 && y >= sy && y < sy + 7 && x == sx + (y - sy) / 3;
+        let grain = 0.92 + 0.1 * hash(x / 2, y / 2);
+        if shape.dots > 0.0 && deep < 1.0 {
+            let k = dotted(at, *g, dark, n) * (1.0 - deep) + 0.9 * deep;
+            let plain = (g * dark * grain).min(0.95);
+            let plain = plain + (0.9 - plain) * deep;
+            return Some((plain + (k - plain) * shape.dots, k));
+        }
+        let stubble = (g * dark * grain * if flick { 1.35 } else { 1.0 }).min(0.95);
+        let k = stubble + (0.9 - stubble) * deep;
+        Some((k, k))
+    };
+    let run = n.div_ceil(16) * n;
+    let all: Vec<Vec<(usize, f32, f32)>> = std::thread::scope(|s| {
+        let much = &much;
+        let parts: Vec<_> = marks.chunks(run).enumerate().map(|(part, marks)| s.spawn(move || marks.iter().enumerate().filter_map(|(i, m)| much(part * run + i, m).map(|(k, on)| (part * run + i, k, on))).collect())).collect();
+        parts.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for (i, k, on) in all.into_iter().flatten() {
         lay(i, k);
         if let Some(d) = done.get_mut(i) {
-            *d = k;
+            *d = on;
         }
     }
     // Seen small, what is beside the edge shows through as a line of bare skin down the back
@@ -585,6 +590,11 @@ pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
     let fine = dots(7.0, 0.7, 1.1, 5) * 0.22;
     let bold = dots(19.0, 0.62, 2.4, 91) * 0.75;
     (edge * (tone + (1.0 - tone) * fine.max(bold))).min(0.95)
+}
+
+/// Make ready what a scalp of this shape is painted with.
+pub(crate) fn warm(shape: Shape) {
+    marks(sheet::N, shape);
 }
 
 /// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is

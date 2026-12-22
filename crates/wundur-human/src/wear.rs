@@ -212,8 +212,25 @@ impl Under {
         if x.is_empty() {
             return None;
         }
+        // How far something in the cell it is in is: what is in cells further off isn't looked at.
+        let mut far = f32::MAX;
+        if (0..3).all(|k| (0..self.size[k] as i32).contains(&c[k])) {
+            let i = self.index(c.map(|c| c as usize));
+            far = self.sorted[self.starts[i] as usize..self.starts[i + 1] as usize].iter().map(|q| q.0.distance_squared(p)).fold(far, f32::min) + 1e-9;
+        }
+        // From it to the cells `d` over, along one way.
+        let within = (p - self.from) / Self::CELL - Vec3::from(c.map(|c| c as f32));
+        let to = |k: usize, i: usize| match i as i32 - c[k] {
+            0 => 0.0,
+            d => (((if d > 0 { 1.0 - within[k] } else { within[k] }) - 1e-3).max(0.0) * Self::CELL).powi(2),
+        };
         for y in run(1) {
             for z in run(2) {
+                let aside = to(1, y) + to(2, z);
+                let x = if aside + to(0, x.start) > far { x.start + 1 } else { x.start }..if aside + to(0, x.end - 1) > far { x.end - 1 } else { x.end };
+                if aside > far || x.is_empty() {
+                    continue;
+                }
                 let (a, b) = (self.starts[self.index([x.start, y, z])], self.starts[self.index([x.end - 1, y, z]) + 1]);
                 for (at, n) in &self.sorted[a as usize..b as usize] {
                     let d = at.distance_squared(p);
@@ -1812,6 +1829,26 @@ mod tests {
             let mid = shown[shown.len() / 2];
             assert!((mid - 110.0).abs() < 34.0, "{} shows {mid}", i.id);
         }
+    }
+
+    /// Cells too far off are passed over, and what is found is what looking at all of them finds.
+    #[test]
+    fn the_nearest_is_the_nearest_of_all() {
+        let h = |i: u32, k: u32| crate::hairdo::hash(i, k);
+        let at = |i: u32, k: u32| Vec3::new(h(i, k), h(i, k + 1), h(i, k + 2)) * 0.12;
+        let mut u = Under::default();
+        u.add((0..60).map(|i| { let p = at(i, 1); ([p, p + at(i, 5) * 0.2, p + at(i, 9) * 0.2], [Vec3::Y, Vec3::X, Vec3::Z]) }));
+        let mut found = 0;
+        for i in 0..4000 {
+            let p = at(i, 21) * 1.5 - 0.03;
+            let near = u.at.iter().map(|q| q.0.distance_squared(p)).fold(f32::MAX, f32::min).sqrt();
+            match u.nearest(p) {
+                Some(n) if near < Under::CELL => { assert_eq!(n.0, near); found += 1; }
+                Some(n) => assert!(n.0 >= near),
+                None => assert!(near >= Under::CELL * 0.999, "{near}"),
+            }
+        }
+        assert!(found > 1000, "{found}");
     }
 
     #[test]

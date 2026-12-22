@@ -454,6 +454,15 @@ fn lay_strokes(part: Part, kind: Kind, of: &[Drawn]) -> Vec<Mask> {
 }
 
 /// Everything that is the same on every head.
+/// Make ready what is painted on every skin.
+pub(crate) fn warm() {
+    std::thread::scope(|s| {
+        s.spawn(broad);
+        s.spawn(face);
+        s.spawn(places);
+    });
+}
+
 fn face() -> &'static [Mask] {
     static FACE: OnceLock<Vec<Mask>> = OnceLock::new();
     FACE.get_or_init(|| {
