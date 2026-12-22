@@ -284,7 +284,7 @@ impl Skins {
                                     let mut x = sum(&from);
                                     if let Some(soft) = &soft {
                                         let s = sum(soft);
-                                        let fine = (x as i32 - s as i32) * pores >> 8;
+                                        let fine = ((x as i32 - s as i32) * pores) >> 8;
                                         x = (((x * (256 - much) + s * much) >> 8) as i32 + fine).clamp(0, 255) as u32;
                                     }
                                     let mut t = toned[x as usize] as u32;
