@@ -203,6 +203,10 @@ MakeHuman's own clothes and its site's asset packs.
 - A whole-body piece takes the place of the top and the bottom, and either of those of it.
 - Skin under cloth, well away from its edges, isn't drawn, nor is cloth under other cloth: tops
   go over bottoms, and of trousers and boots the one further from the leg is the outer.
+- Skin near an edge of cloth Wundur cuts, where one can still look in, goes in up to 7 mm and is
+  held by the bones as that cloth is, less so towards the edge (`Garment::sinks`): held each their
+  own way, they came through each other where a joint bends. Under trousers that lie on the skin it
+  ends 1 cm in from the waistband (`Human::end_skin`). It is so in an export too, for any clip.
 - They come in the colours they were made in. A colour chosen is laid on the picture's light
   and dark, so a patterned piece becomes shades of one colour.
 - Where no clothes are, and under those that leave skin bare, there is a plain band and shorts.

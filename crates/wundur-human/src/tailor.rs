@@ -407,6 +407,20 @@ impl Rim {
     }
 }
 
+/// One of the body's positions under cloth that is cut for it, near an edge of that.
+pub(crate) struct Sunk {
+    pub v: usize,
+    /// How far the cloth is.
+    pub far: f32,
+    /// And how far in from its edge, along it.
+    pub edge: f32,
+    /// How far it goes in.
+    pub by: f32,
+    /// How much it is held as the cloth is, and how that is.
+    pub much: f32,
+    pub held: Vec<(u16, f32)>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Trunk,
@@ -1005,6 +1019,59 @@ impl Garment {
                 best.1.is_some_and(|i| self.edge[i] > deep(p, k[0]) + best.0.sqrt() && (inside && self.edge[i] > 0.12 || (p - self.at[i]).dot(n[i]) < 0.0 || !bared(&cloth, p, out[*v])))
             })
             .collect()
+    }
+
+    /// How skin under it stays there as it bends: it goes in, to be some way from the cloth that
+    /// lies over it, and is held as that is; less so towards an edge, where what is bare begins.
+    /// Only of those of the body's positions `of` asks for.
+    pub(crate) fn sinks(&self, body: &[Vec3], of: &[usize]) -> Vec<Sunk> {
+        const ROOM: f32 = 0.007;
+        const NEAR: f32 = 0.03;
+        let cell = |p: Vec3| (p / NEAR).floor().as_ivec3();
+        let n = self.normals();
+        let part = parts();
+        let mut by = std::collections::HashMap::<_, Vec<[usize; 3]>>::new();
+        for t in &self.tris[..self.plain] {
+            let t = t.map(|v| self.verts[v as usize].0);
+            // In each cell it may be in: some are longer than one.
+            let (lo, hi) = t.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), i| (a.min(self.at[*i]), b.max(self.at[*i])));
+            let (lo, hi) = (cell(lo), cell(hi));
+            for (x, y, z) in (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| (x, y, z)))) {
+                by.entry(wundur_render::glam::IVec3::new(x, y, z)).or_default().push(t);
+            }
+        }
+        of.iter().filter_map(|v| {
+            let (p, k) = (body[*v], part[*v]);
+            let ok = |i: usize| match self.part[i] {
+                Part::Trunk => k[0] < 0.7,
+                Part::Arm(s) => k[0] > 0.1 && p.x * s > 0.0,
+                Part::Leg(s) => k[0] < 0.3 && p.x * s > -0.01,
+                Part::Foot(_) => false,
+            };
+            let c = cell(p);
+            let mut best = (NEAR * NEAR, 0.0, 0.0, [0; 3], Vec3::ZERO);
+            for d in 0..27 {
+                for t in by.get(&(c + wundur_render::glam::IVec3::new(d % 3, d / 3 % 3, d / 9) - 1)).into_iter().flatten().filter(|t| t.iter().all(|i| ok(*i))) {
+                    let w = nearest(t.map(|i| self.at[i]), p);
+                    let q = self.at[t[0]] * w.x + self.at[t[1]] * w.y + self.at[t[2]] * w.z;
+                    let far = q.distance_squared(p);
+                    if far < best.0 {
+                        let out = (n[t[0]] * w.x + n[t[1]] * w.y + n[t[2]] * w.z).normalize_or_zero();
+                        best = (far, (q - p).dot(out), self.edge[t[0]] * w.x + self.edge[t[1]] * w.y + self.edge[t[2]] * w.z, *t, w);
+                    }
+                }
+            }
+            let much = smooth(0.0, 0.012, best.2);
+            let far = best.0.sqrt();
+            (far < NEAR && much > 0.0).then(|| Sunk {
+                v: *v,
+                far,
+                edge: best.2,
+                by: (ROOM * much - best.1).clamp(0.0, ROOM),
+                much: much * (1.0 - smooth(NEAR / 2.0, NEAR, far)),
+                held: best.3.into_iter().zip(best.4.to_array()).flat_map(|(i, w)| self.bones[i].into_iter().zip((self.weights[i] * w).to_array())).collect(),
+            })
+        }).collect()
     }
 
     /// What of the trunk of something under it still lies outside it, well in from its edges,
@@ -2682,6 +2749,20 @@ pub(crate) mod tests {
         for item in crate::wear::items().iter().filter(|i| matches!(i.slot.as_str(), "top" | "whole")) {
             let inner = format!(r#""{}":{{"id":"{}"}}"#, item.slot, item.id);
             told(item.id.clone(), Settings::default(), &inner, r#""outer":{"id":"base_jacket"}"#);
+        }
+    }
+
+    /// Nor does the skin at a low waist, where the hip folds, however tight they are.
+    #[test]
+    fn nothing_comes_through_a_low_waist() {
+        let clips = Clips::built_in();
+        let s = Settings::default();
+        for (s, fit, rise) in [s, s.with("seat", 0.5).with("hips", 0.2).with("waist", -0.5), men()[0]].into_iter().flat_map(|s| [(-1.0, -0.6), (-1.0, -1.0), (-0.5, -1.0), (0.0, -1.0), (0.5, -1.0), (1.0, -1.0)].map(|x| (s, x.0, x.1))) {
+            for (clip, n, far, at) in through(s, &format!(r#"{{"bottom":{{"id":"base_bottom","fit":{fit},"rise":{rise}}}}}"#), &clips) {
+                // In the crease of the hip the thigh folds up over it: what is out there isn't seen.
+                let crease = at.x.abs() > 0.1 && at.z > 0.08;
+                assert!(n <= 5 && far < if crease { 0.004 } else { 0.001 }, "{clip} at {fit}, rise {rise}: {n} places, {:.1} mm at {at}", far * 1000.0);
+            }
         }
     }
 
