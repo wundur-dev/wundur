@@ -29,9 +29,9 @@ pub fn price_of(model: &str) -> Option<Price> {
     Some(if has("fable") || has("mythos") {
         if has("5-1") { price(10.0, 50.0, 0.25) } else { price(10.0, 50.0, 1.0) }
     } else if has("opus") {
-        if has("opus-5-5") { price(4.0, 20.0, 0.20) } else if has("opus-4-1") || has("opus-4-0") || has("opus-4-2025") || has("3-opus") { price(15.0, 75.0, 1.5) } else { price(5.0, 25.0, 0.50) }
+        if has("opus-5-5") || has("opus-5-6") { price(4.0, 20.0, 0.20) } else if has("opus-4-1") || has("opus-4-0") || has("opus-4-2025") || has("3-opus") { price(15.0, 75.0, 1.5) } else { price(5.0, 25.0, 0.50) }
     } else if has("sonnet") {
-        if has("sonnet-5") { price(2.0, 10.0, 0.20) } else { price(3.0, 15.0, 0.30) }
+        if has("sonnet-5-6") { price(2.0, 10.0, 0.10) } else if has("sonnet-5") { price(2.0, 10.0, 0.20) } else { price(3.0, 15.0, 0.30) }
     } else if has("haiku") {
         if has("3-haiku") { price(0.25, 1.25, 0.03) } else if has("3-5-haiku") { price(0.80, 4.0, 0.08) } else { price(1.0, 5.0, 0.10) }
     } else {
@@ -153,6 +153,9 @@ mod tests {
     #[test]
     fn prices_by_family() {
         assert_eq!(price_of("claude-opus-5-5").unwrap().input, 4.0);
+        assert_eq!(price_of("claude-opus-5-6").unwrap(), price_of("claude-opus-5-5").unwrap());
+        assert_eq!(price_of("claude-sonnet-5-6").unwrap().cache_read, 0.10);
+        assert_eq!(context_window("claude-opus-5-6"), 1_000_000);
         assert_eq!(price_of("claude-sonnet-4-6").unwrap().output, 15.0);
         assert_eq!(price_of("claude-haiku-4-5-20251001").unwrap().input, 1.0);
         assert_eq!(price_of("claude-fable-5-1").unwrap().cache_read, 0.25);
