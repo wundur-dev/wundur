@@ -1162,6 +1162,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             }
         };
         [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&self.cloth, k));
+        // Clothes lie as they were fitted; the skin goes in behind them.
+        let dipped = self.neckline(&pos);
+        dipped.iter().for_each(|(v, by)| pos[*v].z -= by);
         // Normals by position, so texture seams don't show.
         let prims = &mut self.model.meshes[0].prims;
         for (prim, part) in prims.iter_mut().zip(&body.parts[..OWN]) {
@@ -1185,7 +1188,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
         self.soften();
         self.outline();
-        // Joints.
+        // Joints: where they are without that.
+        dipped.iter().for_each(|(v, by)| pos[*v].z += by);
         let middle = |of: &[usize]| of.iter().map(|&i| pos[i]).sum::<Vec3>() / of.len().max(1) as f32;
         self.rest = body
             .joints
@@ -1208,6 +1212,29 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             (nd.translation, nd.rotation) = (at, turn);
             self.model.skins[0].inverse_bind[i] = Mat4::from_rotation_translation(r.turn, r.at).inverse();
         }
+    }
+
+    /// How far the skin goes in between the breasts, where a top would otherwise show it flat:
+    /// each position, in metres. It only goes in, so nothing comes through the clothes; as deep
+    /// as the bust stands out, and less in loose clothes, which hold nothing.
+    fn neckline(&self, pos: &[Vec3]) -> Vec<(usize, f32)> {
+        let much = self.settings.of("neckline_shape");
+        let Some(top) = self.worn.iter().find(|p| matches!(p.slot(), "top" | "whole")).filter(|_| much > 0.0) else { return vec![] };
+        let loose = top.cut.map_or(top.sits.loose, |c| c.fit).max(0.0);
+        let (mut bust, mut above) = ((0.0, 0.0), (0.0, 0.0));
+        let near = dips();
+        for (v, _) in near {
+            let p = self.body.base[*v];
+            let add = |to: &mut (f32, f32)| *to = (to.0 + pos[*v].z, to.1 + 1.0);
+            if (0.6..1.1).contains(&p.x.abs()) && (3.6..4.0).contains(&p.y) {
+                add(&mut bust);
+            } else if p.x.abs() < 0.6 && (4.8..5.0).contains(&p.y) {
+                add(&mut above);
+            }
+        }
+        let out = (bust.0 / bust.1 - above.0 / above.1 - FLAT).max(0.0);
+        let deep = (0.002 + out * DEEP).min(0.024) * much * (1.0 - 0.5 * loose);
+        near.iter().filter(|x| x.1 > 0.0).map(|(v, k)| (*v, k * deep)).collect()
     }
 
     /// Standing at rest, or `time` seconds into one of `clips`.
@@ -1352,6 +1379,33 @@ fn follow(legs: &mut Prim, shoe: &Prim, inside: bool) {
             lw[v] = Vec4::from_array(std::array::from_fn(|k| held[k].1 / sum.max(1e-6)));
         }
     }
+}
+
+/// How deep the skin goes in between the breasts, for how far they stand out.
+const DEEP: f32 = 1.1;
+/// How far a chest without any stands out from below the neck, as it slopes (metres).
+const FLAT: f32 = 0.043;
+
+/// The front of the chest: each of its positions, and how far it goes in in a neckline, from
+/// none to 1. Narrow between the breasts, wider and fading out above them.
+fn dips() -> &'static [(usize, f32)] {
+    static DIPS: std::sync::OnceLock<Vec<(usize, f32)>> = std::sync::OnceLock::new();
+    DIPS.get_or_init(|| {
+        use crate::hairdo::smooth;
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let on: std::collections::BTreeSet<usize> = body.indices[skin.start..skin.start + skin.len].iter().map(|i| body.verts[*i as usize] as usize).collect();
+        on.into_iter()
+            .map(|v| (v, body.base[v]))
+            .filter(|(_, p)| p.z > 0.6 && p.x.abs() < 1.2 && (2.9..5.0).contains(&p.y))
+            .map(|(v, p)| {
+                let wide = 0.15 + 0.08 * smooth(4.0, 4.9, p.y);
+                let across = (-(p.x / wide).powi(2)).exp();
+                (v, across * smooth(3.0, 3.5, p.y) * ((5.0 - p.y) / 1.2).clamp(0.0, 1.0).powf(1.4))
+            })
+            .map(|(v, k)| (v, if k < 0.005 { 0.0 } else { k }))
+            .collect()
+    })
 }
 
 /// How far the light on the head is evened out at a place of the packed body: over the cheeks,
@@ -1553,8 +1607,9 @@ mod tests {
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
-                // Abs are in the skin's relief, not its shape, and soft light only in which way it faces.
-                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face"), "{} at {at} moves {far}", sl.id);
+                // Abs are in the skin's relief, not its shape, and soft light only in which way it
+                // faces; a neckline's shape is there under a top.
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face" | "neckline_shape"), "{} at {at} moves {far}", sl.id);
             }
         }
     }
@@ -1576,6 +1631,37 @@ mod tests {
         // Across each side of the head's triangles, how much it turns.
         let bends = |p: &Prim| p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| evened(at(*i as usize)) > 0.99)).map(|t| { let n = p.normals.as_ref().unwrap(); n[t[0] as usize].distance(n[t[1] as usize]) }).sum::<f32>();
         assert!(bends(&soft) < bends(&was) * 0.85, "{} from {}", bends(&soft), bends(&was));
+    }
+
+    /// In a low neckline the skin only goes in, between the breasts alone, and the clothes and
+    /// the bones stay as they are; without a top, nothing changes.
+    #[test]
+    fn a_neckline_has_shape_and_the_clothes_stay() {
+        let body = Body::get();
+        let lo = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().min().copied().unwrap() as usize;
+        let of = |bust: f32, k: f32, wear: &Wear| {
+            let mut h = Human::new(Settings::default().with("bust", bust).with("neckline_shape", k));
+            h.dress(wear);
+            h
+        };
+        let deepest = |bust: f32, wear: &Wear| {
+            let (was, h) = (of(bust, 0.0, wear), of(bust, 1.0, wear));
+            let [a, b] = [&was, &h].map(|h| &h.model.meshes[0].prims);
+            assert!(a[OWN..].iter().zip(&b[OWN..]).all(|(a, b)| a.positions == b.positions && a.indices == b.indices));
+            assert!(was.rest.iter().zip(&h.rest).all(|(a, b)| a.at.distance(b.at) < 1e-6));
+            let mut most = 0.0f32;
+            for (i, (p, q)) in a[0].positions.iter().zip(&b[0].positions).enumerate() {
+                let (at, by) = (body.base[body.verts[lo + i] as usize], p.z - q.z);
+                assert!(p.x == q.x && p.y == q.y && by >= 0.0, "{at} goes out");
+                assert!(by == 0.0 || (at.x.abs() < 0.7 && (3.0..5.0).contains(&at.y) && at.z > 0.6), "{at} moves");
+                most = most.max(by);
+            }
+            most
+        };
+        let low = Wear::default().with("top", "punkduck_lace_up_blouse");
+        let [small, usual, full] = [0.0, 0.5, 1.0].map(|b| deepest(b, &low));
+        assert!(small < usual * 0.5 && usual < full && full < 0.0245 && usual > 0.01, "{small} {usual} {full}");
+        assert_eq!(deepest(0.5, &Wear::none()), 0.0);
     }
 
     /// Defined abs are in the skin's relief on the belly, and nowhere else; painted, in its
