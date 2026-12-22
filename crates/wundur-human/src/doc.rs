@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 199;
+const COUNT: usize = 200;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -274,6 +274,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Painted face", "paint_hatch", "Hatching in the shade", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_pattern", "Which patches and marks", 0.0, 1.0, 0.0),
     scale("Skin details", "pores", "Pores", 0.0, 1.0, 0.0),
+    scale("Build", "neckline_height", "Neckline shape lower / higher", -1.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

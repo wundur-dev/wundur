@@ -170,6 +170,8 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   fitted first and the skin only goes in behind them, so nothing comes through. The crease itself
   is a little darker in the skin's picture, as deep as it goes: light from all round would leave
   it as bright as the rest.
+- `neckline_height` ("Neckline shape lower / higher") moves that shape down or up, no deeper; 0 is where it
+  has always been. It does nothing with `neckline_shape` at 0 or without a top.
 - `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
   clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another
