@@ -76,6 +76,8 @@ struct Frame {
     dir: PathBuf,
     inked: Option<usize>,
     clip: Option<(usize, f32)>,
+    /// How far the eyes are shut, to look at the blink.
+    shut: f32,
     /// What is decided about that clip; None: shown as it came, not made to fit the body.
     rules: Option<ClipRules>,
     /// None: frame the whole body.
@@ -283,6 +285,10 @@ pub struct CharacterView {
     time: f32,
     playing: bool,
     scrub: Entity<SliderState>,
+    /// How far the eyes are shut in the picture: to look at the blink a file has, and no part of
+    /// the character.
+    shut: f32,
+    shutting: Entity<SliderState>,
     /// Animations are made to fit the body (off: shown as they came, to compare).
     fit: bool,
     /// The last frame's.
@@ -375,6 +381,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         human.dress(&f.wear);
         let wrong = human.tattoo(&f.tattoos, &f.dir);
         human.paint();
+        human.shut_eyes(f.shut);
         let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
         let fitted = clip.zip(f.rules.as_ref()).map(|((c, i, _), rules)| kept.fit(human, &f, c, i, rules));
         let scene = match (clip, &fitted) {
@@ -506,6 +513,11 @@ impl CharacterView {
             v.time = x.end() * v.clip_len();
             v.request(cx);
         }));
+        let shutting = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.));
+        subs.push(cx.subscribe_in(&shutting, window, |v, _, ev: &SliderEvent, _, cx| {
+            let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
+            v.shut_eyes(x.end(), cx);
+        }));
         let matching = matching::State::new(&mut subs, window, cx);
         let inking = inking::State::new(&mut subs, window, cx);
         let (ask, asks) = mpsc::channel();
@@ -551,6 +563,8 @@ impl CharacterView {
             time: 0.0,
             playing: false,
             scrub,
+            shut: 0.0,
+            shutting,
             fit: true,
             motion: None,
             grip: None,
@@ -1021,12 +1035,18 @@ impl CharacterView {
 
     // ------------------------------------------------------------------ drawing
 
+    fn shut_eyes(&mut self, much: f32, cx: &mut Context<Self>) {
+        self.shut = much.clamp(0.0, 1.0);
+        self.request(cx);
+        cx.notify();
+    }
+
     fn request(&mut self, _: &mut Context<Self>) {
         let (width, height) = self.size;
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
@@ -1128,7 +1148,7 @@ impl CharacterView {
     /// What the person is looking at.
     pub fn panel_view(&self) -> Seen {
         let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
-        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, fit: self.fit, look: self.look, size: self.size }
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, shut: self.shut, fit: self.fit, look: self.look, size: self.size }
     }
 
     pub fn agent_saw(&self) -> Option<&CharacterDoc> {
@@ -1239,6 +1259,11 @@ impl CharacterView {
                 f.2.clone().update(cx, |s, cx| s.set_value(value, window, cx));
                 self.refit(two.0, name, value, cx);
                 self.let_go(cx);
+            }
+            "shut" => {
+                let Ok(much) = arg.parse::<f32>() else { return format!("no number in {arg}") };
+                self.shutting.update(cx, |s, cx| s.set_value(much, window, cx));
+                self.shut_eyes(much, cx);
             }
             "neck" => match Neck::parse(arg) {
                 Some(n) => self.neck(n, window, cx),
@@ -1770,7 +1795,7 @@ impl CharacterView {
     fn section_rows(&self, sec: &'static Section, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let limits = limited(&self.doc.settings);
         let eyes = sec.title == "Eyes";
-        if !self.group(sec.title, sec.sliders.len() + usize::from(eyes), sec.sliders, rows, cx) {
+        if !self.group(sec.title, sec.sliders.len() + 2 * usize::from(eyes), sec.sliders, rows, cx) {
             return;
         }
         let of = |id: &&str| wundur_human::doc::slider(id);
@@ -1782,6 +1807,10 @@ impl CharacterView {
         }
         for sl in sec.sliders.iter().filter_map(of) {
             rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
+        }
+        if eyes {
+            let note = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground).child("Only to look at the blink an export has. Not saved.");
+            rows.push(self.slider_row("Eyes shut", &self.shutting, format!("{:.2}", self.shut), false, cx).child(note).into_any_element());
         }
     }
 
@@ -2481,7 +2510,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), shut: 1.0, rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2501,7 +2530,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
         let (w, h) = (90, 120);
-        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, shut: 0.0, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
         let thread = std::thread::spawn(move || draw(asks, answer));
         ask.send(frame(HOME)).unwrap();
         let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };
@@ -2552,7 +2581,11 @@ mod tests {
         run(&v, "set age 61", cx);
         run(&v, "set waist -0.5", cx);
         cx.update(|cx| assert_eq!((v.read(cx).undo.len(), v.read(cx).dirty()), (2, true)));
+        // Shut eyes are only looked at: nothing to undo or save.
+        run(&v, "shut 1", cx);
+        cx.update(|cx| assert_eq!((v.read(cx).shut, v.read(cx).undo.len()), (1.0, 2)));
         run(&v, "save", cx);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("shut"));
         let saved = CharacterDoc::read(&path).unwrap().settings;
         assert_eq!((saved.of("age"), saved.of("waist")), (61.0, -0.5));
         run(&v, "undo", cx);

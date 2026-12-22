@@ -6,12 +6,14 @@
 //! - [`body`]: a [`Human`](body::Human): the settings turned into a model to draw.
 //! - [`wear`]: hair, brows, lashes and clothes, refitted to the shape, and who made them.
 //! - [`contact`]: hands and feet put right for this body: out of it, and on what they touch.
+//! - `blink`: the eyes shut, as another shape of the same face.
 //! - [`export`]: a character as a GLB for a game engine.
 //! - [`tattoo`]: drawings, letters and pictures inked on the skin.
 //! - [`clips`]: animations from a GLB with Mixamo bone names, retargeted as they play.
 //!
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
 
+mod blink;
 pub mod body;
 mod brows;
 pub mod clips;
@@ -34,6 +36,7 @@ mod under;
 pub mod wear;
 mod whole;
 
+pub use blink::NAME as BLINK;
 pub use body::Human;
 pub use clips::Clips;
 pub use handles::{HANDLES, Handle};

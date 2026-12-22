@@ -215,6 +215,8 @@ pub struct Panel {
     pub orbit: Option<Orbit>,
     pub face: bool,
     pub clip: Option<(String, f32)>,
+    /// How far the eyes are shut in it.
+    pub shut: f32,
     /// Whether animations are shown made to fit the body.
     pub fit: bool,
     pub look: Look,
@@ -1006,6 +1008,13 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     // Turning the tab is for the person; the agent looks with the others.
     let Some(shots) = shots(args)?.filter(|_| draws) else { return Ok((out.trim_end().into(), None)) };
     let dir = path.parent().unwrap_or(cwd);
+    // A blink is no part of the character: only of the picture.
+    let theirs = panel.as_ref().map(|p| p.shut).filter(|_| shots.contains(&Shot::Panel));
+    let shut = args.get("eyes_shut").and_then(number).or(theirs).unwrap_or(0.0).clamp(0.0, 1.0);
+    human.shut_eyes(shut);
+    if shut > 0.0 {
+        out.push_str(&format!("Eyes shut {}, as the export's Blink shape does.\n", value(shut)));
+    }
     // The animation the call names, or for the person's own view the one in their tab.
     let mut posed = None;
     let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
@@ -1542,7 +1551,7 @@ mod tests {
         assert!(text.contains("ada.character.json: 1.") && text.contains("waist (drawn at") && text.contains("janexx") && text.contains("CC BY"), "{text}");
         assert_eq!(image::image_dimensions(pic.unwrap()).unwrap(), (4 * 204, 512));
         assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
-        let panel = Panel { orbit: None, face: false, clip: None, fit: true, look: Look::default(), size: (800, 400) };
+        let panel = Panel { orbit: None, face: false, clip: None, shut: 0.0, fit: true, look: Look::default(), size: (800, 400) };
         assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
         assert!(finish(&cwd, &json!({ "animation": "walk", "views": "front", "size": 256 }), true, job(None)).unwrap().0.contains("Posed as in Walk at"));
         assert!(finish(&cwd, &json!({ "animation": "cartwheel" }), true, job(None)).unwrap_err().contains("Crouch walk"));

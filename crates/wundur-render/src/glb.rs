@@ -1,7 +1,7 @@
 //! A [`Model`] written as a GLB: its nodes, meshes, skins, materials, textures and animations.
 //! [`simplify`] brings a mesh down to fewer triangles.
 
-use glam::Vec4;
+use glam::{Vec3, Vec4};
 use serde_json::{Value, json};
 
 use crate::gltf::{Alpha, Interp, Model, Path3, Prim, TexRef, Texture};
@@ -158,11 +158,28 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
                     if let Some(m) = p.material {
                         out["material"] = json!(m);
                     }
+                    let targets: Vec<Value> = p.shapes.iter().map(|s| {
+                        let mut of = |all: &[Vec3], bounds| bin.floats(&all.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 3, "VEC3", verts, bounds);
+                        let mut t = json!({ "POSITION": of(&s.positions, true) });
+                        if let Some(n) = &s.normals {
+                            t["NORMAL"] = json!(of(n, false));
+                        }
+                        t
+                    }).collect();
+                    if !targets.is_empty() {
+                        out["targets"] = json!(targets);
+                    }
                     out
                 })
                 .collect();
             let name = model.nodes.iter().find(|n| n.mesh == Some(i)).map_or("Mesh", |n| n.name.as_str());
-            json!({ "name": name, "primitives": prims })
+            let mut out = json!({ "name": name, "primitives": prims });
+            // Its other shapes' names go beside it, where engines look for them; at rest it has none.
+            if let Some(p) = mesh.prims.first().filter(|p| !p.shapes.is_empty()) {
+                out["extras"] = json!({ "targetNames": p.shapes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>() });
+                out["weights"] = json!(vec![0.0; p.shapes.len()]);
+            }
+            out
         })
         .collect();
     let skins: Vec<Value> = model
@@ -265,9 +282,22 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
     Ok(out)
 }
 
+/// Which places another of its shapes moves far. How much of a mesh may go is told from how it
+/// rests, and a lid that is right when open may then not close.
+fn moved(p: &Prim) -> Vec<bool> {
+    const FAR: f32 = 0.0015;
+    (0..p.positions.len()).map(|i| p.shapes.iter().any(|s| s.positions[i].length() > FAR)).collect()
+}
+
+/// How many of its triangles [`simplify`] leaves as they are, whatever it is asked for.
+pub fn held(p: &Prim) -> usize {
+    let moved = moved(p);
+    p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| moved[*i as usize])).count()
+}
+
 /// Bring `p` down to about `triangles`, keeping its outline, its creases and where its picture
 /// lies. Small loose pieces go too, with `prune`; without it, it may stop short when nothing
-/// more can go.
+/// more can go. What another of its shapes moves far stays whole ([`held`]).
 pub fn simplify(p: &mut Prim, triangles: usize, prune: bool) {
     if p.indices.len() / 3 <= triangles {
         return;
@@ -281,8 +311,8 @@ pub fn simplify(p: &mut Prim, triangles: usize, prune: bool) {
     }
     let bytes: Vec<u8> = pos.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
     let Ok(verts) = meshopt::VertexDataAdapter::new(&bytes, 12, 0) else { return };
-    let free = vec![false; n];
-    p.indices = meshopt::simplify_with_attributes_and_locks(&p.indices, &verts, &about, &[0.5, 0.5, 0.5, 1.0, 1.0], 20, &free, triangles * 3, 1.0, if prune { meshopt::SimplifyOptions::Prune } else { meshopt::SimplifyOptions::None }, None);
+    let held = moved(p);
+    p.indices = meshopt::simplify_with_attributes_and_locks(&p.indices, &verts, &about, &[0.5, 0.5, 0.5, 1.0, 1.0], 20, &held, triangles * 3, 1.0, if prune { meshopt::SimplifyOptions::Prune } else { meshopt::SimplifyOptions::None }, None);
 }
 
 /// Drop the vertices no triangle uses.
@@ -307,4 +337,8 @@ pub fn compact(p: &mut Prim) {
     p.colors.iter_mut().for_each(|v| pick(v, &keep));
     p.joints.iter_mut().for_each(|v| pick(v, &keep));
     p.weights.iter_mut().for_each(|v| pick(v, &keep));
+    for s in &mut p.shapes {
+        pick(&mut s.positions, &keep);
+        s.normals.iter_mut().for_each(|v| pick(v, &keep));
+    }
 }

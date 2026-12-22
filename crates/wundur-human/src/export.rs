@@ -40,10 +40,17 @@ pub struct Exported {
 
 const FPS: f32 = 30.0;
 
-/// The character as it stands, as a model of its own.
+/// What the skeleton is called in every file. Engines find a clip's bones by their path from
+/// here, so it may not be called after the file: a character written again under another name
+/// would lose its animations.
+pub const SKELETON: &str = "Skeleton";
+
+/// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
+/// another shape (`Blink`), at rest not taken on at all.
 /// `motion` is what is decided about fitting each animation; with none, they go as they came.
-pub fn model(human: &mut Human, name: &str, clips: &Clips, motion: Option<&Motion>, o: &Options) -> Model {
+pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Options) -> Model {
     human.paint();
+    human.learn_blink();
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
     let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, SLOTS.iter().find(|x| x.0 == s).map_or(s, |x| x.1)))).collect();
@@ -70,10 +77,12 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, motion: Option<&Motio
         for hair in [true, false] {
             let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
             let count = |of: bool| prims.iter().zip(&names).filter(|x| cut(x.1.0) == of).map(|x| x.0.indices.len() / 3).sum::<usize>();
-            let k = most.saturating_sub(count(false)) as f32 / count(true).max(1) as f32;
+            // The lids stay whole, to shut: all make way for them, not the rest of the face alone.
+            let lids = glb::held(&prims[0]);
+            let k = most.saturating_sub(count(false) + lids) as f32 / count(true).saturating_sub(lids).max(1) as f32;
             for (p, (slot, _)) in prims.iter_mut().zip(&names).filter(|x| cut(x.1.0) && (x.1.0 == "hair") == hair) {
-                let n = p.indices.len() / 3;
-                glb::simplify(p, ((n as f32 * k) as usize).max(50), *slot != "hair");
+                let (n, held) = (p.indices.len() / 3, glb::held(p));
+                glb::simplify(p, (((n - held) as f32 * k) as usize + held).max(50), *slot != "hair");
             }
         }
     }
@@ -110,7 +119,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, motion: Option<&Motio
     let first = 1 + prims.len();
     let node = |name: &str| Node { name: name.into(), children: vec![], translation: Vec3::ZERO, rotation: Quat::IDENTITY, scale: Vec3::ONE, matrix: None, mesh: None, skin: None, point: false };
     let hips = from.roots.iter().copied().filter(|r| *r != 0).map(|r| r - 1 + first);
-    let mut nodes = vec![Node { children: (1..first).chain(hips).collect(), ..node(name) }];
+    let mut nodes = vec![Node { children: (1..first).chain(hips).collect(), ..node(SKELETON) }];
     nodes.extend(names.iter().enumerate().map(|(i, n)| Node { mesh: Some(i), skin: Some(0), ..node(n.1) }));
     nodes.extend(from.nodes[1..].iter().map(|n| Node { children: n.children.iter().map(|c| c - 1 + first).collect(), ..n.clone() }));
     let skin = Skin { joints: (first..first + joints).collect(), inverse_bind: from.skins[0].inverse_bind.clone() };
@@ -231,6 +240,12 @@ pub(crate) fn t_pose(m: &mut Model) {
             if let Some(n) = &mut p.normals {
                 n[i] = t.transform_vector3(n[i]).normalize_or(Vec3::Y);
             }
+            for s in &mut p.shapes {
+                s.positions[i] = t.transform_vector3(s.positions[i]);
+                if let Some(n) = &mut s.normals {
+                    n[i] = t.transform_vector3(n[i]);
+                }
+            }
         }
     }
     // Straight legs reach further down or less far: it stands on the floor again.
@@ -312,8 +327,8 @@ pub fn ours(path: &Path) -> bool {
 /// Write `doc`'s character to `to` (a `.glb`), and beside it what must be credited, if
 /// anything must. Its settings go inside the file (`asset.extras.character`).
 pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o: &Options) -> Result<Exported, String> {
-    let stem = to.file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty()).ok_or("it needs a file name")?;
-    let m = model(human, &stem, clips, o.fit.then_some(&doc.motion), o);
+    to.file_stem().filter(|s| !s.is_empty()).ok_or("it needs a file name")?;
+    let m = model(human, clips, o.fit.then_some(&doc.motion), o);
     let owed = credits(&doc.wear);
     let lines = credit_lines(owed.iter().copied());
     let settings = serde_json::to_value(doc).map_err(|e| e.to_string())?;
@@ -410,6 +425,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Its eyes shut in the file as in the tab, also with few triangles, and its bones have the
+    /// same path whatever the file is called.
+    #[test]
+    fn the_file_can_blink() {
+        let dir = std::env::temp_dir().join(format!("wundur-human-blink-{}", std::process::id()));
+        let doc = CharacterDoc::default();
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        for (name, triangles) in [("Ada.glb", None), ("Another name.glb", Some(9_000))] {
+            let to = dir.join(name);
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles, texture: 64, clips: vec![], fit: true }).unwrap();
+            let m = wundur_render::gltf::load(&to).unwrap();
+            assert!(m.roots.iter().all(|r| m.nodes[*r].name == SKELETON) && m.roots.len() == 1);
+            let prim = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
+            for n in ["Body", "Lashes"] {
+                let s = &prim(n).shapes;
+                assert!(s.len() == 1 && s[0].name == crate::BLINK && s[0].normals.is_some(), "{n}");
+                assert!(s[0].positions.iter().any(|d| d.length() > 0.004), "{n}");
+            }
+            assert!(prim("Eyes").shapes.is_empty() && prim("Brows").shapes.is_empty());
+            let seen = |much| crate::blink::tests::seen(prim("Body"), prim("Eyes"), much);
+            assert!(seen(0.0) > 50, "{name}: {}", seen(0.0));
+            assert_eq!(seen(1.0), 0, "{name}");
+            // At rest none of it is on.
+            let bytes = std::fs::read(&to).unwrap();
+            let long = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + long]).unwrap();
+            let body = json["meshes"].as_array().unwrap().iter().find(|m| m["name"] == "Body").unwrap();
+            assert!(body["weights"] == serde_json::json!([0.0]) && body["extras"]["targetNames"] == serde_json::json!(["Blink"]));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What a game plays is what the tab shows: a clip made to fit a wide body, its hands kept
     /// out of the thighs, and not the clip as it came.
     #[test]
@@ -426,7 +474,7 @@ mod tests {
         let (time, side) = (time_side.0, time_side.1);
         let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit };
         let motion = crate::contact::Motion::default();
-        let (on, off) = (model(&mut human, "a", &clips, Some(&motion), &o(true)), model(&mut human, "a", &clips, None, &o(false)));
+        let (on, off) = (model(&mut human, &clips, Some(&motion), &o(true)), model(&mut human, &clips, None, &o(false)));
         let hand = ["mixamorig:LeftHand", "mixamorig:RightHand"][side];
         let at = |m: &Model| wundur_render::pose::world_at(m, 0, time)[m.node(hand).unwrap()].w_axis.truncate();
         let live = |w: crate::contact::World| w[human.joint(hand).unwrap()].0;
