@@ -14,6 +14,7 @@
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
 
 mod blink;
+pub mod mouth;
 pub mod body;
 mod brows;
 pub mod clips;

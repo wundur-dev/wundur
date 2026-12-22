@@ -282,23 +282,16 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
     Ok(out)
 }
 
-/// Which places another of its shapes moves far. How much of a mesh may go is told from how it
-/// rests, and a lid that is right when open may then not close.
-fn moved(p: &Prim) -> Vec<bool> {
-    const FAR: f32 = 0.0015;
-    (0..p.positions.len()).map(|i| p.shapes.iter().any(|s| s.positions[i].length() > FAR)).collect()
-}
-
-/// How many of its triangles [`simplify`] leaves as they are, whatever it is asked for.
-pub fn held(p: &Prim) -> usize {
-    let moved = moved(p);
-    p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| moved[*i as usize])).count()
+/// How many of its triangles [`simplify`] leaves as they are when these places are held.
+pub fn held(p: &Prim, held: &[bool]) -> usize {
+    p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| held[*i as usize])).count()
 }
 
 /// Bring `p` down to about `triangles`, keeping its outline, its creases and where its picture
 /// lies. Small loose pieces go too, with `prune`; without it, it may stop short when nothing
-/// more can go. What another of its shapes moves far stays whole ([`held`]).
-pub fn simplify(p: &mut Prim, triangles: usize, prune: bool) {
+/// more can go. The places that are `held` stay (none, if it is empty): how
+/// much may go is told from how it rests, and a lid that is right when open may then not close.
+pub fn simplify(p: &mut Prim, triangles: usize, prune: bool, held: &[bool]) {
     if p.indices.len() / 3 <= triangles {
         return;
     }
@@ -311,7 +304,7 @@ pub fn simplify(p: &mut Prim, triangles: usize, prune: bool) {
     }
     let bytes: Vec<u8> = pos.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
     let Ok(verts) = meshopt::VertexDataAdapter::new(&bytes, 12, 0) else { return };
-    let held = moved(p);
+    let held = if held.is_empty() { vec![false; n] } else { held.to_vec() };
     p.indices = meshopt::simplify_with_attributes_and_locks(&p.indices, &verts, &about, &[0.5, 0.5, 0.5, 1.0, 1.0], 20, &held, triangles * 3, 1.0, if prune { meshopt::SimplifyOptions::Prune } else { meshopt::SimplifyOptions::None }, None);
 }
 

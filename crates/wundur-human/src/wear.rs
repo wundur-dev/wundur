@@ -896,6 +896,7 @@ impl Piece {
             // In its picture.
             _ if self.finish.is_some() => 1.0,
             "eyes" => 0.12,
+            crate::mouth::SLOT => 1.0,
             // Solid locks show their shape better less glossy.
             "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
@@ -941,13 +942,14 @@ impl Piece {
             name: self.item.id.clone(),
             base: (tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)) * self.room().powf(2.2)).with_w(1.0),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
-            mr_tex: self.finish.map(|_| TexRef { image: Some(image + 2), ..tex.clone() }),
+            mr_tex: (self.finish.is_some() || self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
+            occlusion_tex: (self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 => Alpha::Soft(0.995),
-                "eyes" => Alpha::Opaque,
+                "eyes" | crate::mouth::SLOT => Alpha::Opaque,
                 _ if self.item.is_made() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
             },
@@ -1015,6 +1017,9 @@ impl Piece {
     }
 
     pub(crate) fn picture(&self) -> Texture {
+        if self.slot() == crate::mouth::SLOT {
+            return crate::mouth::picture();
+        }
         if self.item.is_undercut() && self.styled.hair.apart > 0.0 {
             return Texture::new(crate::locks::picture(&self.styled.hair));
         }
@@ -1448,14 +1453,24 @@ fn on_head(points: &[Vec3]) -> Vec<Place> {
     })
 }
 
-/// Everything in `wear` there is, in the order it is drawn.
+/// The teeth and the tongue, which everyone has.
+fn mouth() -> Piece {
+    let m = crate::mouth::Mouth::get();
+    static ITEM: OnceLock<Item> = OnceLock::new();
+    let item = ITEM.get_or_init(|| Item { slot: crate::mouth::SLOT.into(), id: "teeth_tongue".into(), name: "Teeth and tongue".into(), author: "MakeHuman team".into(), licence: "CC0".into(), source: String::new(), after: None, scale: m.scale, places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 });
+    let places = m.places.iter().map(|(on, shares, off)| Place { on: *on, shares: *shares, off: *off }).collect();
+    let (verts, uv) = m.verts.iter().copied().unzip();
+    Piece { item, places, verts, uv, indices: m.indices.clone(), group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0 }
+}
+
+/// Everything in `wear` there is, in the order it is drawn, and the teeth and the tongue last.
 pub(crate) fn pieces(wear: &Wear, to: &Styled) -> Vec<Piece> {
     // What goes under the clothes is in the skin's picture.
     wear.all().filter(|w| !is_under(w.slot)).filter_map(|w| {
         let mut p = Piece::styled(item(w.slot, &w.id)?, w.color, w.fit, to);
         (p.cut, p.finish) = (w.cut, w.finish);
         Some(p)
-    }).collect()
+    }).chain([mouth()]).collect()
 }
 
 #[cfg(test)]
@@ -1624,7 +1639,8 @@ mod tests {
                 h.dress(&Wear::none().with(&i.slot, &i.id));
                 let prims = &h.model.meshes[0].prims;
                 let n = if i.slot == "eyes" { 1 } else { 2 };
-                assert_eq!(prims.len(), n + 1, "{}", i.id);
+                // The mouth comes last.
+                assert_eq!(prims.len(), n + 2, "{}", i.id);
                 let top = h.height();
                 let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {

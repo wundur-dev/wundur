@@ -97,6 +97,7 @@ Stop when two rounds in a row bring no visible gain, or when all that is left is
 
 - **Moving:** `character_view` with `animation` "Walk", then "Sitting", and one the game needs. Look at elbows, hips, hems, and hair against the shoulders. Hair and skirts don't swing, and long skirts tear in a wide stride: if it shows, try a shorter or looser fit, or other hair, and tell them what is left.
 - **Shut eyes:** `character_view` with `eyes_shut` 1 and views of the face, if the game has it blink: the file has a morph target `Blink` on Body and Lashes (0 open, 1 shut), made from this face.
+- **Speech:** `character_view` with `mouth` "jawOpen", then "PP", "aa", "O", and views of the face, if they talk in the game: the file has these shapes on Body and Mouth (teeth and tongue). For someone never seen talking up close, export with `speech` false, which is lighter.
 - **Export**, when they want the file: `character_export`, with the animations they need.
 - **Credits:** items marked "must credit" oblige the game to name their makers. Give the person the list; the export also writes it to a `.credits.txt` beside the model.
 

@@ -26,6 +26,9 @@ pub struct Options {
     /// Each animation made to fit this body and what it wears, as the live view shows it:
     /// hands kept out of the body and clothes, feet on the floor. Otherwise as it came.
     pub fit: bool,
+    /// With teeth, a tongue and the shapes of speaking ([`crate::mouth`]); the blink is always
+    /// there. Without them a file is some 4 MB smaller.
+    pub speech: bool,
 }
 
 /// What was written.
@@ -46,17 +49,25 @@ const FPS: f32 = 30.0;
 pub const SKELETON: &str = "Skeleton";
 
 /// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
-/// another shape (`Blink`), at rest not taken on at all.
+/// another shape (`Blink`), and its skin, teeth and tongue the shapes of speaking
+/// ([`crate::mouth::SOUNDS`]), at rest not taken on at all.
 /// `motion` is what is decided about fitting each animation; with none, they go as they came.
 pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Options) -> Model {
     human.paint();
     human.learn_blink();
+    if o.speech {
+        human.learn_speech();
+    }
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
-    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, SLOTS.iter().find(|x| x.0 == s).map_or(s, |x| x.1)))).collect();
+    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, SLOTS.iter().find(|x| x.0 == s).map_or("Mouth", |x| x.1)))).filter(|n| o.speech || n.0 != crate::mouth::SLOT).collect();
     // Not the outline: an engine draws its own, as wide on the screen from near and far.
     let things = names.len();
     let mut prims = from.meshes[0].prims[..things].to_vec();
+    if !o.speech {
+        // As the live view may have looked at it speaking.
+        prims.iter_mut().for_each(|p| p.shapes.retain(|s| s.name == crate::BLINK));
+    }
     // Which of its triangles go is settled in the body's own layout, where nothing is stretched.
     let own = crate::data::Body::get().uv[..prims[0].positions.len()].to_vec();
     let laid = prims[0].uv0.replace(own);
@@ -64,7 +75,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
     // So do clothes made of few triangles already: with fewer, skin comes through them.
     let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
-    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes") || few.contains(&slot);
+    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT) || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
@@ -72,17 +83,28 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed) {
             one_sided(p);
         }
+        // Little is seen of the teeth, but with fewer than this they are fangs.
+        if o.speech && let Some(teeth) = prims.last_mut() {
+            glb::simplify(teeth, (most / 20).max(1000), true, &[]);
+        }
+        // The lids and the lips stay whole, to shut and to speak: all make way for them, not the
+        // rest of the face alone.
+        let mut whole: Vec<bool> = prims[0].shapes.iter().find(|s| s.name == crate::BLINK).map_or_else(Vec::new, |s| s.positions.iter().map(|d| d.length() > 0.0015).collect());
+        whole.resize(prims[0].positions.len(), false);
+        if o.speech {
+            crate::mouth::lips(crate::data::Body::get(), &human.skin_places()).into_iter().zip(&mut whole).for_each(|(l, w)| *w |= l);
+        }
         // Hair first: it is loose locks, all of which must stay, so it may not come down as far
         // as its share. The rest share what it leaves.
         for hair in [true, false] {
             let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
             let count = |of: bool| prims.iter().zip(&names).filter(|x| cut(x.1.0) == of).map(|x| x.0.indices.len() / 3).sum::<usize>();
-            // The lids stay whole, to shut: all make way for them, not the rest of the face alone.
-            let lids = glb::held(&prims[0]);
+            let lids = glb::held(&prims[0], &whole);
             let k = most.saturating_sub(count(false) + lids) as f32 / count(true).saturating_sub(lids).max(1) as f32;
             for (p, (slot, _)) in prims.iter_mut().zip(&names).filter(|x| cut(x.1.0) && (x.1.0 == "hair") == hair) {
-                let (n, held) = (p.indices.len() / 3, glb::held(p));
-                glb::simplify(p, (((n - held) as f32 * k) as usize + held).max(50), *slot != "hair");
+                let held: &[bool] = if *slot == "body" { &whole } else { &[] };
+                let (n, kept) = (p.indices.len() / 3, if held.is_empty() { 0 } else { lids });
+                glb::simplify(p, (((n - kept) as f32 * k) as usize + kept).max(50), *slot != "hair", held);
             }
         }
     }
@@ -370,7 +392,7 @@ mod tests {
         let clips = Clips::built_in();
         let walk = clips.list().iter().position(|c| c.0 == "Walk").unwrap();
         let to = dir.join("Ada.glb");
-        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true }).unwrap();
+        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true, speech: true }).unwrap();
         assert!(ours(&to) && !ours(&dir.join("none.glb")));
         assert_eq!(full.meshes.iter().map(|m| m.1).sum::<usize>(), human.triangles());
 
@@ -418,30 +440,31 @@ mod tests {
         let low = m.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.positions).map(|p| p.y).fold(f32::MAX, f32::min);
         assert!(low.abs() < 1e-3, "{low}");
 
-        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true }).unwrap();
+        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true, speech: true }).unwrap();
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Its eyes shut in the file as in the tab, also with few triangles, and its bones have the
-    /// same path whatever the file is called.
+    /// Its eyes shut and its mouth speaks in the file as in the tab, also with few triangles, and
+    /// its bones have the same path whatever the file is called. Without speech there is none of it.
     #[test]
-    fn the_file_can_blink() {
+    fn the_file_can_blink_and_speak() {
         let dir = std::env::temp_dir().join(format!("wundur-human-blink-{}", std::process::id()));
         let doc = CharacterDoc::default();
         let mut human = Human::new(doc.settings);
         human.dress(&doc.wear);
-        for (name, triangles) in [("Ada.glb", None), ("Another name.glb", Some(9_000))] {
+        let sounds = crate::mouth::SOUNDS.map(|s| s.0);
+        for (name, triangles, speech) in [("Ada.glb", None, true), ("Another name.glb", Some(9_000), true), ("Quiet.glb", Some(9_000), false)] {
             let to = dir.join(name);
-            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles, texture: 64, clips: vec![], fit: true }).unwrap();
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles, texture: 64, clips: vec![], fit: true, speech }).unwrap();
             let m = wundur_render::gltf::load(&to).unwrap();
             assert!(m.roots.iter().all(|r| m.nodes[*r].name == SKELETON) && m.roots.len() == 1);
             let prim = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
             for n in ["Body", "Lashes"] {
                 let s = &prim(n).shapes;
-                assert!(s.len() == 1 && s[0].name == crate::BLINK && s[0].normals.is_some(), "{n}");
+                assert!(s.len() == if speech && n == "Body" { 16 } else { 1 } && s[0].name == crate::BLINK && s[0].normals.is_some(), "{n}");
                 assert!(s[0].positions.iter().any(|d| d.length() > 0.004), "{n}");
             }
             assert!(prim("Eyes").shapes.is_empty() && prim("Brows").shapes.is_empty());
@@ -453,7 +476,15 @@ mod tests {
             let long = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
             let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + long]).unwrap();
             let body = json["meshes"].as_array().unwrap().iter().find(|m| m["name"] == "Body").unwrap();
-            assert!(body["weights"] == serde_json::json!([0.0]) && body["extras"]["targetNames"] == serde_json::json!(["Blink"]));
+            let names: Vec<&str> = [crate::BLINK].into_iter().chain(sounds.into_iter().filter(|_| speech)).collect();
+            assert!(body["weights"] == serde_json::json!(vec![0.0; names.len()]) && body["extras"]["targetNames"] == serde_json::json!(names));
+            assert_eq!(m.node("Mouth").is_some(), speech);
+            if speech {
+                let inside = prim("Mouth");
+                assert!(inside.shapes.iter().map(|s| s.name.as_str()).eq(sounds) && inside.indices.len() / 3 > 900);
+                let open = prim("Body").shapes.iter().find(|s| s.name == crate::mouth::OPEN).unwrap();
+                assert!(open.positions.iter().any(|d| d.y < -0.015), "{name}");
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -472,7 +503,7 @@ mod tests {
         // When a hand was moved most.
         let time_side = fitted.moments.iter().flat_map(|m| [0, 1].map(|s| (m.time, s, m.hands[s].moved))).fold((0.0, 0, 0.0), |a, b| if b.2 > a.2 { b } else { a });
         let (time, side) = (time_side.0, time_side.1);
-        let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit };
+        let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit, speech: true };
         let motion = crate::contact::Motion::default();
         let (on, off) = (model(&mut human, &clips, Some(&motion), &o(true)), model(&mut human, &clips, None, &o(false)));
         let hand = ["mixamorig:LeftHand", "mixamorig:RightHand"][side];

@@ -21,6 +21,7 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
+use wundur_human::mouth;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
@@ -78,6 +79,8 @@ struct Frame {
     clip: Option<(usize, f32)>,
     /// How far the eyes are shut, to look at the blink.
     shut: f32,
+    /// What the mouth says, to look at the shapes for speech.
+    say: Vec<(&'static str, f32)>,
     /// What is decided about that clip; None: shown as it came, not made to fit the body.
     rules: Option<ClipRules>,
     /// None: frame the whole body.
@@ -289,6 +292,12 @@ pub struct CharacterView {
     /// the character.
     shut: f32,
     shutting: Entity<SliderState>,
+    /// How far the mouth is open in the picture, looked at in the same way.
+    open: f32,
+    opening: Entity<SliderState>,
+    /// How far into the made-up sentence it speaks, while it does (seconds).
+    talk: Option<f32>,
+    talker: Option<Task<()>>,
     /// Animations are made to fit the body (off: shown as they came, to compare).
     fit: bool,
     /// The last frame's.
@@ -382,6 +391,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         let wrong = human.tattoo(&f.tattoos, &f.dir);
         human.paint();
         human.shut_eyes(f.shut);
+        human.say(&f.say);
         let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
         let fitted = clip.zip(f.rules.as_ref()).map(|((c, i, _), rules)| kept.fit(human, &f, c, i, rules));
         let scene = match (clip, &fitted) {
@@ -518,6 +528,11 @@ impl CharacterView {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
             v.shut_eyes(x.end(), cx);
         }));
+        let opening = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.));
+        subs.push(cx.subscribe_in(&opening, window, |v, _, ev: &SliderEvent, _, cx| {
+            let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
+            v.open_mouth(x.end(), cx);
+        }));
         let matching = matching::State::new(&mut subs, window, cx);
         let inking = inking::State::new(&mut subs, window, cx);
         let (ask, asks) = mpsc::channel();
@@ -565,6 +580,10 @@ impl CharacterView {
             scrub,
             shut: 0.0,
             shutting,
+            open: 0.0,
+            opening,
+            talk: None,
+            talker: None,
             fit: true,
             motion: None,
             grip: None,
@@ -858,7 +877,7 @@ impl CharacterView {
             human.dress(&doc.wear);
             human.tattoo(&doc.tattoos, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true }).map(|e| (to, e))
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;
@@ -1041,12 +1060,54 @@ impl CharacterView {
         cx.notify();
     }
 
+    /// Opens the mouth by hand, which ends the talking.
+    fn open_mouth(&mut self, much: f32, cx: &mut Context<Self>) {
+        (self.open, self.talk, self.talker) = (much.clamp(0.0, 1.0), None, None);
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// Has them speak a made-up sentence, over and over, or stop. An animation may play meanwhile.
+    fn set_talk(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.talk = on.then_some(0.0);
+        self.talker = on.then(|| {
+            let mut last = Instant::now();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(16)).await;
+                    let dt = last.elapsed().as_secs_f32();
+                    last = Instant::now();
+                    let go = this.update(cx, |v, cx| {
+                        let Some(t) = &mut v.talk else { return false };
+                        *t = (*t + dt).rem_euclid(mouth::SENTENCE);
+                        v.request(cx);
+                        true
+                    });
+                    if !go.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+        });
+        self.request(cx);
+        cx.notify();
+    }
+
+    /// The shapes the mouth has on in the picture.
+    fn saying(&self) -> Vec<(&'static str, f32)> {
+        match self.talk {
+            Some(t) => mouth::speaking(t),
+            None if self.open > 0.0 => vec![(mouth::OPEN, self.open)],
+            None => vec![],
+        }
+    }
+
     fn request(&mut self, _: &mut Context<Self>) {
         let (width, height) = self.size;
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, say: self.saying(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
@@ -1148,7 +1209,7 @@ impl CharacterView {
     /// What the person is looking at.
     pub fn panel_view(&self) -> Seen {
         let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
-        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, shut: self.shut, fit: self.fit, look: self.look, size: self.size }
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, shut: self.shut, say: self.saying(), fit: self.fit, look: self.look, size: self.size }
     }
 
     pub fn agent_saw(&self) -> Option<&CharacterDoc> {
@@ -1265,6 +1326,12 @@ impl CharacterView {
                 self.shutting.update(cx, |s, cx| s.set_value(much, window, cx));
                 self.shut_eyes(much, cx);
             }
+            "open" => {
+                let Ok(much) = arg.parse::<f32>() else { return format!("no number in {arg}") };
+                self.opening.update(cx, |s, cx| s.set_value(much, window, cx));
+                self.open_mouth(much, cx);
+            }
+            "talk" => self.set_talk(arg != "off", cx),
             "neck" => match Neck::parse(arg) {
                 Some(n) => self.neck(n, window, cx),
                 None => return format!("no neck {arg}"),
@@ -1489,6 +1556,16 @@ impl CharacterView {
                         .on_click(cx.listener(|v, _, _, cx| v.set_fit(!v.fit, cx))),
                 );
         }
+        let talking = self.talk.is_some();
+        left = left.child(
+            Button::new("cv-talk")
+                .ghost()
+                .xsmall()
+                .label("Talk")
+                .selected(talking)
+                .tooltip(if talking { "Stop talking" } else { "Speaks a made-up sentence, without sound, to look at the shapes for speech an export has" })
+                .on_click(cx.listener(move |v, _, _, cx| v.set_talk(!talking, cx))),
+        );
         let (look, me) = (self.look, cx.entity().downgrade());
         let light = Button::new("cv-light").ghost().xsmall().label(look.light.label()).dropdown_caret(true).tooltip("The light on them").dropdown_menu(move |mut menu, _, _| {
             let pick = |to: Look| {
@@ -1794,8 +1871,8 @@ impl CharacterView {
     /// A group of sliders in a tab.
     fn section_rows(&self, sec: &'static Section, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let limits = limited(&self.doc.settings);
-        let eyes = sec.title == "Eyes";
-        if !self.group(sec.title, sec.sliders.len() + 2 * usize::from(eyes), sec.sliders, rows, cx) {
+        let (eyes, lips) = (sec.title == "Eyes", sec.title == "Mouth");
+        if !self.group(sec.title, sec.sliders.len() + 2 * usize::from(eyes) + usize::from(lips), sec.sliders, rows, cx) {
             return;
         }
         let of = |id: &&str| wundur_human::doc::slider(id);
@@ -1811,6 +1888,11 @@ impl CharacterView {
         if eyes {
             let note = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground).child("Only to look at the blink an export has. Not saved.");
             rows.push(self.slider_row("Eyes shut", &self.shutting, format!("{:.2}", self.shut), false, cx).child(note).into_any_element());
+        }
+        if lips {
+            let note = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground).child("Only to look at the mouth an export has. Talk, above the picture, has them speak. Not saved.");
+            let row = self.slider_row("Mouth open", &self.opening, format!("{:.2}", self.open), false, cx);
+            rows.push(row.child(note).into_any_element());
         }
     }
 
@@ -2510,7 +2592,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), shut: 1.0, rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), shut: 1.0, say: vec![("viseme_aa", 1.0)], rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2530,7 +2612,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
         let (w, h) = (90, 120);
-        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, shut: 0.0, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, shut: 0.0, say: vec![], rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
         let thread = std::thread::spawn(move || draw(asks, answer));
         ask.send(frame(HOME)).unwrap();
         let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };
@@ -2584,6 +2666,15 @@ mod tests {
         // Shut eyes are only looked at: nothing to undo or save.
         run(&v, "shut 1", cx);
         cx.update(|cx| assert_eq!((v.read(cx).shut, v.read(cx).undo.len()), (1.0, 2)));
+        // So is speaking, which opening the mouth by hand ends.
+        run(&v, "talk", cx);
+        cx.update(|cx| assert!(v.read(cx).talk.is_some() && v.read(cx).talker.is_some()));
+        run(&v, "open 0.5", cx);
+        cx.update(|cx| {
+            let v = v.read(cx);
+            assert!(v.talk.is_none() && v.talker.is_none() && v.undo.len() == 2);
+            assert_eq!(v.panel_view().say, [("jawOpen", 0.5)]);
+        });
         run(&v, "save", cx);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("shut"));
         let saved = CharacterDoc::read(&path).unwrap().settings;

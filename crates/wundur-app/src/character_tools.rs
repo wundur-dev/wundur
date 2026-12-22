@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, EntityId, Global, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
+use wundur_human::mouth;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::doc::Picture;
@@ -166,7 +167,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true) })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true) })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
@@ -217,6 +218,8 @@ pub struct Panel {
     pub clip: Option<(String, f32)>,
     /// How far the eyes are shut in it.
     pub shut: f32,
+    /// What its mouth is saying.
+    pub say: Vec<(&'static str, f32)>,
     /// Whether animations are shown made to fit the body.
     pub fit: bool,
     pub look: Look,
@@ -233,6 +236,18 @@ fn flag(args: &Value, key: &str) -> Option<bool> {
 
 fn number(v: &Value) -> Option<f32> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).map(|x| x as f32).filter(|x| x.is_finite())
+}
+
+/// The mouth's shapes a call names, each with how far when that isn't all the way: "aa",
+/// "jawOpen 0.4, viseme_O 0.5".
+fn said_by(list: &str) -> Result<Vec<(&'static str, f32)>, String> {
+    list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|one| {
+        let (name, much) = one.split_once(char::is_whitespace).unwrap_or((one, "1"));
+        let name = name.strip_prefix("viseme_").unwrap_or(name);
+        let known = mouth::SOUNDS.iter().find(|s| s.0.strip_prefix("viseme_").unwrap_or(s.0).eq_ignore_ascii_case(name));
+        let much = much.trim().parse::<f32>().ok().filter(|k| (0.0..=1.0).contains(k));
+        known.map(|s| s.0).zip(much).ok_or_else(|| format!("{one:?} is no shape of the mouth. Name one, with how far from 0 to 1 after it if not all the way: {}.", mouth::SOUNDS.map(|s| format!("{} ({})", s.0, s.1)).join(", ")))
+    }).collect()
 }
 
 /// An object, or one written out as text (some agents send those).
@@ -1015,6 +1030,13 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     if shut > 0.0 {
         out.push_str(&format!("Eyes shut {}, as the export's Blink shape does.\n", value(shut)));
     }
+    let theirs = panel.as_ref().map(|p| p.say.clone()).filter(|_| shots.contains(&Shot::Panel));
+    let say = text(args, "mouth").map(said_by).transpose()?.or(theirs).unwrap_or_default();
+    human.say(&say);
+    if !say.is_empty() {
+        let shapes = say.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ");
+        out.push_str(&format!("The mouth at {shapes}, as the export's shapes of those names do.\n"));
+    }
     // The animation the call names, or for the person's own view the one in their tab.
     let mut posed = None;
     let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
@@ -1551,9 +1573,12 @@ mod tests {
         assert!(text.contains("ada.character.json: 1.") && text.contains("waist (drawn at") && text.contains("janexx") && text.contains("CC BY"), "{text}");
         assert_eq!(image::image_dimensions(pic.unwrap()).unwrap(), (4 * 204, 512));
         assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
-        let panel = Panel { orbit: None, face: false, clip: None, shut: 0.0, fit: true, look: Look::default(), size: (800, 400) };
+        let panel = Panel { orbit: None, face: false, clip: None, shut: 0.0, say: vec![], fit: true, look: Look::default(), size: (800, 400) };
         assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
         assert!(finish(&cwd, &json!({ "animation": "walk", "views": "front", "size": 256 }), true, job(None)).unwrap().0.contains("Posed as in Walk at"));
+        let speaks = |how: &str| finish(&cwd, &json!({ "mouth": how, "views": "face", "size": 256 }), true, job(None));
+        assert!(speaks("aa 0.5, jawopen").unwrap().0.contains("viseme_aa 0.5, jawOpen 1"));
+        assert!(speaks("aa 2").is_err() && speaks("quack").unwrap_err().contains("viseme_PP (p, b, m)"));
         assert!(finish(&cwd, &json!({ "animation": "cartwheel" }), true, job(None)).unwrap_err().contains("Crouch walk"));
         assert_eq!(finish(&cwd, &json!({ "views": "none" }), true, job(None)).unwrap().1, None);
         let _ = std::fs::remove_dir_all(&cwd);

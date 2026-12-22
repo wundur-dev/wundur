@@ -368,7 +368,8 @@ mod tests {
         h.paint();
         let m = &h.model.materials;
         std::array::from_fn(|i| {
-            let m = &m[m.len() - 2 + i];
+            // The mouth comes last.
+            let m = &m[m.len() - 3 + i];
             [&m.base_tex, &m.normal_tex, &m.mr_tex].map(|t| h.model.images[t.as_ref().unwrap().image.unwrap()].as_ref().unwrap().levels[3].2.clone())
         })
     }
@@ -415,7 +416,7 @@ mod tests {
         let ids = |h: &mut Human, w: &Wear| {
             h.dress(w);
             h.paint();
-            h.model.images[h.model.images.len() - 3..].iter().map(|t| t.as_ref().unwrap().id()).collect::<Vec<_>>()
+            h.model.images[h.model.images.len() - 6..].iter().take(3).map(|t| t.as_ref().unwrap().id()).collect::<Vec<_>>()
         };
         let first = ids(&mut h, &wear);
         assert_eq!(ids(&mut h, &wear), first);
