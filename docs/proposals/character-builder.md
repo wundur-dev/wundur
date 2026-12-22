@@ -172,6 +172,17 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   it as bright as the rest.
 - `neckline_height` ("Neckline shape lower / higher") moves that shape down or up, no deeper; 0 is where it
   has always been. It does nothing with `neckline_shape` at 0 or without a top.
+- `eye_ring`, `iris_light`, `lid_shadow` and `eye_light` (with `eye_light_size` and `eye_light_side`)
+  are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
+  upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
+  one across from it. In a game they show under any light, and move with the eye.
+- `brow_taper` thins both ends of any brows. `brow_hairs` draws Wundur's own (`base_brows`) as hair
+  strokes instead of one solid shape; the others are hairs already.
+
+Added 2026-12-22, for variations (another outfit for another scene): Clone, in the tab's toolbar,
+writes what is seen, saved or not, to a file beside it named -1, -2 and so on, and opens it with
+its name ready to be typed over. "Save as…" goes on in a file of another name; the first stays as
+it was last saved. A character renamed in the file list keeps its open tab.
 - `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
   clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another

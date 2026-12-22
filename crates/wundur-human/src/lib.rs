@@ -24,6 +24,7 @@ pub mod contact;
 pub mod data;
 pub mod doc;
 pub mod export;
+mod eyes;
 pub mod fabric;
 mod drape;
 mod grown;
