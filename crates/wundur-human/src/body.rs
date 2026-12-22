@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use wundur_render::glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef, Texture};
+use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Shape, Skin, TexRef, Texture};
 use wundur_render::pose::{Scene, Trs, pose_shaped};
 
 use crate::sheet;
@@ -338,10 +338,13 @@ pub struct Human {
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     rest: Vec<Rest>,
-    /// How far its eyes are shut as it is posed, which is no part of its settings; and whether
-    /// the shape for that is known for this face.
-    shut: f32,
+    /// How far it has each of its face's other shapes on as it is posed, which is no part of its
+    /// settings; and whether the blink, and those of speaking, are known for this face.
+    face: Vec<(&'static str, f32)>,
     blinks: bool,
+    speaks: bool,
+    /// Whether its teeth rest out of sight, as its lips are a little apart.
+    tucked_teeth: bool,
     /// How deep the skin goes in in a neckline (metres).
     dip: f32,
     skins: Option<Skins>,
@@ -438,7 +441,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], dip: 0.0, shut: 0.0, blinks: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -502,7 +505,7 @@ impl Human {
                 self.model.meshes[0].prims.push(p.prim(own + i));
                 // Wundur's own are painted when they are to be drawn.
                 let made = p.finish.is_none();
-                self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), None]);
+                self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (p.slot() == crate::mouth::SLOT).then(crate::mouth::touch)]);
                 if p.slot() == "eyes" {
                     self.eyes = (p.eyes(), vec![]);
                 }
@@ -559,7 +562,7 @@ impl Human {
     fn soften(&mut self) {
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
-        for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() != "eyes") {
+        for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| !matches!(x.1.slot(), "eyes" | crate::mouth::SLOT)) {
             (m.base, m.alpha) = p.now();
             m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
             if let Some(t) = &mut m.normal_tex {
@@ -579,7 +582,7 @@ impl Human {
         if wide <= 0.0 {
             return;
         }
-        let small = |p: &Piece| matches!(p.slot(), "eyes" | "brows" | "lashes");
+        let small = |p: &Piece| matches!(p.slot(), "eyes" | "brows" | "lashes" | crate::mouth::SLOT);
         let ink = crate::paint::INK.map(|c| (c / 255.0).powf(2.2));
         self.model.materials.push(Material { name: "outline".into(), base: Vec4::new(ink[0], ink[1], ink[2], 1.0), roughness: 1.0, unlit: true, ..Default::default() });
         let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !small(&self.worn[i - OWN]))).collect();
@@ -728,6 +731,12 @@ impl Human {
                 if let Some(t) = &mut tuck {
                     t.rim = Rim::of(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| prim.positions[i as usize])));
                     t.deep = if p.sewn.is_some() { 0.04 } else { 0.02 };
+                }
+            }
+            if p.slot() == crate::mouth::SLOT {
+                self.tucked_teeth = crate::mouth::parted(self.body, &self.bare);
+                if self.tucked_teeth {
+                    crate::mouth::tuck(&mut prim.positions, crate::mouth::size(self.body, &self.bare).y);
                 }
             }
             if p.slot() == "eyes" {
@@ -896,7 +905,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 6]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| p.1.slot() != "eyes" && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
             made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
@@ -1145,7 +1154,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     fn reshape(&mut self) {
         let body = self.body;
-        self.blinks = false;
+        (self.blinks, self.speaks) = (false, false);
         self.model.meshes[0].prims.iter_mut().for_each(|p| p.shapes.clear());
         let used = limited(&self.settings).settings;
         let mut pos = blend(body, &asked(&used));
@@ -1266,9 +1275,71 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     /// Pose it with its eyes this far shut (0 to 1), until told otherwise. Its resting face, and
     /// what is written of it, stay as they are.
     pub fn shut_eyes(&mut self, much: f32) {
-        self.shut = much.clamp(0.0, 1.0);
-        if self.shut > 0.0 {
+        self.face.retain(|f| f.0 != crate::blink::NAME);
+        self.wear_face(&[(crate::blink::NAME, much)]);
+    }
+
+    /// Pose it with its mouth in these of [`mouth::SOUNDS`](crate::mouth::SOUNDS), each that far
+    /// (0 to 1), until told otherwise.
+    pub fn say(&mut self, sounds: &[(&'static str, f32)]) {
+        self.face.retain(|f| f.0 == crate::blink::NAME);
+        self.wear_face(sounds);
+    }
+
+    fn wear_face(&mut self, on: &[(&'static str, f32)]) {
+        self.face.extend(on.iter().map(|(n, k)| (*n, k.clamp(0.0, 1.0))).filter(|f| f.1 > 0.0));
+        if self.face.iter().any(|f| f.0 == crate::blink::NAME) {
             self.learn_blink();
+        }
+        if self.face.iter().any(|f| f.0 != crate::blink::NAME) {
+            self.learn_speech();
+        }
+    }
+
+    /// The body's position each of the skin's vertices is at.
+    pub(crate) fn skin_places(&self) -> Vec<usize> {
+        let body = self.body;
+        let skin = &body.parts[0];
+        let lo = body.indices[skin.start..skin.start + skin.len].iter().min().copied().unwrap_or(0) as usize;
+        (0..self.model.meshes[0].prims[0].positions.len()).map(|i| body.verts[lo + i] as usize).collect()
+    }
+
+    /// Work out the shapes its skin, its teeth and its tongue have as it speaks, for the face as
+    /// it is.
+    pub(crate) fn learn_speech(&mut self) {
+        if std::mem::replace(&mut self.speaks, true) {
+            return;
+        }
+        let body = self.body;
+        let (places, things) = (self.skin_places(), self.things());
+        let skin = &body.parts[0];
+        let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().any(|v| body.base[*v].y > 5.7)).collect();
+        let mut at = vec![Vec3::ZERO; body.base.len()];
+        let prims = &mut self.model.meshes[0].prims;
+        places.iter().zip(&prims[0].positions).for_each(|(v, p)| at[*v] = *p);
+        let was = crate::blink::normals(&at, &tris);
+        let (moves, unit) = (crate::mouth::moves(body, &self.bare), crate::mouth::size(body, &self.bare).y);
+        let rest = prims[0].normals.clone().unwrap_or_default();
+        let faces: Vec<Shape> = std::thread::scope(|s| {
+            let (at, was, tris, places, rest) = (&at, &was, &tris, &places, &rest);
+            let all: Vec<_> = moves.iter().map(|(name, by)| s.spawn(move || {
+                let to: Vec<Vec3> = at.iter().zip(by).map(|(p, d)| *p + *d).collect();
+                let is = crate::blink::normals(&to, tris);
+                let turned = places.iter().zip(rest).map(|(v, n)| if was[*v] == is[*v] { Vec3::ZERO } else { (*n + is[*v] - was[*v]).normalize_or(*n) - *n }).collect();
+                Shape { name: name.to_string(), positions: places.iter().map(|v| by[*v]).collect(), normals: Some(turned) }
+            })).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        if let Some(p) = prims.get_mut(things) {
+            p.shapes.extend(faces.iter().cloned());
+        }
+        prims[0].shapes.extend(faces);
+        if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
+            // The jaw hardly turns: they keep the way they face.
+            prims[OWN + i].shapes = moves.iter().map(|(name, by)| {
+                let positions = crate::mouth::within(by, unit, self.tucked_teeth, *name == crate::mouth::PRESSED);
+                Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
+            }).collect();
         }
     }
 
@@ -1279,32 +1350,30 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         let body = self.body;
         let part = |k: usize| body.indices[body.parts[k].start..body.parts[k].start + body.parts[k].len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize));
-        let skin = &body.parts[0];
-        let lo = body.indices[skin.start..skin.start + skin.len].iter().min().copied().unwrap_or(0) as usize;
         let prims = &self.model.meshes[0].prims;
         let find = |slot: &str| self.worn.iter().position(|p| p.slot() == slot).map(|i| OWN + i);
         let eyes: Vec<[Vec3; 3]> = match find("eyes").map(|i| &prims[i]) {
             Some(e) => e.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| e.positions[i as usize])).collect(),
             None => part(1).map(|t| t.map(|v| self.bare[v])).collect(),
         };
-        let places: Vec<usize> = (0..prims[0].positions.len()).map(|i| body.verts[lo + i] as usize).collect();
+        let places = self.skin_places();
         let lashes = find("lashes");
         let Some((face, lash)) = crate::blink::shapes(&prims[0], &places, &part(0).collect::<Vec<_>>(), &eyes, lashes.map(|i| &prims[i])) else { return };
         let things = self.things();
         let prims = &mut self.model.meshes[0].prims;
         // The skin's outline, the first after everything else, goes with it.
         if let Some(p) = prims.get_mut(things) {
-            p.shapes = vec![face.clone()];
+            p.shapes.insert(0, face.clone());
         }
-        prims[0].shapes = vec![face];
+        prims[0].shapes.insert(0, face);
         if let (Some(i), Some(lash)) = (lashes, lash) {
             prims[i].shapes = vec![lash];
         }
     }
 
-    /// Its model's triangles with these nodes placed by hand, its eyes as far shut as they are.
+    /// Its model's triangles with these nodes placed by hand, and the face it has on.
     pub(crate) fn posed(&self, set: &[Option<Trs>]) -> Scene {
-        pose_shaped(&self.model, None, set, Some((crate::blink::NAME, self.shut)))
+        pose_shaped(&self.model, None, set, &self.face)
     }
 
     /// Standing at rest, or `time` seconds into one of `clips`.
@@ -1665,8 +1734,8 @@ mod tests {
         assert_eq!(h.model.materials.len(), h.model.meshes[0].prims.len());
     }
 
-    /// Drawn: the pictures are painted over, and a dark shell is round everything but the eyes
-    /// and their hair; undone, nothing of it is left.
+    /// Drawn: the pictures are painted over, and a dark shell is round everything but the eyes,
+    /// their hair and the mouth; undone, nothing of it is left.
     #[test]
     fn a_drawn_look_is_in_the_pictures_and_the_outline_and_comes_off_again() {
         let wear = Wear::default().with("top", "joepal_crude_t-shirt_female");
@@ -1682,7 +1751,7 @@ mod tests {
         let drawn = made(&mut h);
         assert!(plain.iter().zip(&drawn).filter(|(a, b)| a != b).count() >= 4);
         let prims = &h.model.meshes[0].prims;
-        assert_eq!((prims.len(), h.model.materials.len(), h.triangles()), (parts * 2 - 3, parts + 1, count));
+        assert_eq!((prims.len(), h.model.materials.len(), h.triangles()), (parts * 2 - 4, parts + 1, count));
         assert!(prims[parts..].iter().all(|p| p.material == Some(parts)));
         h.set(Settings::default());
         assert!(made(&mut h) == plain);

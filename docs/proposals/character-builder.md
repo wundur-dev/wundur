@@ -83,7 +83,7 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
   be dragged. The picture and its marks are in the character's file (`picture`).
 - The front says nothing about depth: nothing is moved forward or back by a match, except to keep
   room between the nose and the lip.
-- Not there: expressions, a blink, and a face that differs from side to side.
+- Not there: expressions, and a face that differs from side to side.
 
 ## Hair, brows and lashes
 
@@ -439,6 +439,21 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
   saved, and an export doesn't take it on.
 - With every eye slider at its end at once and an old face, hairlines of the eyeball (0.1 mm) can
   still be seen from very near, and a lid that is folded at rest shows the folds when shut.
+- Speech (`mouth.rs`, added 2026-12-22) is 15 morph targets of the body and of `Mouth`, the teeth
+  and the tongue: `jawOpen`, and the visemes lip-sync tools know, `viseme_PP`, `FF`, `TH`, `DD`,
+  `kk`, `CH`, `SS`, `nn`, `RR`, `aa`, `E`, `I`, `O` and `U`. There is no `viseme_sil`: that is the
+  resting face, all at 0. A game sets the same weights on both meshes, adding up to about 1, or
+  moves `jawOpen` alone with how loud the voice is. They come from MakeHuman's asset packs
+  visemes02 and faceunits01, the teeth and tongue from its own data, all CC0
+  (`examples/pack_mouth.rs`), made larger or smaller with this face's mouth and chin. The lids
+  don't move, so a blink goes with any of them.
+- The teeth rest out of sight on a face whose lips are a little apart, where they would show as a
+  white line. How deep in the mouth a place is is painted dark, as engines don't shade it.
+- With a triangle budget the lips are kept whole, and the teeth and tongue get a twentieth but
+  1,000 at least: with 500 the teeth are fangs. `speech: false` leaves the mesh and the shapes out,
+  for someone never seen talking up close.
+- "Talk", beside the animations, "Mouth open", in the Face tab's Mouth, and `mouth` in
+  `character_view` show it. The sentence is made up, with no sound. None of it is saved or taken on by an export.
 - Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
   through. It is a Generic rig there; Humanoid needs an FBX.
 

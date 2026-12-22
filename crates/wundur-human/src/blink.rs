@@ -65,7 +65,7 @@ fn angle(forward: f32, up: f32) -> f32 {
 }
 
 /// The angles no skin is at in the column at `x`: the widest run of them, wider than `least`.
-fn gap(skin: &[Tri], c: Vec3, x: f32, least: f32) -> Option<(f32, f32)> {
+pub(crate) fn gap(skin: &[Tri], c: Vec3, x: f32, least: f32) -> Option<(f32, f32)> {
     const SEEN: f32 = 60.0f32.to_radians();
     let mut covered: Vec<(f32, f32)> = skin
         .iter()
@@ -114,7 +114,7 @@ fn evened(v: &[f32]) -> Vec<f32> {
 }
 
 /// How far along `way` (from its middle) the eyeball's surface is.
-fn surface(ball: &[Tri], c: Vec3, way: Vec3) -> f32 {
+pub(crate) fn surface(ball: &[Tri], c: Vec3, way: Vec3) -> f32 {
     ball.iter()
         .filter_map(|[a, b, d]| {
             let (e1, e2, o) = (*b - *a, *d - *a, c - *a);
@@ -260,7 +260,7 @@ fn nearest(p: Vec3, [a, b, c]: Tri) -> (Vec3, f32) {
 }
 
 /// Which way each place faces, by the triangles round it.
-fn normals(at: &[Vec3], tris: &[[usize; 3]]) -> Vec<Vec3> {
+pub(crate) fn normals(at: &[Vec3], tris: &[[usize; 3]]) -> Vec<Vec3> {
     let mut n = vec![Vec3::ZERO; at.len()];
     for t in tris {
         let x = (at[t[1]] - at[t[0]]).cross(at[t[2]] - at[t[0]]);
