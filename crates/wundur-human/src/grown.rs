@@ -199,14 +199,16 @@ fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
     let rand = |n: u32| hash(k as u32 * 23 + n, 733);
     let az = (i as f32 * 137.507_77 + 14.0 * (rand(1) - 0.5)).rem_euclid(360.0) - 180.0;
     // Even over the head above that height, which is lower behind.
-    let low = g.low.unwrap_or(40.0) - 15.0 * smooth(105.0, 150.0, az.abs());
+    let low = g.low.unwrap_or(40.0) - 9.0 * smooth(95.0, 140.0, az.abs());
     let (low, high) = (low.max(grows(az) + 6.0).to_radians().sin(), 0.995);
     let el = (high + (low - high) * (i as f32 + 0.5) / g.n as f32).asin().to_degrees();
     let mut d = way(az, el);
     let up = 0.4 + 0.6 * smooth(20.0, 58.0, el);
     let front = smooth(58.0, 30.0, az.abs()) * smooth(64.0, 50.0, el);
-    let turn = (g.spread * (rand(2) - 0.5) * (1.0 - 0.6 * front)).to_radians();
-    let long = g.tuft * (0.7 + 0.6 * rand(3)) * (1.0 + 0.55 * front * rand(8)) * (0.6 + 0.4 * up);
+    // Those beside each other lean much the same way, so they lie in clumps.
+    let clump = (az * 0.045 + el * 0.09).sin() * 0.6 + (az * 0.021 - el * 0.13 + 2.0).sin() * 0.4;
+    let turn = (g.spread * (0.45 * clump + 0.5 * (rand(2) - 0.5)) * (1.0 - 0.6 * front) * up).to_radians();
+    let long = g.tuft * (0.55 + 1.1 * rand(3).powf(1.6)) * (1.0 + 0.25 * front * rand(8)) * (1.0 - 0.35 * front * smooth(0.55, 1.0, rand(3))) * (0.6 + 0.4 * up);
     let raise = g.raise * (0.6 + 0.8 * rand(4)) * up * (1.0 - 0.5 * front);
     let step = long / FINE as f32;
     let skull = Skull::get();
@@ -391,7 +393,12 @@ pub(crate) fn made(s: &Style) -> Made {
             let p = line_at(i as f32, k);
             // As wide as it is to the next ones.
             let sides = [line_at(i as f32 - 0.5, k), line_at(i as f32 + 0.5, k)];
-            let own = 0.88 + 0.24 * hash(k as u32, 55 + j as u32);
+            let own = if g.tuft > 0.0 {
+                // The longer the broader, and small low down.
+                (0.6 + 0.9 * hash(k as u32 * 23 + 3, 733)) * (0.6 + 0.4 * smooth(20.0, 58.0, round(p[0]).1))
+            } else {
+                0.88 + 0.24 * hash(k as u32, 55 + j as u32)
+            };
             let (first, vert) = (m.at.len(), m.verts.len() as u32);
             for i in 0..n {
                 let t = i as f32 / (n - 1) as f32;

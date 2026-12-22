@@ -1041,7 +1041,7 @@ impl Piece {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 => Alpha::Soft(0.995),
                 "eyes" | crate::mouth::SLOT => Alpha::Opaque,
-                "hair" if self.item.is_undercut() && crate::grown::style().is_some() => Alpha::Soft(0.8),
+                "hair" if self.item.is_undercut() && crate::grown::style().is_some() => if std::env::var("HARD").is_ok() { Alpha::Mask(0.4) } else { Alpha::Soft(0.8) },
                 _ if self.item.is_made() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
             },
