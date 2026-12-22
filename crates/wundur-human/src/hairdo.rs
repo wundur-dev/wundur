@@ -59,6 +59,10 @@ pub(crate) struct Shape {
     /// How far the front is the varied one, of locks that cross and end each by itself: for
     /// separate locks.
     pub variety: f32,
+    /// How far the sides and back of separate locks are as drawn: broad waves over each other.
+    pub sides: f32,
+    /// How far the stubble is drawn as dots, with a clean edge.
+    pub dots: f32,
     pub sits: Sits,
 }
 
@@ -216,7 +220,7 @@ pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), sits: Sits::of(s) }
+        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), sits: Sits::of(s) }
     }
 
     /// How far up (degrees) the hairline is moved, `az` round the head: over the forehead
@@ -420,7 +424,8 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     // Separate locks leave no hard edge: the stubble darkens towards them, over a finger's
     // width, wherever they are.
     if shape.apart > 0.0 && (az < -14.0 || d.z < 0.3 || shape.variety > 0.0) {
-        let deep = smooth(0.034, 0.002, near);
+        // Dotted, the edge by the locks is clean too.
+        let deep = smooth(0.034 - 0.02 * shape.dots, 0.002, near);
         return if deep > 0.0 { Scalp::Covered(grown, deep) } else { Scalp::Shaved(grown) };
     }
     if az < -14.0 && el < between(&EDGE, az) {
@@ -460,6 +465,16 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
                 let (sx, sy) = (cx * 9 + (r(1) * 6.0) as u32, cy * 13 + (r(2) * 6.0) as u32);
                 let flick = r(3) < 0.4 && y >= sy && y < sy + 7 && x == sx + (y - sy) / 3;
                 let grain = 0.92 + 0.1 * hash(x / 2, y / 2);
+                if shape.dots > 0.0 && deep < 1.0 {
+                    let k = dotted(at, *g, dark, n) * (1.0 - deep) + 0.9 * deep;
+                    let plain = (g * dark * grain).min(0.95);
+                    let plain = plain + (0.9 - plain) * deep;
+                    lay(i, plain + (k - plain) * shape.dots);
+                    if let Some(d) = done.get_mut(i) {
+                        *d = k;
+                    }
+                    continue;
+                }
                 let stubble = (g * dark * grain * if flick { 1.35 } else { 1.0 }).min(0.95);
                 stubble + (0.9 - stubble) * deep
             }
@@ -496,6 +511,30 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
             }
         }
     }
+}
+
+/// Stubble as an artist dots it, at a place on the picture: an even tone that ends in a clean,
+/// grainy edge where it was cut, fine grain, and here and there a round dot.
+fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
+    let at = at * n as f32;
+    // The dots nearest it, one in each square, each somewhere in it.
+    let dots = |size: f32, share: f32, r: f32, seed: u32| {
+        let c = (at / size).floor();
+        (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))).map(|(x, y)| {
+            let (cx, cy) = ((c.x as i32 + x) as u32, (c.y as i32 + y) as u32);
+            let h = |k: u32| hash(cx.wrapping_mul(13) + seed + k, cy.wrapping_mul(7) + k * 11);
+            if h(1) > share {
+                return 0.0;
+            }
+            let to = (Vec2::new(cx as f32 + 0.2 + 0.6 * h(2), cy as f32 + 0.2 + 0.6 * h(3)) * size - at) * Vec2::new(1.0, 0.75);
+            smooth(r * (0.75 + 0.5 * h(4)) + 0.7, r * (0.75 + 0.5 * h(4)) - 0.7, to.length())
+        }).fold(0.0, f32::max)
+    };
+    let edge = smooth(0.1, 0.34, grown + (hash(at.x as u32 / 3, at.y as u32 / 3) - 0.5) * 0.16);
+    let tone = 0.62 * dark * (0.94 + 0.12 * hash(at.x as u32 / 2, at.y as u32 / 2));
+    let fine = dots(7.0, 0.7, 1.1, 5) * 0.22;
+    let bold = dots(19.0, 0.62, 2.4, 91) * 0.75;
+    (edge * (tone + (1.0 - tone) * fine.max(bold))).min(0.95)
 }
 
 /// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is
@@ -647,11 +686,13 @@ mod tests {
         let skull = skull();
         let middle = MIDDLE * 0.1;
         let head = Body::get().joint("mixamorig:Head").unwrap() as u16;
-        let cases: [&[(&str, f32)]; 10] = [&[("lock_separation", 0.5), ("front_variety", 1.0)], &[("lock_separation", 0.5), ("front_variety", 1.0), ("end_flick", -1.0), ("hair_left", -1.0), ("hairline", -1.0)], &[("lock_separation", 0.5), ("front_variety", 0.4), ("hair_crown", -1.0)], &[("lock_separation", 0.5)], &[("lock_separation", 0.02)], &[("lock_separation", 1.0), ("end_flick", 1.0)], &[("lock_separation", 0.5), ("end_flick", -1.0)], &[("lock_separation", 0.5), ("hair_left", -1.0), ("hair_right", -1.0)], &[("lock_separation", 0.5), ("hair_crown", -1.0), ("hairline", -1.0), ("sweep", 1.0)], &[("lock_separation", 0.5), ("hair_size", -1.0), ("lock_tip", 1.0)]];
+        let cases: [&[(&str, f32)]; 13] = [&[("lock_separation", 0.75), ("front_variety", 1.0), ("full_sides", 1.0)], &[("lock_separation", 0.5), ("full_sides", 1.0), ("hair_left", -1.0), ("end_flick", -1.0)], &[("lock_separation", 0.5), ("front_variety", 1.0), ("full_sides", 0.5), ("hair_crown", -1.0)], &[("lock_separation", 0.5), ("front_variety", 1.0)], &[("lock_separation", 0.5), ("front_variety", 1.0), ("end_flick", -1.0), ("hair_left", -1.0), ("hairline", -1.0)], &[("lock_separation", 0.5), ("front_variety", 0.4), ("hair_crown", -1.0)], &[("lock_separation", 0.5)], &[("lock_separation", 0.02)], &[("lock_separation", 1.0), ("end_flick", 1.0)], &[("lock_separation", 0.5), ("end_flick", -1.0)], &[("lock_separation", 0.5), ("hair_left", -1.0), ("hair_right", -1.0)], &[("lock_separation", 0.5), ("hair_crown", -1.0), ("hairline", -1.0), ("sweep", 1.0)], &[("lock_separation", 0.5), ("hair_size", -1.0), ("lock_tip", 1.0)]];
         for set in cases {
             let (h, at) = hair(set);
             let p = &h.model.meshes[0].prims[at];
-            assert!(p.indices.len() <= undercut().indices.len(), "{} triangles", p.indices.len() / 3);
+            // Full sides are half as many locks again.
+            let most = undercut().indices.len() * if set.iter().any(|s| s.0 == "full_sides") { 3 } else { 2 } / 2;
+            assert!(p.indices.len() <= most, "{} triangles", p.indices.len() / 3);
             assert!(p.positions.iter().all(|p| p.is_finite()));
             assert!(p.joints.as_ref().unwrap().iter().zip(p.weights.as_ref().unwrap()).all(|(j, w)| j[0] == head && w.x > 0.99));
             // Its roots are in the skin.
