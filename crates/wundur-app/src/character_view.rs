@@ -149,7 +149,12 @@ const SECOND: usize = 100;
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 12] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "sole", "toe", "pattern_scale", "worn"];
+const SITS: [&str; 15] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "folds", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
+
+/// The least a control of how something sits goes to.
+fn least(name: &str) -> f32 {
+    Finish::NUMBERS.iter().find(|n| n.0 == name).map_or(-1.0, |n| n.2)
+}
 
 /// Whether what is in a slot can have sliders for how it sits: shoes when Wundur cuts them.
 fn sits_in(slot: &str) -> bool {
@@ -458,7 +463,7 @@ impl CharacterView {
         let fits = (SLOTS.iter().map(|s| s.0).filter(|s| sits_in(s)).flat_map(|s| SITS.map(|n| (s, n))))
             .map(|(slot, name)| {
                 let at = sits(&doc.wear, slot, name);
-                let state = cx.new(|_| SliderState::new().min(if name == "worn" { 0.0 } else { -1.0 }).max(1.0).step(0.01).default_value(at));
+                let state = cx.new(|_| SliderState::new().min(least(name)).max(1.0).step(0.01).default_value(at));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
                     SliderEvent::Change(x) => v.refit(slot, name, x.end(), cx),
                     SliderEvent::Release(x) => {
@@ -1291,7 +1296,7 @@ impl CharacterView {
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
-    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked|open|hood on|off`,
+    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked|open|hood|pockets|cargo on|off`,
     /// `neck crew|scoop|v|high`, `front <slot> plain|zip|buttons`,
     /// `paint <slot> <#rrggbb>|none`, `fabric <slot> <name>`, `pattern <slot> <name>`,
     /// `second <slot> <#rrggbb>` (the pattern's other colour), `colors <slot>` (open or close its picker), `credits`,
@@ -2180,13 +2185,13 @@ impl CharacterView {
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.
             let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot != "bottom");
-            if name == "pattern_scale" && !sized {
+            if name == "pattern_scale" && !sized || name == "seams" && slot == "shoes" {
                 continue;
             }
             if let Some((.., state)) = self.fits.iter().find(|x| x.0 == slot && x.1 == name) {
                 let value = f.get(name).unwrap_or(0.0) * 100.0;
                 let changed = self.same_garment(slot) && (sits(&self.saved.wear, slot, name) - value / 100.0).abs() > 1e-4;
-                rows.push(self.slider_row(label, state, if name == "worn" { format!("{value:.0}") } else { format!("{value:+.0}") }, changed, cx).into_any_element());
+                rows.push(self.slider_row(label, state, if least(name) == 0.0 { format!("{value:.0}") } else { format!("{value:+.0}") }, changed, cx).into_any_element());
             }
         }
         rows
@@ -2742,9 +2747,10 @@ mod tests {
         let made = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.wear.get("top").and_then(|w| w.finish).unwrap());
         ["fabric top denim", "pattern top plaid", "second top #102030", "fit top worn 0.5", "fit top pattern_scale -1"].iter().for_each(|c| drop(run(&v, c, cx)));
         use wundur_human::{Color, Fabric, Finish, Pattern};
-        assert_eq!(made(cx), Finish { material: Fabric::Denim, pattern: Pattern::Plaid, second: Some(Color([16, 32, 48])), scale: -1.0, worn: 0.5 });
+        assert_eq!(made(cx), Finish { material: Fabric::Denim, pattern: Pattern::Plaid, second: Some(Color([16, 32, 48])), scale: -1.0, worn: 0.5, ..made(cx) });
+        assert_eq!((made(cx).seams, made(cx).texture), (1.0, 0.4));
         (0..5).for_each(|_| drop(run(&v, "undo", cx)));
-        assert_eq!(made(cx), Finish::default());
+        assert_eq!(made(cx), Finish { seams: 1.0, texture: 0.4, ..Default::default() });
         run(&v, "undo", cx);
         run(&v, "undo", cx);
         assert_eq!(cut(cx), None);

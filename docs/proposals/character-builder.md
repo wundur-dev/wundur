@@ -289,8 +289,23 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   - A trouser waistband can stand further out than the shirt a close jacket was cut over: what of
     a top or a bottom still lies outside the jacket is pressed in under it
     (`nothing_stands_out_of_a_jacket_at_rest`).
-- Not yet: logos on clothes (tattoos are below). Sleeves hung wide flare when arms go up:
-  cloth that falls with gravity needs simulation, which is the game's to do.
+- `folds`, -1 (smooth) to 1: loose cloth falls. A garment is cut as an offset of the body, which
+  looks blown up when it is wide; so a mesh of the same cloth 16 times as fine is let go
+  (`drape.rs`): it can't stretch, bends as stiffly as its fabric, is held where it is sewn tight and
+  lies on what is under it. Broad folds become the garment's shape, fine ones its normal map, and
+  its colour is a little darker deep in them. There is more cloth where a limb bends and over cuffs,
+  waistbands and shoes, and only more width where a shirt hangs free. How much goes by the room under
+  it: what fits close stays smooth. It is worked out standing: folds move with the bones and don't
+  change as the character moves. It settles on a coarse cloth first, then a little on the fine one.
+- `seams` and `texture`, 0 to 1, and `pockets` and `cargo`, true or false (`stitch.rs`): seams, hems
+  and stitches (yellow on denim), a waistband with its button and fly, a jeans' yoke, pockets of each
+  garment's kind; all drawn on the picture and the relief by where a place is on the cloth before it
+  fell, in metres. Only cargo pockets are also in the mesh, standing off the leg. `texture` is a deeper weave
+  and dye that took unevenly.
+- What is put on has `folds` 0, `seams` 1, `texture` 0.4 and pockets, written into the file. A file
+  without them is drawn as before.
+- Not yet: logos on clothes (tattoos are below). Sleeves hung wide flare when arms go up: cloth
+  that falls as it moves needs simulation, which is the game's to do.
 
 ### What they are made of
 

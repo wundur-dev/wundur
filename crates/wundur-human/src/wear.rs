@@ -906,25 +906,25 @@ impl Piece {
 
     /// Its pictures when Wundur makes them, for a look this painted: its colour and how rough
     /// it is.
-    pub(crate) fn finished(&self, finish: &Finish, painted: f32) -> [Texture; 2] {
+    pub(crate) fn finished(&self, finish: &Finish, painted: f32, relieved: bool) -> ([Texture; 2], Option<Texture>) {
         let color = self.color.unwrap_or_else(|| fabric::usual_color(finish.material, self.slot()));
-        let sheet = self.sewn.as_ref().filter(|_| fabric::placed(finish, self.slot())).map(|g| {
+        let sheet = self.sewn.as_ref().filter(|_| fabric::placed(finish, self.slot()) || fabric::is_sewn(finish, self.trims())).map(|g| {
             fabric::Sheet { uv: &self.uv, indices: &self.indices, at: fabric::places(g, self.slot()) }
         });
-        fabric::finish(finish, color, self.slot(), sheet.as_ref(), painted, self.trims())
+        fabric::finish(finish, color, (self.slot(), &self.item.id), sheet.as_ref(), painted, self.trims(), self.sewn.as_ref(), relieved)
     }
 
     /// What is sewn on it that is drawn otherwise: what closes it, whether it is open, and
     /// whether its hem and cuffs are ribbed.
     pub(crate) fn trims(&self) -> fabric::Trims {
-        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id) })
+        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo })
     }
 
     /// What those depend on beside its finish, its colour and the look.
     pub(crate) fn laid(&self, finish: &Finish, drawn: bool) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
-        if drawn || fabric::placed(finish, self.slot()) {
+        if drawn || fabric::placed(finish, self.slot()) || fabric::is_sewn(finish, self.trims()) || self.sewn.as_ref().is_some_and(|g| g.fine.is_some()) {
             self.uv.iter().for_each(|v| v.to_array().map(f32::to_bits).hash(&mut h));
             self.sewn.iter().flat_map(|g| &g.at).for_each(|v| v.to_array().map(f32::to_bits).hash(&mut h));
         }
@@ -956,6 +956,11 @@ impl Piece {
             double_sided: true,
             ..Default::default()
         }
+    }
+
+    /// Whether its relief goes with where it lies: folds, seams or pockets, not only its weave.
+    pub(crate) fn is_drawn_on(&self) -> bool {
+        self.sewn.as_ref().is_some_and(|g| g.fine.is_some()) || self.finish.is_some_and(|f| fabric::is_sewn(&f, self.trims()))
     }
 
     /// How much darker its picture is than it is to be drawn, for its lightest strands to have
@@ -1092,8 +1097,9 @@ impl Piece {
         if !self.has_relief() {
             return None;
         }
-        if let Some(f) = &self.finish {
-            return Some(fabric::relief(f.material));
+        if self.finish.is_some() {
+            // Drawn with its picture.
+            return None;
         }
         if self.item.is_made() {
             // Its shape is in the locks themselves.
@@ -1270,7 +1276,7 @@ impl Piece {
     /// `tucked`: whether a top goes inside a bottom; `tuck`: for that top, into what.
     pub(crate) fn sew(&mut self, f: &Figure, under: &Under, tucked: bool, tuck: Option<&Tuck>, prim: &mut Prim) {
         let Some(cut) = self.cut else { return };
-        let g = tailor::cut(&self.item.id, &Cut { tucked, ..cut }, f, under, tuck);
+        let g = tailor::cut(&self.item.id, &Cut { tucked, ..cut }, f, under, tuck, fabric::stiff(self.finish.unwrap_or_default().material));
         let n = g.normals();
         self.verts = g.verts.iter().map(|v| v.0).collect();
         // The picture's rows go down.
@@ -1581,7 +1587,7 @@ mod tests {
             let p = Piece::new(i, Some(want), Fit::default());
             if i.is_cut() {
                 for (name, _, material) in crate::Fabric::ALL {
-                    let [pic, _] = p.finished(&Finish { material, ..Default::default() }, 0.0);
+                    let ([pic, _], _) = p.finished(&Finish { material, ..Default::default() }, 0.0, false);
                     let (w, _, px) = &pic.levels[0];
                     // Not a boot's sole, which is rubber, at the top of its picture.
                     let sole = if i.slot == "shoes" { ((crate::tailor::PICTURE - crate::tailor::SOLES + 0.01) / crate::tailor::PICTURE * *w as f32) as usize * *w as usize } else { 0 };

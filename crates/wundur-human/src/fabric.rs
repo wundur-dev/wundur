@@ -12,7 +12,8 @@ use wundur_render::gltf::Texture;
 
 use crate::data::Body;
 use crate::doc::{Color, Fabric, Finish, Front, Pattern};
-use crate::tailor::{APART, BUTTONS, Garment, HOOD, PICTURE, RIBS, SOLES, STRIPS, TRIMS, TURNED};
+use crate::stitch::{self, Made};
+use crate::tailor::{SLEEVES, APART, BUTTONS, Garment, HOOD, PICTURE, RIBS, SOLES, STRIPS, TRIMS, TURNED};
 
 /// How wide a garment's pictures are.
 const N: usize = 2048;
@@ -104,24 +105,116 @@ fn ripstop(x: usize, y: usize, map: usize) -> f32 {
     }
 }
 
-/// Its normal map.
-pub(crate) fn relief(f: Fabric) -> Texture {
-    let (tile, deep) = (tile(f), kind(f).deep);
-    let one: Vec<[u8; 4]> = tile
-        .iter()
-        .map(|t| {
-            let v = Vec3::new(t[1] * deep, t[2] * deep, 1.0).normalize();
-            let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
-            [byte(v.x), byte(v.y), byte(v.z), 255]
-        })
-        .collect();
-    let px = (0..N * N).flat_map(|i| one[i / N % TILE * TILE + i % N % TILE]).collect();
+/// Its normal map: its weave, what folds it fell into, and what is sewn on it.
+fn relief(f: &Finish, folds: Option<&Folds>, sewn: Option<&[Made]>) -> Texture {
+    let (tile, deep) = (tile(f.material), kind(f.material).deep * (1.0 + if f.material == Fabric::Shell { 0.15 } else { 1.3 } * f.texture));
+    let mut px = vec![0u8; N * N * 4];
+    let rows = N.div_ceil(16);
+    std::thread::scope(|s| {
+        for (part, px) in px.chunks_mut(rows * N * 4).enumerate() {
+            s.spawn(move || {
+                for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let i = part * rows * N + i;
+                    let t = tile[i / N % TILE * TILE + i % N % TILE];
+                    let mut v = Vec3::new(t[1] * deep, t[2] * deep, 1.0);
+                    if let Some(folds) = folds {
+                        let d = folds.0[i];
+                        v += Vec3::new(d[0], d[1], 0.0);
+                    }
+                    if let Some(m) = sewn {
+                        let high = |i: usize| m[i.min(N * N - 1)].high;
+                        let (x, y) = (high(i + 1) - high(i.saturating_sub(1)), high(i + N) - high(i.saturating_sub(N)));
+                        v += Vec3::new(-x, y, 0.0) / (2.0 * TEXEL);
+                    }
+                    let v = v.normalize();
+                    let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+                    *p = [byte(v.x), byte(v.y), byte(v.z), 255];
+                }
+            });
+        }
+    });
     Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap())
 }
 
+/// How stiff a fabric's folds are, 0 to 1: many small ones, or few broad ones.
+pub(crate) fn stiff(f: Fabric) -> f32 {
+    match f { Fabric::Cotton => 0.4, Fabric::Denim => 0.7, Fabric::Knit => 0.5, Fabric::Leather => 0.95, Fabric::Canvas => 0.75, Fabric::Shell => 0.5 }
+}
+
+/// A garment's folds on its picture: at each texel which way they face (across and up), and how
+/// high up or deep in one it is.
+pub(crate) struct Folds(Vec<[f32; 3]>);
+
+/// Those of a garment that fell into them.
+fn folds(g: &Garment) -> Option<std::sync::Arc<Folds>> {
+    let fine = g.fine.as_ref()?;
+    Some(g.relief.get_or_init(|| {
+        let n = g.normals();
+        let uv: Vec<Vec2> = g.verts.iter().map(|v| Vec2::new(v.1.x, PICTURE - v.1.y) / PICTURE * N as f32).collect();
+        // Which way is across the picture, on the garment.
+        let mut side = vec![Vec3::ZERO; uv.len()];
+        let mut turned = vec![0.0f32; uv.len()];
+        for t in &g.tris[..fine.tris.len()] {
+            let t = t.map(|v| v as usize);
+            let (e, f) = (uv[t[1]] - uv[t[0]], uv[t[2]] - uv[t[0]]);
+            let area = e.perp_dot(f);
+            let (p, q) = (g.at[g.verts[t[1]].0] - g.at[g.verts[t[0]].0], g.at[g.verts[t[2]].0] - g.at[g.verts[t[0]].0]);
+            let way = (p * f.y - q * e.y) * area.signum();
+            // Up the picture is against its rows.
+            let up = (q * e.x - p * f.x) * -area.signum();
+            t.iter().for_each(|v| { side[*v] += way; turned[*v] += n[g.verts[*v].0].cross(way).dot(up); });
+        }
+        let mut px = vec![[0.0f32; 3]; N * N];
+        let rows = N.div_ceil(16);
+        std::thread::scope(|s| {
+            for (part, px) in px.chunks_mut(rows * N).enumerate() {
+                let (n, uv, side, turned) = (&n, &uv, &side, &turned);
+                s.spawn(move || {
+                    let (from, many) = (part * rows, px.len() / N);
+                    let mut on = vec![false; px.len()];
+                    for (t, lat) in g.tris.iter().zip(&fine.tris) {
+                        let t = t.map(|v| v as usize);
+                        let p = t.map(|v| uv[v]);
+                        let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+                        const OVER: f32 = 3.0;
+                        let (lo, hi) = (p[0].min(p[1]).min(p[2]) - OVER, p[0].max(p[1]).max(p[2]) + OVER);
+                        if area.abs() < 1e-4 || hi.y < from as f32 || lo.y >= (from + many) as f32 {
+                            continue;
+                        }
+                        let past = [0, 1, 2].map(|k| OVER * p[(k + 1) % 3].distance(p[(k + 2) % 3]) / area.abs());
+                        for y in (lo.y.max(from as f32) as usize)..=(hi.y.max(0.0) as usize).min(from + many - 1) {
+                            for x in (lo.x.max(0.0) as usize)..=(hi.x.max(0.0) as usize).min(N - 1) {
+                                let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                                let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+                                let here = k.iter().all(|v| *v >= -0.001);
+                                let i = (y - from) * N + x;
+                                if on[i] && !here || !k.iter().zip(past).all(|(v, past)| *v >= -past) {
+                                    continue;
+                                }
+                                on[i] |= here;
+                                let k = k.map(|v| v.clamp(0.0, 1.0));
+                                let all: f32 = k.iter().sum();
+                                let k = k.map(|v| v / all);
+                                let (out, high) = fine.near(lat, k[1], k[2]);
+                                let up = (0..3).map(|c| n[g.verts[t[c]].0] * k[c]).sum::<Vec3>().normalize_or(Vec3::Y);
+                                let way = (0..3).map(|c| side[t[c]].normalize_or_zero() * k[c]).sum::<Vec3>();
+                                let way = (way - up * way.dot(up)).normalize_or_zero();
+                                let tall = up.cross(way) * if turned[t[0]] < 0.0 { -1.0 } else { 1.0 };
+                                let z = out.dot(up).max(0.25);
+                                px[i] = [(out.dot(way) / z).clamp(-1.6, 1.6), (out.dot(tall) / z).clamp(-1.6, 1.6), high];
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        std::sync::Arc::new(Folds(px))
+    }).clone())
+}
+
 /// What is known of a place on a garment: where it is, how far from an edge, how much it fades
-/// and gets grimy with wear, and how far it is from the side of the leg.
-type At = [f32; 7];
+/// and gets grimy with wear, how far it is from the side of the leg, and from a seam.
+type At = [f32; 8];
 
 /// A garment laid out on its picture.
 pub(crate) struct Sheet<'a> {
@@ -132,7 +225,7 @@ pub(crate) struct Sheet<'a> {
 
 /// Whether a finish depends on more than where it is on the picture.
 pub(crate) fn placed(f: &Finish, slot: &str) -> bool {
-    f.worn > 0.0 || f.pattern == Pattern::Camo || f.pattern == Pattern::TwoTone && slot == "bottom"
+    f.worn > 0.0 || f.texture > 0.0 || f.pattern == Pattern::Camo || f.pattern == Pattern::TwoTone && slot == "bottom"
 }
 
 /// Each of a garment's corners.
@@ -158,7 +251,9 @@ pub(crate) fn places(g: &Garment, slot: &str) -> Vec<At> {
                 let elbow = bend("Left", "Arm", "ForeArm") + bend("Right", "Arm", "ForeArm");
                 (0.3 + 0.5 * n.y.max(0.0) + 0.5 * elbow + 0.9 * rim, 0.85 * (-edge / 0.05).exp() + 0.3 * elbow)
             };
-            [p.x, p.y, p.z, edge, fade, grime, 1.0]
+            // What is drawn on it is where it was before it fell.
+            let p = g.rest.get(i).copied().unwrap_or(p);
+            [p.x, p.y, p.z, edge, fade, grime, 1.0, g.seam[i]]
         })
         .collect();
     g.verts.iter().zip(&g.across).map(|(v, across)| { let mut at = places[v.0]; at[6] = *across; at }).collect()
@@ -206,15 +301,54 @@ pub(crate) struct Trims {
     pub front: Front,
     pub open: bool,
     pub ribbed: bool,
+    pub cuff: bool,
+    pub tucked: bool,
+    pub pockets: bool,
+    pub cargo: bool,
 }
 
-/// Its picture, and how rough it is (in green, as glTF has it), for a look this painted.
-pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>, painted: f32, trims: Trims) -> [Texture; 2] {
+/// What is sewn on each texel of a garment's picture.
+fn sewn(f: &Finish, slot: &str, id: &str, sheet: &Sheet, g: &Garment, trims: Trims) -> Vec<Made> {
+    let kind = stitch::Kind { id, fabric: f.material, pockets: trims.pockets, cargo: trims.cargo, open: trims.open, ribbed: trims.ribbed, cuff: trims.cuff, tucked: trims.tucked, seams: f.seams };
+    let mut to = vec![Made::default(); N * N];
+    let rows = N.div_ceil(16);
+    std::thread::scope(|s| {
+        for (part, to) in to.chunks_mut(rows * N).enumerate() {
+            s.spawn(move || {
+                let from = part * rows;
+                for (i, (o, to)) in lay(sheet, from, to.len() / N).iter().zip(to).enumerate().filter(|x| x.1.0.0 > 0) {
+                    let (u, v) = ((i % N) as f32 * TEXEL, PICTURE - ((from + i / N) as f32 + 0.5) * TEXEL);
+                    // The body of a top and its sleeves, or legs: not what is sewn on it already.
+                    let (body, sleeve) = if slot == "bottom" { (v < TURNED - 0.03, false) } else { (v < STRIPS + 0.02, (SLEEVES - 0.03..HOOD - 0.015).contains(&v) && !(0.86..1.14).contains(&u)) };
+                    if !body && !sleeve {
+                        continue;
+                    }
+                    let a = &o.1;
+                    let spot = stitch::Spot { at: Vec2::new(a[0], a[1]), front: u < 1.0, sleeve, edge: a[3], seam: a[7], across: a[6] };
+                    *to = stitch::made(&kind, &g.marks, &spot);
+                }
+            });
+        }
+    });
+    to
+}
+
+/// Its picture, how rough it is (in green, as glTF has it), for a look this painted, and if
+/// asked for its relief.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: Option<&Sheet>, painted: f32, trims: Trims, g: Option<&Garment>, relieved: bool) -> ([Texture; 2], Option<Texture>) {
+    let folds = g.and_then(folds);
+    let folds = folds.as_deref();
+    let made = sheet.zip(g).filter(|_| slot != "shoes" && is_sewn(f, trims)).map(|(s, g)| sewn(f, slot, id, s, g, trims));
+    let made = made.as_deref();
     let (kind, tile) = (kind(f.material), tile(f.material));
     let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
     let (first, other) = (vec(color), vec(second(f, color)));
     // A brush leaves most of the weave out.
-    let shows = kind.shows * (1.0 - 0.85 * painted);
+    let shows = kind.shows * (1.0 + 0.8 * f.texture) * (1.0 - 0.85 * painted);
+    let grey = first_grey(color);
+    // Jeans are sewn with yellow thread; else it is a shade off the cloth.
+    let thread = if f.material == Fabric::Denim { Vec3::new(198.0, 146.0, 78.0) } else if grey > 90.0 { Vec3::from(color.0.map(|c| c as f32)) * 0.72 } else { mix(Vec3::from(color.0.map(|c| c as f32)), Vec3::splat(215.0), 0.3) };
     let size = 2f32.powf(f.scale * 1.4);
     // The middles of the panels.
     let apart = if slot == "bottom" { 0.5 } else { 1.0 };
@@ -295,7 +429,25 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
             c *= mix(Vec3::ONE, Vec3::new(0.52, 0.43, 0.34), grime);
             rough += (0.75 - rough).max(0.0) * (fade + grime).min(1.0);
         }
-        let c = woven(c, t[0] * shows, undyed);
+        let mut c = woven(c, t[0] * shows, undyed);
+        if let Some(folds) = folds {
+            // Less light gets in a fold, and what stands up is rubbed.
+            let high = folds.0[y * N + x][2];
+            c *= 1.0 + if high < 0.0 { 0.28 * high } else { 0.07 * high };
+        }
+        if let Some(a) = at.filter(|_| f.texture > 0.0) {
+            // No dye takes quite evenly.
+            let p = Vec3::new(a[0], a[1], a[2]);
+            c *= 1.0 + f.texture * (0.34 * (cloudy(p * 13.0) - 0.5) + 0.16 * (noise(p * 95.0) - 0.5));
+        }
+        if let Some(m) = made.map(|m| m[y * N + x]) {
+            c *= 1.0 - m.dark;
+            c = mix(c, thread, m.thread * 0.85);
+            if m.metal > 0.0 {
+                c = mix(c, Vec3::splat(if f.material == Fabric::Denim { 150.0 } else { 118.0 }), m.metal);
+                rough += (0.35 - rough) * m.metal;
+            }
+        }
         // Less shine when painted, but leather is still leather.
         let dull = painted * 0.45;
         let rough = rough * (1.0 - dull) + 0.95 * dull;
@@ -318,14 +470,24 @@ pub(crate) fn finish(f: &Finish, color: Color, slot: &str, sheet: Option<&Sheet>
             });
         }
     });
-    [px, touch].map(|px| Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap()))
+    ([px, touch].map(|px| Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap())), relieved.then(|| relief(f, folds, made)))
+}
+
+fn first_grey(c: Color) -> f32 {
+    let [r, g, b] = c.0.map(|c| c as f32);
+    0.3 * r + 0.59 * g + 0.11 * b
+}
+
+/// Whether anything sewn is drawn on it.
+pub(crate) fn is_sewn(f: &Finish, t: Trims) -> bool {
+    f.seams > 0.0 || t.pockets || t.cargo
 }
 
 /// What is known of each texel of `many` rows: 2 on the cloth, 1 just past its edge, so that
 /// nothing else shows there from afar, 0 where there is nothing.
 fn lay(s: &Sheet, from: usize, many: usize) -> Vec<(u8, At)> {
     const OVER: f32 = 4.0;
-    let mut out = vec![(0, [0.0; 7]); N * many];
+    let mut out = vec![(0, [0.0; 8]); N * many];
     for t in s.indices.as_chunks::<3>().0 {
         let t = t.map(|i| i as usize);
         let p = t.map(|i| s.uv[i] * N as f32);
@@ -410,7 +572,8 @@ mod tests {
     /// The same body and clothes again are the same pictures; another hem moves what depends on it.
     #[test]
     fn it_is_painted_again_only_when_something_changed() {
-        let mut wear = Wear::default().with("bottom", "base_bottom");
+        // One that has not fallen, nor is anything sewn on it to be seen: its relief is its weave's.
+        let mut wear: Wear = serde_json::from_str(r#"{"bottom":{"id":"base_bottom"}}"#).unwrap();
         wear.refinish("bottom", Finish { worn: 1.0, ..Default::default() });
         let mut h = Human::new(Settings::default());
         let ids = |h: &mut Human, w: &Wear| {

@@ -507,7 +507,9 @@ impl Human {
             let mut moved = false;
             for (p, w) in self.worn.iter_mut().zip(wear.all().filter(|w| !is_under(w.slot) && crate::wear::item(w.slot, &w.id).is_some())) {
                 p.color = w.color;
-                moved |= p.sits != w.fit || p.cut != w.cut;
+                // A stiffer cloth falls otherwise.
+                let falls = w.cut.is_some_and(|c| c.folds > -1.0) && p.finish.map(|f| f.material) != w.finish.map(|f| f.material);
+                moved |= p.sits != w.fit || p.cut != w.cut || falls;
                 (p.sits, p.cut, p.finish) = (w.fit, w.cut, w.finish);
             }
             if moved {
@@ -955,11 +957,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                     let was = finished[i];
                     (was != Some(want)).then(|| {
                         s.spawn(move || {
-                            let [mut color, rough] = p.finished(&f, painted);
+                            let new = was.is_none_or(|w| (w.finish.material, w.finish.seams, w.finish.texture, w.trims) != (f.material, f.seams, f.texture, want.trims) || w.laid != want.laid && p.is_drawn_on());
+                            let ([mut color, rough], relief) = p.finished(&f, painted, new);
                             if painted > 0.0 || ink > 0.0 {
                                 color = p.drawn(color, &prims[OWN + i], painted, ink, 0.0);
                             }
-                            let relief = was.is_none_or(|w| w.finish.material != f.material).then(|| p.relief()).flatten();
                             (i, want, color, relief, rough)
                         })
                     })
