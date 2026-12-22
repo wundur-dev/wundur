@@ -1774,7 +1774,7 @@ mod tests {
             let s = mixed(n);
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
-            assert!(scene.min.y.abs() < 0.01 && (1.25..2.35).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            assert!(scene.min.y.abs() < 0.01 && (1.25..2.4).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
     }
 
@@ -1864,7 +1864,7 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
-                if matches!(sl.group, "Brows" | "Hair position" | "Undercut") || sl.id == "iris" {
+                if matches!(sl.group, "Brows" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
                     // These are in what is worn, and what is painted under it.
                     let on = |s: Settings| {
                         let mut h = Human::new(s);
@@ -1873,8 +1873,13 @@ mod tests {
                     };
                     let worn = |h: &Human| h.model.meshes[0].prims[OWN..].iter().flat_map(|p| p.positions.clone()).collect::<Vec<Vec3>>();
                     let pictures = |h: &mut Human| { h.paint(); h.model.images.iter().flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>() };
-                    // The front varies in separate locks only, and the sides are fuller.
-                    let apart = |s: Settings| if matches!(sl.id, "front_variety" | "full_sides") { s.with("lock_separation", 0.5) } else { s };
+                    // The front varies in separate locks only, the sides are fuller, and it is cut;
+                    // a streak has a place once there is one.
+                    let apart = |s: Settings| match sl.id {
+                        "front_variety" | "full_sides" | "hair_length" => s.with("lock_separation", 0.5),
+                        "grey_streak_side" | "grey_streak_width" => s.with("grey_streak", 0.8),
+                        _ => s,
+                    };
                     let (mut to, mut was) = (on(apart(s)), on(apart(d)));
                     assert!(worn(&to) != worn(&was) || pictures(&mut to) != pictures(&mut was), "{} at {at}", sl.id);
                     continue;

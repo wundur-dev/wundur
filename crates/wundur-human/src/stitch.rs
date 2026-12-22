@@ -117,7 +117,7 @@ impl Made {
 pub(crate) fn made(k: &Kind, m: &Marks, p: &Spot) -> Made {
     let mut p = *p;
     if k.id == "base_bottom" && p.across < 0.2 {
-        let far = m.from_side(p.across, p.front, p.at.y);
+        let far = m.at_side(p.across, p.front, p.at.y);
         if p.across < 0.05 {
             p.seam = far.abs();
         }

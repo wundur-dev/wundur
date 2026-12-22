@@ -263,7 +263,9 @@ impl Locks {
                 let off = skull.off(p.with_y(p.y.max(CHEEK)));
                 const LEAST: f32 = 0.05;
                 if off > LEAST {
-                    let far = LEAST + (off - LEAST) * if how.front < 0.0 { 1.0 + 0.88 * how.front * on } else { 1.0 + 0.7 * how.front * on };
+                    // Out by a share of what it is, but thick hair never by more than 5 cm.
+                    let out = 0.7 * how.front * on * (off - LEAST);
+                    let far = if how.front < 0.0 { LEAST + (off - LEAST) * (1.0 + 0.88 * how.front * on) } else { off + out / (1.0 + out / 0.5) };
                     *p += (*p - Skull::from(*p)).normalize_or_zero() * (far - off);
                 }
             }

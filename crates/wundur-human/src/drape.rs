@@ -276,16 +276,16 @@ impl Fine {
         let mut sum = vec![(Vec3::ZERO, 0.0f32); self.at.len()];
         for e in sides {
             let (a, b) = (e.a as usize, e.b as usize);
-            (sum[a].0 += self.at[b], sum[a].1 += 1.0);
-            (sum[b].0 += self.at[a], sum[b].1 += 1.0);
+            sum[a].0 += self.at[b]; sum[a].1 += 1.0;
+            sum[b].0 += self.at[a]; sum[b].1 += 1.0;
         }
         self.high = (0..self.at.len()).map(|i| ((self.at[i] - sum[i].0 / sum[i].1.max(1.0)).dot(self.out[i]) / 0.0012).clamp(-1.0, 1.0)).collect();
         for _ in 0..2 {
             let mut to = vec![(0.0f32, 0.0f32); self.high.len()];
             for e in sides {
                 let (a, b) = (e.a as usize, e.b as usize);
-                (to[a].0 += self.high[b], to[a].1 += 1.0);
-                (to[b].0 += self.high[a], to[b].1 += 1.0);
+                to[a].0 += self.high[b]; to[a].1 += 1.0;
+                to[b].0 += self.high[a]; to[b].1 += 1.0;
             }
             self.high.iter_mut().zip(&to).for_each(|(h, t)| *h = *h * 0.5 + t.0 / t.1.max(1.0) * 0.5);
         }
@@ -306,8 +306,8 @@ impl Fine {
             for (a, b, rim) in &sides {
                 let (a, b) = (*a as usize, *b as usize);
                 // An edge is evened out along itself.
-                if !edge[a] || *rim { (sum[a].0 += at[b], sum[a].1 += 1.0); }
-                if !edge[b] || *rim { (sum[b].0 += at[a], sum[b].1 += 1.0); }
+                if !edge[a] || *rim { sum[a].0 += at[b]; sum[a].1 += 1.0; }
+                if !edge[b] || *rim { sum[b].0 += at[a]; sum[b].1 += 1.0; }
             }
             at.iter_mut().zip(&sum).for_each(|(p, s)| if s.1 > 0.0 { *p = p.lerp(s.0 / s.1, 0.5) });
         }

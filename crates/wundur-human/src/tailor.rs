@@ -312,7 +312,7 @@ pub(crate) struct Marks {
 impl Marks {
     /// How far from the straight seam at the side of the leg a place `y` high is, ahead of it or
     /// behind (less than 0), for one this far from the edge of its panel.
-    pub fn from_side(&self, across: f32, front: bool, y: f32) -> f32 {
+    pub fn at_side(&self, across: f32, front: bool, y: f32) -> f32 {
         let at = ((y - self.low) * 100.0).clamp(0.0, self.side.len().saturating_sub(1) as f32);
         let of = |i: usize| self.side.get(i).or(self.side.last()).copied().unwrap_or(0.0);
         (if front { across } else { -across }) - mix(of(at as usize), of(at as usize + 1), at.fract())

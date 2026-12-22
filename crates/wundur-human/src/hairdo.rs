@@ -758,15 +758,15 @@ mod tests {
         h.paint();
         let image = |h: &Human| { let i = h.model.materials[at].base_tex.as_ref().unwrap().image.unwrap(); h.model.images[i].as_ref().unwrap().levels[0].2.clone() };
         let (was, picture) = (h.model.meshes[0].prims[at].clone(), image(&h));
-        let mut s = h.settings().clone();
+        let mut s = *h.settings();
         s.set("lock_separation", 0.3);
-        h.set(s.clone());
+        h.set(s);
         h.paint();
         assert_ne!(h.model.meshes[0].prims[at].indices.len(), was.indices.len());
         assert_ne!(image(&h), picture);
         let (plain, base) = (image(&h), h.model.materials[at].base.x);
         s.set("strands", 1.0);
-        h.set(s.clone());
+        h.set(s);
         h.paint();
         let seen = |px: &[u8], base: f32| px.as_chunks::<4>().0.iter().map(|p| (p[0] as f32 / 255.0).powf(2.2) * base).collect::<Vec<_>>();
         let (a, b) = (seen(&plain, base), seen(&image(&h), h.model.materials[at].base.x));
