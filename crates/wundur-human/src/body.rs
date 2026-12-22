@@ -586,6 +586,76 @@ impl Human {
         self.show_skin(&hidden);
     }
 
+    /// Which of the body's positions are at a corner of skin that is drawn.
+    fn drawn_skin(&self) -> Vec<usize> {
+        let body = self.body;
+        let skin = &body.parts[0];
+        let mut drawn = vec![false; body.base.len()];
+        for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let t = t.map(|i| body.verts[i as usize] as usize);
+            if t.iter().any(|v| !self.hidden[*v]) {
+                t.iter().for_each(|v| drawn[*v] = true);
+            }
+        }
+        (0..drawn.len()).filter(|v| drawn[*v]).collect()
+    }
+
+    /// Skin ends a little way in under trousers that lie on it. Further in, one large triangle of
+    /// it would lie straight across the fold cloth goes into where the hip bends. Each position
+    /// that is drawn up to there, with the one it goes towards and how far of the way.
+    fn end_skin(&mut self) -> std::collections::HashMap<usize, (usize, f32)> {
+        const IN: f32 = 0.01;
+        const CLOSE: f32 = 0.012;
+        let mut up = std::collections::HashMap::<usize, (usize, f32)>::new();
+        let Some(g) = self.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.sewn.as_ref()) else { return up };
+        let near = g.sinks(&self.bare, &self.drawn_skin());
+        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE).map(|s| (s.v, s.edge)).collect();
+        if deep.is_empty() {
+            return up;
+        }
+        deep.keys().for_each(|v| self.hidden[*v] = true);
+        let body = self.body;
+        let skin = &body.parts[0];
+        for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let t = t.map(|i| body.verts[i as usize] as usize);
+            for (v, n) in t.iter().flat_map(|v| t.iter().map(move |n| (*v, *n))).filter(|(_, n)| !self.hidden[*n]) {
+                let Some(edge) = deep.get(&v) else { continue };
+                let k = ((edge - IN) / self.bare[v].distance(self.bare[n]).max(1e-6)).min(0.9);
+                // The shortest way there.
+                if up.get(&v).is_none_or(|was| (k, was.0) > (was.1, n)) {
+                    up.insert(v, (n, k));
+                }
+            }
+        }
+        let hidden = self.hidden.clone();
+        self.show_skin(&hidden);
+        up
+    }
+
+    /// Skin that is drawn under cloth cut for it, near an edge: how each of the body's positions
+    /// there moves, and how it is held.
+    fn under_cloth(&self, up: &std::collections::HashMap<usize, (usize, f32)>) -> std::collections::HashMap<usize, (Vec3, crate::tailor::Sunk)> {
+        let mut sunk = std::collections::HashMap::<usize, (Vec3, crate::tailor::Sunk)>::new();
+        if self.worn.iter().all(|p| p.sewn.is_none()) {
+            return sunk;
+        }
+        let mut at = self.bare.clone();
+        up.iter().for_each(|(v, (n, k))| at[*v] = self.bare[*v].lerp(self.bare[*n], *k));
+        let of = self.drawn_skin();
+        let all: Vec<_> = std::thread::scope(|s| {
+            let parts: Vec<_> = self.worn.iter().filter_map(|p| p.sewn.as_ref()).map(|g| s.spawn(|| g.sinks(&at, &of))).collect();
+            parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        let out = self.ways_out();
+        for s in all {
+            // Under two, it is the nearer that it could come through first.
+            if sunk.get(&s.v).is_none_or(|was| s.far < was.1.far) {
+                sunk.insert(s.v, (-out[s.v] * s.by, s));
+            }
+        }
+        sunk
+    }
+
     /// Draw the skin but for the triangles whose corners are all `hidden`.
     fn show_skin(&mut self, hidden: &[bool]) {
         let body = self.body;
@@ -1245,6 +1315,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.bare.clone_from(&pos);
         self.fit();
         self.bare_skin();
+        let up = self.end_skin();
+        let sunk = self.under_cloth(&up);
         // It stands on its soles.
         let own = OWN;
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");
@@ -1293,6 +1365,39 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 let v = body.verts[lo + i] as usize;
                 *p = pos[v];
                 normals[i] = nrm[v].normalize_or(Vec3::Y);
+            }
+        }
+        // Skin under cloth, once it is known which way it faces: past the cloth's edge it is lit
+        // as it was.
+        let run = &body.indices[skin.start..skin.start + skin.len];
+        let lo = run.iter().min().copied().unwrap_or(0) as usize;
+        let prim = &mut self.model.meshes[0].prims[0];
+        let (bones, weights) = (prim.joints.as_mut().unwrap(), prim.weights.as_mut().unwrap());
+        let (uv, own) = (prim.uv0.as_mut().unwrap(), &crate::sheet::uv()[lo..]);
+        let n = uv.len();
+        uv.copy_from_slice(&own[..n]);
+        if !up.is_empty() {
+            // Its picture goes along, or it would slide on the skin that is seen.
+            for t in run.as_chunks::<3>().0 {
+                let t = t.map(|i| (i as usize - lo, body.verts[i as usize] as usize));
+                for (i, v) in t {
+                    if let Some((n, k)) = up.get(&v) && let Some((j, _)) = t.iter().find(|x| x.1 == *n) {
+                        uv[i] = own[i].lerp(own[*j], *k);
+                    }
+                }
+            }
+        }
+        for (i, p) in prim.positions.iter_mut().enumerate() {
+            let v = body.verts[lo + i] as usize;
+            (bones[i], weights[i]) = (body.bones[v], body.weights[v]);
+            if let Some((n, k)) = up.get(&v) {
+                *p = p.lerp(pos[*n], *k);
+                let to: Vec<(u16, f32)> = body.bones[*n].into_iter().zip(body.weights[*n].to_array()).collect();
+                lean(&mut bones[i], &mut weights[i], &to, *k);
+            }
+            if let Some((into, s)) = sunk.get(&v) {
+                *p += *into;
+                lean(&mut bones[i], &mut weights[i], &s.held, s.much);
             }
         }
         even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
@@ -1566,6 +1671,23 @@ fn filled(body: &Body) -> Vec<(usize, Vec<(usize, f32)>)> {
     (0..n).map(|i| (body.flat[i], round.iter().enumerate().map(|(k, v)| (*v, (m[i][n + k] / m[i][i]) as f32)).filter(|x| x.1.abs() > 1e-5).collect())).collect()
 }
 
+/// Have what these bones hold be held `much` as `to` is.
+fn lean(bones: &mut [u16; 4], weights: &mut Vec4, to: &[(u16, f32)], much: f32) {
+    let mut held: Vec<(u16, f32)> = vec![];
+    let own = bones.iter().zip(weights.to_array()).map(|(b, w)| (*b, w * (1.0 - much)));
+    for (j, w) in own.chain(to.iter().map(|(b, w)| (*b, w * much))) {
+        match held.iter_mut().find(|h| h.0 == j) {
+            Some(h) => h.1 += w,
+            None => held.push((j, w)),
+        }
+    }
+    held.sort_by(|a, b| b.1.total_cmp(&a.1));
+    held.resize(4, (0, 0.0));
+    let sum: f32 = held.iter().map(|h| h.1).sum();
+    *bones = std::array::from_fn(|k| held[k].0);
+    *weights = Vec4::from_array(std::array::from_fn(|k| held[k].1 / sum.max(1e-6)));
+}
+
 /// What of trousers is in shoes, or lies over their tops, goes with them as the foot bends,
 /// and less so going up: else a boot's front comes out through the cloth, or the cloth out
 /// through the boot.
@@ -1582,15 +1704,8 @@ fn follow(legs: &mut Prim, shoe: &Prim, inside: bool) {
             if much <= 0.0 {
                 continue;
             }
-            let mut held: Vec<(u16, f32)> = vec![];
-            let mut add = |j: u16, w: f32| match held.iter_mut().find(|h| h.0 == j) { Some(h) => h.1 += w, None => held.push((j, w)) };
-            (0..4).for_each(|k| add(lj[v][k], lw[v][k] * (1.0 - much)));
-            (0..4).for_each(|k| add(sj[q][k], sw[q][k] * much));
-            held.sort_by(|a, b| b.1.total_cmp(&a.1));
-            held.resize(4, (0, 0.0));
-            let sum: f32 = held.iter().map(|h| h.1).sum();
-            lj[v] = std::array::from_fn(|k| held[k].0);
-            lw[v] = Vec4::from_array(std::array::from_fn(|k| held[k].1 / sum.max(1e-6)));
+            let to: Vec<(u16, f32)> = sj[q].into_iter().zip(sw[q].to_array()).collect();
+            lean(&mut lj[v], &mut lw[v], &to, much);
         }
     }
 }
