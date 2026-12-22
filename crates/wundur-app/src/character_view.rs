@@ -149,7 +149,7 @@ const SECOND: usize = 100;
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 15] = ["size", "fit", "loose", "length", "raise", "sleeve", "rise", "leg", "folds", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
+const SITS: [&str; 19] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
 
 /// The least a control of how something sits goes to.
 fn least(name: &str) -> f32 {
@@ -667,11 +667,11 @@ impl CharacterView {
         cx.notify();
     }
 
-    /// The top gets another opening.
+    /// The top, or a dress, gets another opening.
     fn neck(&mut self, neck: Neck, window: &mut Window, cx: &mut Context<Self>) {
         let mut doc = self.doc.clone();
-        let Some(cut) = doc.wear.get("top").and_then(|w| w.cut) else { return };
-        doc.wear.recut("top", Cut { neck, ..cut });
+        let Some((slot, cut)) = ["top", "whole"].iter().find_map(|s| { let w = doc.wear.get(s)?; Some((*s, w.cut.filter(|_| Cut::has_neck(&w.id))?)) }) else { return };
+        doc.wear.recut(slot, Cut { neck, ..cut });
         self.note = None;
         self.change(doc, window, cx);
     }
@@ -2131,10 +2131,10 @@ impl CharacterView {
         }
         let worn = self.doc.wear.get(slot);
         let cut_of = worn.as_ref().and_then(|w| Some((w.id.clone(), w.cut?)));
-        if cut_of.as_ref().is_some_and(|(id, _)| slot == "top" || Cut::has_front(id) || !Cut::switches(id).is_empty()) {
+        if cut_of.as_ref().is_some_and(|(id, _)| Cut::has_neck(id) || Cut::has_front(id) || !Cut::switches(id).is_empty()) {
             rows.push(self.heading("Cut and details", cx));
         }
-        if let Some(cut) = self.doc.wear.get(slot).and_then(|w| w.cut).filter(|_| slot == "top") {
+        if let Some(cut) = self.doc.wear.get(slot).filter(|w| Cut::has_neck(&w.id)).and_then(|w| w.cut) {
             let necks = Neck::ALL.iter().enumerate().map(|(i, (_, label, neck))| {
                 Button::new(("cv-neck", i)).ghost().xsmall().label(*label).selected(cut.neck == *neck).on_click(cx.listener(move |v, _, window, cx| v.neck(*neck, window, cx)))
             });

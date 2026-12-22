@@ -581,8 +581,16 @@ pub struct Cut {
     pub neck: Neck,
     /// How high bottoms go: low on the hips to over the waist.
     pub rise: f32,
-    /// How wide legs end: tapered, straight, wide.
+    /// How wide legs end: tapered, straight, wide; a skirt from a pencil's to a full one.
     pub leg: f32,
+    /// Of a dress: how far it is drawn in at the waist.
+    pub waist: f32,
+    /// Of a skirt: -1, no pleats, to 1, deep ones.
+    pub pleats: f32,
+    /// Of a skirt: its hem longer in front, level, longer behind.
+    pub dip: f32,
+    /// Of a skirt: -1, no slit up its left side, to 1, up to the hip.
+    pub slit: f32,
     /// Of what goes under the clothes: small to full.
     pub size: f32,
     /// How much it falls into folds: -1, smooth as it is cut, to 1.
@@ -615,6 +623,8 @@ impl Cut {
         match id {
             "base_top" => Some(Cut { folds: -1.0, sleeve: -0.32, ..Default::default() }),
             "base_bottom" => Some(Cut { folds: -1.0, length: 1.0, ..Default::default() }),
+            "base_skirt" => Some(Cut { folds: -1.0, pleats: -1.0, slit: -1.0, rise: 0.5, ..Default::default() }),
+            "base_dress" => Some(Cut { folds: -1.0, pleats: -1.0, slit: -1.0, sleeve: -0.32, neck: Neck::Scoop, ..Default::default() }),
             "base_jacket" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
             "base_overshirt" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
             "base_hoodie" => Some(Cut { folds: -1.0, sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
@@ -630,6 +640,8 @@ impl Cut {
         match id {
             "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves"), ("folds", "Smooth / folded")],
             "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs"), ("folds", "Smooth / folded")],
+            "base_skirt" => &[("fit", "Tight / loose"), ("length", "Mini / to the ankle"), ("rise", "Low / high waist"), ("leg", "Pencil / full skirt"), ("pleats", "No / deep pleats"), ("dip", "Hem longer in front / behind"), ("slit", "No / high slit"), ("folds", "Smooth / folded")],
+            "base_dress" => &[("fit", "Tight / loose"), ("length", "Mini / to the ankle"), ("sleeve", "Sleeves"), ("waist", "Straight / drawn-in waist"), ("rise", "Low / high waist"), ("leg", "Pencil / full skirt"), ("pleats", "No / deep pleats"), ("dip", "Hem longer in front / behind"), ("slit", "No / high slit"), ("folds", "Smooth / folded")],
             "base_under_top" => &[("size", "Small / full"), ("length", "Short / long"), ("sleeve", "Straps / sleeves")],
             "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
             "base_boots" => &[("fit", "Tight / roomy"), ("length", "Low / high shaft"), ("sole", "Thin / chunky sole"), ("toe", "Round / square toe")],
@@ -642,6 +654,8 @@ impl Cut {
         match id {
             "base_top" => &[("collar", "Collar"), ("cuff", "Cuffs"), ("tucked", "Tucked in"), ("pockets", "Chest pocket")],
             "base_bottom" => &[("cuff", "Turned up"), ("boots", "Into boots"), ("pockets", "Pockets"), ("cargo", "Cargo pockets")],
+            "base_skirt" => &[("pockets", "Pockets")],
+            "base_dress" => &[("collar", "Collar"), ("cuff", "Cuffs")],
             "base_jacket" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Ribbed cuffs and hem"), ("pockets", "Pockets")],
             "base_overshirt" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Cuffs"), ("pockets", "Pockets")],
             "base_under_bottom" => &[("cuff", "Waistband in another shade")],
@@ -652,7 +666,17 @@ impl Cut {
 
     /// Whether it has a [`Front`] to choose.
     pub fn has_front(id: &str) -> bool {
-        id == "base_top" || Cut::is_outer(id)
+        matches!(id, "base_top" | "base_dress") || Cut::is_outer(id)
+    }
+
+    /// Whether it has a [`Neck`] to choose.
+    pub fn has_neck(id: &str) -> bool {
+        matches!(id, "base_top" | "base_dress")
+    }
+
+    /// Whether it hangs round both legs together.
+    pub fn is_skirt(id: &str) -> bool {
+        matches!(id, "base_skirt" | "base_dress")
     }
 
     pub(crate) fn is_outer(id: &str) -> bool {
@@ -709,6 +733,10 @@ impl Cut {
             "folds" => self.folds,
             "sole" => self.sole,
             "toe" => self.toe,
+            "waist" => self.waist,
+            "pleats" => self.pleats,
+            "dip" => self.dip,
+            "slit" => self.slit,
             _ => return None,
         })
     }
@@ -724,6 +752,10 @@ impl Cut {
             "folds" => &mut self.folds,
             "sole" => &mut self.sole,
             "toe" => &mut self.toe,
+            "waist" => &mut self.waist,
+            "pleats" => &mut self.pleats,
+            "dip" => &mut self.dip,
+            "slit" => &mut self.slit,
             _ => return false,
         };
         if value.is_finite() {
@@ -898,6 +930,14 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     toe: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    waist: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pleats: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dip: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slit: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     collar: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cuff: Option<bool>,
@@ -960,12 +1000,12 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("sole", self.sole), ("toe", self.toe)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("sole", self.sole), ("toe", self.toe), ("waist", self.waist), ("pleats", self.pleats), ("dip", self.dip), ("slit", self.slit)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
         }
-        c.neck = self.neck.unwrap_or_default();
+        c.neck = self.neck.unwrap_or(c.neck);
         for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood), ("pockets", self.pockets), ("cargo", self.cargo)] {
             // Only what there is on this.
             if let Some(on) = on.filter(|_| Cut::switches(&self.id).iter().any(|s| s.0 == name)) {
@@ -1089,6 +1129,7 @@ impl Wear {
         let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
         (p.length, p.sleeve, p.rise, p.leg, p.size, p.folds, p.sole, p.toe) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"), of("folds"), of("sole"), of("toe"));
+        (p.waist, p.pleats, p.dip, p.slit) = (of("waist"), of("pleats"), of("dip"), of("slit"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
         let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name) != usual.has(name)).then(|| cut.has(name));
         (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood, p.pockets, p.cargo) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"), has("pockets"), has("cargo"));

@@ -613,7 +613,7 @@ impl Human {
         let mut up = std::collections::HashMap::<usize, (usize, f32)>::new();
         let Some(g) = self.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.sewn.as_ref()) else { return up };
         let near = g.sinks(&self.bare, &self.drawn_skin());
-        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE).map(|s| (s.v, s.edge)).collect();
+        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE && g.ends_skin(self.bare[s.v])).map(|s| (s.v, s.edge)).collect();
         if deep.is_empty() {
             return up;
         }
@@ -768,7 +768,7 @@ impl Human {
         let shoes = self.worn.iter().position(|p| p.slot() == "shoes");
         let bottom = self.worn.iter().position(|p| matches!(p.slot(), "bottom" | "whole"));
         let into = match (shoes, bottom) {
-            (Some(s), Some(b)) => Some(match self.worn[b].cut {
+            (Some(s), Some(b)) if !self.worn[b].is_skirt() => Some(match self.worn[b].cut {
                 Some(c) => c.boots,
                 None => self.worn[s].over(&self.worn[b], self.bare.len()),
             }),
@@ -950,6 +950,10 @@ impl Human {
                 return None;
             }
             let over: Vec<usize> = (0..self.worn.len()).filter(|i| self.worn[*i].slot() == ["top", "bottom"][half] || self.worn[*i].slot() == "whole").collect();
+            if half == 1 && over.iter().any(|i| self.worn[*i].is_skirt()) {
+                // One may see up it, and not down a low waist.
+                return Some(Layer { long: -1.0, ..crate::under::cover(half, true, man) });
+            }
             if over.is_empty() {
                 return Some(crate::under::cover(half, true, man));
             }
