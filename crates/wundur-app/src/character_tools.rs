@@ -16,6 +16,7 @@ use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, 
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::doc::Picture;
 use wundur_human::{HANDLES, handles, likeness};
+use wundur_human::tattoo::{self, Art, Lettering, Tattoo};
 use wundur_human::{CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_under};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
@@ -164,6 +165,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let chosen = chosen_clips(&clips.list(), args.get("animations"))?;
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
+    let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
     let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true) })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
@@ -175,6 +177,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
             "The animations in the file are fitted to this body and what it wears, as the tab shows them: hands kept out of the body, feet on the floor. Change what it wears or its shape and export again.\n"
         });
     }
+    not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
     if triangles.is_some_and(|t| total > t + t / 50) {
         out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");
     }
@@ -434,6 +437,8 @@ fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Conte
         match shot_of(shot)? {
             Shot::Panel => {}
             Shot::From { part, yaw, pitch, .. } => v.look_at(part, yaw, pitch, cx),
+            Shot::Tattoo(i) if i < v.doc().tattoos.len() => v.pick_ink(i, window, cx),
+            Shot::Tattoo(i) => return Err(format!("There is no tattoo {} to show.", i + 1)),
         }
     }
     if let Some(light) = light(args)? {
@@ -469,7 +474,7 @@ fn refinished(f: &mut Finish, usual: &Finish, slot: &str, name: &str, value: &Va
 
 /// `from` with what a call asks for; nothing is changed if any of it can't be.
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], ..from.clone() } } else { from.clone() };
     for (name, value) in object(args, "settings")? {
         let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
@@ -589,6 +594,9 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             }
         };
     }
+    if let Some(given) = args.get("tattoos") {
+        doc.tattoos = tattooed(&doc.tattoos, given, cwd, path)?;
+    }
     let given = object(args, "motion")?;
     if !given.is_empty() {
         let list = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?.list();
@@ -602,6 +610,121 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
         }
     }
     Ok(doc)
+}
+
+/// The tattoos with what a call asks for: a list is all of them, an object changes those it
+/// numbers (null: gone) and adds what is in `new`.
+fn tattooed(from: &[Tattoo], given: &Value, cwd: &Path, path: &Path) -> Result<Vec<Tattoo>, String> {
+    let wrong = || r#"tattoos is a list, [{ "design": "lotus", "place": "nape", "size": 0.08 }], which replaces all there are (null: none), or an object that changes some: { "1": { "size": 0.12 }, "2": null, "new": { "text": "Ada", "place": "left wrist" } }."#.to_string();
+    let read;
+    let given = match given.as_str() {
+        Some(s) => {
+            read = serde_json::from_str::<Value>(s).map_err(|_| wrong())?;
+            &read
+        }
+        None => given,
+    };
+    let make = |v: &Value| tattoo_of(None, v, cwd, path);
+    let out = match given {
+        Value::Null => vec![],
+        Value::Array(a) => a.iter().map(make).collect::<Result<_, _>>()?,
+        Value::Object(o) => {
+            let mut all: Vec<Option<Tattoo>> = from.iter().cloned().map(Some).collect();
+            for (key, v) in o.iter().filter(|x| x.0 != "new") {
+                let i = key.trim().parse::<usize>().ok().filter(|i| (1..=from.len()).contains(i));
+                let i = i.ok_or_else(|| if from.is_empty() { format!("There is no tattoo {key}: there are none yet. Give new ones as \"new\".") } else { format!("There is no tattoo {key}: they are numbered 1 to {}. {}", from.len(), wrong()) })? - 1;
+                all[i] = if v.is_null() { None } else { Some(tattoo_of(Some(&from[i]), v, cwd, path)?) };
+            }
+            let mut all: Vec<Tattoo> = all.into_iter().flatten().collect();
+            match o.get("new") {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(a)) => all.extend(a.iter().map(make).collect::<Result<Vec<_>, _>>()?),
+                Some(v) => all.push(make(v)?),
+            }
+            all
+        }
+        _ => return Err(wrong()),
+    };
+    if out.len() > tattoo::MOST { Err(format!("At most {} tattoos.", tattoo::MOST)) } else { Ok(out) }
+}
+
+/// One tattoo, new or changed.
+fn tattoo_of(was: Option<&Tattoo>, given: &Value, cwd: &Path, path: &Path) -> Result<Tattoo, String> {
+    let o = given.as_object().ok_or(r#"A tattoo is an object, like { "design": "lotus", "place": "nape" }."#)?;
+    let said = |key: &str| o.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let arts: Vec<&str> = ["design", "text", "image"].into_iter().filter(|k| said(k).is_some()).collect();
+    let art = match arts[..] {
+        [] => None,
+        ["design"] => {
+            let id = said("design").unwrap_or_default().to_lowercase();
+            let d = tattoo::DESIGNS.iter().find(|d| d.0 == id || d.1.to_lowercase() == id);
+            Some(Art::Design(d.ok_or_else(|| format!("There is no design \"{id}\". There are: {}. For anything else give a picture as image.", designs()))?.0.into()))
+        }
+        ["text"] => {
+            let t = said("text").unwrap_or_default();
+            if t.chars().count() > tattoo::LETTERS {
+                return Err(format!("At most {} letters in a tattoo.", tattoo::LETTERS));
+            }
+            Some(Art::Text(t.into()))
+        }
+        ["image"] => {
+            let given = said("image").unwrap_or_default();
+            let file = resolve(cwd, given);
+            if !file.is_file() {
+                return Err(format!("{given}: no such picture."));
+            }
+            Some(Art::Image(path.parent().and_then(|d| file.strip_prefix(d).ok()).unwrap_or(&file).to_string_lossy().into()))
+        }
+        _ => return Err(format!("A tattoo is one of design, text or image, not {}.", arts.join(" and "))),
+    };
+    let mut t = match (was, art) {
+        (Some(t), art) => Tattoo { art: art.unwrap_or_else(|| t.art.clone()), ..t.clone() },
+        (None, Some(art)) => {
+            let place = said("place").ok_or_else(|| format!("Where does it go? place is one of {}.", places()))?;
+            Tattoo::new(art, place)
+        }
+        (None, None) => return Err(format!("What is the tattoo? Give design ({}), text, or image (a picture's path).", designs())),
+    };
+    for (name, v) in o {
+        match name.as_str() {
+            "design" | "text" | "image" => {}
+            "place" => t.place = v.as_str().and_then(tattoo::place).ok_or_else(|| format!("place is one of {}.", places()))?.into(),
+            "lettering" => t.lettering = if v.is_null() { Some(Lettering::default()) } else { v.as_str().and_then(Lettering::parse) }.ok_or_else(|| format!("lettering is one of {}.", Lettering::ALL.map(|l| l.0).join(", ")))?,
+            "flip" => t.flip = !v.is_null() && v.as_bool().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or("flip is true or false.")?,
+            "color" => t.color = match v.as_str().map(str::trim) {
+                None if v.is_null() => None,
+                Some("original") => None,
+                c => Some(c.and_then(Color::parse).ok_or("A tattoo's color must look like #204060 (null: the colours it is drawn in).")?),
+            },
+            _ => {
+                let n = tattoo::NUMBERS.iter().find(|n| n.id == name).ok_or_else(|| format!("A tattoo has no \"{name}\". It has: design, text or image, lettering, place, {}, color, flip.", tattoo::NUMBERS.map(|n| n.id).join(", ")))?;
+                let v = if v.is_null() { n.usual } else { number(v).filter(|x| (n.min..=n.max).contains(x)).ok_or_else(|| format!("A tattoo's {name} is a number from {} to {} (null: {}).", n.min, n.max, n.usual))? };
+                t.set(name, v);
+            }
+        }
+    }
+    Ok(t)
+}
+
+fn designs() -> String {
+    tattoo::DESIGNS.iter().map(|d| d.0).collect::<Vec<_>>().join(", ")
+}
+
+/// Every place for a tattoo, those there are two of named once.
+fn places() -> String {
+    let (left, one): (Vec<&str>, Vec<&str>) = tattoo::places().filter(|p| !p.starts_with("right ")).partition(|p| p.starts_with("left "));
+    format!("{}; and left or right {}", one.join(", "), left.iter().map(|p| &p[5..]).collect::<Vec<_>>().join(", "))
+}
+
+/// A tattoo in words.
+fn inked(t: &Tattoo) -> String {
+    let what = match &t.art {
+        Art::Design(id) => id.clone(),
+        Art::Text(_) => format!("{} in {}", t.name(), t.lettering.name()),
+        Art::Image(f) => f.clone(),
+    };
+    let numbers = tattoo::NUMBERS.iter().filter_map(|n| Some((n, t.get(n.id)?))).filter(|(n, v)| n.id == "size" || *v != n.usual).map(|(n, v)| format!("{} {}", n.id, if n.max < 1.0 { format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string() } else { value(v) }));
+    format!("{what} on the {} ({})", t.place, numbers.chain(t.color.map(|c| format!("color {c}"))).chain(t.flip.then(|| "flip".to_string())).collect::<Vec<_>>().join(", "))
 }
 
 /// Work out a match to a picture: the change it is to the character, and what there is to tell.
@@ -778,6 +901,15 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
             out.push(format!("{slot} {} → {}", say(a), say(b)));
         }
     }
+    if old.tattoos != new.tattoos {
+        for i in 0..old.tattoos.len().max(new.tattoos.len()) {
+            let (a, b) = (old.tattoos.get(i), new.tattoos.get(i));
+            if a != b {
+                let say = |t: Option<&Tattoo>| t.map_or("none".to_string(), inked);
+                out.push(format!("tattoo {}: {} → {}", i + 1, say(a), say(b)));
+            }
+        }
+    }
     if old.picture != new.picture {
         out.push(match &new.picture {
             Some(p) => format!("the marks on {}", p.file),
@@ -849,12 +981,17 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     };
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
+    let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
     let mut out = said;
     out.push_str(&format!("{}: {:.2} m tall, {} triangles.\n", shown(cwd, &path), human.height(), human.triangles()));
     let moved: Vec<String> = SLIDERS.iter().filter(|s| doc.settings.of(s.id) != s.usual).map(|s| format!("{} {}", s.id, value(doc.settings.of(s.id)))).collect();
     out.push_str(&format!("Sliders away from their usual: {}.\n", if moved.is_empty() { "none".into() } else { moved.join(", ") }));
     let wears: Vec<String> = doc.wear.all().map(|w| format!("{} {}{}", w.slot, worn(&w), if item(w.slot, &w.id).is_none() { " (there is no such item: nothing is drawn)" } else { "" })).collect();
     out.push_str(&format!("Wears: {}.\n", if wears.is_empty() { "nothing but a plain cover".into() } else { wears.join(", ") }));
+    if !doc.tattoos.is_empty() {
+        out.push_str(&format!("Tattoos: {}.\n", doc.tattoos.iter().enumerate().map(|(i, t)| format!("{}: {}", i + 1, inked(t))).collect::<Vec<_>>().join("; ")));
+        not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
+    }
     let limits = limited(&doc.settings);
     if !limits.held.is_empty() {
         out.push_str(&format!("Held back, as the face would cross itself or the body can't go that far: {}.\n", limits.held.iter().map(|id| format!("{id} (drawn at {})", value(limits.settings.of(id)))).collect::<Vec<_>>().join(", ")));
@@ -926,6 +1063,8 @@ enum Shot {
     /// As the person's tab has it.
     Panel,
     From { part: Part, yaw: f32, pitch: f32, name: String },
+    /// One of their tattoos up close, from where it faces.
+    Tattoo(usize),
 }
 
 impl Shot {
@@ -933,6 +1072,7 @@ impl Shot {
         match self {
             Shot::Panel => "as the person sees it".into(),
             Shot::From { name, .. } => name.clone(),
+            Shot::Tattoo(i) => format!("tattoo {}", i + 1),
         }
     }
 }
@@ -944,11 +1084,15 @@ fn shot_of(given: &str) -> Result<Shot, String> {
         return Ok(Shot::Panel);
     }
     let (first, rest) = name.split_once(' ').unwrap_or((&name, ""));
+    if first == "tattoo" {
+        let n = if rest.is_empty() { Some(1) } else { rest.trim().parse::<usize>().ok() };
+        return n.filter(|n| (1..=tattoo::MOST).contains(n)).map(|n| Shot::Tattoo(n - 1)).ok_or_else(|| "A tattoo is looked at by its number: \"tattoo 2\".".into());
+    }
     let (part, view) = match Part::parse(first) {
         Some(p) => (p, rest.trim()),
         None => (Part::Body, name.as_str()),
     };
-    let wrong = || format!("\"{given}\" isn't a view. A view is front, left, right, back, three-quarter, back-three-quarter or top, alone or after a part ({}): \"face\", \"face left\", \"legs back\". Or panel: as the person's tab has it.", Part::ALL.map(Part::name).join(", "));
+    let wrong = || format!("\"{given}\" isn't a view. A view is front, left, right, back, three-quarter, back-three-quarter or top, alone or after a part ({}): \"face\", \"face left\", \"legs back\". \"tattoo 2\" is their second tattoo up close. Or panel: as the person's tab has it.", Part::ALL.map(Part::name).join(", "));
     let (yaw, pitch) = match if view.is_empty() { View::Front } else { View::parse(view).ok_or_else(wrong)? } {
         View::Front => (0.0, 2.0),
         View::Left => (90.0, 2.0),
@@ -994,9 +1138,19 @@ fn picture(human: &Human, file: Option<&Model>, posed: Option<Scene>, shots: &[S
     let mut sheet = image::RgbImage::from_pixel(across * wide, down * tall, image::Rgb([150, 152, 156]));
     let mut r = crate::model_view::renderer();
     let moves = posed.is_some();
+    let standing = human.pose(None);
+    let body = posed.as_ref().unwrap_or(&standing);
+    let inks: Vec<Option<Orbit>> = human.tattoos().iter().map(|t| t.spot().map(|at| {
+        let (yaw, pitch) = tattoo::angles(at.facing(body));
+        Orbit { yaw, pitch, distance: (t.size * 4.0).max(0.35), target: at.posed(body) }
+    })).collect();
     let scene = posed.unwrap_or_else(|| file.map_or_else(|| human.pose(None), |m| wundur_render::pose::pose(m, None)));
     for (n, shot) in shots.iter().enumerate() {
         let (orbit, part, look, w, h) = match shot {
+            Shot::Tattoo(i) => {
+                let near = inks.get(*i).copied().flatten().ok_or_else(|| format!("There is no tattoo {} to look at: they have {}.", i + 1, inks.len()))?;
+                (Some(near), Part::Body, Look { floor: true, light: light.unwrap_or(Rig::Neutral), ..Default::default() }, wide, tall)
+            }
             Shot::From { part, yaw, pitch, .. } => (part.orbit(human.height(), *yaw, *pitch), *part, Look { floor: true, light: light.unwrap_or(Rig::Neutral), ..Default::default() }, wide, tall),
             Shot::Panel => {
                 let p = panel.ok_or(NO_PANEL)?;
@@ -1008,7 +1162,7 @@ fn picture(human: &Human, file: Option<&Model>, posed: Option<Scene>, shots: &[S
         };
         let (yaw, pitch) = if let Shot::From { yaw, pitch, .. } = shot { (*yaw, *pitch) } else { crate::character_view::HOME };
         let mut seen = orbit.unwrap_or_else(|| Orbit::fit(&human.pose(None), yaw, pitch, w as f32 / h as f32));
-        if moves {
+        if moves && !matches!(shot, Shot::Tattoo(_)) {
             seen.target += part.moved(human, &scene);
         }
         let img = r.render(file.unwrap_or(&human.model), &scene, &seen.camera(), &FrameSpec { width: w, height: h, look, best: true });
@@ -1060,6 +1214,19 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.extend(clips.list().iter().enumerate().map(|(i, (n, s))| format!("{n}: {s:.2}{}\n", clips.speed(&human, i).map(|v| format!(", {v:.2} m/s")).unwrap_or_default())));
         out.push_str(&format!("What a hand ({}) can touch in one, in character_edit's motion: {}.\n", HANDS.join(", "), PLACES.join(", ")));
     }
+    if matches!(what, "all" | "tattoos") {
+        out.push_str(&format!("\nTattoos, in tattoos: a list, each one of\n  design: {}\n  text: up to {} letters (\\n for a new line), with lettering: {}\n  image: a PNG, JPEG or SVG; on white or light paper the paper is left out, so a black drawing on white is best\nplace: {}\nand numbers:\n", designs(), tattoo::LETTERS, Lettering::ALL.map(|l| l.0).join(", "), places()));
+        let what = |id: &str| match id {
+            "size" => "its longer side in metres on an average body (the skin's picture has about a millimetre a pixel: fine lines need 0.06 or more, less on the head)",
+            "turn" => "degrees clockwise. On arms and legs its top points to the body: 90 or -90 for letters along the limb",
+            "right" | "up" => "metres over the skin from the place, seen from outside",
+            "bend" => "arched, 1 half a circle; below 0 sagging",
+            "strength" => "how much ink",
+            _ => "0 fresh to 1 old: soft, pale and bluish",
+        };
+        out.extend(tattoo::NUMBERS.iter().map(|n| format!("  {} {} to {}, {}: {}\n", n.id, n.min, n.max, n.usual, what(n.id))));
+        out.push_str("  color: #rrggbb, all of it in that ink (black unless it is drawn in colours); flip: true mirrors it\nThey are in the skin: clothes cover them, they bend with it, and the export has them. Look at one with views \"tattoo 1\"\n");
+    }
     for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {
         let note = match *slot {
             "eyes" => "always there; color: the iris, its own unless given",
@@ -1100,7 +1267,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         }
     }
     if out.is_empty() {
-        return Err(format!("what is all, sliders, wear, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
+        return Err(format!("what is all, sliders, wear, tattoos, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
     }
     Ok(out.trim().into())
 }
@@ -1187,6 +1354,28 @@ mod tests {
         assert_eq!(try_change(&f, json!({ "wear": { "top": { "fit": null } } })).unwrap(), b);
         // What Wundur cuts: its controls beside its id, told back in full.
         let t = try_change(&d, json!({ "wear": { "top": { "id": "base_top", "fit": 0.4, "sleeve": -1, "neck": "scoop", "color": "#55585c" } } })).unwrap();
+        // Tattoos: a list is all of them, an object changes some; what can't be is said.
+        let i = try_change(&d, json!({ "tattoos": [{ "design": "Lotus", "place": "Nape", "size": 0.08 }, { "text": "Ada", "lettering": "block", "place": "left inner forearm", "turn": 90, "color": "#204060" }] })).unwrap();
+        assert_eq!(differences(&d, &i), ["tattoo 1: none → lotus on the nape (size 0.08)", "tattoo 2: none → “Ada” in block on the left inner forearm (size 0.1, turn 90, color #204060)"]);
+        let j = try_change(&i, json!({ "tattoos": { "1": null, "2": { "size": 0.125, "up": -0.01, "color": null }, "new": { "design": "sun", "place": "chest", "flip": true } } })).unwrap();
+        assert_eq!(j.tattoos.iter().map(inked).collect::<Vec<_>>(), ["“Ada” in block on the left inner forearm (size 0.125, turn 90, up -0.01)", "sun on the chest (size 0.1, flip)"]);
+        assert_eq!(try_change(&j, json!({ "tattoos": null })).unwrap(), d);
+        assert_eq!(try_change(&j, json!({ "reset": true })).unwrap().tattoos, []);
+        for (bad, says) in [
+            (json!([{ "design": "lotus" }]), "back of hand"),
+            (json!([{ "place": "nape" }]), "What is the tattoo"),
+            (json!([{ "design": "skull", "place": "nape" }]), "mandala"),
+            (json!([{ "design": "sun", "text": "x", "place": "nape" }]), "design and text"),
+            (json!([{ "image": "none.png", "place": "nape" }]), "no such picture"),
+            (json!([{ "design": "sun", "place": "tail" }]), "left or right"),
+            (json!([{ "design": "sun", "place": "nape", "size": 5 }]), "0.01 to 0.5"),
+            (json!([{ "design": "sun", "place": "nape", "glow": 1 }]), "no \"glow\""),
+            (json!({ "3": { "size": 0.1 } }), "1 to 2"),
+        ] {
+            let e = try_change(&i, json!({ "tattoos": bad })).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        assert!(matches!(shot_of("tattoo 2"), Ok(Shot::Tattoo(1))) && shot_of("tattoo x").is_err());
         assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0, sleeve -1, neck scoop)"]);
         let made = try_change(&t, json!({ "wear": { "top": { "material": "denim", "pattern": "plaid", "pattern_color": "#102030", "pattern_scale": -0.5, "worn": 0.4 } } })).unwrap();
         assert!(differences(&t, &made)[0].ends_with("neck scoop, material denim, pattern plaid, pattern_color #102030, pattern_scale -0.5, worn 0.4)"));

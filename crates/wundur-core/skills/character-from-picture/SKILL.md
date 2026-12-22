@@ -25,7 +25,7 @@ Call `character_options` once and keep the answer: every slider, every item to w
 
 - **Bodies:** adult women only. There is no man's body and no facial hair. Suits and shirts named for men are cut to a woman's body.
 - **Clothes and hair:** only what the wardrobe lists, recoloured and refitted. Over a top there is a jacket, an overshirt or a hoodie, open or closed, its hood down; no suits' lapels, long coats or armour, hats, glasses, gloves, jewellery, bags or weapons. A colour laid on a patterned piece turns the pattern into shades of that colour.
-- **Anatomy:** human. No horns, tails, wings, pointed ears, tattoos or scars.
+- **Anatomy:** human. No horns, tails, wings, pointed ears or scars.
 - **Face:** one expression, the same on both sides.
 
 If what matters most to them is on that list, say so now and offer step 7. If it is a detail, name the nearest thing there is and go on.
@@ -62,7 +62,8 @@ In this order, as each step moves what the later ones are judged by:
 4. **Skin:** `tone`, then `wrinkles`, `freckles`, `blush`, `tired`. Wrinkles come with age by themselves from 35.
 5. **Hair:** judge by outline and length, not by name; try the two or three nearest. Brows follow the hair's colour unless given their own.
 6. **Clothes:** the item, then its `fit`, then its colour. A jacket goes in `outer` (`base_jacket`, `base_overshirt`, `base_hoodie`), over the top: `open` or closed, with a `front` of zip or buttons. Wundur's own (`base_top`, `base_bottom` and those) also take a `collar` (on a crew neck a shirt collar, on a v a polo), a `cuff`, `tucked` for a top that goes into the trousers, a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct. For boots, `base_boots` in `shoes` is cut to the feet: its `length`, `sole` (thick soles lift the character), `toe` and the sole's colour as `pattern_color`; trousers go over them unless the bottom has `boots: true`.
-7. **Style:** only if the picture is drawn. Start from one of the looks in the options (Comic, say). `bold` enlarges eyes and lips, so look at the face again after it.
+7. **Tattoos**, if they have any: `tattoos` in `character_edit`, each a `design` (thirteen simple ones), `text` with a `lettering`, or an `image`, at a `place` with a `size` in metres, then `right`, `up`, `turn` and `bend` to put it right. For anything particular use a picture of the drawing alone, black or coloured on plain white; `make_image` can make one (it costs, so ask). `strength` and `age` make it look worn in. Look at each with the view "tattoo 1". Lines finer than a millimetre blur, so a detailed one needs to be large.
+8. **Style:** only if the picture is drawn. Start from one of the looks in the options (Comic, say). `bold` enlarges eyes and lips, so look at the face again after it.
 
 Each round:
 

@@ -23,6 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::contact::{ClipRules, Motion};
+use crate::tattoo::Tattoo;
 use crate::handles::HANDLES;
 
 pub const FORMAT: &str = "wundur-character";
@@ -1083,13 +1084,16 @@ pub struct CharacterDoc {
     pub motion: Motion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// Those later in it go over those before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tattoos: Vec<Tattoo>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], other: Map::new() }
     }
 }
 

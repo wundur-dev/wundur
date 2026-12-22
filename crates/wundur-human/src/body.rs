@@ -339,6 +339,9 @@ pub struct Human {
     pub model: Model,
     rest: Vec<Rest>,
     skins: Option<Skins>,
+    /// What is inked on it, and whether that has changed since it was painted.
+    inks: crate::tattoo::Inks,
+    inked: bool,
     /// What is worn under the clothes, once it is known for this shape and these clothes.
     under: Option<[Option<Layer>; 2]>,
     /// What the skin was last painted from.
@@ -428,7 +431,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -814,6 +817,17 @@ impl Human {
         self.under.unwrap()
     }
 
+    /// Have these tattoos, pictures of them being found from `dir`. What can't be drawn, and why.
+    pub fn tattoo(&mut self, all: &[crate::Tattoo], dir: &std::path::Path) -> Vec<String> {
+        let (changed, wrong) = self.inks.set(all, dir);
+        self.inked |= changed;
+        wrong
+    }
+
+    pub fn tattoos(&self) -> &[crate::Tattoo] {
+        self.inks.all()
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
@@ -829,11 +843,15 @@ impl Human {
 let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|_| moved), hair.as_deref());
             self.cast = Some((if moved { from } else { vec![] }, ids, cast));
         }
-        if moved || self.painted != Some(want) {
+        if moved || self.inked || self.painted != Some(want) {
             let skins = self.skins.get_or_insert_with(Skins::read);
             skins.lay(&want);
             let was = self.painted;
             let mut px = skins.lay_out(&want);
+            if !self.inks.all().is_empty() {
+                self.inks.paint(&mut px, &|i| skins.bare(i));
+            }
+            self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
             if want.ink > 0.0 {
                 lash_line(self.body, &mut px, want.ink);

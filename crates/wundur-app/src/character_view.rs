@@ -25,6 +25,8 @@ use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
 use wundur_render::glam::Vec3;
+use wundur_human::tattoo::{self, Spot, Tattoo};
+use wundur_render::pose::Scene;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
 
@@ -35,6 +37,7 @@ use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{look_of, renderer, saved_look, thousands};
 use crate::panels::{LIST_SMALL, section_header};
 
+mod inking;
 mod matching;
 use matching::{FaceAt, on_view};
 
@@ -68,6 +71,10 @@ pub enum Part {
 struct Frame {
     settings: Settings,
     wear: Wear,
+    tattoos: Vec<Tattoo>,
+    /// Where their pictures are found from, and which is to be told of.
+    dir: PathBuf,
+    inked: Option<usize>,
     clip: Option<(usize, f32)>,
     /// What is decided about that clip; None: shown as it came, not made to fit the body.
     rules: Option<ClipRules>,
@@ -88,11 +95,14 @@ enum Ask {
     Frame(Box<Frame>),
     /// The file of its own animations (None: only those that come with Wundur).
     Clips(Option<PathBuf>),
+    /// What skin is at this place in the last frame, each way a share of it from its top left.
+    Under(f32, f32),
 }
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>> },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>>, mark: Option<inking::Mark>, wrong: Vec<String> },
+    Under(Option<Spot>),
     Clips(Result<Vec<(String, f32)>, String>),
 }
 
@@ -280,6 +290,7 @@ pub struct CharacterView {
     grip: Option<Grip>,
     /// Matching a picture, and shaping by hand.
     matching: matching::State,
+    inking: inking::State,
     orbit: Option<Orbit>,
     /// Where the body is framed from, while `orbit` is none.
     from: (f32, f32),
@@ -320,14 +331,16 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
     let mut human: Option<Human> = None;
     let mut clips = Clips::built_in();
     let mut kept = Kept::default();
+    let mut last: Option<(Scene, Camera, f32)> = None;
     while let Ok(first) = asks.recv() {
-        let mut newest = None;
+        let (mut newest, mut under) = (None, None);
         for ask in std::iter::once(first).chain(asks.try_iter()) {
             if matches!(ask, Ask::Clips(_)) {
                 kept.clip = None;
             }
             match ask {
                 Ask::Frame(f) => newest = Some(*f),
+                Ask::Under(x, y) => under = Some((x, y)),
                 Ask::Clips(None) => {
                     clips = Clips::built_in();
                     newest = newest.map(|f: Frame| Frame { clip: None, ..f });
@@ -345,11 +358,22 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
                 }
             }
         }
+        if let Some((x, y)) = under {
+            let spot = last.as_ref().and_then(|(scene, camera, aspect)| {
+                let (fwd, right, up) = axes(camera);
+                let k = (camera.fov * 0.5).tan() * 2.0;
+                tattoo::under(scene, camera.eye, (fwd + right * ((x - 0.5) * k * aspect) - up * ((y - 0.5) * k)).normalize())
+            });
+            if answers.send_blocking(Answer::Under(spot)).is_err() {
+                return;
+            }
+        }
         let Some(f) = newest else { continue };
         let t = Instant::now();
         let human = human.get_or_insert_with(|| Human::new(f.settings));
         human.set(f.settings);
         human.dress(&f.wear);
+        let wrong = human.tattoo(&f.tattoos, &f.dir);
         human.paint();
         let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
         let fitted = clip.zip(f.rules.as_ref()).map(|((c, i, _), rules)| kept.fit(human, &f, c, i, rules));
@@ -372,6 +396,12 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
         }
         let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera });
         let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils() }));
+        let mark = f.inked.and_then(|i| f.tattoos.get(i)?.spot()).map(|spot| {
+            let at = spot.posed(&scene);
+            let way = (at - camera.eye).normalize_or(Vec3::NEG_Z);
+            let seen = tattoo::under(&scene, camera.eye, way).is_some_and(|s| s.posed(&scene).distance(at) < 0.01);
+            inking::Mark { at, camera, seen }
+        });
         let mut img = r.render(&human.model, &scene, &camera, &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         // gpui keeps images as BGRA.
@@ -379,9 +409,10 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face, mark, wrong }).is_err() {
             return;
         }
+        last = Some((scene, camera, f.width as f32 / f.height.max(1) as f32));
     }
 }
 
@@ -476,6 +507,7 @@ impl CharacterView {
             v.request(cx);
         }));
         let matching = matching::State::new(&mut subs, window, cx);
+        let inking = inking::State::new(&mut subs, window, cx);
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
         // Not in tests: gpui's test scheduler refuses to be woken from another thread. `draw`
@@ -523,6 +555,7 @@ impl CharacterView {
             motion: None,
             grip: None,
             matching,
+            inking,
             orbit: None,
             from: HOME,
             part: Part::Body,
@@ -551,6 +584,7 @@ impl CharacterView {
         v.load_picture(cx);
         v.read_clips();
         v.show_colors(None, window, cx);
+        v.show_inks(window, cx);
         v
     }
 
@@ -729,6 +763,7 @@ impl CharacterView {
         self.show_colors(None, window, cx);
         self.show_fits(window, cx);
         self.show_shape(window, cx);
+        self.show_inks(window, cx);
         if self.doc.picture.is_some() && old.picture.is_none() {
             self.folded.retain(|g| *g != matching::MATCH);
         }
@@ -801,12 +836,13 @@ impl CharacterView {
         self.exporting = true;
         self.note = Some("Exporting…".into());
         cx.notify();
-        let (doc, own, with_clips) = (self.doc.clone(), self.doc.clips_path(&self.dir()), self.with_clips);
+        let (doc, dir, own, with_clips) = (self.doc.clone(), self.dir(), self.doc.clips_path(&self.dir()), self.with_clips);
         let to = if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) { to } else { PathBuf::from(format!("{}.glb", to.display())) };
         let work = cx.background_spawn(async move {
             let clips = own.map_or(Ok(Clips::built_in()), |f| Clips::load(&f).map_err(|e| format!("couldn't use {}: {e}", f.display())))?;
             let mut human = Human::new(doc.settings);
             human.dress(&doc.wear);
+            human.tattoo(&doc.tattoos, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
             export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true }).map(|e| (to, e))
         });
@@ -990,14 +1026,15 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face } => {
+            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face, mark, wrong } => {
                 self.motion = motion;
                 self.matching.face = face;
+                (self.inking.mark, self.inking.wrong) = (mark, wrong);
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas: this window's too, which gpui
                     // passes over while it is being updated unless it is given.
@@ -1019,6 +1056,7 @@ impl CharacterView {
                 (self.ms, self.triangles, self.height) = (ms, triangles, height);
                 self.drawn += 1;
             }
+            Answer::Under(spot) => self.ink_under(spot, window, cx),
             Answer::Clips(Ok(list)) => {
                 self.reading = false;
                 self.clips = list;
@@ -1181,7 +1219,7 @@ impl CharacterView {
     /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
     /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
-    /// `pull <handle> <px right> <px down>`.
+    /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`).
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1260,6 +1298,11 @@ impl CharacterView {
                 None => return format!("no group {arg}"),
             },
             "panel" => return self.panel_text(),
+            "ink" => {
+                if let Err(e) = self.ink_command(arg, window, cx) {
+                    return e;
+                }
+            }
             "picture" | "match" | "over" | "handles" | "mark" | "shape" | "pull" => {
                 if let Err(e) = self.match_command(cmd, arg, window, cx) {
                     return e;
@@ -1839,6 +1882,10 @@ impl CharacterView {
             place(rows, slot.to_string(), format!("{} › {label}", tab.name()), tab, None, (tab == Tab::Outfit).then_some(*slot), cx);
             rows.push(self.slot_row(i, cx).into_any_element());
         }
+        if Self::finds_inks(q) {
+            any = true;
+            place(rows, "tattoos".into(), format!("Skin › {}", inking::INKS), Tab::Skin, Some(inking::INKS), None, cx);
+        }
         if !any {
             rows.push(div().px(px(6.)).pt_2().text_xs().text_color(muted).child(format!("Nothing is called anything like “{q}”.")).into_any_element());
         }
@@ -1853,7 +1900,10 @@ impl CharacterView {
         };
         let restore = |key: &str| Button::new(SharedString::from(format!("cv-restore-{key}"))).ghost().xsmall().label("Restore");
         rows.push(self.heading("Changed since the last save", cx));
-        if sliders.is_empty() && slots.is_empty() {
+        if self.doc.tattoos != self.saved.tattoos {
+            let n = self.saved.tattoos.len();
+            rows.push(was(format!("Skin › Tattoos · Saved {}", if n == 0 { "none".into() } else { format!("{n}, or otherwise placed") }), restore("tattoos").on_click(cx.listener(|v, _, window, cx| v.change(CharacterDoc { tattoos: v.saved.tattoos.clone(), ..v.doc.clone() }, window, cx)))));
+        } else if sliders.is_empty() && slots.is_empty() {
             rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Nothing has changed since it was saved.").into_any_element());
         }
         let limits = limited(&self.doc.settings);
@@ -1917,6 +1967,9 @@ impl CharacterView {
                 }
             }
             tab => {
+                if tab == Tab::Skin {
+                    self.ink_rows(rows, cx);
+                }
                 if tab == Tab::Face {
                     self.match_rows(rows, cx);
                     self.shape_rows(rows, cx);
@@ -2124,7 +2177,7 @@ impl CharacterView {
             }
             self.tab_rows(&mut rows, cx);
         }
-        let changes = self.changed_sliders().len() + self.changed_slots().len();
+        let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos);
         let changed = Button::new("cv-changed")
             .ghost()
             .xsmall()
@@ -2215,6 +2268,7 @@ impl CharacterView {
         )
         .size_full();
         let handles = self.handle_dots(cx);
+        let ink = self.ink_dot(cx);
         let press = |pan: bool| {
             cx.listener(move |v: &mut Self, e: &MouseDownEvent, window, cx| {
                 window.focus(&v.focus, cx);
@@ -2230,6 +2284,7 @@ impl CharacterView {
             cx.listener(|v: &mut Self, _: &MouseUpEvent, _, cx| {
                 v.let_go_hand(cx);
                 v.let_go_handle(cx);
+                v.let_go_ink(cx);
                 if v.drag.take().is_some() {
                     cx.notify();
                 }
@@ -2275,11 +2330,15 @@ impl CharacterView {
             .children(self.laid_over())
             .children(dots)
             .children(handles)
+            .children(ink)
             .on_mouse_down(MouseButton::Left, left)
             .on_mouse_down(MouseButton::Right, right)
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
                 if v.pulling() {
                     return if e.pressed_button.is_some() { v.drag_handle(e.position, window, cx) } else { v.let_go_handle(cx) };
+                }
+                if v.inking.held.is_some() {
+                    return if e.pressed_button.is_some() { v.drag_ink(e.position, cx) } else { v.let_go_ink(cx) };
                 }
                 if v.grip.is_some() {
                     return if e.pressed_button.is_some() { v.drag_hand(e.position, cx) } else { v.let_go_hand(cx) };
@@ -2422,7 +2481,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2433,6 +2492,33 @@ mod tests {
         assert_eq!(image.size(0).width.0, 50);
         assert!(orbit.distance > 1.0 && triangles > 20_000);
         assert!(answers.recv_blocking().is_err());
+    }
+
+    /// The one chosen is found on the body, and the skin under a pointer is where it was drawn.
+    #[test]
+    fn a_tattoo_is_found_where_it_is_drawn() {
+        let (ask, asks) = mpsc::channel();
+        let (answer, answers) = async_channel::unbounded();
+        let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
+        let (w, h) = (90, 120);
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let thread = std::thread::spawn(move || draw(asks, answer));
+        ask.send(frame(HOME)).unwrap();
+        let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };
+        assert!(m.seen && wrong.is_empty());
+        let at = super::on_view(&m.camera, m.at, (w as f32, h as f32)).unwrap();
+        ask.send(Ask::Under(at.x / px(w as f32), at.y / px(h as f32))).unwrap();
+        let Ok(Answer::Under(Some(spot))) = answers.recv_blocking() else { panic!("no skin there") };
+        let mut moved = t.clone();
+        moved.move_to(spot);
+        assert!(moved.place == "chest" && moved.right.abs() < 0.004 && moved.up.abs() < 0.004, "{moved:?}");
+        ask.send(Ask::Under(0.01, 0.01)).unwrap();
+        assert!(matches!(answers.recv_blocking(), Ok(Answer::Under(None))));
+        // From behind it is out of sight.
+        ask.send(frame((180.0, 6.0))).unwrap();
+        assert!(matches!(answers.recv_blocking(), Ok(Answer::Frame { mark: Some(m), .. }) if !m.seen));
+        drop(ask);
+        thread.join().unwrap();
     }
 
     /// A drag is one step to undo; saving writes the file; a file it can't read is never
@@ -2545,6 +2631,24 @@ mod tests {
         assert!(run(&v, "has outer hood on", cx).contains("nothing like"));
         (0..3).for_each(|_| drop(run(&v, "undo", cx)));
         assert_eq!(over(cx), None);
+        // Tattoos: each change is a step; one put on is the one chosen.
+        let inks = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.tattoos.iter().map(|t| format!("{} {} {:.2}", t.name(), t.place, t.size)).collect::<Vec<_>>());
+        run(&v, "tab skin", cx);
+        for c in ["ink design lotus", "ink place left_calf", "ink size 0.2", "ink text Ada", "ink color #204060", "ink both"] {
+            run(&v, c, cx);
+        }
+        assert_eq!(inks(cx), ["Lotus left calf 0.20", "“Ada” left calf 0.10", "“Ada” right calf 0.10"]);
+        cx.run_until_parked();
+        run(&v, "ink pick 1", cx);
+        cx.update(|cx| assert!(v.read(cx).inking() && v.read(cx).inking.picked == Some(0)));
+        run(&v, "ink off 2", cx);
+        assert_eq!(inks(cx), ["Lotus left calf 0.20", "“Ada” right calf 0.10"]);
+        for bad in ["ink pick 9", "ink place tail", "ink design skull"] {
+            assert!(run(&v, bad, cx).starts_with("no"), "{bad}");
+        }
+        (0..7).for_each(|_| drop(run(&v, "undo", cx)));
+        assert!(inks(cx).is_empty());
+        cx.update(|cx| assert!(!v.read(cx).inking()));
         // An agent's change is a step of its own, saved with what the person had moved; what
         // else writes the file is taken in, and undo has what wasn't saved.
         run(&v, "set age 33", cx);

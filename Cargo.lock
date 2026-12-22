@@ -10072,8 +10072,10 @@ version = "0.17.0"
 dependencies = [
  "flate2",
  "image",
+ "resvg 0.46.0",
  "serde",
  "serde_json",
+ "ttf-parser",
  "wundur-render",
 ]
 

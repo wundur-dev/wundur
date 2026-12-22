@@ -285,6 +285,15 @@ impl Skins {
         crate::sheet::lay_out(&px, crate::sheet::N, false, usual)
     }
 
+    /// How much of a texel of the picture isn't under what is painted on as cloth.
+    pub fn bare(&self, i: usize) -> f32 {
+        let (x, y) = (i % (crate::sheet::N * 2), i / (crate::sheet::N * 2));
+        if x >= crate::sheet::N {
+            return 1.0;
+        }
+        1.0 - ((inside(&self.cover[0].2.as_chunks::<4>().0[y * crate::sheet::N + x]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0)
+    }
+
     /// Paint that by hand.
     pub fn by_hand(&self, look: &Look, px: &mut [u8], cast: &crate::painting::Cast) {
         let depth = self.cover[0].2.as_chunks::<4>().0;

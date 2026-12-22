@@ -6,3 +6,9 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Wundur runs Claude Code, which is made by Anthropic and is not part of this product.
 Wundur is an independent project and is not affiliated with or endorsed by Anthropic.
 "Claude" and "Claude Code" are trademarks of Anthropic, PBC.
+
+The character builder's tattoo lettering uses these fonts, unchanged, under the SIL Open Font
+License 1.1 (crates/wundur-human/data/tattoos/OFL.txt): Great Vibes, Copyright 2015 The Great
+Vibes Pro Project Authors; Pirata One, Copyright (c) 2012 Rodrigo Fuenzalida, Nicolas Massi;
+Cutive Mono, Copyright 2012 The Cutive Project Authors; Bebas Neue, Copyright © 2010 by
+Dharma Type.
