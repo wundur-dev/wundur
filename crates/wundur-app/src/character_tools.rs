@@ -1485,7 +1485,7 @@ mod tests {
         let one = list(json!({ "animation": "sitting" }));
         assert!(one.starts_with("Sitting (") && one.contains("As it came: hands up to") && !one.contains("Idle"), "{one}");
         let all = list(json!({}));
-        assert!(all.contains("Sitting (") && all.contains("Fall dead (") && all.contains("nothing to look at: Idle"), "{all}");
+        assert!(all.contains("Sitting (") && all.contains("Roll (") && all.contains("nothing to look at: Idle"), "{all}");
     }
 
     #[test]

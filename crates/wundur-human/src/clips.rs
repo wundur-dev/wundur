@@ -54,6 +54,9 @@ struct Set {
     /// Their hips' height over their ankle in the rest pose, and the ankle's height.
     leg: f32,
     ankle: f32,
+    /// The middle of their hip joints in the rest pose, and ours.
+    seat: Vec3,
+    legs: [usize; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -326,12 +329,13 @@ impl Set {
         let need = |name: &str| find(name).ok_or_else(|| format!("its skeleton has no {name} bone (it needs Mixamo's bone names, or Unreal's)"));
         let (hip, foot, head) = (need("Hips")?, need("LeftFoot")?, need("Head")?);
         need("LeftArm")?;
-        need("RightUpLeg")?;
+        let seat = (need("LeftUpLeg")?.at + need("RightUpLeg")?.at) / 2.0;
         if !(hip.at.y > foot.at.y && head.at.y > hip.at.y) {
             return Err("its skeleton isn't standing upright (Y up) in its rest pose".into());
         }
         let hips = body.joints.iter().position(|j| plain(&j.name) == "Hips").expect("the body has hips");
-        Ok(Set { bones, hips, leg: hip.at.y - foot.at.y, ankle: foot.at.y, model })
+        let legs = ["LeftUpLeg", "RightUpLeg"].map(|n| body.joints.iter().position(|j| plain(&j.name) == n).expect("the body has legs"));
+        Ok(Set { seat, legs, bones, hips, leg: hip.at.y - foot.at.y, ankle: foot.at.y, model })
     }
 
     fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
@@ -363,13 +367,18 @@ impl Set {
             let nd = &human.model.nodes[node_of(i)];
             let at = if i == self.hips {
                 let s = self.bones[i].as_ref().expect("checked when read");
-                let now = (world[s.node] * s.inverse_bind).transform_point3(s.at);
+                let now = (world[s.node] * s.inverse_bind).transform_point3(self.seat);
                 // Their units may differ (centimetres): the skin's scale says.
                 let unit = (world[s.node] * s.inverse_bind).determinant().abs().cbrt().max(1e-9);
                 let foot = human.joint("mixamorig:LeftFoot").map_or(0.0, |f| rest[f].at.y);
-                let k = (r.at.y - foot) / (self.leg * unit);
-                let home = Vec3::new(s.at.x * unit, self.ankle * unit, s.at.z * unit);
-                Vec3::new(r.at.x, foot, r.at.z) + (now - home) * k
+                // By the middle of the hip joints, not by the bone, which starts anywhere above
+                // them: however the hips tip, the legs hang from where theirs do.
+                let legs = self.legs.map(|l| rest[l].at);
+                let seat = (legs[0] + legs[1]) / 2.0;
+                let k = (seat.y - foot) / ((self.seat.y - self.ankle) * unit);
+                let home = Vec3::new(self.seat.x * unit, self.ankle * unit, self.seat.z * unit);
+                let to = Vec3::new(seat.x, foot, seat.z) + (now - home) * k;
+                to + turns[i] * r.turn.inverse() * (r.at - seat)
             } else {
                 nd.translation
             };
@@ -504,6 +513,30 @@ mod tests {
                     for j in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"] {
                         assert!(at(&s, j).distance(at(&first, j)) < 0.006, "{j} slides");
                     }
+                }
+            }
+        }
+    }
+
+    /// The whole back bends, from the hips to the chest: no joint of it takes most of a bend, and
+    /// hips don't lean back under a punch.
+    #[test]
+    fn backs_bend_along_their_whole_length() {
+        let clips = Clips::built_in();
+        let h = Human::new(Settings::default());
+        let back = ["Hips", "Spine", "Spine1", "Spine2"].map(|n| h.joint(&format!("mixamorig:{n}")).unwrap());
+        for (n, (clip, long)) in clips.list().into_iter().enumerate() {
+            for f in 0..=(long * 10.0) as usize {
+                let world = h.world(&clips.pose(&h, n, f as f32 / 10.0));
+                let turned = back.map(|i| (world[i].1 * h.rest()[i].turn.inverse()).normalize());
+                let all = turned[0].angle_between(turned[3]).to_degrees();
+                for k in 0..3 {
+                    let here = turned[k].angle_between(turned[k + 1]).to_degrees();
+                    assert!(here < all * 0.4 + 2.0 && here < 32.0, "{clip} at {f}: {here} of {all} degrees at joint {k}");
+                }
+                if clip == "Jab" || clip == "Cross punch" {
+                    let tipped = (turned[0] * Vec3::Y).dot((turned[0] * Vec3::Z).with_y(0.0).normalize()).asin().to_degrees();
+                    assert!(tipped > -9.0, "{clip} at {f}: hips lean back {tipped}");
                 }
             }
         }

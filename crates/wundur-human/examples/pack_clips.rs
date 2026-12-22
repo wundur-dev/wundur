@@ -2,7 +2,7 @@
 //! makes `clips.bin` (read by `src/clips.rs`) from the free part of Quaternius's Universal
 //! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and
 //! three made here: a reach overhead from its idle, a relaxed idle, and upright sitting from
-//! its sitting. Its hands were drawn for a mannequin's and are fists
+//! its sitting. Its lowest spine bone never turns, so its backs are unfolded (see `unfolds`). Its hands were drawn for a mannequin's and are fists
 //! wherever nobody set them: free hands are let go, and those that hold something or hit are held
 //! as people hold them (see `does`).
 
@@ -16,6 +16,33 @@ use wundur_render::pose::world_at;
 
 const FPS: f32 = 30.0;
 const FINGERS: [&str; 4] = ["index", "middle", "ring", "pinky"];
+
+/// How much of the bend from the hips to the chest the lowest two of the three spine bones have
+/// taken by then.
+const SPREAD: [f32; 2] = [0.36, 0.7];
+/// How a clip is unfolded.
+struct Unfold {
+    /// How far the chest bends forward before the hips go with it, in radians.
+    easy: f32,
+    /// How much of the rest the hips take.
+    hips: f32,
+    /// How much of the way the chest would come forward by that the hips go back: of those on
+    /// their feet or in the air. A knee on the floor stays there, and so does who sits.
+    back: f32,
+    /// Whether the hands stay where they are, on a thigh or a wheel, or go with the shoulders.
+    hands_stay: bool,
+}
+
+fn unfolds(clip: &str) -> Unfold {
+    match clip {
+        // Their hips lean back under a chest that leans forward.
+        "Punch_Jab" | "Punch_Cross" => Unfold { easy: 0.0, hips: 0.5, back: 0.8, hands_stay: false },
+        "Sword_Idle" | "Sword_Attack" | "Crouch_Idle_Loop" | "Crouch_Fwd_Loop" | "Pistol_Aim_Down" | "Jump_Start" | "Jump_Loop" | "Jump_Land" => Unfold { easy: 0.35, hips: 0.6, back: 0.8, hands_stay: false },
+        "Jog_Fwd_Loop" | "Sprint_Loop" | "Roll" | "Death01" | "Swim_Fwd_Loop" | "Swim_Idle_Loop" => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: false },
+        c if c.starts_with("Pistol") => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: false },
+        _ => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: true },
+    }
+}
 
 /// Its name there, and here.
 const LIST: [(&str, &str); 43] = [
@@ -282,6 +309,7 @@ fn main() {
         }
         out
     };
+    let turn_of = |m: &Mat4| m.to_scale_rotation_translation().1;
     let mut out: Vec<u8> = vec![];
     let mut clips = vec![];
     let mut put = |name: &str, frames: Vec<Vec<Mat4>>| {
@@ -301,11 +329,10 @@ fn main() {
             f[hips].w_axis.truncate().to_array().iter().for_each(|x| out.extend(((x * 10_000.0).round() as i16).to_le_bytes()));
         }
     };
-    let sampled = |clip: &str| -> Vec<Vec<Mat4>> {
+    let made = |clip: &str| -> Vec<Vec<Mat4>> {
         let i = m.animations.iter().position(|a| a.name == clip).unwrap_or_else(|| panic!("{clip}"));
         (0..=(m.animations[i].duration * FPS).round() as usize).map(|f| locals(&world_at(&m, i, f as f32 / FPS))).collect()
     };
-    let turn_of = |m: &Mat4| m.to_scale_rotation_translation().1;
     // Have a bone turned `q` in the world from where it was bound.
     let set = |l: &mut [Mat4], i: usize, q: Quat| {
         let w = world(l);
@@ -333,6 +360,70 @@ fn main() {
     };
     let limb = |s: &str, bones: [&str; 3]| bones.map(|b| named(&format!("{b}_{s}")));
     const SIDES: [(&str, f32); 2] = [("l", 1.0), ("r", -1.0)];
+    const LEG: [&str; 3] = ["thigh", "calf", "foot"];
+    const ARM: [&str; 3] = ["upperarm", "lowerarm", "hand"];
+    const LIMBS: [(&str, [&str; 3]); 4] = [("l", LEG), ("r", LEG), ("l", ARM), ("r", ARM)];
+    // The library never turns its lowest spine bone: the back is a board up to the waist and
+    // folds there. Spread the bend from the hips to the chest over all three, the chest turned
+    // as it was. Where that bend is deep the hips take some of it too, about the hip joints, as
+    // people's do (in its punches they even lean back under a chest that leans forward). The legs
+    // stay as they are, and the hands are put back where they were.
+    let unfold = |l: &mut Vec<Mat4>, hinges: &[Vec3; 4], how: &Unfold| {
+        let was = world(l);
+        let moved = |i: usize| (turn_of(&was[i]) * turn_of(&bound[i]).inverse()).normalize();
+        let [low, mid, chest] = ["spine_01", "spine_02", "spine_03"].map(named);
+        let (hip, top) = (moved(hips), moved(chest));
+        let q = (hip.inverse() * top).normalize();
+        let bend = 2.0 * (q.x * q.w.signum()).atan2(q.w.abs());
+        let tip = (bend - how.easy).max(0.0).powi(2) / ((bend - how.easy).max(0.0) + 0.2) * how.hips;
+        let hip_now = hip * Quat::from_rotation_x(tip);
+        let legs = SIDES.map(|(s, _)| named(&format!("thigh_{s}")));
+        let pivot = (was[legs[0]].w_axis + was[legs[1]].w_axis).truncate() / 2.0;
+        let by = hip_now * hip.inverse();
+        l[hips] = up[hips].map_or(Mat4::IDENTITY, |p| was[p]).inverse()
+            * Mat4::from_rotation_translation(by * turn_of(&was[hips]), pivot + by * (was[hips].w_axis.truncate() - pivot));
+        for leg in legs {
+            set(l, leg, moved(leg));
+        }
+        for (i, t) in [(low, SPREAD[0]), (mid, SPREAD[1]), (chest, 1.0)] {
+            set(l, i, hip_now.slerp(top, t));
+        }
+        // The hips go back as they tip, or the chest would come forward.
+        // Not up or down, and no further than the legs reach.
+        let on = hip * Vec3::Z * (world(l)[chest].w_axis - was[chest].w_axis).truncate().dot(hip * Vec3::Z).max(0.0) * how.back * smooth(0.0, 0.25, tip);
+        let on = on * SIDES.map(|(s, _)| {
+            let [a, b, c] = limb(s, ["thigh", "calf", "foot"]).map(|i| was[i].w_axis.truncate());
+            // Where the hip joint is before that, from the foot.
+            let from = world(l)[named(&format!("thigh_{s}"))].w_axis.truncate() - c;
+            let long = ((a.distance(b) + b.distance(c)) * 0.995).max(from.length());
+            // |from - on k| = long
+            let (x, y, z) = (on.length_squared().max(1e-9), from.dot(on), from.length_squared() - long * long);
+            ((y + (y * y - x * z).max(0.0).sqrt()) / x).clamp(0.0, 1.0)
+        }).into_iter().fold(1.0, f32::min);
+        l[hips] = up[hips].map_or(Mat4::IDENTITY, |p| was[p]).inverse() * Mat4::from_translation(-on) * world(l)[hips];
+        let limbs = LIMBS.map(|(s, bones)| limb(s, bones));
+        for (part, hinge) in limbs.into_iter().zip(hinges).take(if how.hands_stay { 4 } else { 2 }) {
+            let [a, b, c] = part.map(|i| was[i].w_axis.truncate());
+            // One that is all but straight bends the way it does elsewhere in the clip.
+            let usual = (c - a).normalize().cross(turn_of(&was[part[0]]) * *hinge);
+            reach(l, part, c, b - (a + c) / 2.0 + usual * 0.03);
+            set(l, part[2], moved(part[2]));
+        }
+    };
+    let sampled = |clip: &str| -> Vec<Vec<Mat4>> {
+        let mut frames = made(clip);
+        // Which way each limb folds, on its upper bone.
+        let hinges = LIMBS.map(|(s, bones)| {
+            let part = limb(s, bones);
+            frames.iter().map(|l| {
+                let w = world(l);
+                let [a, b, c] = part.map(|i| w[i].w_axis.truncate());
+                turn_of(&w[part[0]]).inverse() * (b - a).normalize().cross((c - b).normalize())
+            }).sum::<Vec3>().normalize_or_zero()
+        });
+        frames.iter_mut().for_each(|l| unfold(l, &hinges, &unfolds(clip)));
+        frames
+    };
     // Once round in a clip that loops, and how often.
     let wave = |t: f32, times: f32, late: f32| ((t * times - late) * std::f32::consts::TAU).sin();
 
