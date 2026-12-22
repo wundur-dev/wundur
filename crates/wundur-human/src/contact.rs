@@ -773,7 +773,7 @@ impl Human {
         pose_with(&self.model, None, &self.fitted(clips, clip, time, fitted))
     }
 
-    fn fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Vec<Option<Trs>> {
+    pub(crate) fn fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Vec<Option<Trs>> {
         let mut w = self.world(&clips.pose(self, clip, time));
         let find = |n: String| self.joint(&format!("mixamorig:{n}")).expect("a joint of the body");
         let limbs = |of: [&str; 3]| ["Left", "Right"].map(|s| Limb { joints: of.map(|n| find(format!("{s}{n}"))) });

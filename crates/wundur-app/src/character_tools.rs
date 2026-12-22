@@ -164,12 +164,16 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let chosen = chosen_clips(&clips.list(), args.get("animations"))?;
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true) })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
     if done.animations > 0 {
-        out.push_str("The animations in the file are as they came: fitting them to the body shows in the tab and in pictures, and isn't written to the file yet. Hands may go through this body in a game.\n");
+        out.push_str(if flag(args, "fit") == Some(false) {
+            "The animations in the file are as they came, not fitted: hands may go through this body in a game.\n"
+        } else {
+            "The animations in the file are fitted to this body and what it wears, as the tab shows them: hands kept out of the body, feet on the floor. Change what it wears or its shape and export again.\n"
+        });
     }
     if triangles.is_some_and(|t| total > t + t / 50) {
         out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");

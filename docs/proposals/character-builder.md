@@ -372,7 +372,8 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
 - Over the 46 clips, in a sweater and cargo pants, those with a hand over 5 mm inside went from 15
   to 3 on a narrow body, 25 to 6 on an average one and 27 to 5 on a wide one. Left: Fall dead
   (1.9 cm), Roll (1.1), Get up (1.0), Sit down (0.9), and less in Kneel and fix, Jump and Hit in the head.
-- All of them take about 0.55 s. Not yet: in an export the clips are as they came.
+- All of them take about 0.55 s. An export writes each clip as it was fitted (`fit: false` in
+  `character_export` writes them as they came), so exporting all 46 takes some 25 s more.
 
 ## Export
 

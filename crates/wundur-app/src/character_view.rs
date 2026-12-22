@@ -808,7 +808,7 @@ impl CharacterView {
             let mut human = Human::new(doc.settings);
             human.dress(&doc.wear);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen }).map(|e| (to, e))
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;
@@ -819,7 +819,7 @@ impl CharacterView {
                         cx.reveal_path(&to);
                         let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let credits = if e.files.len() > 1 { ", with the credits its game must give beside it" } else { "" };
-                        let motion = if e.animations > 0 { ". Its animations are as they came, not fitted to the body yet" } else { "" };
+                        let motion = if e.animations > 0 { format!(", {} animations fitted to the body", e.animations) } else { String::new() };
                         format!("Exported {name}: {:.1} MB, {} triangles{credits}{motion}", e.bytes as f32 / 1e6, e.meshes.iter().map(|m| m.1).sum::<usize>())
                     }
                     Err(e) => format!("Couldn't export: {e}"),

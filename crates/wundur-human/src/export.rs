@@ -10,6 +10,7 @@ use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, 
 use wundur_render::glb;
 
 use crate::clips::{BUILT_IN_BY, Clips};
+use crate::contact::Motion;
 use crate::doc::{CharacterDoc, SLOTS, is_clothes};
 use crate::wear::{credit_lines, credits};
 use crate::Human;
@@ -22,6 +23,9 @@ pub struct Options {
     pub texture: u32,
     /// Which animations go with it, by their place in the list.
     pub clips: Vec<usize>,
+    /// Each animation made to fit this body and what it wears, as the live view shows it:
+    /// hands kept out of the body and clothes, feet on the floor. Otherwise as it came.
+    pub fit: bool,
 }
 
 /// What was written.
@@ -37,7 +41,8 @@ pub struct Exported {
 const FPS: f32 = 30.0;
 
 /// The character as it stands, as a model of its own.
-pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model {
+/// `motion` is what is decided about fitting each animation; with none, they go as they came.
+pub fn model(human: &mut Human, name: &str, clips: &Clips, motion: Option<&Motion>, o: &Options) -> Model {
     human.paint();
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
@@ -112,6 +117,7 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
 
     let list = clips.list();
     let hip = human.joint("mixamorig:Hips").expect("the body has hips");
+    let solid = motion.map(|_| human.solid());
     let animations = o
         .clips
         .iter()
@@ -123,8 +129,13 @@ pub fn model(human: &mut Human, name: &str, clips: &Clips, o: &Options) -> Model
             let mut turns = vec![Vec::with_capacity(times.len() * 4); joints];
             let mut at = vec![];
             let mut last = vec![Quat::IDENTITY; joints];
+            let fitted = solid.as_ref().zip(motion).map(|(s, m)| human.fit_on(s, clips, i, m.get(name)));
             for t in &times {
-                for (j, trs) in clips.pose(human, i, *t)[1..].iter().enumerate() {
+                let pose = match &fitted {
+                    Some(f) => human.fitted(clips, i, *t, f),
+                    None => clips.pose(human, i, *t),
+                };
+                for (j, trs) in pose[1..].iter().enumerate() {
                     let Some((p, mut q, _)) = *trs else { continue };
                     // The short way round between frames.
                     if q.dot(last[j]) < 0.0 {
@@ -302,7 +313,7 @@ pub fn ours(path: &Path) -> bool {
 /// anything must. Its settings go inside the file (`asset.extras.character`).
 pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o: &Options) -> Result<Exported, String> {
     let stem = to.file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty()).ok_or("it needs a file name")?;
-    let m = model(human, &stem, clips, o);
+    let m = model(human, &stem, clips, o.fit.then_some(&doc.motion), o);
     let owed = credits(&doc.wear);
     let lines = credit_lines(owed.iter().copied());
     let settings = serde_json::to_value(doc).map_err(|e| e.to_string())?;
@@ -344,7 +355,7 @@ mod tests {
         let clips = Clips::built_in();
         let walk = clips.list().iter().position(|c| c.0 == "Walk").unwrap();
         let to = dir.join("Ada.glb");
-        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk] }).unwrap();
+        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true }).unwrap();
         assert!(ours(&to) && !ours(&dir.join("none.glb")));
         assert_eq!(full.meshes.iter().map(|m| m.1).sum::<usize>(), human.triangles());
 
@@ -354,8 +365,9 @@ mod tests {
         assert!(m.materials.iter().all(|m| m.base.max_element() <= 1.0));
         // The skin's is the body and the head side by side, each that large.
         assert!(m.images.iter().flatten().all(|t| t.levels[0].0 <= if t.levels[0].0 == t.levels[0].1 * 2 { 1024 } else { 512 }));
-        // Each bone is where it is in the live one, half way through a step.
-        let (there, here) = (wundur_render::pose::world_at(&m, 0, 0.5), human.pose(Some((&clips, walk, 0.5))));
+        // Each bone is where it is in the live one, half way through a step, fitted to the body.
+        let fitted = human.fit_clip(&clips, walk, doc.motion.get("Walk"));
+        let (there, here) = (wundur_render::pose::world_at(&m, 0, 0.5), human.pose_fitted(&clips, walk, 0.5, &fitted));
         let ends = wundur_render::pose::pose(&m, Some((0, 0.5)));
         assert!((ends.radius() - here.radius()).abs() < 0.02, "{} {}", ends.radius(), here.radius());
         assert!((ends.center() - here.center()).length() < 0.02);
@@ -366,7 +378,7 @@ mod tests {
         assert!(worst < 0.015, "{worst}");
 
         // The fingers too, to their ends.
-        let live = human.world(&clips.pose(&human, walk, 0.5));
+        let live = human.world(&human.fitted(&clips, walk, 0.5, &fitted));
         for n in human.joint_names().filter(|n| n.contains("Hand")) {
             let i = human.joint(n).unwrap();
             let moves = |name: &str, at: Vec3| there[m.node(name).unwrap()].w_axis.truncate().distance(at);
@@ -391,10 +403,36 @@ mod tests {
         let low = m.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.positions).map(|p| p.y).fold(f32::MAX, f32::min);
         assert!(low.abs() < 1e-3, "{low}");
 
-        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![] }).unwrap();
+        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true }).unwrap();
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a game plays is what the tab shows: a clip made to fit a wide body, its hands kept
+    /// out of the thighs, and not the clip as it came.
+    #[test]
+    fn the_file_moves_as_it_was_fitted() {
+        use crate::Settings;
+        let settings = Settings::default().with("hips", 1.0).with("thighs", 1.0).with("weight", 0.7);
+        let mut human = Human::new(settings);
+        human.dress(&CharacterDoc::default().wear.with("bottom", "cortu_cargo_pants"));
+        let clips = Clips::built_in();
+        let sit = clips.list().iter().position(|c| c.0 == "Sitting").unwrap();
+        let fitted = human.fit_clip(&clips, sit, None);
+        // When a hand was moved most.
+        let time_side = fitted.moments.iter().flat_map(|m| [0, 1].map(|s| (m.time, s, m.hands[s].moved))).fold((0.0, 0, 0.0), |a, b| if b.2 > a.2 { b } else { a });
+        let (time, side) = (time_side.0, time_side.1);
+        let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit };
+        let motion = crate::contact::Motion::default();
+        let (on, off) = (model(&mut human, "a", &clips, Some(&motion), &o(true)), model(&mut human, "a", &clips, None, &o(false)));
+        let hand = ["mixamorig:LeftHand", "mixamorig:RightHand"][side];
+        let at = |m: &Model| wundur_render::pose::world_at(m, 0, time)[m.node(hand).unwrap()].w_axis.truncate();
+        let live = |w: crate::contact::World| w[human.joint(hand).unwrap()].0;
+        let (fit, came) = (live(human.world(&human.fitted(&clips, sit, time, &fitted))), live(human.world(&clips.pose(&human, sit, time))));
+        assert!(fit.distance(came) > 0.01, "fitting moved it {}", fit.distance(came));
+        assert!(at(&on).distance(fit) < 0.005, "{}", at(&on).distance(fit));
+        assert!(at(&off).distance(came) < 0.005, "{}", at(&off).distance(came));
     }
 }
