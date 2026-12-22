@@ -60,7 +60,7 @@ pub const SECTIONS: [Section; 19] = [
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
-    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold", "soft_face"], false),
 ];
 
 /// The tab and group a slider is in.
@@ -79,7 +79,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 84] = [
+const ALIASES: [(&str, &str); 85] = [
     ("lid_heavy", "eyelids hooded sleepy tired eyes"),
     ("brow_soft", "eyebrows taper fade blunt"),
     ("hair_left", "width volume side wide"),
@@ -164,6 +164,7 @@ const ALIASES: [(&str, &str); 84] = [
     ("painted", "comic toon cartoon"),
     ("ink", "lines comic"),
     ("bold", "comic exaggerate"),
+    ("soft_face", "smudge shadow smooth shading jaw dents light even"),
 ];
 
 fn words(text: &str) -> String {

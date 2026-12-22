@@ -1182,6 +1182,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 normals[i] = nrm[v].normalize_or(Vec3::Y);
             }
         }
+        even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
         self.soften();
         self.outline();
         // Joints.
@@ -1353,6 +1354,66 @@ fn follow(legs: &mut Prim, shoe: &Prim, inside: bool) {
     }
 }
 
+/// How far the light on the head is evened out at a place of the packed body: over the cheeks,
+/// the jaw, the skull and the neck; not the eyes, the nose, the lips, the chin or the ears.
+fn evened(p: Vec3) -> f32 {
+    use crate::hairdo::smooth;
+    let ear = smooth(0.66, 0.74, p.x.abs()) * smooth(6.6, 6.72, p.y) * smooth(7.55, 7.42, p.y) * smooth(-0.3, -0.18, p.z) * smooth(0.92, 0.8, p.z);
+    let features = smooth(0.62, 0.5, p.x.abs()) * smooth(0.95, 1.2, p.z) * smooth(5.95, 6.15, p.y) * smooth(7.75, 7.6, p.y);
+    smooth(5.5, 6.0, p.y) * (1.0 - ear) * (1.0 - features)
+}
+
+/// The skin of the head takes the light as if small dents weren't there, by `much`: only which
+/// way it faces is changed, not its shape. Drawn faces are lit like that: a shaped jaw or temple
+/// has no smudges then.
+fn even_light(prim: &mut Prim, much: f32) {
+    /// How often each takes on some of what is round it.
+    const TIMES: usize = 40;
+    struct Head {
+        /// Those that change, and those next to them with how much they count.
+        near: Vec<(usize, Vec<(usize, f32)>)>,
+        /// The skin's corners there: which place each is at, and how far it changes.
+        corners: Vec<(usize, usize, f32)>,
+    }
+    static HEAD: std::sync::OnceLock<Head> = std::sync::OnceLock::new();
+    if much <= 0.0 {
+        return;
+    }
+    let head = HEAD.get_or_init(|| {
+        let body = Body::get();
+        let part = &body.parts[0];
+        let run = &body.indices[part.start..part.start + part.len];
+        let (lo, last) = run.iter().fold((usize::MAX, 0), |(a, b), i| (a.min(*i as usize), b.max(*i as usize)));
+        let share: Vec<f32> = body.base.iter().map(|p| evened(*p)).collect();
+        let mut near = std::collections::BTreeMap::<usize, std::collections::BTreeSet<usize>>::new();
+        for t in run.as_chunks::<3>().0 {
+            let t = t.map(|i| body.verts[i as usize] as usize);
+            for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)] {
+                if share[t[a]] > 0.0 && share[t[b]] > 0.0 {
+                    near.entry(t[a]).or_default().insert(t[b]);
+                }
+            }
+        }
+        Head {
+            near: near.into_iter().map(|(v, by)| (v, by.into_iter().map(|b| (b, share[b])).collect())).collect(),
+            corners: (lo..=last).map(|i| (i - lo, body.verts[i] as usize)).map(|(i, v)| (i, v, share[v])).filter(|c| c.2 > 0.0).collect(),
+        }
+    });
+    let normals = prim.normals.as_mut().expect("the skin has normals");
+    let mut now = vec![Vec3::ZERO; Body::get().base.len()];
+    head.corners.iter().for_each(|(i, v, _)| now[*v] = normals[*i]);
+    for _ in 0..TIMES {
+        let to: Vec<Vec3> = head.near.iter().map(|(v, by)| {
+            let (sum, all) = by.iter().fold((Vec3::ZERO, 0.0), |(sum, all), (b, k)| (sum + now[*b] * *k, all + k));
+            now[*v].lerp(sum / all, 0.6).normalize_or(now[*v])
+        }).collect();
+        head.near.iter().zip(to).for_each(|((v, _), to)| now[*v] = to);
+    }
+    for (i, v, share) in &head.corners {
+        normals[*i] = normals[*i].lerp(now[*v], much * share).normalize_or(normals[*i]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1492,10 +1553,29 @@ mod tests {
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
-                // Abs are in the skin's relief, not its shape.
-                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs"), "{} at {at} moves {far}", sl.id);
+                // Abs are in the skin's relief, not its shape, and soft light only in which way it faces.
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face"), "{} at {at} moves {far}", sl.id);
             }
         }
+    }
+
+    /// Soft light changes which way the skin of the jaw faces, and nothing of its shape, nor the
+    /// nose; dents in the light on the jaw are less deep, and neighbours still face alike.
+    #[test]
+    fn soft_light_evens_the_jaw_and_leaves_the_shape() {
+        let with = |k: f32| Human::new(Settings::default().with("jaw_taper", 0.5).with("jaw", -0.5).with("soft_face", k)).model.meshes[0].prims[0].clone();
+        let (was, soft) = (with(0.0), with(1.0));
+        assert!(was.positions == soft.positions && was.indices == soft.indices);
+        let body = Body::get();
+        let lo = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().min().copied().unwrap() as usize;
+        let at = |i: usize| body.base[body.verts[lo + i] as usize];
+        let turned = |i: usize| was.normals.as_ref().unwrap()[i].distance(soft.normals.as_ref().unwrap()[i]);
+        let all = 0..was.positions.len();
+        assert!(all.clone().filter(|i| at(*i).distance(Vec3::new(0.6, 6.65, 0.7)) < 0.25).map(turned).fold(0.0, f32::max) > 0.05);
+        assert!(all.clone().filter(|i| { let p = at(*i); p.y < 5.4 || (p.x.abs() < 0.2 && p.z > 1.6 && (6.6..7.4).contains(&p.y)) }).all(|i| turned(i) == 0.0));
+        // Across each side of the head's triangles, how much it turns.
+        let bends = |p: &Prim| p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| evened(at(*i as usize)) > 0.99)).map(|t| { let n = p.normals.as_ref().unwrap(); n[t[0] as usize].distance(n[t[1] as usize]) }).sum::<f32>();
+        assert!(bends(&soft) < bends(&was) * 0.85, "{} from {}", bends(&soft), bends(&was));
     }
 
     /// Defined abs are in the skin's relief on the belly, and nowhere else; painted, in its
