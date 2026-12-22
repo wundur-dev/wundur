@@ -1649,7 +1649,8 @@ mod tests {
                     "top" => (top * 0.35, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
                     "outer" => (top * 0.35, top * 0.95, 1.0),
-                    "whole" => (-0.01, top * 0.92, 1.0),
+                    // The longest dress, on a very tall man.
+                    "whole" => (-0.025, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),
                     s => panic!("slot {s}"),
                 };

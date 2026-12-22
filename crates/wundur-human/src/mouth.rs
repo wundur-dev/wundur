@@ -270,7 +270,7 @@ mod tests {
     use super::*;
     use crate::{Human, Settings};
 
-    fn faces() -> [Settings; 5] {
+    fn faces() -> [Settings; 7] {
         let d = Settings::default();
         [
             d,
@@ -278,6 +278,8 @@ mod tests {
             d.with("mouth_width", -1.0).with("upper_lip", -1.0).with("lower_lip", -1.0),
             d.with("mouth_forward", 1.0).with("mouth_corners", 1.0).with("asian", 1.0),
             d.with("weight", 0.9).with("age", 60.0).with("mouth_height", 1.0),
+            d.with("masculine", 1.0),
+            d.with("masculine", 1.0).with("african", 1.0).with("weight", 0.9).with("jaw_width", 1.0),
         ]
     }
 

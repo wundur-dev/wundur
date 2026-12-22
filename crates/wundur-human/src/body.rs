@@ -30,6 +30,8 @@ pub struct Macro {
     pub proportions: f32,
     pub bust: f32,
     pub firmness: f32,
+    /// 0 a woman's, 1 a man's.
+    pub masculine: f32,
     /// Shares of African, Asian and Caucasian.
     pub heritage: [f32; 3],
 }
@@ -59,19 +61,27 @@ pub fn macro_targets(m: &Macro) -> Vec<(String, f32)> {
     let cups = steps(m.bust, ["mincup", "averagecup", "maxcup"], 0.0);
     let firms = steps(m.firmness, ["minfirmness", "averagefirmness", "maxfirmness"], 0.0);
     for (age, a) in steps(m.age, ["child", "young", "old"], 0.1875) {
-        for (race, r) in ["african", "asian", "caucasian"].iter().zip(m.heritage) {
-            out.push((format!("{race}-female-{age}"), a * r));
-        }
-        for (muscle, mu) in steps(m.muscle, ["minmuscle", "averagemuscle", "maxmuscle"], 0.0) {
-            for (weight, w) in steps(m.weight, ["minweight", "averageweight", "maxweight"], 0.0) {
-                let (build, k) = (format!("female-{age}-{muscle}-{weight}"), a * mu * w);
-                out.push((format!("universal-{build}"), k));
-                // The middle of these scales is the body as it is: no target.
-                out.extend(heights.iter().chain(&proportions).filter(|x| !x.0.is_empty()).map(|(n, x)| (format!("{build}-{n}"), k * x)));
-                for (cup, c) in cups {
-                    for (firm, f) in firms {
-                        if (cup, firm) != ("averagecup", "averagefirmness") {
-                            out.push((format!("{build}-{cup}-{firm}"), k * c * f));
+        for (sex, g) in [("female", 1.0 - m.masculine), ("male", m.masculine)] {
+            let a = a * g;
+            // None of a bust's own shape is left on a man.
+            let bust = (1.0 - m.masculine / crate::skin::MAN).max(0.0);
+            if a <= 1e-4 {
+                continue;
+            }
+            for (race, r) in ["african", "asian", "caucasian"].iter().zip(m.heritage) {
+                out.push((format!("{race}-{sex}-{age}"), a * r));
+            }
+            for (muscle, mu) in steps(m.muscle, ["minmuscle", "averagemuscle", "maxmuscle"], 0.0) {
+                for (weight, w) in steps(m.weight, ["minweight", "averageweight", "maxweight"], 0.0) {
+                    let (build, k) = (format!("{sex}-{age}-{muscle}-{weight}"), a * mu * w);
+                    out.push((format!("universal-{build}"), k));
+                    // The middle of these scales is the body as it is: no target.
+                    out.extend(heights.iter().chain(&proportions).filter(|x| !x.0.is_empty()).map(|(n, x)| (format!("{build}-{n}"), k * x)));
+                    for (cup, c) in cups {
+                        for (firm, f) in firms.into_iter().filter(|_| sex == "female") {
+                            if (cup, firm) != ("averagecup", "averagefirmness") {
+                                out.push((format!("{build}-{cup}-{firm}"), k * c * f * bust));
+                            }
                         }
                     }
                 }
@@ -150,10 +160,18 @@ pub fn asked(s: &Settings) -> Vec<(String, f32)> {
         proportions: s.of("proportions"),
         bust: s.of("bust"),
         firmness: s.of("firmness"),
+        masculine: s.of("masculine"),
         heritage: s.heritage(),
     });
     for sl in &SLIDERS {
-        let v = s.of(sl.id);
+        let mut v = s.of(sl.id);
+        if sl.id == "adams_apple" {
+            v = (v + 0.5 * s.of("masculine")).clamp(0.0, 1.0);
+        }
+        if sl.id == "brow_ridge" {
+            // All of it would be a shelf.
+            v *= 0.35;
+        }
         if v.abs() > 1e-4 {
             let names = if v > 0.0 { sl.pos } else { sl.neg };
             t.extend(names.iter().flat_map(|n| sides(n)).map(|n| (n.rsplit('/').next().unwrap().to_string(), v.abs())));
@@ -806,15 +824,19 @@ impl Human {
     /// while clothes hide the skin there, and where they don't, a plain cover. Nobody is ever
     /// undressed.
     fn find_under(&self) -> [Option<Layer>; 2] {
+        let man = self.settings.of("masculine") >= crate::skin::MAN;
         std::array::from_fn(|half| {
             if let Some(w) = self.wear.get(["under_top", "under_bottom"][half])
                 && let Some(cut) = w.cut
             {
                 return Some(Layer::of(half, &cut, w.color));
             }
+            if man && half == 0 {
+                return None;
+            }
             let over: Vec<usize> = (0..self.worn.len()).filter(|i| self.worn[*i].slot() == ["top", "bottom"][half] || self.worn[*i].slot() == "whole").collect();
             if over.is_empty() {
-                return Some(crate::under::cover(half, true));
+                return Some(crate::under::cover(half, true, man));
             }
             // What isn't known to be under it may still not be seen.
             let open: Vec<usize> = crate::under::core()[half].iter().copied().filter(|v| !self.hidden[*v]).collect();
@@ -829,7 +851,7 @@ impl Human {
                 .filter(|t| t.iter().copied().reduce(Vec3::max).unwrap().cmpgt(lo - 0.15).all() && t.iter().copied().reduce(Vec3::min).unwrap().cmplt(hi + 0.15).all())
                 .collect();
             let out = self.ways_out();
-            open.iter().any(|v| crate::tailor::bared(&cloth, self.bare[*v], out[*v])).then(|| crate::under::cover(half, false))
+            open.iter().any(|v| crate::tailor::bared(&cloth, self.bare[*v], out[*v])).then(|| crate::under::cover(half, false, man))
         })
     }
 
@@ -858,6 +880,9 @@ impl Human {
         let mut want = Look::of(&self.settings, under);
         want.crease = self.dip / DEEPEST;
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
+        // A beard is the hair's colour, or the brows' on a shaved head.
+        let hair = ["hair", "brows"].iter().find_map(|s| self.wear.get(s)).and_then(|w| w.color).map_or([74, 48, 33], |c| c.0);
+        want.beard = crate::beard::Beard::of(&self.settings, hair);
         // Where the brows and the hair are now.
         let id = |slot: &str| self.wear.get(slot).map(|w| w.id.clone());
         let (from, ids) = (crate::painting::cast_by(&self.settings), [id("brows"), id("hair")]);
@@ -877,6 +902,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             }
             self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
+            if let Some(b) = want.beard {
+                b.paint(&mut px, |i| skins.bare(i));
+            }
             if want.crease > 0.0 {
                 shade_crease(&mut px, want.crease);
             }
@@ -1769,6 +1797,17 @@ mod tests {
                     // These are in the pictures and the outline.
                     continue;
                 }
+                // (A woman has none to lose.)
+                if sl.id == "adams_apple" && at < 0.0 {
+                    continue;
+                }
+                if matches!(sl.group, "Facial hair" | "Body hair") {
+                    // Painted, and the beard's own once there is one.
+                    let on = if sl.id == "beard" { d } else { d.with("beard", 0.5) };
+                    let look = |s: Settings| crate::beard::Beard::of(&s, [74, 48, 33]);
+                    assert!(at == sl.usual || look(on.with(sl.id, at)) != look(on), "{} at {at}", sl.id);
+                    continue;
+                }
                 if sl.group == "Skin details" {
                     // At an age, and with freckles, for those that are about them.
                     let on = d.with("age", 60.0).with("freckles", 0.5);
@@ -1799,6 +1838,58 @@ mod tests {
                 assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face" | "neckline_shape"), "{} at {at} moves {far}", sl.id);
             }
         }
+    }
+
+    /// At none of it, `masculine` leaves every target as it was, and all of it leaves none of a
+    /// woman's; in between their shares add up, and a man has no bust, whatever its slider says.
+    #[test]
+    fn a_man_is_a_man_and_a_woman_stays_as_she_was() {
+        let t = |s: Settings| targets(&s);
+        let d = Settings::default().with("bust", 1.0).with("muscle", 0.8).with("weight", 0.7).with("age", 22.0);
+        let has = |t: &[(String, f32)], w: &str| t.iter().filter(|x| x.0.split('-').any(|p| p == w)).map(|x| x.1).sum::<f32>();
+        assert!(has(&t(d), "male") == 0.0 && has(&t(d), "female") > 1.0);
+        let man = d.with("masculine", 1.0);
+        assert!(has(&t(man), "female") == 0.0 && has(&t(man), "male") > 1.0);
+        let flat = Human::new(man.with("bust", 0.0)).pose(None).pos;
+        assert!(Human::new(man).pose(None).pos.iter().zip(&flat).all(|(a, b)| a.distance(*b) < 1e-5));
+        let tall = |s: Settings| Human::new(s).height();
+        let usual = Settings::default();
+        assert!((0.08..0.22).contains(&(tall(usual.with("masculine", 1.0)) - tall(usual))), "{} {}", tall(usual), tall(usual.with("masculine", 1.0)));
+    }
+
+    /// Only a man's chest may be bare, and only he goes without anything there; below, everyone
+    /// has something on.
+    #[test]
+    fn only_a_mans_chest_is_bare() {
+        for (much, bare) in [(0.0, false), (0.4, false), (0.79, false), (0.8, true), (1.0, true)] {
+            for bust in [0.5, 1.0] {
+                let u = Human::new(Settings::default().with("masculine", much).with("bust", bust)).under();
+                assert_eq!((u[0].is_none(), u[1].is_none()), (bare, false), "{much} {bust}");
+            }
+        }
+        // What a woman has under the clothes, a man can wear too.
+        let mut h = Human::new(Settings::default().with("masculine", 1.0));
+        h.dress(&serde_json::from_str(r#"{"under_top":{"id":"base_under_top","sleeve":0}}"#).unwrap());
+        assert!(h.under()[0].is_some_and(|u| u.sleeve == 0.0));
+    }
+
+    /// A beard is painted where it grows, the more of it the more is dark, and none of the
+    /// sliders for its shape do anything without one.
+    #[test]
+    fn a_beard_is_painted_where_it_grows() {
+        let picture = |s: Settings| {
+            let mut h = Human::new(s);
+            h.paint();
+            h.model.images[0].as_ref().unwrap().levels[0].2.clone()
+        };
+        let man = Settings::default().with("masculine", 1.0);
+        let shaved = picture(man);
+        assert!(shaved == picture(man.with("beard_chin", 0.3).with("beard_line", 1.0).with("beard_dots", 1.0)));
+        let changed = |s: Settings| picture(s).as_chunks::<4>().0.iter().zip(shaved.as_chunks::<4>().0).map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c]) as u64).sum::<u64>()).sum::<u64>();
+        let much = [0.1, 0.4, 0.7, 1.0].map(|k| changed(man.with("beard", k)));
+        assert!(much[0] > 0 && much.is_sorted(), "{much:?}");
+        let [lip, chin] = ["beard_chin", "beard_moustache"].map(|off| changed(man.with("beard", 0.7).with("beard_sides", 0.0).with(off, 0.0)));
+        assert!(lip > 0 && chin > lip && much[2] > chin, "{lip} {chin}");
     }
 
     /// Soft light changes which way the skin of the jaw faces, and nothing of its shape, nor the

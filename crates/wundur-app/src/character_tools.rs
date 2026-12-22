@@ -1423,7 +1423,7 @@ mod tests {
         assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, front zip, open, collar, cuff)"]);
         // What goes under them, beside a whole-body piece too.
         let u = try_change(&d, json!({ "wear": { "whole": "male_worksuit01", "under_top": { "id": "base_under_top", "size": 1 }, "under_bottom": "base_under_bottom" } })).unwrap();
-        assert_eq!(differences(&d, &u)[..2], ["under_top nothing → base_under_top (size 1, length -0.75)", "under_bottom nothing → base_under_bottom (size -0.5, rise 0)"]);
+        assert_eq!(differences(&d, &u)[..2], ["under_top nothing → base_under_top (size 1, length -0.75, sleeve -1)", "under_bottom nothing → base_under_bottom (size -0.5, rise 0)"]);
         assert!(u.wear.get("whole").is_some());
         let c = try_change(&b, json!({ "wear": { "whole": "male_worksuit01", "top": null } })).unwrap();
         assert!(c.wear.get("top").is_none() && c.wear.get("whole").is_some());

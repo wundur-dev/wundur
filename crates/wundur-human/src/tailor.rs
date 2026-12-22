@@ -2177,6 +2177,13 @@ pub(crate) const PICTURE: f32 = 2.0;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Men: an average one, one as strong as they come, and a heavy one.
+    fn men() -> [Settings; 3] {
+        let man = Settings::default().with("masculine", 1.0);
+        let strong = ["muscle", "proportions", "arms", "deltoids", "chest_muscle", "lats"].iter().fold(man, |s, id| s.with(id, 1.0));
+        [man, strong, man.with("weight", 0.95).with("belly", 1.0)]
+    }
     use crate::{Clips, Human, Settings, Wear};
 
     /// Less than this through cloth can't be seen.
@@ -2307,13 +2314,13 @@ pub(crate) mod tests {
             r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_hoodie","fit":1,"length":1}}"#,
             r#"{"outer":{"id":"base_hoodie","open":false,"fit":-1,"length":-1,"cuff":false},"bottom":{"id":"base_bottom"},"top":{"id":"base_top"}}"#,
         ];
-        for s in [Settings::default(), wide, narrow] {
+        for s in [Settings::default(), wide, narrow].into_iter().chain(men()) {
             for wear in cuts {
                 let mut h = Human::new(s);
                 h.dress(&serde_json::from_str(wear).unwrap());
                 assert_eq!(h.worn.iter().filter(|p| p.sewn.is_some()).count(), if wear.contains("outer") { 3 } else { 2 });
                 for (slot, g) in h.worn.iter().filter_map(|p| Some((p.slot(), p.sewn.as_ref()?))) {
-                    assert!((1000..=5300).contains(&g.tris.len()), "{slot} {wear}: {} triangles, {} of them outside, {} before trims", g.tris.len(), g.outer, g.plain);
+                    assert!((1000..=5600).contains(&g.tris.len()), "{slot} {wear}: {} triangles, {} of them outside, {} before trims", g.tris.len(), g.outer, g.plain);
                     assert!(g.at.iter().all(|p| p.is_finite()) && g.weights.iter().all(|w| (w.element_sum() - 1.0).abs() < 1e-3));
                     assert!(g.verts.iter().all(|v| v.1.cmpge(Vec2::ZERO).all() && v.1.cmple(Vec2::splat(PICTURE)).all()), "{slot} {wear}: off its picture");
                     // Each edge once each way at most.
@@ -2426,9 +2433,11 @@ pub(crate) mod tests {
         let clips = Clips::built_in();
         for (fit, neck, more) in [(-1.0, "crew", ""), (-1.0, "v", ""), (0.0, "crew", ""), (0.0, "high", ""), (1.0, "crew", ""), (1.0, "v", ""), (-1.0, "crew", IN), (0.0, "crew", IN), (1.0, "v", IN)] {
             let wear = format!(r#"{{"top":{{"id":"base_top","fit":{fit},"neck":"{neck}"{more}}},"bottom":{{"id":"base_bottom","fit":{fit}}}}}"#);
-            for (clip, n, far, at) in through(Settings::default(), &wear, &clips) {
-                // Deep in a wide sleeve a little of the side may be seen.
-                assert!(n <= if fit > 0.5 { 6 } else { 3 } && (fit > 0.5 || far < 0.005), "{clip} at {fit}{more}: {n} places, {:.0} mm at {at}", far * 1000.0);
+            for (who, clip, n, far, at) in [Settings::default()].into_iter().chain(men()).enumerate().flat_map(|(i, s)| through(s, &wear, &clips).into_iter().map(move |x| (i, x.0, x.1, x.2, x.3))) {
+                // Deep in a wide sleeve a little of the side may be seen, and in a thick arm's
+                // armpit, which the arm hides.
+                let pit = who > 0 && (0.2..0.36).contains(&at.x.abs()) && at.y > 1.2;
+                assert!(n <= if fit > 0.5 { 6 } else { 3 } && (fit > 0.5 || pit || far < 0.005), "{who}, {clip} at {fit}{more}: {n} places, {:.0} mm at {at}", far * 1000.0);
             }
         }
     }
@@ -2439,9 +2448,9 @@ pub(crate) mod tests {
         let clips = Clips::built_in();
         for (id, fit, open, more) in [("base_jacket", -1.0, true, ""), ("base_jacket", 0.0, false, IN), ("base_jacket", 1.0, true, ""), ("base_overshirt", 0.0, true, r#","collar":true"#), ("base_hoodie", -1.0, false, ""), ("base_hoodie", 1.0, false, "")] {
             let wear = format!(r#"{{"top":{{"id":"base_top"{more}}},"bottom":{{"id":"base_bottom"}},"outer":{{"id":"{id}","fit":{fit},"open":{open}}}}}"#);
-            for (clip, n, far, at) in through(Settings::default(), &wear, &clips) {
+            for (who, clip, n, far, at) in [Settings::default()].into_iter().chain(men()).enumerate().flat_map(|(i, s)| through(s, &wear, &clips).into_iter().map(move |x| (i, x.0, x.1, x.2, x.3))) {
                 // Behind the zip at the hem.
-                assert!(n <= 4 && far < 0.002, "{clip}, {id} at {fit}{more}: {n} places, {:.1} mm at {at}", far * 1000.0);
+                assert!(n <= 6 && far < 0.002, "{who}, {clip}, {id} at {fit}{more}: {n} places, {:.1} mm at {at}", far * 1000.0);
             }
         }
     }
@@ -2458,7 +2467,7 @@ pub(crate) mod tests {
             }
         };
         let own = r#""top":{"id":"base_top"},"bottom":{"id":"base_bottom"}"#;
-        for (body, s) in [("wide", Settings::default().with("weight", 0.95)), ("narrow", Settings::default().with("weight", 0.05))] {
+        for (body, s) in [("wide", Settings::default().with("weight", 0.95)), ("narrow", Settings::default().with("weight", 0.05)), ("man", men()[0]), ("strong man", men()[1]), ("heavy man", men()[2])] {
             for (id, fit) in ["base_jacket", "base_hoodie"].into_iter().flat_map(|i| [-1.0, 0.0, 1.0].map(|f| (i, f))) {
                 told(format!("{body} {id} {fit}"), s, own, &format!(r#""outer":{{"id":"{id}","fit":{fit}}}"#));
             }
@@ -2473,7 +2482,7 @@ pub(crate) mod tests {
     #[ignore = "prints what comes through on many bodies, to look at while changing a cut"]
     fn measure_through() {
         let clips = Clips::built_in();
-        for (body, s) in [("average", Settings::default()), ("wide", Settings::default().with("weight", 0.95)), ("narrow", Settings::default().with("weight", 0.05))] {
+        for (body, s) in [("average", Settings::default()), ("wide", Settings::default().with("weight", 0.95)), ("narrow", Settings::default().with("weight", 0.05)), ("man", men()[0]), ("strong man", men()[1]), ("heavy man", men()[2])] {
             for (fit, neck) in [-1.0, 0.0, 1.0].into_iter().flat_map(|f| ["crew", "scoop", "v", "high"].map(|n| (f, n))) {
                 let wear = format!(r#"{{"top":{{"id":"base_top","fit":{fit},"neck":"{neck}"}},"bottom":{{"id":"base_bottom","fit":{fit}}}}}"#);
                 println!("{body} {fit} {neck}: {}", through(s, &wear, &clips).iter().filter(|x| x.1 > 0).map(|x| format!("{} {} {:.0}mm {:.2?}", x.0, x.1, x.2 * 1000.0, x.3.to_array())).collect::<Vec<_>>().join(" | "));
@@ -2487,7 +2496,7 @@ pub(crate) mod tests {
     fn boots_are_whole_and_stand_on_their_soles() {
         let wide = Settings::default().with("weight", 0.95);
         let narrow = Settings::default().with("weight", 0.05);
-        for s in [Settings::default(), wide, narrow] {
+        for s in [Settings::default(), wide, narrow].into_iter().chain(men()) {
             let mut lift = vec![];
             for wear in [
                 r#"{"shoes":{"id":"base_boots","sole":-1}}"#,
@@ -2547,7 +2556,7 @@ pub(crate) mod tests {
     #[test]
     fn nothing_stands_out_of_a_jacket_at_rest() {
         let wear = r#"{"bottom":{"id":"base_bottom","fit":-0.77,"length":0.93,"rise":-0.59,"leg":0.37,"material":"canvas"},"outer":{"id":"base_jacket","fit":-1,"length":-0.19,"cuff":false},"top":{"id":"base_top","fit":-1,"length":-0.59,"sleeve":-0.96,"neck":"scoop","cuff":true,"tucked":true,"material":"knit"}}"#;
-        for s in [Settings::default(), Settings::default().with("weight", 0.95), Settings::default().with("weight", 0.05).with("bust", 1.0)] {
+        for s in [Settings::default(), Settings::default().with("weight", 0.95), Settings::default().with("weight", 0.05).with("bust", 1.0)].into_iter().chain(men()) {
             let mut h = Human::new(s);
             h.dress(&serde_json::from_str(wear).unwrap());
             let rest = h.pose(None);

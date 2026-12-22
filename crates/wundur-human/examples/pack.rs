@@ -42,6 +42,8 @@ fn made(name: &str, p: Vec3) -> Vec3 {
             -out * x * 0.26 * keep * smooth(7.15, 6.5, p.y) * smooth(5.85, 6.15, p.y) * smooth(0.25, 0.7, p.z)
         }
         "skull" => out * 0.13 * smooth(0.30, 0.70, x) * smooth(7.45, 7.95, p.y) * smooth(-0.9, -0.2, p.z),
+        // The voice box, out from the front of the neck: from flat to a grown man's.
+        "apple" => Vec3::new(0.0, 0.25, 1.0).normalize() * 0.1 * (-(p.x / 0.15).powi(2) - ((p.y - 5.64) / 0.17).powi(2)).exp() * smooth(0.2, 0.5, p.z),
         "jaw" => out * 0.10 * smooth(0.36, 0.62, x) * smooth(6.0, 6.35, p.y) * smooth(7.15, 6.8, p.y) * smooth(0.0, 0.35, p.z),
 // The jaw line from its corners to the chin, in and up to a V, or out and down.
         "point" => {
@@ -203,9 +205,9 @@ fn main() {
     for dir in ["macrodetails", "macrodetails/height", "macrodetails/proportions", "breast"] {
         for e in std::fs::read_dir(data.join("targets").join(dir)).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            // The whole-body ones, for a woman (there is no slider for a man's body yet).
+            // The whole-body ones, a woman's and a man's.
             if let Some(stem) = name.strip_suffix(".target.gz")
-                && stem.split('-').any(|w| w == "female")
+                && stem.split('-').any(|w| w == "female" || w == "male")
                 && !stem.contains("baby")
             {
                 files.push((stem.to_string(), e.path()));
@@ -331,7 +333,8 @@ fn main() {
         }
     }
     let inner: Vec<usize> = (0..near.len()).filter(|v| at[*v].is_some() && under(obj.pos[*v]) > -0.03).collect();
-    let plain = |img: &image::RgbImage| -> Vec<Vec3> {
+    // On a man's the chest stays as it is.
+    let plain = |img: &image::RgbImage, inner: &[usize]| -> Vec<Vec3> {
         let mut of: Vec<Vec3> = at
             .iter()
             .map(|t| {
@@ -362,15 +365,21 @@ fn main() {
         let (a, b) = (ease(x), ease(y));
         (roll(cx, cy) * (1.0 - a) + roll(cx + 1, cy) * a) * (1.0 - b) + (roll(cx, cy + 1) * (1.0 - a) + roll(cx + 1, cy + 1) * a) * b
     };
+    let below: Vec<usize> = inner.iter().copied().filter(|v| obj.pos[*v].y < WAIST + 1.0).collect();
     for (name, file) in [
+        ("african-male", "young_african_male/young_darkskinned_male_diffuse.png"),
+        ("asian-male", "young_asian_male/young_lightskinned_male_diffuse3.png"),
+        ("caucasian-male", "young_caucasian_male/young_lightskinned_male_diffuse.png"),
         ("african", "young_african_female/young_darkskinned_female_diffuse.png"),
         ("asian", "young_asian_female/young_lightskinned_female_diffuse3.png"),
         ("caucasian", "young_caucasian_female/young_lightskinned_female_diffuse.png"),
     ] {
         let mut img = image::open(skins.join(file)).expect("skin").resize_exact(N as u32, N as u32, image::imageops::FilterType::Lanczos3).to_rgb8();
-        let of = plain(&img);
+        let man = name.ends_with("-male");
+        let of = plain(&img, if man { &below } else { &inner });
         for (i, (p, d)) in img.pixels_mut().zip(&depth).enumerate() {
-            let k = d.map_or(0.0, |d| (d[2] / 0.12).clamp(0.0, 1.0));
+            // (The second is how far under the waist it is.)
+            let k = d.filter(|d| !man || d[1] > -0.9).map_or(0.0, |d| (d[2] / 0.12).clamp(0.0, 1.0));
             if k > 0.0 {
                 let (v, w) = place[i];
                 let (x, y) = (i % N, i / N);

@@ -67,7 +67,20 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
   is first brought upright by as much.
 - Adults: age starts at 18, and near it neither the face nor the height can be made younger.
 - Three CC0 skins are mixed by heritage; the skin tone leaves the underwear alone.
-- The body is a woman's. A man's needs its targets and skins packed and a slider.
+- `masculine` ("Feminine / masculine", added 2026-12-22) goes from a woman's body at 0, the usual, to
+  a man's at 1, mixing MakeHuman's own shapes for each at every age, build and heritage; every other
+  slider works on top. The skin follows (three CC0 men's skins, mixed the same way). A bust fades
+  out by 0.8, and from there on the chest may be bare; below that everyone has something on it, and
+  below the waist everyone always has: trunks on a man. A file without the slider looks as it did.
+
+- Beards and body hair are painted on the skin (`beard.rs`), in the hair's colour (the brows' on a
+  bare head): `beard` from a shadow over stubble to a short close beard, with a slider each for the
+  moustache, chin, sides, neck, cheek line, edge, shade and a dotted, drawn look; `chest_hair` and
+  `limb_hair`. Where each hair is depends on the place on the packed body alone, so it follows any
+  face, and more of it only adds. There is no relief and nothing stands off the skin.
+- The layer under the clothes (`under.rs`): `under_top` goes from a bandeau over a tank top to an
+  undershirt with sleeves (`sleeve`), `under_bottom` from briefs over trunks to long johns, with a
+  waistband in another shade (`cuff`).
 
 ## The face: shaped by hand, and matched to a picture
 
@@ -478,7 +491,7 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
 
 Fitted animations written into the export; FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
 (hem, sleeves, neckline, width, a picture printed on them); chunky drawn hair; an outer layer (coats, hats); more hair, short natural curls
-and fades first; expressions; a man's body and facial hair.
+and fades first; expressions; long beards and moustaches, as hair of their own; more of men's hair and outfits.
 
 After animations that fit the body: 2D sprite sheets from a character, so one works in a 2D game.
 Chosen clips drawn from fixed cameras (side-on, top-down, three-quarter, isometric in 4 or 8

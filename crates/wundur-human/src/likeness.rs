@@ -666,6 +666,19 @@ mod tests {
         assert!(at(&wider) > at(&by_hand) + 0.05);
     }
 
+    /// A man's face too, from a man's; and he stays one.
+    #[test]
+    fn a_mans_face_is_found_again() {
+        let (wear, man) = (Wear::default().with("brows", "base_brows"), Settings::default().with("masculine", 1.0).with("age", 45.0));
+        let made = ([("eye_spacing", 0.4), ("jaw_width", 0.5), ("chin_length", 0.4), ("mouth_width", 0.4), ("nose_width", 0.4)].iter()).fold(man, |s, (id, v)| s.with(id, *v));
+        let marks = own_marks(&made, &wear, [[520.0, 310.0], [300.0, 290.0]]);
+        let found = fit(&man, &wear, &marks, 0.0).unwrap();
+        assert_eq!(found.of("masculine"), 1.0);
+        for m in compare(&found, &wear, &marks).unwrap() {
+            assert!(m.off().abs() < 0.05, "{m:?}");
+        }
+    }
+
     #[test]
     fn a_picture_needs_its_pupils_the_right_way_round() {
         let marks = own_marks(&Settings::default(), &Wear::default(), [[520.0, 300.0], [300.0, 300.0]]);

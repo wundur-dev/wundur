@@ -13,6 +13,8 @@ use crate::under::{self, Layer};
 
 /// In the settings' order.
 static SKINS: [&[u8]; 3] = [include_bytes!("../data/skin-african.jpg"), include_bytes!("../data/skin-asian.jpg"), include_bytes!("../data/skin-caucasian.jpg")];
+/// The same of men, whose chests are as they are.
+static MALE: [&[u8]; 3] = [include_bytes!("../data/skin-african-male.jpg"), include_bytes!("../data/skin-asian-male.jpg"), include_bytes!("../data/skin-caucasian-male.jpg")];
 /// What old skin has that young skin hasn't, as 200ths of a logarithm around 128.
 static LINES: &[u8] = include_bytes!("../data/skin-lines.jpg");
 /// Red: where the cheeks flush. Green: where eyes look tired.
@@ -26,6 +28,8 @@ static SPOTS: &[u8] = include_bytes!("../data/skin-spots.bin");
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     shares: [f32; 3],
+    /// How much of it is a man's.
+    male: f32,
     tone: f32,
     lined: f32,
     blush: f32,
@@ -48,6 +52,8 @@ pub struct Look {
     under: [Option<Layer>; 2],
     /// Hair painted on the scalp, in its colour: stubble where it is shaved.
     pub scalp: Option<([u8; 3], f32, crate::hairdo::Shape)>,
+    /// A beard and body hair.
+    pub beard: Option<crate::beard::Beard>,
 }
 
 impl Look {
@@ -55,7 +61,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None, beard: None }
     }
 
     /// Whether the light catches both alike.
@@ -72,11 +78,17 @@ impl Look {
 /// The lines are drawn deeper than the old skins have them, which are lit from all sides.
 const DEEP: f32 = 2.0;
 
+/// From here up a body is a man's: his chest is as bare as people see it anywhere, and nothing is
+/// drawn over it unless he wears it. Under it nobody's is.
+pub(crate) const MAN: f32 = 0.8;
+
 type Levels = Vec<(u32, u32, Vec<u8>)>;
 
 pub struct Skins {
     /// Each skin at every size, RGBA (nothing in A).
     skins: [Levels; 3],
+    /// The men's, once one is drawn.
+    men: OnceLock<[Levels; 3]>,
     /// What is worn under the clothes ([`under::depths`]), and what it was laid for.
     cover: Levels,
     laid: Option<[Option<Layer>; 2]>,
@@ -88,6 +100,7 @@ pub struct Skins {
     touch: image::GrayImage,
     /// The skins with their pores and blotches brushed out, for those that are painted.
     brushed: OnceLock<[Levels; 3]>,
+    brushed_men: OnceLock<[Levels; 3]>,
     /// How the body's shape is shaded by hand, as wide as the skins.
     form: OnceLock<Vec<f32>>,
     /// How abs stand out ([`crate::painting::abs`]), as wide as the skins.
@@ -100,9 +113,13 @@ const LINE: f32 = 5.5;
 /// How deep abs are at most, in texels: a few millimetres.
 const ABS: f32 = 7.0;
 
+/// Three packed skins, at every size.
+fn read(of: [&'static [u8]; 3]) -> [Levels; 3] {
+    std::thread::scope(|s| of.map(|b| s.spawn(move || Texture::new(image::load_from_memory(b).expect("a packed skin").to_rgba8()).levels)).map(|t| t.join().unwrap()))
+}
+
 impl Skins {
     pub fn read() -> Skins {
-        let read = |b: &'static [u8]| Texture::new(image::load_from_memory(b).expect("a packed skin").to_rgba8()).levels;
         std::thread::scope(|s| {
             let surface = image::load_from_memory(SURFACE).expect("the packed surface").into_luma8();
             let n = surface.width();
@@ -116,8 +133,7 @@ impl Skins {
                 let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
-            let skins = SKINS.map(|b| s.spawn(move || read(b)));
-            Skins { skins: skins.map(|t| t.join().unwrap()), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
+            Skins { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), cover: vec![], laid: None, details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
         })
     }
 
@@ -129,9 +145,13 @@ impl Skins {
         }
     }
 
-    fn brushed(&self) -> &[Levels; 3] {
-        self.brushed.get_or_init(|| {
-            self.skins.each_ref().map(|s| {
+    fn skins(&self, men: bool) -> &[Levels; 3] {
+        if men { self.men.get_or_init(|| read(MALE)) } else { &self.skins }
+    }
+
+    fn brushed(&self, men: bool) -> &[Levels; 3] {
+        (if men { &self.brushed_men } else { &self.brushed }).get_or_init(|| {
+            self.skins(men).each_ref().map(|s| {
                 let (n, _, px) = &s[1];
                 let soft = paint::brushed(px, *n as usize, 7, 26.0);
                 let soft = image::RgbaImage::from_raw(*n, *n, soft).unwrap();
@@ -190,9 +210,10 @@ impl Skins {
 
     /// The skin for this look, darker for a `tone` under one and lighter over it, in MakeHuman's
     /// layout (RGBA, [`crate::sheet::N`] wide).
-    pub fn mix(&self, look: &Look) -> Vec<u8> {
-        let (shares, tone) = (look.shares, look.tone);
-        let k = shares.map(|x| (x * 256.0).round() as u32);
+    pub fn mix<'a>(&'a self, look: &Look) -> Vec<u8> {
+        let tone = look.tone;
+        // Those it is made of, each with its share: the women's, the men's or both.
+        let of: Vec<(bool, usize, u32)> = [(false, 1.0 - look.male), (true, look.male)].into_iter().filter(|x| x.1 > 0.0).flat_map(|(men, m)| (0..3).map(move |i| (men, i, m))).map(|(men, i, m)| (men, i, (look.shares[i] * m * 256.0).round() as u32)).collect();
         let toned: [u8; 256] = std::array::from_fn(|i| {
             let x = i as f32 / 255.0;
             let y = if tone < 1.0 { x * tone } else { 1.0 - (1.0 - x).powf(1.0 + (tone - 1.0) * 2.5) };
@@ -219,31 +240,43 @@ impl Skins {
                 })
                 .collect()
         });
+        // A waistband: lighter on a dark one, darker on a light one.
+        let band = look.under[1].filter(|u| u.band).map(|u| {
+            let c = u.color.0.map(|c| c as f32);
+            let light = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 > 110.0;
+            c.map(|c| if light { c * 0.5 } else { c + (255.0 - c) * 0.6 })
+        });
         let mut px = {
                 let l = 0;
                 let (w, _, depth) = &self.cover[l];
                 let details = &self.details[l].2;
-                let from = [0, 1, 2].map(|i| &self.skins[i][l].2);
-                let soft = (look.painted > 0.0).then(|| [0, 1, 2].map(|i| &self.brushed()[i][l].2));
+                let from: Vec<(&'a [u8], u32)> = of.iter().map(|(men, i, k)| (&self.skins(*men)[*i][l].2[..], *k)).collect();
+                let soft: Option<Vec<(&'a [u8], u32)>> = (look.painted > 0.0).then(|| of.iter().map(|(men, i, k)| (&self.brushed(*men)[*i][l].2[..], *k)).collect());
                 let much = (look.painted * 256.0) as u32;
                 let mut out = vec![255u8; depth.len()];
                 let run = (out.len() / 8 / 4 * 4).max(4096);
                 std::thread::scope(|s| {
                     for (n, out) in out.chunks_mut(run).enumerate() {
                         let at = n * run..n * run + out.len();
-                        let [a, b, c] = from.map(|f| f[at.clone()].as_chunks::<4>().0);
-                        let soft = soft.map(|s| s.map(|f| f[at.clone()].as_chunks::<4>().0));
+                        let cut = |of: &[(&'a [u8], u32)]| -> Vec<(&'a [[u8; 4]], u32)> { of.iter().map(|(f, k)| (f[at.clone()].as_chunks::<4>().0, *k)).collect() };
+                        let (from, soft) = (cut(&from), soft.as_deref().map(cut));
                         let (depth, details) = (depth[at.clone()].as_chunks::<4>().0, details[at].as_chunks::<4>().0);
                         let (flush, tired, lines, cloth, toned, warm) = (&flush, &tired, &lines, &cloth, &toned, &warm);
                         let mut work = move || {
                             for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                                 // The top goes over the bottom.
                                 let (upper, lower) = (cloth[0][depth[i][0] as usize], cloth[1][depth[i][1] as usize]);
+                                let mut lower = lower;
+                                if let Some(band) = band.filter(|_| depth[i][2] > 0) {
+                                    let k = (depth[i][2] as f32 / 40.0).min(1.0);
+                                    (0..3).for_each(|c| lower[c] = (lower[c] as f32 + (band[c] - lower[c] as f32) * k) as u32);
+                                }
                                 let d = &details[i];
                                 for c3 in 0..3 {
-                                    let mut x = ((a[i][c3] as u32 * k[0] + b[i][c3] as u32 * k[1] + c[i][c3] as u32 * k[2] + 128) >> 8).min(255);
-                                    if let Some([a, b, c]) = soft {
-                                        let s = ((a[i][c3] as u32 * k[0] + b[i][c3] as u32 * k[1] + c[i][c3] as u32 * k[2] + 128) >> 8).min(255);
+                                    let sum = |of: &[(&[[u8; 4]], u32)]| ((of.iter().map(|(f, k)| f[i][c3] as u32 * k).sum::<u32>() + 128) >> 8).min(255);
+                                    let mut x = sum(&from);
+                                    if let Some(soft) = &soft {
+                                        let s = sum(soft);
                                         x = (x * (256 - much) + s * much) >> 8;
                                     }
                                     let mut t = toned[x as usize] as u32;
@@ -424,7 +457,7 @@ mod tests {
     #[test]
     fn details_are_laid_on_the_skin_and_never_on_the_cloth() {
         let mut skins = Skins::read();
-        let under = [0, 1].map(|half| Some(under::cover(half, true)));
+        let under = [0, 1].map(|half| Some(under::cover(half, true, false)));
         skins.lay(&Look::of(&Settings::default(), under));
         let d = Settings::default();
         let of = |s: Settings| skins.mix(&Look::of(&s, under));

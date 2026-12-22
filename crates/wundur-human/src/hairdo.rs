@@ -515,7 +515,7 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
 
 /// Stubble as an artist dots it, at a place on the picture: an even tone that ends in a clean,
 /// grainy edge where it was cut, fine grain, and here and there a round dot.
-fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
+pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
     let at = at * n as f32;
     // The dots nearest it, one in each square, each somewhere in it.
     let dots = |size: f32, share: f32, r: f32, seed: u32| {
