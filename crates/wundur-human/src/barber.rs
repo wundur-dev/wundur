@@ -49,7 +49,7 @@ impl Grey {
     }
 
     /// How much of the sides hair at `p` is in: from over the temples down, to behind the ears.
-    fn beside(p: Vec3) -> f32 {
+    pub fn beside(p: Vec3) -> f32 {
         let (az, el) = crate::hairdo::round(p);
         smooth(62.0, 4.0, el) * smooth(30.0, 66.0, az.abs()) * smooth(160.0, 95.0, az.abs())
     }
@@ -57,8 +57,19 @@ impl Grey {
     /// How much of the streak hair is in that is this far round the head from its front, in
     /// degrees.
     fn streaked(&self, round: f32) -> f32 {
-        let half = 3.0 + 26.0 * self.width;
+        let half = self.half();
         smooth(half + 5.0, half - 3.0, (round - self.side * 78.0).abs())
+    }
+
+    fn half(&self) -> f32 {
+        3.0 + 26.0 * self.width
+    }
+
+    /// The same as [`Locks::greying`] for hair that is grown, which knows where each of its places'
+    /// strands come down.
+    pub fn on_grown(&self, style: &crate::grown::Style, at: &[Vec3], comes: &[f32]) -> Vec<Vec2> {
+        let to = Grey { side: crate::grown::streak(style, self.side * 78.0, self.half()) / 78.0, ..*self };
+        at.iter().zip(comes).map(|(p, az)| Vec2::new(if self.temples > 0.0 { Grey::beside(*p) } else { 0.0 }, if self.streak > 0.0 { to.streaked(*az) } else { 0.0 })).collect()
     }
 }
 
@@ -433,7 +444,7 @@ const CHEEK: f32 = 6.85;
 const TOP: f32 = 40.0;
 
 /// The colour of a grey hair.
-const GREY: Vec3 = Vec3::new(142.0, 140.0, 137.0);
+pub(crate) const GREY: Vec3 = Vec3::new(142.0, 140.0, 137.0);
 /// A hair's picture with room beside it for what is greyer in some places than others: locks
 /// share a picture, and one that is partly grey has a piece of its own.
 #[derive(Default)]
@@ -613,7 +624,7 @@ mod tests {
         p.1.iter().map(|i| p.0[*i as usize])
     }
 
-    const SOME: [&str; 6] = ["culturalibre_hair_17", "long01", "toigo_blunt_bob", "short02", "o4saken_long01", "base_undercut"];
+    const SOME: [&str; 9] = ["culturalibre_hair_17", "long01", "toigo_blunt_bob", "short02", "o4saken_long01", "base_undercut", "base_crop", "base_side_part", "base_bob"];
 
     #[test]
     fn hair_goes_the_other_way_round() {
@@ -635,7 +646,9 @@ mod tests {
             let [all, some, short] = [0.0, -0.5, -1.0].map(|l| worn(id, &[("hair_length", l), ("lock_separation", 0.5)]));
             assert!(far(&short) < far(&some) + 1e-3 && far(&some) < far(&all) + 1e-3, "{id}: {} {} {}", far(&all), far(&some), far(&short));
             // What ends at the ears already stays as it is.
-            assert!(if id == "short02" { short.0.iter().zip(&all.0).all(|(a, b)| a.distance(*b) < 1e-4) } else { far(&short) < far(&all) - 0.01 }, "{id}");
+            // Hair that ends there and is grown is shorter on top: there is less of it.
+            let much = |p: &(Vec<Vec3>, Vec<u32>, usize)| p.1.as_chunks::<3>().0.iter().map(|t| { let [a, b, c] = t.map(|i| p.0[i as usize]); (b - a).cross(c - a).length() }).sum::<f32>();
+            assert!(if matches!(id, "base_crop" | "base_side_part") { much(&short) < much(&all) * 0.95 } else if id == "short02" { short.0.iter().zip(&all.0).all(|(a, b)| a.distance(*b) < 1e-4) } else { far(&short) < far(&all) - 0.01 }, "{id}");
             // There is still hair on the head.
             assert!(short.1.len() > all.1.len() / 6, "{id}: {} of {}", short.1.len(), all.1.len());
         }
@@ -667,7 +680,7 @@ mod tests {
             assert_eq!(worn(id, &[("hair_grey", 0.5)]).2, plain.2);
             for part in ["grey_streak", "grey_temples"] {
                 let some = worn(id, &[(part, 1.0)]);
-                let twice = if id == "base_undercut" { 1 } else { 2 };
+                let twice = if id.starts_with("base_") { 1 } else { 2 };
                 assert_eq!((some.2, some.1.len()), (plain.2 * twice, plain.1.len()), "{id}");
             }
         }
@@ -713,7 +726,8 @@ mod tests {
                     let all = of.iter().map(|p| p.1).sum::<f32>();
                     let there = of.iter().filter(|p| p.0.x * side > 0.0).map(|p| p.1).sum::<f32>();
                     // An undercut's hair is nearly all on one side.
-                    let least = if id == "base_undercut" { 0.2 } else { 0.8 };
+                    // Hair that is grown has it from the root, which may be across the parting.
+                    let least = if id == "base_undercut" { 0.2 } else if crate::grown::is_grown(id) { 0.65 } else { 0.8 };
                     assert!(all > 0.0 && there > least * all, "{id} mirrored {mirror}, at {side}: {there} there of {all}");
                 }
             }
@@ -723,7 +737,7 @@ mod tests {
     /// Grey temples leave the top as it was.
     #[test]
     fn temples_are_grey_at_the_sides() {
-        for id in ["short02", "culturalibre_hair_17"] {
+        for id in ["short02", "culturalibre_hair_17", "base_crop", "base_bob"] {
             let of = grey(id, &[], ("grey_temples", 1.0));
             let top = of.iter().map(|p| p.0.y).fold(0.0, f32::max);
             let mean = |on: &dyn Fn(Vec3) -> bool| { let l: Vec<f32> = of.iter().filter(|p| on(p.0)).map(|p| p.1).collect(); l.iter().sum::<f32>() / l.len().max(1) as f32 };

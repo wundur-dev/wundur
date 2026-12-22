@@ -83,7 +83,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut"), own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")].into_iter().chain(items).collect()
+        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(items).collect()
     })
 }
 
@@ -100,7 +100,12 @@ impl Item {
     /// Whether it is hair or brows Wundur makes ([`crate::hairdo`], `crate::brows`): solid, not
     /// packed.
     pub fn is_made(&self) -> bool {
-        self.is_undercut() || self.id == "base_brows"
+        self.is_undercut() || self.is_grown() || self.id == "base_brows"
+    }
+
+    /// Whether it is hair that is grown from its sliders ([`crate::grown`]).
+    pub fn is_grown(&self) -> bool {
+        crate::grown::is_grown(&self.id)
     }
 
     /// Whether it is the undercut, which is painted on the scalp too.
@@ -420,6 +425,8 @@ pub(crate) struct Styled {
     pub trim: Trim,
     pub grey: Grey,
     pub fine: f32,
+    /// How hair that is grown is.
+    pub grown: crate::grown::Asked,
 }
 
 /// What a hair needs to be cut and coloured.
@@ -434,11 +441,15 @@ struct Barbered {
     sheet: Option<barber::Sheet>,
     grey: Grey,
     fine: f32,
+    /// For hair that is grown: how.
+    grown: Option<crate::grown::Style>,
+    /// And how far round the head the strands at each place come down.
+    comes: Vec<f32>,
 }
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands") }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), grown: crate::grown::Asked::of(s) }
     }
 }
 
@@ -504,11 +515,23 @@ impl Piece {
         if item.is_cut() {
             return Piece { item, places: vec![], verts: vec![], uv: vec![], indices: vec![], group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: Cut::usual(&item.id), sewn: None, finish: Some(Finish::usual(&item.id)), styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() };
         }
+        if item.is_grown() {
+            let style = crate::grown::Style::of(&item.id, &to.grown);
+            let (mut made, mut comes) = crate::grown::made(&style);
+            if to.trim.mirror {
+                made.at.iter_mut().for_each(|p| p.x = -p.x);
+                comes.iter_mut().for_each(|az| *az = -*az);
+                made.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            let mut piece = Piece { item, places: on_skull(&made.at, true), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, ..Default::default() } };
+            piece.greying(&to.grey);
+            return piece;
+        }
         if item.is_made() {
             let shape = crate::hairdo::Shape { apart: if item.is_undercut() { to.hair.apart } else { 0.0 }, variety: if item.is_undercut() { to.hair.variety } else { 0.0 }, sides: if item.is_undercut() { to.hair.sides } else { 0.0 }, mirror: item.is_undercut() && to.hair.mirror, ..Default::default() };
             let made = if item.is_undercut() { crate::hairdo::mesh(&shape) } else { std::borrow::Cow::Borrowed(crate::brows::drawn()) };
             let at = if shape.mirror { made.at.iter().map(|p| p.with_x(-p.x)).collect() } else { made.at.clone() };
-            let places = if shape.apart > 0.0 { on_skull(&at) } else { on_head(&at) };
+            let places = if shape.apart > 0.0 { on_skull(&at, false) } else { on_head(&at) };
             let styled = Styled { hair: shape, ..Default::default() };
             let mut piece = Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() };
             if shape.mirror {
@@ -579,9 +602,12 @@ impl Piece {
         if self.slot() != "hair" || !grey.is_part() {
             return;
         }
-        let much = self.locks().greying(&self.as_made().0, grey);
+        let much = match &self.barber.grown {
+            Some(style) => grey.on_grown(style, &self.first, &self.barber.comes),
+            None => self.locks().greying(&self.as_made().0, grey),
+        };
         let n = self.picture().levels[0].0 as usize;
-        self.barber.sheet = Some(barber::Sheet::new(&self.uv, &self.indices, self.verts.iter().map(|v| much[*v]).collect(), n, self.item.is_undercut()));
+        self.barber.sheet = Some(barber::Sheet::new(&self.uv, &self.indices, self.verts.iter().map(|v| much[*v]).collect(), n, self.item.is_undercut() || self.item.is_grown()));
     }
 
     /// Lay hair and brows as the sliders say; nothing is done when they are so already.
@@ -590,7 +616,7 @@ impl Piece {
         // The undercut has a slider of its own for them.
         self.strands = if self.item.is_undercut() { to.strands.max(to.fine) } else { 0.0 };
         if self.slot() == "hair" {
-            (self.barber.grey, self.barber.fine) = (to.grey, if self.item.is_undercut() { 0.0 } else { to.fine });
+            (self.barber.grey, self.barber.fine) = (to.grey, if self.item.is_undercut() || self.item.is_grown() { 0.0 } else { to.fine });
         }
         let same = match self.slot() {
             "brows" => self.styled.brows == to.brows,
@@ -620,7 +646,12 @@ impl Piece {
             } else {
                 self.barber.gone.clear();
             }
-            self.places = if to.hair.apart > 0.0 { on_skull(&at) } else { on_head(&at) };
+            self.places = if to.hair.apart > 0.0 { on_skull(&at, false) } else { on_head(&at) };
+        } else if self.item.is_grown() {
+            // How long it is it was grown.
+            let at = crate::hairdo::sit(&self.first, to.hair.sits);
+            let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
+            self.places = on_skull(&at, true);
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();
@@ -960,8 +991,8 @@ impl Piece {
     /// What it draws, before it is fitted.
     pub(crate) fn prim(&self, material: usize) -> Prim {
         let mut held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
-        if self.item.is_undercut() && crate::grown::style().is_some() {
-            held = self.as_made().0.into_iter().map(crate::grown::held).collect();
+        if self.item.is_grown() {
+            held = self.first.iter().map(|p| crate::grown::held(*p)).collect();
         }
         Prim {
             positions: vec![Vec3::ZERO; self.verts.len()],
@@ -979,6 +1010,15 @@ impl Piece {
 
     pub(crate) fn is_undercut(&self) -> bool {
         self.item.is_undercut()
+    }
+
+    pub(crate) fn is_grown(&self) -> bool {
+        self.item.is_grown()
+    }
+
+    /// Have all of it drawn, whatever else is worn.
+    pub(crate) fn show_all(&mut self) {
+        self.shown = self.indices.clone();
     }
 
     pub(crate) fn roughness(&self) -> f32 {
@@ -1041,8 +1081,7 @@ impl Piece {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 => Alpha::Soft(0.995),
                 "eyes" | crate::mouth::SLOT => Alpha::Opaque,
-                "hair" if self.item.is_undercut() && crate::grown::style().is_some() => if std::env::var("HARD").is_ok() { Alpha::Mask(0.4) } else { Alpha::Soft(0.8) },
-                _ if self.item.is_made() || clothes && self.item.solid == 0 => Alpha::Opaque,
+                _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
             },
             double_sided: true,
@@ -1088,7 +1127,9 @@ impl Piece {
         }
         let (w, _, mut px) = from.levels.into_iter().next().unwrap();
         let n = w as usize;
-        let flow = if self.item.is_undercut() && self.styled.hair.apart > 0.0 {
+        let flow = if let Some(s) = &self.barber.grown {
+            crate::grown::strands(s)
+        } else if self.item.is_undercut() && self.styled.hair.apart > 0.0 {
             crate::locks::strands(&self.styled.hair)
         } else if self.item.is_undercut() {
             self.across(n)
@@ -1147,6 +1188,9 @@ impl Piece {
     pub(crate) fn picture(&self) -> Texture {
         if self.slot() == crate::mouth::SLOT {
             return crate::mouth::picture();
+        }
+        if let Some(s) = &self.barber.grown {
+            return Texture::new(crate::grown::picture(s));
         }
         if self.item.is_undercut() && self.styled.hair.apart > 0.0 {
             return Texture::new(crate::locks::picture(&self.styled.hair));
@@ -1531,8 +1575,9 @@ pub(crate) fn brow_places(item: &'static Item) -> Vec<Vec3> {
 }
 
 /// The same for separate locks: each on the skull behind it the same way round, over the ears for
-/// what hangs lower, so that along a lock it goes evenly from one to the next.
-fn on_skull(points: &[Vec3]) -> Vec<Place> {
+/// what hangs lower, so that along a lock it goes evenly from one to the next. (`low`: what hangs
+/// below the head goes with the neck and the chest.)
+fn on_skull(points: &[Vec3], low: bool) -> Vec<Place> {
     let body = Body::get();
     let h = body.joint("mixamorig:Head").expect("a head") as u16;
     let on = |v: usize| body.bones[v].iter().zip(body.weights[v].to_array()).filter(|x| *x.0 == h).map(|x| x.1).sum::<f32>() > 0.9;
@@ -1558,7 +1603,7 @@ fn on_skull(points: &[Vec3]) -> Vec<Place> {
             let (u, v, far) = (s.dot(p) / det, d.dot(q) / det, e2.dot(q) / det);
             (det.abs() > 1e-9 && u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002 && far > 0.0).then_some((*t, Vec3::new(1.0 - u - v, u, v), far))
         }).max_by(|a, b| a.2.total_cmp(&b.2)).expect("skin all round the skull");
-        if let Some((on, shares)) = crate::grown::hangs(*m, hit.0[hit.1.max_position()]) {
+        if low && let Some((on, shares)) = crate::grown::hangs(*m, hit.0[hit.1.max_position()]) {
             let at: Vec3 = on.iter().zip(shares.to_array()).map(|(v, s)| body.base[*v] * s).sum();
             return Place { on, shares, off: *m - at };
         }

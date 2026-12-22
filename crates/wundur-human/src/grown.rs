@@ -1,8 +1,8 @@
 //! Hair that is grown: a smooth cap over the scalp, its strands painted the way it is combed and
-//! its edge fading out, and broad locks laid over it in order from the parting or the crown. A
-//! trial: how it is comes from the file named by `GROWN`.
+//! its edge fading out, and sheets and broad locks laid over it in order from the parting or the
+//! crown. Each of [`KINDS`] is a [`Style`], which its sliders ([`Asked`]) change.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use wundur_render::glam::{Vec2, Vec3};
 
@@ -10,8 +10,7 @@ use crate::data::Body;
 use crate::hairdo::{MIDDLE, Made, Skull, hash, round, smooth};
 use crate::wear::Under;
 
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Style {
     /// Where it is parted (tenths of a metre to their left), if it is.
     pub part: Option<f32>,
@@ -23,6 +22,12 @@ pub(crate) struct Style {
     pub top: f32,
     pub sides: f32,
     pub quiff: f32,
+    /// Without a parting, which way the front is combed: to their right (-1) or left (1).
+    pub lean: f32,
+    /// How far what lies over the forehead comes down it, 0 to 1.
+    pub fringe: f32,
+    /// How far up the sides and the back are cut close, 0 to 1 ([`FADED`]).
+    pub high: f32,
     /// How soft its edge is over the forehead, and over the ears and the neck, in degrees.
     pub fade: f32,
     pub taper: f32,
@@ -36,8 +41,7 @@ pub(crate) struct Style {
 }
 
 /// Locks side by side.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Group {
     /// How many, and round the head from where to where they come down (degrees to their left).
     pub n: usize,
@@ -90,7 +94,7 @@ pub(crate) struct Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 0.5, cap: (32, 9), groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), groups: vec![] }
     }
 }
 
@@ -100,31 +104,176 @@ impl Default for Group {
     }
 }
 
-pub(crate) fn style() -> Option<&'static Style> {
-    static STYLE: OnceLock<Option<Style>> = OnceLock::new();
-    STYLE.get_or_init(|| std::env::var("GROWN").ok().map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap())).as_ref()
+/// What it is worn by, and what it is called.
+pub(crate) const KINDS: [(&str, &str); 3] = [("base_crop", "Crop"), ("base_side_part", "Side part"), ("base_bob", "Bob")];
+
+pub(crate) fn is_grown(id: &str) -> bool {
+    KINDS.iter().any(|k| k.0 == id)
+}
+
+/// Its sliders ("Hair shape"): 0, and it is as its [`Style`] was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Asked {
+    /// Shorter (-1) to longer (1).
+    length: f32,
+    /// Where it is parted, or without a parting, which way the front is combed: to their right
+    /// (-1) or left (1).
+    part: f32,
+    volume: f32,
+    /// How far it comes down over the forehead: to the brows.
+    fringe: f32,
+    /// How high the front stands.
+    lift: f32,
+    /// How high up the sides and the back are cut close.
+    fade: f32,
+    wave: f32,
+    /// Ends in (-1) or out (1).
+    ends: f32,
+    uneven: f32,
+    /// Fewer and broader locks (-1) to more (1).
+    locks: f32,
+    /// How light and dark the strands are, more or less than usual.
+    strands: f32,
+}
+
+impl Asked {
+    pub fn of(s: &crate::Settings) -> Asked {
+        // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands") }
+    }
+}
+
+/// The way round the head a streak that is to be `half` as wide to each side is, that was asked for
+/// at `az`. Hair that hangs over broad locks has it on the middle of one, which nothing lies over,
+/// and none where the forehead is bare.
+pub(crate) fn streak(s: &Style, az: f32, half: f32) -> f32 {
+    let Some(g) = s.groups.iter().find(|g| g.low.is_none() && !g.joined) else { return az };
+    let span = (g.to - g.from) / (g.n.max(2) - 1) as f32;
+    if s.fringe > 0.0 && az.abs() < 40.0 || half > span {
+        return az;
+    }
+    // The ones beside the face are half under the next.
+    (1..g.n - 1).map(|i| (g.from + i as f32 * span + 180.0).rem_euclid(360.0) - 180.0).filter(|x| x.signum() == az.signum()).min_by(|a, b| (a - az).abs().total_cmp(&(b - az).abs())).unwrap_or(az)
+}
+
+/// `usual` at 0, `less` at -1 and `more` at 1.
+fn between(by: f32, less: f32, usual: f32, more: f32) -> f32 {
+    usual + (if by < 0.0 { usual - less } else { more - usual }) * by
+}
+
+impl Style {
+    /// One of [`KINDS`] as it was made.
+    fn usual(id: &str) -> Style {
+        let (g, s) = (Group::default(), Style::default());
+        match id {
+            "base_crop" => Style { across: 0.2, forward: 1.0, back: 0.35, top: 0.15, sides: 0.05, quiff: 0.03, taper: 12.0, nape: 26.0, cap: (30, 8), groups: vec![
+                Group { joined: true, n: 15, from: -64.0, to: 64.0, along: 7, crown: 1.0, start: 0.3, low: Some(20.0), top: 0.03, side: 0.05, uneven: 0.06, flick: 0.05, feather: 0.25, ..g },
+                Group { n: 76, tuft: 0.55, low: Some(42.0), spread: 130.0, raise: 0.1, along: 5, over: 2, wide: 1.0, thick: 0.45, point: 0.7, ..g },
+            ], ..s },
+            "base_side_part" => Style { part: Some(0.38), forward: 0.3, back: 0.7, top: 0.13, sides: 0.05, quiff: 0.08, taper: 12.0, nape: 26.0, cap: (36, 10), groups: vec![
+                Group { joined: true, n: 19, from: -128.0, to: -20.0, along: 11, low: Some(6.0), top: 0.13, side: 0.06, uneven: 0.05, feather: 0.22, ..g },
+                Group { n: 6, from: -92.0, to: -28.0, along: 10, over: 3, low: Some(9.0), top: 0.14, side: 0.065, wide: 1.0, thick: 0.22, point: 0.3, uneven: 0.12, flick: 0.03, ..g },
+                Group { n: 6, from: 132.0, to: 250.0, along: 8, crown: 1.0, start: 0.02, low: Some(2.0), top: 0.1, side: 0.055, wide: 0.75, thick: 0.4, point: 0.5, uneven: 0.45, flick: 0.07, ..g },
+            ], ..s },
+            _ => Style { part: Some(0.3), forward: 0.1, back: 0.1, top: 0.12, sides: 0.08, taper: 6.0, cap: (26, 7), groups: vec![
+                Group { joined: true, n: 31, from: 42.0, to: 318.0, along: 13, level: 1.16, top: 0.06, side: 0.18, face: 0.25, uneven: 0.0, hem: 0.05, tuck: 5.0, hug: 1.0, flick: -0.14, feather: 0.06, ..g },
+                Group { n: 13, from: 52.0, to: 312.0, along: 13, level: 1.17, top: 0.07, side: 0.195, face: 0.35, hug: 0.9, wide: 0.85, thick: 0.3, point: 0.35, uneven: 0.07, tuck: 8.0, flick: -0.05, ..g },
+            ], ..s },
+        }
+    }
+
+    /// And as its sliders have it.
+    pub fn of(id: &str, to: &Asked) -> Style {
+        let mut s = Style::usual(id);
+        match &mut s.part {
+            // Over to the side it is combed from: the other way it is worn mirrored.
+            Some(part) if id == "base_side_part" => *part = between(to.part, 0.05, *part, 0.62),
+            Some(part) => *part = between(to.part, -0.5, *part, 0.55),
+            None => {
+                s.lean = to.part;
+                s.across += 0.7 * to.part.abs();
+            }
+        }
+        let full = between(to.volume, 0.45, 1.0, 1.9);
+        s.top *= full;
+        s.sides *= full;
+        s.quiff = s.quiff * full + 0.17 * to.lift;
+        s.high = to.fade;
+        s.taper += 6.0 * to.fade;
+        s.nape -= 10.0 * to.fade;
+        s.fringe = to.fringe;
+        s.stripes = (s.stripes * (1.0 + to.strands)).max(0.0);
+        for g in &mut s.groups {
+            g.top *= full;
+            g.side *= full;
+            g.raise *= full;
+            let hangs = g.low.is_none();
+            if g.tuft > 0.0 {
+                g.tuft *= between(to.length, 0.4, 1.0, 1.6);
+            } else if let Some(low) = &mut g.low {
+                *low = between(to.length, *low + if g.from == -64.0 { 6.0 } else { 16.0 }, *low, *low - if g.from == -64.0 { 8.0 } else { 16.0 });
+            } else {
+                g.level = between(to.length, 0.62, g.level, 1.85);
+                g.along += (to.length.max(0.0) * 5.0) as usize;
+            }
+            if id == "base_side_part" && g.joined {
+                // Hair for the fringe comes from further over.
+                g.to += 40.0 * to.fringe;
+            }
+            g.flick += to.ends * if hangs { 0.4 } else { 0.25 };
+            g.wave = to.wave * if hangs { 0.17 } else if g.tuft > 0.0 { 1.0 } else { 0.09 };
+            g.length = 1.15;
+            g.uneven += to.uneven * if g.joined { 0.07 } else { 0.3 };
+            g.hem += to.uneven * 0.09;
+            g.feather *= 1.0 + to.uneven;
+            if !g.joined {
+                let more = between(to.locks, 0.45, 1.0, 1.6);
+                g.n = ((g.n as f32 * more).round() as usize).max(4);
+                if g.tuft > 0.0 {
+                    g.wide /= more.sqrt();
+                }
+            }
+        }
+        if id == "base_bob" && to.fringe > 0.0 {
+            // It has none of its own: between the two sides, from the parting.
+            s.groups.push(Group { joined: true, n: 11, from: -41.0, to: 41.0, along: 8, crown: 0.45, start: 0.1, low: Some(24.0), top: 0.07 * full, side: 0.06 * full, uneven: 0.03 + 0.07 * to.uneven, flick: 0.04 + 0.25 * to.ends, feather: 0.14, wave: 0.09 * to.wave, ..Group::default() });
+        }
+        s
+    }
 }
 
 /// How low hair grows, each way round the head, in degrees up from the skull's middle.
 const LINE: [(f32, f32); 12] = [(0.0, 27.0), (22.0, 28.0), (40.0, 25.0), (52.0, 12.0), (60.0, -4.0), (68.0, -28.0), (80.0, -32.0), (90.0, -16.0), (102.0, -10.0), (118.0, -24.0), (140.0, -44.0), (181.0, -47.0)];
 
-fn grows(az: f32) -> f32 {
+/// And where they are cut close: level round the sides and behind.
+const FADED: [(f32, f32); 4] = [(0.0, 27.0), (55.0, 20.0), (105.0, 17.0), (181.0, -8.0)];
+
+fn on(line: &[(f32, f32)], az: f32) -> f32 {
     let a = az.abs();
-    let i = LINE.iter().position(|l| l.0 > a).unwrap_or(LINE.len() - 1).max(1);
-    let (p, q) = (LINE[i - 1], LINE[i]);
+    let i = line.iter().position(|l| l.0 > a).unwrap_or(line.len() - 1).max(1);
+    let (p, q) = (line[i - 1], line[i]);
     p.1 + (q.1 - p.1) * smooth(p.0, q.0, a)
+}
+
+fn grows(s: &Style, az: f32) -> f32 {
+    let low = on(&LINE, az);
+    low + (on(&FADED, az) - low).max(0.0) * s.high * smooth(42.0, 58.0, az.abs())
 }
 
 /// How much hair there is at a place on the scalp: none at the edge to all of it a little further in.
 fn there(s: &Style, p: Vec3) -> f32 {
     let (az, el) = round(p);
     let soft = s.fade + (s.taper - s.fade) * smooth(50.0, 75.0, az.abs()) + (s.nape - s.taper) * smooth(100.0, 135.0, az.abs());
-    (el - grows(az)) / soft
+    (el - grows(s, az)) / soft
 }
 
 /// How dark the scalp is there.
-pub(crate) fn covered(p: Vec3) -> f32 {
-    style().map_or(0.0, |s| smooth(-0.15, 1.1, there(s, p)))
+pub(crate) fn covered(s: &Style, p: Vec3) -> f32 {
+    let (az, el) = round(p);
+    // Cut close it is stubble, less and less of it down to where hair grows at all.
+    let (first, now) = (on(&LINE, az), grows(s, az));
+    let stubble = if now > first + 0.5 { 0.62 * smooth(first - 1.0, now + 4.0, el) } else { 0.0 };
+    smooth(-0.15, 1.1, there(s, p)).max(stubble)
 }
 
 fn on_skull(az: f32, el: f32) -> Vec3 {
@@ -170,7 +319,7 @@ fn combed(s: &Style, p: Vec3) -> Vec3 {
     let d = p - MIDDLE;
     let el = round(p).1;
     let part = s.part.unwrap_or(0.0);
-    let side = if s.part.is_some() { if d.x >= part { 1.0 } else { -1.0 } } else { (d.x * 3.0).clamp(-1.0, 1.0) };
+    let side = if s.part.is_some() { if d.x >= part { 1.0 } else { -1.0 } } else { (d.x * 3.0 * (1.0 - s.lean.abs()) + s.lean).clamp(-1.0, 1.0) };
     let front = smooth(-0.55, -0.05, d.z);
     let top = Vec3::new(side * s.across, 0.0, s.forward);
     let c = way(CROWN.0, CROWN.1);
@@ -191,10 +340,12 @@ fn cap_off(s: &Style, az: f32, el: f32) -> f32 {
         // It is lowest along the parting.
         off *= 1.0 - 0.75 * (-((d.x - p) / 0.13).powi(2)).exp() * smooth(-0.4, 0.0, d.z) * smooth(20.0, 40.0, el);
     }
-    0.012 + off * smooth(0.0, 26.0, el - grows(az))
+    0.012 + off * smooth(0.0, 26.0, el - grows(s, az))
 }
 
 const FINE: usize = 48;
+/// How far down the forehead (degrees) a whole fringe goes.
+const FRINGE: f32 = 22.0;
 
 /// The middle line of one of many tufts: from its place on the cap a little way over it.
 fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
@@ -202,7 +353,7 @@ fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
     let az = (i as f32 * 137.507_77 + 14.0 * (rand(1) - 0.5)).rem_euclid(360.0) - 180.0;
     // Even over the head above that height, which is lower behind.
     let low = g.low.unwrap_or(40.0) + 6.0 * smooth(105.0, 150.0, az.abs());
-    let (low, high) = (low.max(grows(az) + 6.0).to_radians().sin(), 0.995);
+    let (low, high) = (low.max(grows(s, az) + 6.0).to_radians().sin(), 0.995);
     let el = (high + (low - high) * (i as f32 + 0.5) / g.n as f32).asin().to_degrees();
     let mut d = way(az, el);
     let up = 0.4 + 0.6 * smooth(20.0, 58.0, el);
@@ -212,19 +363,21 @@ fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
     let turn = (g.spread * (0.45 * clump + 0.5 * (rand(2) - 0.5)) * (1.0 - 0.6 * front) * up).to_radians();
     let long = g.tuft * (0.55 + 1.1 * rand(3).powf(1.6)) * (1.0 + 0.25 * front * rand(8)) * (1.0 - 0.35 * front * smooth(0.55, 1.0, rand(3))) * (0.6 + 0.4 * up);
     let raise = g.raise * (0.6 + 0.8 * rand(4)) * up * (1.0 - 0.5 * front);
+    // Curled round, to one side or the other.
+    let curl = g.wave * 3.6 * if rand(5) < 0.5 { 1.0 } else { -1.0 } * (0.6 + 0.4 * rand(6));
     let step = long / FINE as f32;
     let skull = Skull::get();
     let mut at = vec![];
     for j in 0..=FINE {
         let u = j as f32 / FINE as f32;
         let (az, el) = round(MIDDLE + d);
-        let off = cap_off(s, az, el) - 0.015 + raise * (smooth(0.0, 0.65, u) - 0.45 * smooth(0.55, 1.0, u)) + 0.03 * front * u;
+        let off = cap_off(s, az, el) - 0.015 + raise * (smooth(0.0, 0.65, u) - 0.45 * smooth(0.55, 1.0, u)) + 0.03 * front * u + g.flick * 0.35 * up * u * u;
         let mut p = MIDDLE + d;
         for _ in 0..4 {
             p += d * (off - skull.off(p));
         }
         at.push(p);
-        let way = wundur_render::glam::Quat::from_axis_angle(d, turn * (0.6 + 0.6 * u)) * combed(s, p);
+        let way = wundur_render::glam::Quat::from_axis_angle(d, turn * (0.6 + 0.6 * u) + curl * u) * combed(s, p);
         d = (d + way * step / (p - MIDDLE).length()).normalize();
     }
     (0..g.along).map(|i| at[i * FINE / (g.along - 1)]).collect()
@@ -244,7 +397,7 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         Vec3::new(x, (1.0 - x * x - z * z).max(0.05).sqrt(), z)
     };
     let a = from_part.lerp(way(CROWN.0, CROWN.1), g.crown).normalize();
-    let low = g.low.map_or(-2.0, |l| l + odd * 30.0);
+    let low = g.low.map_or(-2.0, |l| l + odd * 30.0 - s.fringe * FRINGE * smooth(72.0, 40.0, az.abs()));
     let b = way(az, low);
     let skull = Skull::get();
     let on = |d: Vec3, off: f32| {
@@ -265,12 +418,12 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         // A sheet's edges lie down on the cap.
         let own = if g.joined && g.low.is_some() { own * smooth(-4.0, 30.0, (az - g.from).min(g.to - az)) } else { own };
         let u = i as f32 / FINE as f32;
-        let mut off = cap_off(s, round(MIDDLE + d).0, if g.low.is_some() { el } else { el.max(grows(az) + 26.0 * (g.face * 0.6 + 0.4 + (0.6 - g.face * 0.6) * smooth(38.0, 85.0, az.abs()))) }) + (own - 0.02) * smooth(0.0, 0.45, u) + 0.02 * rand(4);
+        let mut off = cap_off(s, round(MIDDLE + d).0, if g.low.is_some() { el } else { el.max(grows(s, az) + 26.0 * (g.face * 0.6 + 0.4 + (0.6 - g.face * 0.6) * smooth(38.0, 85.0, az.abs()))) }) + (own - 0.02) * smooth(0.0, 0.45, u) + 0.02 * rand(4);
         if g.low.is_some() {
             // Its end lies down on the head again, or stands off it.
             off += (g.flick * 0.35 - own * 0.6) * smooth(0.6, 1.0, u);
         }
-        on(d, off)
+        on(d, off.max(0.012))
     }).collect();
     if g.low.is_none() {
         let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()) + g.hem * ((az * 0.07 + 1.0).sin() * 0.5 + (az * 0.173 + 2.3).sin() * 0.35 + (az * 0.31).sin() * 0.25));
@@ -318,7 +471,7 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
             let along = (was[(i + 1).min(n)] - was[i - 1]).normalize_or(Vec3::NEG_Y);
             let o = out(was[i]);
             let turn = ((MIDDLE.y - was[i].y) / g.length + 0.16 * (round(was[i]).0.to_radians() * 2.0).sin() + (rand(7) - 0.5) * 0.12) * std::f32::consts::TAU;
-            let much = g.wave * smooth(0.6, -0.6, was[i].y - MIDDLE.y);
+            let much = g.wave * if g.low.is_some() { smooth(0.15, 0.6, i as f32 / n as f32) } else { smooth(0.6, -0.6, was[i].y - MIDDLE.y) };
             at[i] += along.cross(o).normalize_or_zero() * turn.sin() * much + o * ((turn + 1.3).sin() * 0.45 + 0.45) * much;
         }
     }
@@ -340,14 +493,17 @@ fn sheets(s: &Style) -> (f32, f32) {
     s.groups.iter().filter(|g| g.joined).fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(g.from), b.max(g.to)))
 }
 
-pub(crate) fn made(s: &Style) -> Made {
+/// All of it, and for each of its places, how far round the head the strands there come down (degrees
+/// to their left).
+pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
+    let mut comes = vec![];
     let mut m = Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] };
     // The cap.
     let (cols, rows) = s.cap;
     for r in 0..=rows {
         for c in 0..cols {
             let az = c as f32 / cols as f32 * 360.0 - 180.0;
-            let low = grows(az) - 1.0;
+            let low = grows(s, az) - 1.0;
             let el = low + (90.0 - low) * (r as f32 / rows as f32).powf(0.9);
             let d = way(az, el);
             let mut p = MIDDLE + d;
@@ -357,6 +513,7 @@ pub(crate) fn made(s: &Style) -> Made {
             m.verts.push(m.at.len());
             m.at.push(p);
             m.uv.push(on_cap(az, el));
+            comes.push(az);
         }
     }
     for r in 0..rows as u32 {
@@ -380,6 +537,7 @@ pub(crate) fn made(s: &Style) -> Made {
                 for (r, p) in line_at(i as f32, 1000 + i).into_iter().enumerate() {
                     m.verts.push(m.at.len());
                     m.at.push(p);
+                    comes.push(g.from + i as f32 * span);
                     let (from, to) = sheets(s);
                     m.uv.push(on_sheet((g.from + i as f32 * span - from) / (to - from), r as f32 / (n - 1) as f32));
                 }
@@ -395,6 +553,7 @@ pub(crate) fn made(s: &Style) -> Made {
         }
         for i in 0..g.n {
             let p = line_at(i as f32, k);
+            let down = if g.tuft > 0.0 { round(p[0]).0 } else { g.from + i as f32 * span };
             // As wide as it is to the next ones.
             let sides = [line_at(i as f32 - 0.5, k), line_at(i as f32 + 0.5, k)];
             let own = if g.tuft > 0.0 {
@@ -419,6 +578,8 @@ pub(crate) fn made(s: &Style) -> Made {
                     m.verts.push(m.at.len());
                     m.at.push(p[i] + side * x * w + up * (h * (1.0 - x * x) - 0.01 * x * x));
                     m.uv.push(on_picture(count(s), k, t, j as f32 / (a - 1) as f32));
+                    // Those at its edges come down beside those in its middle.
+                    comes.push(if g.tuft > 0.0 { down } else { down - x * span * 0.5 });
                 }
             }
             debug_assert_eq!(first + n * a, m.at.len());
@@ -432,26 +593,26 @@ pub(crate) fn made(s: &Style) -> Made {
             k += 1;
         }
     }
-    if std::env::var("GROWN_SAY").is_ok() {
-        eprintln!("{} locks, {} triangles", k, m.indices.len() / 3);
-    }
-    m
+    comes.iter_mut().for_each(|az| *az = (*az + 180.0).rem_euclid(360.0) - 180.0);
+    (m, comes)
 }
 
 const N: usize = 1024;
 /// The cap's part of the picture is this wide and high; the locks lie beside it and under it.
 const CAP: f32 = 640.0;
+/// How far down from its top (degrees) that goes.
+const DOWN: f32 = 139.0;
 
 /// Where on the picture a place on the cap is: as seen from straight above, flattened out.
 fn on_cap(az: f32, el: f32) -> Vec2 {
-    let r = (90.0 - el) / 135.0 * (CAP * 0.5 - 3.0);
+    let r = (90.0 - el) / DOWN * (CAP * 0.5 - 3.0);
     let a = az.to_radians();
     (Vec2::splat(CAP * 0.5) + Vec2::new(a.sin(), a.cos()) * r) / N as f32
 }
 
 fn at_cap(x: f32, y: f32) -> (f32, f32) {
     let d = Vec2::new(x, y) - CAP * 0.5;
-    (d.x.atan2(d.y).to_degrees(), 90.0 - d.length() / (CAP * 0.5 - 3.0) * 135.0)
+    (d.x.atan2(d.y).to_degrees(), 90.0 - d.length() / (CAP * 0.5 - 3.0) * DOWN)
 }
 
 /// Where a place on the sheet is, beside the cap: across it and down it.
@@ -540,20 +701,60 @@ fn lights(v: f32, t: f32, seed: u32) -> f32 {
     }).sum()
 }
 
+/// Each pixel of a square `side` wide, from as many threads as there are.
+fn each<T: Copy + Default + Send>(side: usize, of: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let mut all = vec![T::default(); side * side];
+    let many = std::thread::available_parallelism().map_or(8, |n| n.get());
+    // Row by row in turn: some rows take far longer than others.
+    let mut parts: Vec<Vec<(usize, &mut [T])>> = (0..many).map(|_| vec![]).collect();
+    all.chunks_mut(side).enumerate().for_each(|(y, row)| parts[y % many].push((y, row)));
+    std::thread::scope(|t| {
+        for part in parts {
+            let of = &of;
+            t.spawn(move || part.into_iter().for_each(|(y, row)| row.iter_mut().enumerate().for_each(|(x, p)| *p = of(y * side + x))));
+        }
+    });
+    all
+}
+
+/// Where on the skull each pixel of the cap's part is, if it is on it.
+fn cap_at() -> &'static [Option<Vec3>] {
+    static AT: OnceLock<Vec<Option<Vec3>>> = OnceLock::new();
+    AT.get_or_init(|| each(CAP as usize, |i| {
+        let (az, el) = at_cap((i % CAP as usize) as f32 + 0.5, (i / CAP as usize) as f32 + 0.5);
+        (el >= -50.0).then(|| on_skull(az, el))
+    }))
+}
+
+/// The strands on the cap. They take the longest of all and depend only on how it is combed, so
+/// the last are kept: other sliders then answer at once.
+fn cap_strands(s: &Style) -> Arc<Vec<f32>> {
+    type Combed = [f32; 5];
+    static LAST: Mutex<Vec<(Combed, Arc<Vec<f32>>)>> = Mutex::new(vec![]);
+    let key = [s.part.unwrap_or(9.0), s.lean, s.across, s.forward, s.back];
+    let kept = || LAST.lock().unwrap().iter().find(|x| x.0 == key).map(|x| x.1.clone());
+    kept().unwrap_or_else(|| {
+        let at = cap_at();
+        let new = Arc::new(each(CAP as usize, |i| at[i].map_or(0.0, |p| strand(s, p))));
+        let mut last = LAST.lock().unwrap();
+        last.truncate(3);
+        last.insert(0, (key, new.clone()));
+        new
+    })
+}
+
 pub(crate) fn picture(s: &Style) -> image::RgbaImage {
-    let open = open(&made(s));
+    let open = open(&made(s).0);
     let lightest = 255.0 / crate::wear::LIGHTEST;
     let locks = count(s);
-    let pixel = |i: usize| {
+    let (at, combed) = (cap_at(), cap_strands(s));
+    let pixel = |i: usize| -> [u8; 4] {
         let (x, y) = ((i % N) as f32 + 0.5, (i / N) as f32 + 0.5);
         let light = 0.45 + 0.55 * open[i].clamp(0.0, 1.0);
         let (l, a) = if x < CAP && y < CAP {
-            let (az, el) = at_cap(x, y);
-            if el < -50.0 {
-                return [0, 0, 0, 0];
-            }
-            let p = on_skull(az, el);
-            let hair = strand(s, p);
+            let (az, i) = (at_cap(x, y).0, (i / N) * CAP as usize + i % N);
+            let Some(p) = at[i] else { return [0, 0, 0, 0] };
+            let hair = combed[i];
             let mut l = 0.98 + s.stripes * (hair - 0.5) * 0.42 * (0.35 + 0.65 * smooth(0.6, 3.0, there(s, p)));
             if let Some(part) = s.part {
                 let d = p - MIDDLE;
@@ -565,9 +766,12 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let behind = smooth(98.0, 125.0, az.abs());
             (l, smooth(0.0, 1.0, there(s, p) * 1.1 + (hair + (points - hair) * behind - 0.55) * (0.9 - 0.35 * behind)))
         } else if y < CAP {
-            let Some(g) = s.groups.iter().find(|g| g.joined) else { return [0, 0, 0, 0] };
             let (over, t) = (((x - CAP - 2.0) / (N as f32 - CAP - 4.0)).clamp(0.0, 1.0), ((y - 2.0) / (CAP - 4.0)).clamp(0.0, 1.0));
             let (from, to) = sheets(s);
+            // The sheet that is there, or the nearest.
+            let az = from + over * (to - from);
+            let off = |g: &Group| (g.from - az).max(az - g.to);
+            let Some(g) = s.groups.iter().filter(|g| g.joined).min_by(|a, b| off(a).total_cmp(&off(b))) else { return [0, 0, 0, 0] };
             // A strand wanders a little on its way down.
             let v = over * (to - from) / 4.5 + 0.12 * (t * 5.0 + over * 40.0).sin();
             let hair = crate::hairdo::thread(v * 1.1) * 0.4 + crate::hairdo::thread(v * 3.3 + 7.0) * 0.35 + crate::hairdo::thread(v * 8.0 + 31.0) * 0.25;
@@ -595,19 +799,28 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
         let l = (l * light * lightest).clamp(0.0, 255.0) as u8;
         [l, l, l, (a * 255.0) as u8]
     };
-    let mut px = vec![0u8; N * N * 4];
-    std::thread::scope(|t| {
-        for (part, out) in px.chunks_mut(N * N * 4 / 16).enumerate() {
-            let pixel = &pixel;
-            t.spawn(move || out.as_chunks_mut::<4>().0.iter_mut().enumerate().for_each(|(i, p)| *p = pixel(part * N * N / 16 + i)));
-        }
-    });
+    let px = each(N, pixel).into_flattened();
     image::RgbaImage::from_raw(N as u32, N as u32, px).unwrap()
 }
 
-/// Its strands are in its picture.
-pub(crate) fn strands(_: &Style) -> Vec<(f32, f32)> {
-    vec![(0.0, 0.0); N * N]
+/// For each pixel of that picture, where it is across the strands (one is about 1 wide) and along
+/// them: they are drawn already, but turn grey one by one.
+pub(crate) fn strands(s: &Style) -> Vec<(f32, f32)> {
+    let locks = count(s);
+    let (from, to) = sheets(s);
+    (0..N * N).map(|i| {
+        let (x, y) = ((i % N) as f32 + 0.5, (i / N) as f32 + 0.5);
+        if x < CAP && y < CAP {
+            let (az, el) = at_cap(x, y);
+            (az * 0.25, (90.0 - el) / 40.0)
+        } else if y < CAP {
+            let (over, t) = ((x - CAP - 2.0) / (N as f32 - CAP - 4.0), (y - 2.0) / (CAP - 4.0));
+            (over * (to - from) / 4.5 + 0.12 * (t * 5.0 + over * 40.0).sin(), t * 3.0)
+        } else {
+            let (k, t, over) = lock_at(x, y, locks);
+            (over * 7.0 + k as f32 * 37.3, t * 3.0)
+        }
+    }).collect()
 }
 
 /// What a place on the hair moves with: the head, and what hangs lower the neck and then the chest.
@@ -626,7 +839,7 @@ pub(crate) fn held(p: Vec3) -> ([u16; 4], wundur_render::glam::Vec4) {
 pub(crate) fn hangs(p: Vec3, on: usize) -> Option<([usize; 3], Vec3)> {
     static SKIN: OnceLock<Vec<usize>> = OnceLock::new();
     let down = MIDDLE.y - p.y;
-    if style().is_none() || down < 0.5 {
+    if down < 0.5 {
         return None;
     }
     let body = Body::get();
@@ -647,4 +860,89 @@ pub(crate) fn hangs(p: Vec3, on: usize) -> Option<([usize; 3], Vec3)> {
     let c = smooth(1.1, 1.9, down);
     let n = smooth(0.5, 1.2, down) * (1.0 - c);
     Some(([on, neck, chest], Vec3::new(1.0 - n - c, n, c)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Human, Settings, Wear};
+
+    fn worn(id: &str, with: &[(&str, f32)]) -> wundur_render::gltf::Prim {
+        let mut h = Human::new(with.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v)));
+        h.dress(&Wear::default().with("hair", id));
+        let i = 1 + h.slots().position(|s| s == "hair").unwrap();
+        h.model.meshes[0].prims[i].clone()
+    }
+
+    /// However all its sliders are, it is light and whole, and what is on the skull is out of it.
+    #[test]
+    fn it_is_light_and_out_of_the_head() {
+        const ALL: [&str; 11] = ["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands"];
+        for (id, _) in KINDS {
+            for n in 0..14u32 {
+                let set: Vec<(&str, f32)> = ALL.iter().enumerate().map(|(i, s)| (*s, match n { 0 => 0.0, 1 => 1.0, 2 => -1.0, _ => (hash(n, i as u32) * 2.0 - 1.0).round() })).collect();
+                let s = set.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v));
+                let (m, comes) = made(&Style::of(id, &Asked::of(&s)));
+                let many = m.indices.len() / 3;
+                assert!((900..if n == 0 { 2000 } else { 3000 }).contains(&many), "{id} {set:?}: {many} triangles");
+                assert!(comes.len() == m.at.len() && comes.iter().all(|a| a.abs() <= 180.1) && m.uv.len() == m.verts.len());
+                assert!(m.uv.iter().all(|p| p.min_element() >= 0.0 && p.max_element() <= 1.0), "{id} {set:?}: off its picture");
+                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < 3.2), "{id} {set:?}");
+                let inside = m.at.iter().filter(|p| p.y > MIDDLE.y && Skull::get().off(**p) < -0.03).count();
+                assert!(inside * 25 < m.at.len(), "{id} {set:?}: {inside} of {} in the head", m.at.len());
+            }
+        }
+    }
+
+    /// Each slider changes each of them, and set back it is as it was.
+    #[test]
+    fn every_slider_changes_it_and_back() {
+        std::thread::scope(|t| for (id, _) in KINDS {
+            t.spawn(move || {
+                let mut h = Human::new(Settings::default());
+                h.dress(&Wear::default().with("hair", id));
+                let i = 1 + h.slots().position(|s| s == "hair").unwrap();
+                let look = |h: &mut Human| {
+                    h.paint();
+                    let image = h.model.materials[i].base_tex.as_ref().unwrap().image.unwrap();
+                    let p = &h.model.meshes[0].prims[i];
+                    (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
+                };
+                let was = look(&mut h);
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape") {
+                    for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
+                        h.set(Settings::default().with(sl.id, at));
+                        assert!(look(&mut h) != was, "{} at {at} on {id}", sl.id);
+                    }
+                }
+                h.set(Settings::default());
+                assert!(look(&mut h) == was, "{id} and back");
+            });
+        });
+    }
+
+    /// Longer hangs lower, a fringe comes down the forehead, and a fade leaves less at the sides.
+    #[test]
+    fn its_sliders_do_what_they_say() {
+        let low = |id: &str, with: &[(&str, f32)], on: fn(&Vec3) -> bool| { let p = worn(id, with); p.positions.iter().copied().filter(on).map(|p| p.y).fold(f32::MAX, f32::min) };
+        let [short, usual, long] = [-1.0, 0.0, 1.0].map(|l| low("base_bob", &[("cut_length", l)], |_| true));
+        assert!(short > usual + 0.03 && usual > long + 0.04, "{short} {usual} {long}");
+        for (id, _) in KINDS {
+            let front = |f: f32| low(id, &[("cut_fringe", f)], |p| p.x.abs() < 0.03 && p.z > 0.08);
+            assert!(front(1.0) < front(0.0) - 0.012, "{id}: {} {}", front(0.0), front(1.0));
+        }
+        let side = |f: f32| low("base_crop", &[("cut_fade", f)], |p| p.x.abs() > 0.06);
+        assert!(side(1.0) > side(0.0) + 0.02, "{} {}", side(0.0), side(1.0));
+    }
+
+    /// Short hair moves with the head; the ends of a long bob go with the neck and the
+    /// chest they lie on.
+    #[test]
+    fn what_hangs_low_goes_with_the_neck() {
+        let head = Body::get().joint("mixamorig:Head").unwrap() as u16;
+        let share = |id: &str, l: f32| { let p = worn(id, &[("cut_length", l)]); p.joints.unwrap().iter().zip(p.weights.unwrap()).map(|(j, w)| if j[0] == head { w.x } else { 0.0 }).fold(1.0, f32::min) };
+        // (The nape goes a little with the neck.)
+        assert!(share("base_crop", 0.0) > 0.6 && share("base_side_part", 1.0) > 0.6);
+        assert!(share("base_bob", 1.0) < 0.5);
+    }
 }

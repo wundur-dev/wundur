@@ -484,19 +484,23 @@ impl Human {
         // sides others.
         let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0, s.of("lock_separation") > 0.0 && s.of("full_sides") > 0.0);
         let other = apart(&settings) != apart(&self.settings) && self.wears_undercut();
-        // So is any the other way round, or with a streak elsewhere.
-        let turned = |s: &Settings| { let to = crate::wear::Styled::of(s); (to.trim.mirror, to.grey.place()) };
+        // So is any the other way round, or with a streak elsewhere, and any that is grown, grown
+        // another way.
+        let grown = self.worn.iter().any(Piece::is_grown);
+        let turned = |s: &Settings| { let to = crate::wear::Styled::of(s); (to.trim.mirror, to.grey.place(), grown.then_some(to.grown)) };
         let turned = turned(&settings) != turned(&self.settings);
         self.settings = settings;
         if other {
             self.worn.clear();
             self.put_on(&self.wear.clone());
         } else if turned && let Some(i) = self.worn.iter().position(|p| p.slot() == "hair") && let Some(p) = crate::wear::hair(&self.wear, &crate::wear::Styled::of(&self.settings)) {
+            // Nothing is under hair or over it: the clothes stay as they lie.
             self.model.meshes[0].prims[OWN + i] = p.prim(OWN + i);
             self.model.images[PICTURES + EACH * i] = Some(p.picture());
             self.worn[i] = p;
+            self.worn[i].show_all();
             self.drawn = None;
-            self.cover();
+            self.reshape();
         } else {
             self.reshape();
         }
@@ -991,6 +995,7 @@ impl Human {
         let mut want = Look::of(&self.settings, under);
         want.crease = self.dip / DEEPEST;
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
+        want.roots = self.wear.get("hair").and_then(|h| Some((h.color, crate::wear::item("hair", &h.id).filter(|i| i.is_grown())?))).map(|(c, i)| crate::hairdo::Roots::of(&i.id, c.map_or([74, 48, 33], |c| c.0), &self.settings));
         // A beard is the hair's colour, or the brows' on a shaved head.
         let hair = ["hair", "brows"].iter().find_map(|s| self.wear.get(s)).and_then(|w| w.color).map_or([74, 48, 33], |c| c.0);
         let grey = self.settings.of("hair_grey");
@@ -1026,6 +1031,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             }
             if let Some((color, dark, shape)) = want.scalp {
                 crate::hairdo::paint_scalp(&mut px, color, dark, shape);
+            }
+            if let Some(r) = &want.roots {
+                crate::hairdo::paint_roots(&mut px, r);
             }
             self.model.images[0] = Some(crate::skin::picture(px));
             if was.is_none_or(|w| !w.same_relief(&want)) {
@@ -1979,6 +1987,10 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
+                if sl.group == "Hair shape" {
+                    // Tried on the hair it is for: `grown`.
+                    continue;
+                }
                 if matches!(sl.group, "Brows" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
                     // These are in what is worn, and what is painted under it.
                     let on = |s: Settings| {
@@ -2293,7 +2305,7 @@ mod tests {
             let hair = &h.model.meshes[0].prims[OWN + h.worn.iter().position(|p| p.slot() == "hair").unwrap()];
             hair.indices.as_chunks::<3>().0.iter().map(|t| skin.nearest(t.iter().map(|i| hair.positions[*i as usize]).sum::<Vec3>() / 3.0).map_or(1.0, |n| n.2)).collect()
         };
-        for id in ["long01", "short02", "base_undercut"] {
+        for id in ["long01", "short02", "base_undercut", "base_crop", "base_side_part", "base_bob"] {
             let made = deep(id, &Settings::default());
             for s in [Settings::default().with("skull_width", 1.0).with("temple_width", 1.0), Settings::default().with("hair_up", -1.0), Settings::default().with("hair_forward", 1.0).with("hair_size", -1.0)] {
                 let now = deep(id, &s);
@@ -2316,7 +2328,7 @@ mod tests {
         };
         let d = Settings::default();
         let slim = d.with("hair_left", -1.0).with("hair_right", -1.0);
-        for id in ["elvs_braid_bun", "elvs_50s_updo", "short02", "bob01", "base_undercut"] {
+        for id in ["elvs_braid_bun", "elvs_50s_updo", "short02", "bob01", "base_undercut", "base_crop", "base_side_part", "base_bob"] {
             let made = sides(id, d);
             for s in [slim, d.with("hair_size", -1.0), slim.with("hair_up", -0.35).with("hair_size", -0.25)] {
                 let torn = made.iter().zip(sides(id, s)).filter(|(was, now)| *now > **was * 2.0 + 0.004).count();

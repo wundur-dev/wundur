@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 181;
+const COUNT: usize = 192;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -254,6 +254,18 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Facial hair", "beard_dots", "Dotted, as drawn", 0.0, 1.0, 0.0),
     scale("Body hair", "chest_hair", "Chest hair", 0.0, 1.0, 0.0),
     scale("Body hair", "limb_hair", "Arm and leg hair", 0.0, 1.0, 0.0),
+    // Hair that is grown (`grown`): a crop, a side part, a bob, and all between.
+    scale("Hair shape", "cut_length", "Length short / long", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_volume", "Volume flat / full", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_part", "Parting to their right / left", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_fringe", "Fringe down to the brows", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_lift", "Front lifted", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_fade", "Sides and back faded", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_wave", "Wavy", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_ends", "Ends turned in / out", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_uneven", "Ends uneven", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_locks", "Locks fewer / more", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_strands", "Strands plain / light and dark", -1.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

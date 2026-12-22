@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 24] = [
+pub const SECTIONS: [Section; 25] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -58,6 +58,7 @@ pub const SECTIONS: [Section; 24] = [
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -67,6 +68,15 @@ pub const SECTIONS: [Section; 24] = [
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold", "soft_face"], false),
 ];
+
+/// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
+pub fn is_for(title: &str, hair: Option<&str>) -> bool {
+    match title {
+        "Undercut" => hair == Some("base_undercut"),
+        "Hair shape" => hair.and_then(|id| wundur_human::wear::item("hair", id)).is_some_and(|i| i.is_grown()),
+        _ => true,
+    }
+}
 
 /// The tab and group a slider is in.
 pub fn place(id: &str) -> Option<&'static Section> {
@@ -84,7 +94,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 112] = [
+const ALIASES: [(&str, &str); 123] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -110,6 +120,17 @@ const ALIASES: [(&str, &str); 112] = [
     ("hair_grey", "gray white silver old"),
     ("grey_temples", "gray white silver sides salt pepper distinguished"),
     ("grey_streak", "gray white silver highlight"),
+    ("cut_length", "haircut longer shorter grow bob crop"),
+    ("cut_volume", "thick thin body flat big"),
+    ("cut_part", "parting middle side swept combed"),
+    ("cut_fringe", "bangs forehead"),
+    ("cut_lift", "quiff pompadour height up"),
+    ("cut_fade", "undercut taper shaved sides skin buzz"),
+    ("cut_wave", "curly curls waves texture"),
+    ("cut_ends", "flick tips curl under"),
+    ("cut_uneven", "messy choppy layered hem"),
+    ("cut_locks", "strands clumps detail"),
+    ("cut_strands", "highlights streaks lines"),
     ("limb_hair", "hairy arms legs"),
     ("lid_heavy", "eyelids hooded sleepy tired eyes"),
     ("brow_soft", "eyebrows taper fade blunt"),
@@ -248,6 +269,17 @@ mod tests {
         assert_eq!(named, SLIDERS.len(), "a group names a slider that isn't there");
         for a in &ALIASES {
             assert!(SLIDERS.iter().any(|s| s.id == a.0), "alias for no slider {}", a.0);
+        }
+    }
+
+    #[test]
+    fn hair_has_the_sliders_that_do_something_to_it() {
+        let shown = |hair: Option<&str>| ["Undercut", "Hair shape", "Cut and colour"].map(|t| is_for(t, hair));
+        assert_eq!(shown(None), [false, false, true]);
+        assert_eq!(shown(Some("bob01")), [false, false, true]);
+        assert_eq!(shown(Some("base_undercut")), [true, false, true]);
+        for id in ["base_crop", "base_side_part", "base_bob"] {
+            assert_eq!(shown(Some(id)), [false, true, true]);
         }
     }
 

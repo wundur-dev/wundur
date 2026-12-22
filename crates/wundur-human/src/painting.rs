@@ -507,7 +507,7 @@ pub fn casts(much: &Amounts) -> bool {
 
 /// The settings that say where those are.
 pub fn cast_by(s: &Settings) -> Vec<f32> {
-    crate::SLIDERS.iter().filter(|x| matches!(x.group, "Brows" | "Hair position" | "Undercut") || matches!(x.id, "hair_mirror" | "hair_length" | "hair_front")).map(|x| s.of(x.id)).collect()
+    crate::SLIDERS.iter().filter(|x| matches!(x.group, "Brows" | "Hair position" | "Undercut" | "Hair shape") || matches!(x.id, "hair_mirror" | "hair_length" | "hair_front")).map(|x| s.of(x.id)).collect()
 }
 
 impl Cast {
