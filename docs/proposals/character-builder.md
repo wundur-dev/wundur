@@ -394,6 +394,15 @@ What an artist would lay on a face with a brush, each part a slider (`paint_lids
   the place on the body, so it runs over the join at the neck.
 - Nothing is lit from one side: a game adds its own light.
 - `skin_warmth` is the skin's own colour, from pink to golden, painted or not.
+- `paint_crisp` gives the shade under the jaw, the cheekbones, the hair, the nose and the lip an
+  edge, as flat shapes that are one where they meet. The shapes are the same on both sides.
+- `paint_lines` draws ink in the skin: the lids' crease, the nose's wings, the corners of the mouth,
+  the ears' folds, the neck and the collarbones. `paint_hatch` hatches the shade under the hair, the
+  jaw and the cheekbones; strokes grow with the shade.
+- `paint_patches` lays areas a little redder, more golden, lighter and darker, and `paint_marks`
+  small strokes, nicks of light and dots on the face. `paint_pattern` chooses which, so that
+  characters differ. All of these are drawn in the colour picture, so any engine shows them.
+- `pores` brings back the skin's own fine detail, which `painted` brushes out, or adds to it.
 
 ### Tattoos
 
