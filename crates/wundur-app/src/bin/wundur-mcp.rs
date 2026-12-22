@@ -629,7 +629,7 @@ mod tests {
         known.extend(wundur_human::wear::items().iter().map(|i| i.id.clone()));
         // Said of a wardrobe item, inside `wear`.
         // And of a tattoo.
-        known.extend(["design", "text", "image", "place", "color"].map(String::from));
+        known.extend(["design", "text", "lettering", "image", "place", "color"].map(String::from));
         known.extend(wundur_human::tattoo::NUMBERS.iter().map(|n| n.id.to_string()));
         known.extend(["fit", "material", "pattern", "pattern_color", "front"].map(String::from));
         // What each thing Wundur cuts can be set to, and has or hasn't.

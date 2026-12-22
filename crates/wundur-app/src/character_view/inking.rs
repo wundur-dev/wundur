@@ -6,6 +6,9 @@ use wundur_human::tattoo::{self, Art, DESIGNS, LETTERS, Lettering, MOST, NUMBERS
 /// The group of these controls in the Skin tab.
 pub const INKS: &str = "Tattoos";
 
+/// How far off the camera is at most when one is chosen.
+const NEAR: f32 = 1.3;
+
 /// Inks to start from.
 const COLORS: [[u8; 3]; 8] = [[24, 24, 28], [40, 62, 110], [30, 96, 84], [150, 32, 36], [196, 96, 40], [214, 168, 60], [110, 60, 128], [236, 234, 228]];
 
@@ -24,15 +27,15 @@ pub struct State {
     letters: Entity<InputState>,
     /// It is being dragged: how far its middle on the view is from the pointer in the window.
     pub held: Option<Point<Pixels>>,
-    pub mark: Option<Mark>,
+    pub mark: Option<Box<Mark>>,
     /// Why some aren't drawn.
     pub wrong: Vec<String>,
 }
 
-/// Shown as millimetres, percents or degrees.
+/// Shown in centimetres, percents or degrees.
 fn said(id: &str, v: f32) -> String {
     match id {
-        "size" => format!("{:.1}cm", v * 100.0),
+        "size" => format!("{:.1}", v * 100.0),
         "right" | "up" => format!("{:+.1}", v * 100.0),
         "turn" => format!("{v:.0}°"),
         "bend" => format!("{:+.0}", v * 100.0),
@@ -156,14 +159,11 @@ impl CharacterView {
     fn face_ink(&mut self, cx: &mut Context<Self>) {
         let Some(spot) = self.picked_ink().and_then(Tattoo::spot) else { return };
         let (yaw, pitch) = spot.seen_from();
-        // The whole body, unless it is in view already up close.
-        match self.orbit.as_mut().filter(|_| self.part == Part::Body) {
-            Some(o) => {
-                (o.yaw, o.pitch) = (yaw, pitch);
-                self.request(cx);
-            }
-            None => self.look_at(Part::Body, yaw, pitch, cx),
-        }
+        // Near enough to place it by, and nearer if they were.
+        let near = self.orbit.map_or(NEAR, |o| o.distance.min(NEAR));
+        (self.part, self.from) = (Part::Body, (yaw, pitch));
+        self.orbit = Some(Orbit { yaw, pitch, distance: near, target: spot.standing(self.height) });
+        self.request(cx);
     }
 
     pub(super) fn add_ink(&mut self, art: Art, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,8 +258,8 @@ impl CharacterView {
                 .border_2()
                 .border_color(white())
                 .shadow_sm()
-                .bg(accent.opacity(if held { 0.2 } else { 0.6 }))
-                .hover(|d| d.bg(accent))
+                .bg(accent.opacity(if held { 0.0 } else { 0.25 }))
+                .hover(|d| d.bg(accent.opacity(0.5)))
                 .cursor(if held { CursorStyle::ClosedHand } else { CursorStyle::PointingHand })
                 .when(!held, |d| d.tooltip(|window, cx| Tooltip::new("Drag to move the tattoo over the skin").build(window, cx)))
                 .on_mouse_down(

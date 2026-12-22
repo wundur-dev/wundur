@@ -137,10 +137,10 @@ const fn number(id: &'static str, label: &'static str, min: f32, max: f32, usual
 }
 
 pub const NUMBERS: [Number; 7] = [
-    number("size", "Size", 0.01, 0.5, 0.1),
+    number("size", "Size (cm)", 0.01, 0.5, 0.1),
     number("turn", "Turn", -180.0, 180.0, 0.0),
-    number("right", "Move across", -0.2, 0.2, 0.0),
-    number("up", "Move up", -0.2, 0.2, 0.0),
+    number("right", "Across (cm)", -0.2, 0.2, 0.0),
+    number("up", "Up (cm)", -0.2, 0.2, 0.0),
     number("bend", "Bend", -1.0, 1.0, 0.0),
     number("strength", "Ink", 0.0, 1.0, 0.85),
     number("age", "Faded with age", 0.0, 1.0, 0.0),
@@ -426,6 +426,16 @@ impl Spot {
 }
 
 impl Spot {
+    /// About where it is on someone this tall, standing (metres).
+    pub fn standing(&self, height: f32) -> Vec3 {
+        static USUAL: OnceLock<(f32, f32)> = OnceLock::new();
+        let (low, tall) = USUAL.get_or_init(|| {
+            let h = crate::Human::new(crate::Settings::default());
+            (h.bare[0].y - ground().at[0].y, h.height())
+        });
+        (self.at() + Vec3::Y * *low) * (height / tall)
+    }
+
     /// From where to look at it on someone standing: see [`angles`].
     pub fn seen_from(&self) -> (f32, f32) {
         angles(self.out())
@@ -1019,6 +1029,7 @@ mod tests {
         let at = t.spot().unwrap().posed(&s);
         let hit = under(&s, at + Vec3::Z * 2.0, Vec3::NEG_Z).unwrap();
         assert!(hit.posed(&s).distance(at) < 1e-3);
+        assert!(t.spot().unwrap().standing(h.height()).distance(at) < 0.02);
         assert!(under(&s, Vec3::new(3.0, 1.0, 2.0), Vec3::NEG_Z).is_none());
     }
 }

@@ -101,7 +101,7 @@ enum Ask {
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>>, mark: Option<inking::Mark>, wrong: Vec<String> },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>>, mark: Option<Box<inking::Mark>>, wrong: Vec<String> },
     Under(Option<Spot>),
     Clips(Result<Vec<(String, f32)>, String>),
 }
@@ -400,7 +400,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             let at = spot.posed(&scene);
             let way = (at - camera.eye).normalize_or(Vec3::NEG_Z);
             let seen = tattoo::under(&scene, camera.eye, way).is_some_and(|s| s.posed(&scene).distance(at) < 0.01);
-            inking::Mark { at, camera, seen }
+            Box::new(inking::Mark { at, camera, seen })
         });
         let mut img = r.render(&human.model, &scene, &camera, &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
