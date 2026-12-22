@@ -119,6 +119,13 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   stubble darkens towards them without an edge, and their own ends turn in and out a little;
   `end_flick` turns them all. `strands` paints lighter and darker strands along the locks, for
   both meshes.
+- `full_sides` ("Sides and back full") needs `lock_separation` above 0, and turns the sides and
+  back into broad waves that lie over each other (`SIDES` in `src/locks.rs`), traced from pictures
+  of the left, back and right: each place is where it is seen in one of them, on the outside of
+  the hair (`SHELL`). The varied front hangs further back then (`HANG`), and looks the same from
+  in front. There are ten more locks, about 4,500 triangles. At 0 it is what it was, exactly.
+- `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
+  clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another
   set (`DRAWN` in `src/locks.rs`), drawn after a picture: nine that fan out of one knot at the
   hairline, cross over and under each other and end each by itself, and three behind them by the

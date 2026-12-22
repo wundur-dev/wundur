@@ -445,8 +445,9 @@ impl Human {
         if settings == self.settings {
             return false;
         }
-        // The undercut in separate locks is another mesh, and with a varied front one more.
-        let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0);
+        // The undercut in separate locks is another mesh, and with a varied front or full
+        // sides others.
+        let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0, s.of("lock_separation") > 0.0 && s.of("full_sides") > 0.0);
         let other = apart(&settings) != apart(&self.settings) && self.wears_undercut();
         self.settings = settings;
         if other {
@@ -873,7 +874,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).min(1.0);
         let strands = self.worn.iter().map(|p| p.strands).fold(0.0, f32::max);
         let soft = self.settings.of("brow_soft");
-        let variety = self.worn.iter().map(|p| p.styled.hair.variety).fold(0.0, f32::max);
+        let variety = self.worn.iter().map(|p| p.styled.hair.variety + 2.0 * p.styled.hair.sides).fold(0.0, f32::max);
         let now = [drawn.0, drawn.1, lashes, strands, soft, variety];
         if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 6]) {
             let prims = &self.model.meshes[0].prims;
@@ -1484,8 +1485,8 @@ mod tests {
                     };
                     let worn = |h: &Human| h.model.meshes[0].prims[OWN..].iter().flat_map(|p| p.positions.clone()).collect::<Vec<Vec3>>();
                     let pictures = |h: &mut Human| { h.paint(); h.model.images.iter().flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>() };
-                    // The front varies in separate locks only.
-                    let apart = |s: Settings| if sl.id == "front_variety" { s.with("lock_separation", 0.5) } else { s };
+                    // The front varies in separate locks only, and the sides are fuller.
+                    let apart = |s: Settings| if matches!(sl.id, "front_variety" | "full_sides") { s.with("lock_separation", 0.5) } else { s };
                     let (mut to, mut was) = (on(apart(s)), on(apart(d)));
                     assert!(worn(&to) != worn(&was) || pictures(&mut to) != pictures(&mut was), "{} at {at}", sl.id);
                     continue;

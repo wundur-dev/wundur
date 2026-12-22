@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 147;
+const COUNT: usize = 149;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -168,11 +168,13 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Undercut", "lock_tip", "Lock tip down", -1.0, 1.0, 0.0),
     scale("Undercut", "lock_separation", "Locks apart", 0.0, 1.0, 0.0),
     scale("Undercut", "front_variety", "Front varied (locks apart)", 0.0, 1.0, 0.0),
+    scale("Undercut", "full_sides", "Sides and back full (locks apart)", 0.0, 1.0, 0.0),
     scale("Undercut", "end_flick", "Ends in / out", -1.0, 1.0, 0.0),
     scale("Undercut", "strands", "Strands light / dark", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble_reach", "Stubble forward", -1.0, 1.0, 0.0),
     scale("Undercut", "stubble_fade", "Stubble edge soft", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble", "Stubble darkness", 0.0, 1.0, 0.6),
+    scale("Undercut", "stubble_dots", "Stubble dotted", 0.0, 1.0, 0.0),
     // Heritage and skin
     scale("Heritage and skin", "african", "African", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "asian", "Asian", 0.0, 1.0, 0.5),
