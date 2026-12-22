@@ -450,6 +450,13 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
 /// (`dark`: how much of the shaved skin it hides.)
 pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape) {
     let n = sheet::N;
+    if crate::grown::style().is_some() {
+        for (i, at) in head_at(n) {
+            let (p, k) = (sheet::texel(*i) * 4, 0.92 * crate::grown::covered(*at));
+            (0..3).for_each(|c| px[p + c] = (px[p + c] as f32 + (color[c] as f32 * 0.8 - px[p + c] as f32) * k) as u8);
+        }
+        return;
+    }
     let marks = marks(n, shape);
     let px = px.as_chunks_mut::<4>().0;
     let mut lay = |i: usize, k: f32| {

@@ -474,6 +474,9 @@ fn count(shape: &Shape) -> usize {
 
 /// The locks as `shape` has them. What it is made of is the same however they lie.
 pub(crate) fn made(shape: &Shape) -> Made {
+    if let Some(s) = crate::grown::style() {
+        return crate::grown::made(s);
+    }
     let mut m = Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] };
     let skin = crate::hairdo::skin();
     // Closed up they overlap; further apart they are narrower and skin and air show between.
@@ -644,6 +647,9 @@ fn open(shape: &Shape) -> Vec<f32> {
 /// Their picture, how light: darker at the roots, along the edges, and where a lock faces the
 /// head, so that each reads against the next.
 pub(crate) fn picture(shape: &Shape) -> image::RgbaImage {
+    if let Some(s) = crate::grown::style() {
+        return crate::grown::picture(s);
+    }
     static OPEN: [OnceLock<Vec<f32>>; 3] = [const { OnceLock::new() }; 3];
     let (variety, locks) = (shape.variety, count(shape));
     if shape.sides > 0.0 {
@@ -676,6 +682,9 @@ fn drawn(locks: usize, open: impl Fn(usize) -> f32) -> image::RgbaImage {
 
 /// For each pixel of that picture, where it is across the strands and along them.
 pub(crate) fn strands(shape: &Shape) -> Vec<(f32, f32)> {
+    if let Some(s) = crate::grown::style() {
+        return crate::grown::strands(s);
+    }
     let locks = count(shape);
     (0..N * N).map(|i| {
         let (k, t, round) = lock_at(i % N, i / N, locks);

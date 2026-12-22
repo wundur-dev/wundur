@@ -26,6 +26,7 @@ pub mod doc;
 pub mod export;
 pub mod fabric;
 mod drape;
+mod grown;
 mod hairdo;
 pub mod handles;
 pub mod likeness;
