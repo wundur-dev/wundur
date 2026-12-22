@@ -634,7 +634,7 @@ mod tests {
         // And of a tattoo.
         known.extend(["design", "text", "lettering", "image", "place", "color"].map(String::from));
         known.extend(wundur_human::tattoo::NUMBERS.iter().map(|n| n.id.to_string()));
-        known.extend(["fit", "material", "pattern", "pattern_color", "front"].map(String::from));
+        known.extend(["fit", "material", "pattern", "pattern_color", "front", "neck"].map(String::from));
         // What each thing Wundur cuts can be set to, and has or hasn't.
         let cut: Vec<&str> = wundur_human::wear::items().iter().filter(|i| i.is_cut()).map(|i| i.id.as_str()).collect();
         known.extend(cut.iter().flat_map(|id| wundur_human::Cut::controls(id).iter().chain(wundur_human::Cut::switches(id))).map(|s| s.0.to_string()));

@@ -2528,7 +2528,7 @@ fn skirt(c: &Cut, f: &Figure, room: Room) -> Garment {
     // How far from its sides, along it.
     for (k, panel) in [&panels[0], &panels[1]].into_iter().enumerate() {
         for (r, row) in panel.iter().enumerate() {
-            let mut along = vec![0.0f32; WIDE + 1];
+            let mut along = [0.0f32; WIDE + 1];
             (1..=WIDE).for_each(|j| along[j] = along[j - 1] + g.at[row[j]].distance(g.at[row[j - 1]]));
             for j in 0..=WIDE {
                 let c = if k == 0 { WIDE - j } else { j };
