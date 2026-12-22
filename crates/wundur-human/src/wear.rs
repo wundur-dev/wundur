@@ -1084,7 +1084,7 @@ impl Piece {
             roughness: self.roughness(),
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
-                "brows" if self.styled.brows.soft > 0.0 => Alpha::Soft(0.995),
+                "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),
                 "eyes" | crate::mouth::SLOT => Alpha::Opaque,
                 _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
@@ -1201,7 +1201,7 @@ impl Piece {
             return Texture::new(crate::locks::picture(&self.styled.hair));
         }
         if self.item.is_made() {
-            return Texture::new(if self.item.is_undercut() { crate::hairdo::picture() } else { crate::brows::picture(if self.styled.brows.soft > 0.0 { 256 } else { 16 }) });
+            return Texture::new(if self.item.is_undercut() { crate::hairdo::picture() } else { crate::brows::picture(if self.styled.brows.soft > 0.0 { 256 } else { 16 }, self.styled.brows.hairs) });
         }
         let from = self.item.at + self.item.mesh;
         let img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture");
@@ -1219,12 +1219,17 @@ impl Piece {
         }))
     }
 
+    /// How large the iris is on its eye's square of the picture.
+    pub(crate) fn iris(&self) -> f32 {
+        IRIS * if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { 1.0 + 0.4 * self.styled.iris }
+    }
+
     /// The eyes' picture, the iris in the colour chosen.
     pub(crate) fn eyes(&self) -> image::RgbaImage {
         let from = self.item.at + self.item.mesh;
         let mut img = image::load_from_memory(&WEAR[from..from + self.item.picture]).expect("a packed picture").into_rgba8();
         let n = img.height() as f32;
-        let iris = if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { 1.0 + 0.4 * self.styled.iris };
+        let iris = self.iris() / IRIS;
         if self.styled.iris != 0.0 {
             // The iris and its pupil larger or smaller, the white round them drawn in or out.
             let k = IRIS * iris;

@@ -22,11 +22,15 @@ pub(crate) struct Shape {
     arch: f32,
     /// How far their inner ends are drawn out thin and fade into the skin.
     pub soft: f32,
+    /// How thin both ends are drawn out.
+    taper: f32,
+    /// How much they are drawn as hairs and not one stroke.
+    pub hairs: f32,
 }
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch"), soft: s.of("brow_soft") }
+        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch"), soft: s.of("brow_soft"), taper: s.of("brow_taper"), hairs: s.of("brow_hairs") }
     }
 }
 
@@ -80,6 +84,7 @@ impl Line {
         let bow = bow * (1.0 + s.arch) + if s.arch > 0.0 { s.arch * 5.0 * t * (1.0 - t) } else { 0.0 };
         let thick = if s.thick < 0.0 { 1.0 + 0.6 * s.thick } else { 1.0 + 1.1 * s.thick };
         let thick = thick * (1.0 - 0.72 * s.soft * smooth(0.42, 0.0, t));
+        let thick = thick * (1.0 - 0.6 * s.taper * smooth(0.3, 0.0, t)) * (1.0 - 0.75 * s.taper * smooth(0.4, 1.0, t));
         let to = self.from + 4.0 * s.apart + t * long * (1.0 + 0.35 * s.long);
         let end = |t: f32| t.clamp(0.0, 1.0).powf(1.5);
         (to, straight + bow + off * thick + s.lift * 7.0 + s.inner * 8.0 * end(1.0 - t) - s.outer * 8.0 * end(t))
@@ -226,10 +231,75 @@ pub(crate) fn drawn() -> &'static Made {
     })
 }
 
-/// Their picture, `n` wide: the colour chosen as it is, one flat stroke of it.
-pub(crate) fn picture(n: u32) -> image::RgbaImage {
-    let l = (255.0 / crate::wear::LIGHTEST) as u8;
-    image::RgbaImage::from_pixel(n, n, image::Rgba([l, l, l, 255]))
+/// Their picture: the colour chosen as it is, one flat stroke of it `n` wide, or drawn as hairs.
+pub(crate) fn picture(n: u32, hairs: f32) -> image::RgbaImage {
+    let l = 255.0 / crate::wear::LIGHTEST;
+    if hairs <= 0.0 {
+        return image::RgbaImage::from_pixel(n, n, image::Rgba([l as u8, l as u8, l as u8, 255]));
+    }
+    static STROKES: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
+    let drawn = STROKES.get_or_init(strokes);
+    image::RgbaImage::from_fn(HAIRS, HAIRS, |x, y| {
+        let [there, light] = drawn[(y * HAIRS + x) as usize];
+        let c = (l * (1.0 - hairs * (1.0 - light))) as u8;
+        image::Rgba([c, c, c, (255.0 * (1.0 - hairs * (1.0 - there))) as u8])
+    })
+}
+
+/// How large the picture of the hairs is.
+const HAIRS: u32 = 1024;
+
+/// A brow drawn with a pointed brush, along it and across: how much of it is there, and how light.
+/// At its inner end the hairs stand up, then lean outwards, and at its outer end lie along it.
+fn strokes() -> Vec<[f32; 2]> {
+    // As it lies on the face, in millimetres: how long it is, and from its middle to its edge.
+    const LONG: f32 = 58.0;
+    const WIDE: f32 = 3.6;
+    let n = HAIRS as f32;
+    let chance = |i: usize, k: u32| { let x = ((i as f32 + 1.0) * 12.9898 + k as f32 * 78.233).sin() * 43758.547; x - x.floor() };
+    let wide = |t: f32| WIDE * (1.0 - 0.94 * smooth(0.45, 1.0, t));
+    // What is under the hairs: thin at the edges, solid where the brow is too narrow for hairs.
+    let mut px: Vec<[f32; 2]> = (0..HAIRS * HAIRS)
+        .map(|i| {
+            let (t, s) = ((i % HAIRS) as f32 / n, ((i / HAIRS) as f32 / n * 2.0 - 1.0).abs());
+            let thin = smooth(0.72, 0.9, t);
+            let low = smooth(0.0, 0.1, t);
+            [(smooth(0.62, 0.34, s) * 0.8 * low).max(thin), 0.72 + 0.28 * thin]
+        })
+        .collect();
+    const MANY: usize = 208;
+    for i in 0..MANY {
+        let t = (i as f32 + chance(i, 1)) / MANY as f32 * 0.93 + 0.01;
+        let w = wide(t);
+        // In four rows, those of the lowest first.
+        let from = [-0.92, -0.45, 0.0, 0.4][i % 4] + 0.25 * (chance(i, 2) - 0.5);
+        // Which way it goes: up, to along the brow; the upper ones bend down to it.
+        let up = 78.0 - 58.0 * smooth(0.0, 0.4, t) - [0.0, 8.0, 20.0, 28.0][i % 4] * smooth(0.12, 0.45, t) + 14.0 * (chance(i, 3) - 0.5);
+        let way = Vec2::from_angle(up.to_radians());
+        let root = Vec2::new(t * LONG, from.max(-0.95) * w);
+        // It ends inside the brow's own edge.
+        let far = if way.y > 0.0 { (0.97 * w - root.y) / way.y } else { (0.97 * w + root.y) / -way.y };
+        let long = (5.2 + 2.6 * chance(i, 4)).min(far.max(1.2)).min((LONG * 0.995 - root.x) / way.x.max(0.1));
+        let thick = 0.3 + 0.16 * chance(i, 5);
+        let light = 0.8 + 0.2 * chance(i, 6);
+        let tip = root + way * long;
+        let (x0, x1) = ((root.x - 1.0) / LONG * n, (tip.x + 1.0) / LONG * n);
+        for x in x0.max(0.0) as u32..(x1.max(0.0) as u32).min(HAIRS) {
+            let at = (x as f32 + 0.5) / n;
+            for y in 0..HAIRS {
+                let p = Vec2::new(at * LONG, ((y as f32 + 0.5) / n * 2.0 - 1.0) * wide(at));
+                let along = ((p - root).dot(way) / long).clamp(0.0, 1.0);
+                // Thickest near its root, and drawn out to a point.
+                let r = thick * smooth(-0.25, 0.2, along) * (1.0 - along).powf(0.7);
+                let k = smooth(r + 0.05, (r - 0.05).max(0.0), p.distance(root + way * (along * long)));
+                if k > 0.0 {
+                    let c = &mut px[(y * HAIRS + x) as usize];
+                    *c = [c[0].max(k), c[1] + (light - c[1]) * k];
+                }
+            }
+        }
+    }
+    px
 }
 
 #[cfg(test)]
@@ -284,5 +354,21 @@ mod tests {
             let sad = seen(&[("brow_inner", 1.0), ("brow_outer", 1.0)], id);
             assert!(sad[2] > was[2] + 0.005 && sad[3] < was[3] - 0.004, "{id} {was:?} {sad:?}");
         }
+    }
+
+    /// Thinner, both ends are and the middle is not; as hairs, the drawn ones have gaps at the
+    /// edge and none along the middle.
+    #[test]
+    fn ends_thin_and_hairs_are_drawn() {
+        let at = &drawn().at;
+        let (thin, plain) = (lay(at, Shape { taper: 1.0, ..Shape::default() }), lay(at, Shape::default()));
+        let tall = |at: &[Vec3], i: usize| at[i * ACROSS].distance(at[i * ACROSS + ACROSS - 1]);
+        assert!(tall(&thin, 3) < tall(&plain, 3) * 0.6 && tall(&thin, ALONG - 5) < tall(&plain, ALONG - 5) * 0.5);
+        assert!(tall(&thin, ALONG / 2) > tall(&plain, ALONG / 2) * 0.85);
+        assert!(picture(16, 0.0).pixels().all(|p| p[3] == 255));
+        let hairs = picture(16, 1.0);
+        let there = |y: u32| (200..600).map(|x| hairs.get_pixel(x, y)[3] as u32).sum::<u32>() / 400;
+        assert!(there(512) > 190 && there(60) < 235 && there(960) < 200, "{} {} {}", there(512), there(60), there(960));
+        assert!([60, 960].iter().all(|y| (200..600).any(|x| hairs.get_pixel(x, *y)[3] < 40)));
     }
 }

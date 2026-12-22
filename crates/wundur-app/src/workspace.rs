@@ -325,6 +325,12 @@ impl Workspace {
                             });
                         }
                     }
+                    for view in ws.characters.clone() {
+                        let moved = view.read(cx).path.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) });
+                        if let Some(path) = moved {
+                            view.update(cx, |v, cx| v.is_at(path, cx));
+                        }
+                    }
                 }
                 FileTreeEvent::Indexed(index) => {
                     *ws.doc_ctx.index.borrow_mut() = index.clone();
@@ -1360,8 +1366,15 @@ impl Workspace {
     fn adopt_character(&mut self, view: Entity<crate::character_view::CharacterView>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::character_view::CharacterEvent;
         let id = view.entity_id();
-        let sub = cx.subscribe_in(&view, window, |ws, view, ev: &CharacterEvent, _, cx| match ev {
+        let sub = cx.subscribe_in(&view, window, |ws, view, ev: &CharacterEvent, window, cx| match ev {
             CharacterEvent::Activated => ws.touch_code(view.entity_id()),
+            CharacterEvent::Cloned(path) => {
+                ws.files.update(cx, |t, cx| t.refresh(cx));
+                if let Some(view) = ws.show_character(path.clone(), window, cx) {
+                    view.update(cx, |v, cx| v.ask_name(window, cx));
+                }
+            }
+            CharacterEvent::Moved => ws.files.update(cx, |t, cx| t.refresh(cx)),
             CharacterEvent::Closed => {
                 ws.characters.retain(|m| m != view);
                 ws.panel_subs.remove(&view.entity_id());

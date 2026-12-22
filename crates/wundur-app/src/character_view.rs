@@ -38,6 +38,7 @@ use crate::actions::{PoseRedo, PoseUndo, Save};
 use crate::model_view::{look_of, renderer, saved_look, thousands};
 use crate::panels::{LIST_SMALL, section_header};
 
+mod copies;
 mod inking;
 mod matching;
 use matching::{FaceAt, on_view};
@@ -50,6 +51,10 @@ pub fn is_character(path: &Path) -> bool {
 pub enum CharacterEvent {
     Activated,
     Closed,
+    /// A copy of it was written there.
+    Cloned(PathBuf),
+    /// Its file has another name or place.
+    Moved,
 }
 
 impl EventEmitter<CharacterEvent> for CharacterView {}
@@ -257,6 +262,8 @@ pub struct CharacterView {
     saved: CharacterDoc,
     /// Why the file couldn't be read: nothing is drawn or saved over it.
     failed: Option<String>,
+    /// The name being typed for it, just after it was cloned.
+    naming: Option<copies::Naming>,
     sliders: Vec<Entity<SliderState>>,
     /// The colour of what is in each of `SLOTS`.
     colors: Vec<Entity<ColorPickerState>>,
@@ -559,6 +566,7 @@ impl CharacterView {
             saved: doc.clone(),
             doc,
             failed,
+            naming: None,
             sliders,
             colors,
             fits,
@@ -1487,6 +1495,14 @@ impl CharacterView {
             "undo" => self.undo(window, cx),
             "redo" => self.redo(window, cx),
             "save" => self.save(cx),
+            "clone" => return self.clone_it(cx).map_or("not cloned".into(), |p| p.display().to_string()),
+            "ask-name" => self.ask_name(window, cx),
+            "rename" => {
+                if let Err(e) = self.rename(arg, cx) {
+                    return e;
+                }
+            }
+            "save-as" => self.save_as(self.dir().join(arg), cx),
             "export" => self.export(PathBuf::from(two.0), two.1.trim().parse().ok(), cx),
             "state" => {}
             other => return format!("unknown character command {other}"),
@@ -1619,6 +1635,8 @@ impl CharacterView {
             .child(Button::new("cv-undo").ghost().xsmall().icon(I::Undo2).tooltip("Undo (Cmd+Z)").disabled(self.undo.is_empty() && self.before.is_none()).on_click(cx.listener(|v, _, window, cx| v.undo(window, cx))))
             .child(Button::new("cv-redo").ghost().xsmall().icon(I::Redo2).tooltip("Redo (Shift+Cmd+Z)").disabled(self.redo.is_empty()).on_click(cx.listener(|v, _, window, cx| v.redo(window, cx))))
             .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))))
+            .child(Button::new("cv-save-as").ghost().xsmall().label("Save as…").disabled(self.failed.is_some()).tooltip("Save under another name and go on with that one; this file stays as it was last saved").on_click(cx.listener(|v, _, window, cx| v.pick_save_as(window, cx))))
+            .child(Button::new("cv-clone").ghost().xsmall().label("Clone").disabled(self.failed.is_some()).tooltip("A copy as they are now, in a tab and a file of its own, to try things on").on_click(cx.listener(|v, _, _, cx| { v.clone_it(cx); })))
             .child(export);
         div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
     }
@@ -2540,7 +2558,7 @@ impl Render for CharacterView {
         let body = div().flex_1().min_h_0().flex();
         let stage = stage.child(foot);
         let seen = if self.beside() { div().flex_1().min_w_0().min_h_0().flex().when(self.matching.stacked, |d| d.flex_col()).child(self.picture_pane(cx)).child(stage).into_any_element() } else { stage.into_any_element() };
-        root.child(bar).child(if self.narrow { body.flex_col().child(seen).child(panel) } else { body.child(panel).child(seen) })
+        root.child(bar).children(self.naming_row(cx)).child(if self.narrow { body.flex_col().child(seen).child(panel) } else { body.child(panel).child(seen) })
     }
 }
 
@@ -2636,6 +2654,53 @@ mod tests {
         assert!(matches!(answers.recv_blocking(), Ok(Answer::Frame { mark: Some(m), .. }) if !m.seen));
         drop(ask);
         thread.join().unwrap();
+    }
+
+    /// A clone has what is seen, and the one it is of stays unsaved as it was; renamed or saved
+    /// as another, the tab goes on with that file, and the old one stays as it was saved.
+    #[gpui_kit::test]
+    async fn it_is_cloned_renamed_and_saved_as(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-character-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let at = |n: &str| dir.join(format!("{n}.character.json"));
+        CharacterDoc { clips: Some("walk.glb".into()), ..CharacterDoc::default() }.write(&at("ada")).unwrap();
+        let mut views = vec![];
+        let handle = cx.update(|cx| {
+            let bounds = Bounds { origin: Default::default(), size: size(px(900.), px(600.)) };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                let v = cx.new(|cx| CharacterView::new(at("ada"), window, cx));
+                views.push(v.clone());
+                v
+            })
+            .unwrap()
+            .0
+        });
+        let v = views[0].clone();
+        let run = |line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap();
+        let waist = |n: &str| CharacterDoc::read(&at(n)).unwrap().settings.of("waist");
+        run("set waist -0.5", cx);
+        assert!(run("clone", cx).ends_with("ada-1.character.json") && run("clone", cx).ends_with("ada-2.character.json"));
+        assert_eq!((waist("ada"), waist("ada-1")), (0.0, -0.5));
+        cx.update(|cx| assert!(v.read(cx).dirty() && v.read(cx).path == at("ada")));
+        // Not over another.
+        assert!(run("rename ada-1", cx).contains("already exists"));
+        run("ask-name", cx);
+        run("rename Ada in red", cx);
+        assert!(!at("ada").exists() && waist("Ada in red") == 0.0);
+        run("save-as sub/eva", cx);
+        assert_eq!((waist("Ada in red"), waist("sub/eva")), (0.0, -0.5));
+        cx.update(|cx| assert!(!v.read(cx).dirty() && v.read(cx).path == at("sub/eva")));
+        assert_eq!(CharacterDoc::read(&at("sub/eva")).unwrap().clips_path(&dir.join("sub")).unwrap(), dir.join("walk.glb"));
+        // A name that was completed was not asked about.
+        run("set waist 0.25", cx);
+        run("save-as ../ada-1", cx);
+        assert_eq!((waist("ada-1"), waist("sub/eva")), (-0.5, -0.5));
+        run("save", cx);
+        assert_eq!(waist("sub/eva"), 0.25);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A drag is one step to undo; saving writes the file; a file it can't read is never
@@ -2855,7 +2920,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), written);
         // Body starts with two groups open; a search finds across tabs, by other words too.
         run("tab body", cx);
-        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape waist hips shoulders back abs seat chest_muscle lats belly chest_depth");
+        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape neckline_height waist hips shoulders back abs seat chest_muscle lats belly chest_depth");
         run("find neck sloped", cx);
         assert_eq!(shows(cx), "neck_angle");
         run("tab face", cx);

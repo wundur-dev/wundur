@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 199;
+const COUNT: usize = 208;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -274,6 +274,16 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Painted face", "paint_hatch", "Hatching in the shade", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_pattern", "Which patches and marks", 0.0, 1.0, 0.0),
     scale("Skin details", "pores", "Pores", 0.0, 1.0, 0.0),
+    scale("Build", "neckline_height", "Neckline shape lower / higher", -1.0, 1.0, 0.0),
+    // What is drawn on the eyes (`eyes`), and the brows as strokes.
+    scale("Eyes", "eye_ring", "Dark ring round the iris", 0.0, 1.0, 0.0),
+    scale("Eyes", "iris_light", "Light low in the iris", 0.0, 1.0, 0.0),
+    scale("Eyes", "lid_shadow", "Shadow of the upper lid", 0.0, 1.0, 0.0),
+    scale("Eyes", "eye_light", "Catchlight", 0.0, 1.0, 0.0),
+    scale("Eyes", "eye_light_size", "Catchlight small / large", -1.0, 1.0, 0.0),
+    scale("Eyes", "eye_light_side", "Catchlight to their right / left", -1.0, 1.0, 0.7),
+    scale("Brows", "brow_hairs", "Drawn as hair strokes", 0.0, 1.0, 0.0),
+    scale("Brows", "brow_taper", "Ends thinner", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -1279,6 +1289,21 @@ impl CharacterDoc {
         }
     }
 
+    /// It for a file in another folder: the files it names, given from the folder it was in
+    /// (`from`), are found from there too.
+    pub fn moved(&self, from: &Path, to: &Path) -> CharacterDoc {
+        let mut d = self.clone();
+        if from == to {
+            return d;
+        }
+        let images = d.tattoos.iter_mut().filter_map(|t| match &mut t.art { crate::tattoo::Art::Image(f) => Some(f), _ => None });
+        for f in d.clips.iter_mut().chain(d.picture.iter_mut().map(|p| &mut p.file)).chain(images) {
+            let full = from.join(&*f);
+            *f = full.strip_prefix(to).unwrap_or(&full).to_string_lossy().into_owned();
+        }
+        d
+    }
+
     /// Where the picture it is matched to is, for a character file in `dir`.
     pub fn picture_path(&self, dir: &Path) -> Option<PathBuf> {
         self.picture.as_ref().map(|p| dir.join(&p.file))
@@ -1293,6 +1318,16 @@ impl CharacterDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moved_to_another_folder_it_still_finds_its_files() {
+        let art = |f: &str| CharacterDoc::parse(&format!(r#"{{"format":"wundur-character","version":1,"clips":"walk.glb","picture":{{"file":"/pics/a.png"}},"tattoos":[{{"image":"{f}","place":"chest"}}]}}"#)).unwrap();
+        let d = art("out/rose.png");
+        assert!(d.moved(Path::new("/p"), Path::new("/p")) == d);
+        let to = d.moved(Path::new("/p"), Path::new("/p/out"));
+        assert_eq!((to.clips.as_deref(), to.picture.as_ref().unwrap().file.as_str()), (Some("/p/walk.glb"), "/pics/a.png"));
+        assert!(to.tattoos == art("rose.png").tattoos);
+    }
 
     #[test]
     fn a_file_comes_back_as_it_was_with_what_it_does_not_know() {

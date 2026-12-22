@@ -376,13 +376,13 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 13]>,
+    drawn: Option<[f32; 15]>,
     /// The clothes as last cut and laid, and what for: a face can change without them.
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
     finished: Vec<Option<Finished>>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
-    eyes: (image::RgbaImage, Vec<Vec3>),
+    eyes: (image::RgbaImage, Vec<Vec3>, crate::eyes::Drawn),
 }
 
 /// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
@@ -547,7 +547,7 @@ impl Human {
                 let made = p.finish.is_none();
                 self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (p.slot() == crate::mouth::SLOT).then(crate::mouth::touch)]);
                 if p.slot() == "eyes" {
-                    self.eyes = (p.eyes(), vec![]);
+                    self.eyes = (p.eyes(), vec![], Default::default());
                 }
             }
             self.cover();
@@ -755,7 +755,7 @@ impl Human {
         let styled = crate::wear::Styled::of(&self.settings);
         for p in &mut self.worn {
             if p.style(&styled) {
-                self.eyes = (p.eyes(), vec![]);
+                self.eyes = (p.eyes(), vec![], Default::default());
             }
         }
         let mut figure = None;
@@ -998,6 +998,7 @@ impl Human {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
         want.crease = self.dip / DEEPEST;
+        want.crease_up = if self.dip > 0.0 { self.settings.of("neckline_height") } else { 0.0 };
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
         want.roots = self.wear.get("hair").and_then(|h| Some((h.color, crate::wear::item("hair", &h.id).filter(|i| i.is_grown())?))).map(|(c, i)| crate::hairdo::Roots::of(&i.id, c.map_or([74, 48, 33], |c| c.0), &self.settings));
         // A beard is the hair's colour, or the brows' on a shaved head.
@@ -1028,7 +1029,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 b.paint(&mut px, |i| skins.bare(i));
             }
             if want.crease > 0.0 {
-                shade_crease(&mut px, want.crease);
+                shade_crease(&mut px, want.crease, want.crease_up);
             }
             if want.ink > 0.0 {
                 lash_line(self.body, &mut px, want.ink);
@@ -1058,8 +1059,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let hair = crate::wear::Styled::of(&self.settings);
         let (g, worn) = (hair.grey, self.wear.get("hair"));
         let grey = if worn.is_some() && g.is_any() { [g.all, g.temples, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 6] };
-        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5]];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 13]) {
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 15]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
                 let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
@@ -1108,7 +1109,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     }
 
     /// The lids shade the eyes: under the upper one, and in the corners. Worked out again when
-    /// their shape changes.
+    /// their shape changes, or what is drawn on them.
     fn shade_eyes(&mut self) {
         let Some(i) = self.worn.iter().position(|p| p.slot() == "eyes") else { return };
         let body = self.body;
@@ -1121,7 +1122,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         });
         let prim = &self.model.meshes[0].prims[OWN + i];
         let shape: Vec<Vec3> = prim.positions.iter().copied().chain(lids.iter().flatten().map(|v| self.bare[*v])).collect();
-        if shape == self.eyes.1 {
+        let drawn = crate::eyes::Drawn::of(&self.settings);
+        if shape == self.eyes.1 && drawn == self.eyes.2 {
             return;
         }
         let normals = prim.normals.as_ref().unwrap();
@@ -1173,6 +1175,29 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let mut img = self.eyes.0.clone();
         let (w, h) = img.dimensions();
         let uv = self.worn[i].uv();
+        // Each eye has a square of the picture, its iris in the middle.
+        let iris = self.worn[i].iris();
+        let eyes = [0.5f32, 1.5].map(|m| {
+            let place = |x: f32, y: f32| {
+                let q = Vec2::new(x, y) * h as f32;
+                prim.indices.as_chunks::<3>().0.iter().find_map(|t| {
+                    let p = t.map(|i| uv[i as usize] * Vec2::new(w as f32, h as f32));
+                    let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+                    let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+                    (area.abs() > 1e-6 && k.iter().all(|k| *k >= -1e-3)).then(|| (0..3).map(|i| prim.positions[t[i] as usize] * k[i]).sum::<Vec3>())
+                })
+            };
+            let (middle, edge) = (place(m, 0.5)?, place(m, 0.5 + iris)?);
+            let mut eye = crate::eyes::Eye { middle, iris: middle.distance(edge), lid: None };
+            if drawn.is_under_lid() {
+                let near = |p: &Vec3| p.x * middle.x > 0.0;
+                let ball: Vec<Vec3> = prim.positions.iter().copied().filter(near).collect();
+                let lids: Vec<[Vec3; 3]> = tris.iter().filter(|t| near(&t.1)).map(|t| t.0).collect();
+                eye.lid = Some(crate::eyes::Lid::new(&ball, middle, eye.iris, &lids));
+            }
+            Some(eye)
+        });
+        let plain = drawn == Default::default();
         for t in prim.indices.as_chunks::<3>().0 {
             let p = t.map(|i| uv[i as usize] * Vec2::new(w as f32, h as f32));
             let o = t.map(|i| open[i as usize]);
@@ -1191,13 +1216,24 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                         let from = self.eyes.0.get_pixel(x, y).0;
                         // What is left is warm: it came through the lid.
                         let left = [0.34, 0.24, 0.22].map(|l| l + (1.0 - l) * (open * 1.15).min(1.0));
-                        img.put_pixel(x, y, image::Rgba([0, 1, 2, 3].map(|c| if c < 3 { (from[c] as f32 * left[c]) as u8 } else { 255 })));
+                        let eye = eyes[(x / h) as usize & 1].as_ref().filter(|_| !plain);
+                        let mut c = [0, 1, 2].map(|c| from[c] as f32);
+                        let at = (0..3).map(|i| prim.positions[t[i] as usize] * k[i]).sum::<Vec3>();
+                        if let Some(eye) = eye {
+                            let out = (q / h as f32 - Vec2::new((x / h) as f32 + 0.5, 0.5)).length() / iris;
+                            c = drawn.iris(c, at, out, eye);
+                        }
+                        c = [0, 1, 2].map(|i| c[i] * left[i]);
+                        if let Some(eye) = eye {
+                            c = drawn.over(c, at, eye);
+                        }
+                        img.put_pixel(x, y, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
                     }
                 }
             }
         }
         self.model.images[PICTURES + EACH * i] = Some(Texture::new(img));
-        self.eyes.1 = shape;
+        (self.eyes.1, self.eyes.2) = (shape, drawn);
     }
 
     #[cfg(test)]
@@ -1450,7 +1486,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let loose = top.cut.map_or(top.sits.loose, |c| c.fit).max(0.0);
         let (mut bust, mut above) = ((0.0, 0.0), (0.0, 0.0));
         let near = dips();
-        for (v, _) in near {
+        for v in near {
             let p = self.body.base[*v];
             let add = |to: &mut (f32, f32)| *to = (to.0 + pos[*v].z, to.1 + 1.0);
             if (0.6..1.1).contains(&p.x.abs()) && (3.6..4.0).contains(&p.y) {
@@ -1461,7 +1497,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         let out = (bust.0 / bust.1 - above.0 / above.1 - FLAT).max(0.0);
         let deep = (0.004 + out * DEEP).min(DEEPEST) * much * (1.0 - 0.5 * loose);
-        near.iter().filter(|x| x.1 > 0.0).map(|(v, k)| (*v, k * deep)).collect()
+        let up = self.settings.of("neckline_height");
+        near.iter().map(|v| (*v, dip(self.body.base[*v], up) * deep)).filter(|d| d.1 > 0.0).collect()
     }
 
     /// Pose it with its eyes this far shut (0 to 1), until told otherwise. Its resting face, and
@@ -1729,46 +1766,48 @@ const DEEP: f32 = 1.9;
 /// How far a chest without any stands out from below the neck, as it slopes (metres).
 const FLAT: f32 = 0.043;
 
-/// The front of the chest: each of its positions, and how far it goes in in a neckline, from
-/// none to 1. Narrow between the breasts, wider and fading out above them.
-fn dips() -> &'static [(usize, f32)] {
-    static DIPS: std::sync::OnceLock<Vec<(usize, f32)>> = std::sync::OnceLock::new();
+/// How far the shape in a neckline goes up and down by its slider, on the packed body (0.1 m).
+fn moved(up: f32) -> f32 {
+    up * if up > 0.0 { 0.35 } else { 0.5 }
+}
+
+/// The front of the chest: each of its positions.
+fn dips() -> &'static [usize] {
+    static DIPS: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
     DIPS.get_or_init(|| {
-        use crate::hairdo::smooth;
         let body = Body::get();
         let skin = &body.parts[0];
         let on: std::collections::BTreeSet<usize> = body.indices[skin.start..skin.start + skin.len].iter().map(|i| body.verts[*i as usize] as usize).collect();
-        on.into_iter()
-            .map(|v| (v, body.base[v]))
-            .filter(|(_, p)| p.z > 0.6 && p.x.abs() < 1.2 && (2.9..5.0).contains(&p.y))
-            .map(|(v, p)| {
-                let wide = 0.17 + 0.05 * smooth(4.0, 4.9, p.y);
-                // A crease, not a dent: steepest at the middle.
-                let across = (-(p.x.abs() / wide).powf(1.25)).exp();
-                (v, across * smooth(3.0, 3.5, p.y) * ((5.05 - p.y) / 0.95).clamp(0.0, 1.0).powf(1.2))
-            })
-            .map(|(v, k)| (v, if k < 0.005 { 0.0 } else { k }))
-            .collect()
+        on.into_iter().filter(|v| { let p = body.base[*v]; p.z > 0.6 && p.x.abs() < 1.2 && (2.9..5.4).contains(&p.y) }).collect()
     })
+}
+
+/// How far a place there goes in in a neckline, from none to 1, with the shape moved `up` (-1 to
+/// 1). Narrow between the breasts, wider and fading out above them.
+fn dip(p: Vec3, up: f32) -> f32 {
+    use crate::hairdo::smooth;
+    let y = p.y - moved(up);
+    let wide = 0.17 + 0.05 * smooth(4.0, 4.9, y);
+    // A crease, not a dent: steepest at the middle.
+    let across = (-(p.x.abs() / wide).powf(1.25)).exp();
+    // It ends below where it always does: only how high it begins is moved.
+    let k = across * smooth(3.0, 3.5, p.y) * ((5.05 - y) / 0.95).clamp(0.0, 1.0).powf(1.2);
+    if k < 0.005 { 0.0 } else { k }
 }
 
 /// Where little light gets in between the breasts: in the crease itself, which light from all
 /// round leaves as bright as the rest. Darker and warmer by `much`, in the skin's picture.
-fn shade_crease(px: &mut [u8], much: f32) {
-    static AT: std::sync::OnceLock<Vec<(u32, f32)>> = std::sync::OnceLock::new();
+fn shade_crease(px: &mut [u8], much: f32, up: f32) {
+    use crate::hairdo::smooth;
+    // Each texel that may be, and where it is.
+    static AT: std::sync::OnceLock<Vec<(u32, Vec3)>> = std::sync::OnceLock::new();
     let at = AT.get_or_init(|| {
-        use crate::hairdo::smooth;
         let body = Body::get();
         let (skin, n) = (&body.parts[0], sheet::N);
-        let shade = |p: Vec3| {
-            let wide = 0.075 + 0.05 * smooth(3.9, 4.8, p.y);
-            let up = ((4.95 - p.y) / 1.0).clamp(0.0, 1.0);
-            if p.z < 0.6 { 0.0 } else { (-(p.x.abs() / wide).powf(1.4)).exp() * up * smooth(3.0, 3.4, p.y) }
-        };
         let mut out = std::collections::BTreeMap::new();
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
             let p = t.map(|i| body.base[body.verts[i as usize] as usize]);
-            if !p.iter().any(|p| p.x.abs() < 0.6 && p.z > 0.6 && (2.9..5.1).contains(&p.y)) {
+            if !p.iter().any(|p| p.x.abs() < 0.6 && p.z > 0.6 && (2.9..5.45).contains(&p.y)) {
                 continue;
             }
             let uv = t.map(|i| body.uv[i as usize] * n as f32);
@@ -1781,9 +1820,9 @@ fn shade_crease(px: &mut [u8], much: f32) {
                 for x in lo.x as usize..=(hi.x as usize).min(n - 1) {
                     let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                     let w = [0, 1, 2].map(|k| (uv[(k + 1) % 3] - q).perp_dot(uv[(k + 2) % 3] - q) / area);
-                    let k = shade(p[0] * w[0] + p[1] * w[1] + p[2] * w[2]);
-                    if w.iter().all(|w| *w >= -1e-4) && k > 0.01 {
-                        out.insert((y * n * 2 + x) as u32, k);
+                    let p = p[0] * w[0] + p[1] * w[1] + p[2] * w[2];
+                    if w.iter().all(|w| *w >= -1e-4) && p.z >= 0.6 && p.x.abs() < 0.45 {
+                        out.insert((y * n * 2 + x) as u32, p);
                     }
                 }
             }
@@ -1791,7 +1830,13 @@ fn shade_crease(px: &mut [u8], much: f32) {
         out.into_iter().collect()
     });
     let px = px.as_chunks_mut::<4>().0;
-    for (i, k) in at {
+    for (i, at) in at {
+        let y = at.y - moved(up);
+        let wide = 0.075 + 0.05 * smooth(3.9, 4.8, y);
+        let k = (-(at.x.abs() / wide).powf(1.4)).exp() * (4.95 - y).clamp(0.0, 1.0) * smooth(3.0, 3.4, at.y);
+        if k <= 0.01 {
+            continue;
+        }
         let p = &mut px[*i as usize];
         [0.4, 0.5, 0.52].iter().enumerate().for_each(|(c, dark)| p[c] = (p[c] as f32 * (1.0 - dark * k * much)) as u8);
     }
@@ -1995,7 +2040,7 @@ mod tests {
                     // Tried on the hair it is for: `grown`.
                     continue;
                 }
-                if matches!(sl.group, "Brows" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
+                if matches!(sl.group, "Brows" | "Eyes" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
                     // These are in what is worn, and what is painted under it.
                     let on = |s: Settings| {
                         let mut h = Human::new(s);
@@ -2008,6 +2053,7 @@ mod tests {
                     // a streak has a place once there is one.
                     let apart = |s: Settings| match sl.id {
                         "front_variety" | "full_sides" | "hair_length" => s.with("lock_separation", 0.5),
+                        "eye_light_size" | "eye_light_side" => s.with("eye_light", 0.8),
                         "grey_streak_side" | "grey_streak_width" => s.with("grey_streak", 0.8),
                         _ => s,
                     };
@@ -2018,7 +2064,7 @@ mod tests {
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
                 // Abs are in the skin's relief, not its shape, and soft light only in which way it
                 // faces; a neckline's shape is there under a top.
-                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face" | "neckline_shape"), "{} at {at} moves {far}", sl.id);
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face" | "neckline_shape" | "neckline_height"), "{} at {at} moves {far}", sl.id);
             }
         }
     }
@@ -2123,6 +2169,17 @@ mod tests {
         let [small, usual, full] = [0.0, 0.5, 1.0].map(|b| deepest(b, &low));
         assert!(small < usual * 0.5 && usual < full && full <= DEEPEST + 1e-6 && usual > 0.01, "{small} {usual} {full}");
         assert_eq!(deepest(0.5, &Wear::none()), 0.0);
+        // Moved, it begins higher or lower, and goes no deeper.
+        let begins = |up: f32| {
+            let of = |k: f32| { let mut h = Human::new(Settings::default().with("bust", 1.0).with("neckline_shape", k).with("neckline_height", up)); h.dress(&low); h };
+            let (was, h) = (of(0.0), of(1.0));
+            let [a, b] = [&was, &h].map(|h| &h.model.meshes[0].prims[0].positions);
+            let by: Vec<(f32, f32)> = a.iter().zip(b).enumerate().map(|(i, (p, q))| (body.base[body.verts[lo + i] as usize].y, p.z - q.z)).collect();
+            assert!(by.iter().all(|d| (0.0..=DEEPEST + 1e-6).contains(&d.1)));
+            by.iter().filter(|d| d.1 > 0.004).map(|d| d.0).fold(0.0, f32::max)
+        };
+        let [down, usual, up] = [-1.0, 0.0, 1.0].map(begins);
+        assert!(down < usual - 0.25 && up > usual + 0.15, "{down} {usual} {up}");
         // Skin that goes in is all there, for whoever looks past the cloth's edge.
         let dress = Wear::default().with("whole", "toigo_cut_out_dress");
         let h = of(0.8, 1.0, &dress);

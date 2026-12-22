@@ -57,6 +57,13 @@ fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>
     (found.into_iter().map(|t| (t.0, t.2)).collect(), own)
 }
 
+/// Whether `path` is open in a tab other than `but`.
+pub fn is_open(path: &Path, but: EntityId, cx: &App) -> bool {
+    let all = cx.try_global::<OpenTabs>().map(|t| t.0.as_slice()).unwrap_or_default();
+    // The one asking can't be read now.
+    all.iter().filter(|t| t.0.entity_id() != but).filter_map(|t| t.0.upgrade()).any(|v| v.read(cx).path == path)
+}
+
 /// Run one of the tools for a session's agent, and answer.
 pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Option<Reply>, cx: &mut App) {
     let cwd = session.read(cx).cwd().to_path_buf();
