@@ -41,6 +41,10 @@ pub struct Look {
     painted: f32,
     /// What is painted on it by hand, and how golden it is.
     pub much: crate::painting::Amounts,
+    /// How that is done: with what edges, and which marks.
+    hand: crate::painting::Hand,
+    /// How much of the skin's own pores show, over what a painting or a photograph leaves.
+    pores: f32,
     warmth: f32,
     /// How defined the abs are.
     abs: f32,
@@ -63,12 +67,12 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
     pub fn same_relief(&self, other: &Look) -> bool {
-        self.lined == other.lined && self.painted == other.painted && self.abs == other.abs && self.same_cover(other)
+        self.lined == other.lined && self.painted == other.painted && self.pores == other.pores && self.abs == other.abs && self.same_cover(other)
     }
 
     /// Whether the same skin is under cloth.
@@ -253,8 +257,9 @@ impl Skins {
                 let (w, _, depth) = &self.cover[l];
                 let details = &self.details[l].2;
                 let from: Vec<(&'a [u8], u32)> = of.iter().map(|(men, i, k)| (&self.skins(*men)[*i][l].2[..], *k)).collect();
-                let soft: Option<Vec<(&'a [u8], u32)>> = (look.painted > 0.0).then(|| of.iter().map(|(men, i, k)| (&self.brushed(*men)[*i][l].2[..], *k)).collect());
+                let soft: Option<Vec<(&'a [u8], u32)>> = (look.painted > 0.0 || look.pores > 0.0).then(|| of.iter().map(|(men, i, k)| (&self.brushed(*men)[*i][l].2[..], *k)).collect());
                 let much = (look.painted * 256.0) as u32;
+                let pores = (look.pores * 1.3 * 256.0) as i32;
                 let mut out = vec![255u8; depth.len()];
                 let run = (out.len() / 8 / 4 * 4).max(4096);
                 std::thread::scope(|s| {
@@ -279,7 +284,8 @@ impl Skins {
                                     let mut x = sum(&from);
                                     if let Some(soft) = &soft {
                                         let s = sum(soft);
-                                        x = (x * (256 - much) + s * much) >> 8;
+                                        let fine = ((x as i32 - s as i32) * pores) >> 8;
+                                        x = (((x * (256 - much) + s * much) >> 8) as i32 + fine).clamp(0, 255) as u32;
                                     }
                                     let mut t = toned[x as usize] as u32;
                                     t = (t * warm[d[3] as usize][c3]) >> 12;
@@ -334,7 +340,7 @@ impl Skins {
     /// Paint that by hand.
     pub fn by_hand(&self, look: &Look, px: &mut [u8], cast: &crate::painting::Cast) {
         let depth = self.cover[0].2.as_chunks::<4>().0;
-        crate::painting::lay(px, &look.much, cast, |i| ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0));
+        crate::painting::lay(px, &look.much, look.hand, cast, |i| ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0));
     }
 
     /// What catches the light: pores and creases, the lines, and the weave of the cloth, as a
@@ -347,7 +353,7 @@ impl Skins {
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
                 let cloth = ((inside(at) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
-                let mut skin = (1.0 - look.painted) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                let mut skin = (1.0 - look.painted + look.pores) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
                 if let Some(abs) = abs {
                     skin += (1.0 - 0.6 * look.painted) * abs[i] * look.abs * ABS;
                 }

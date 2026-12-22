@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 25] = [
+pub const SECTIONS: [Section; 26] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -62,10 +62,11 @@ pub const SECTIONS: [Section; 25] = [
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
-    section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "blush", "tired"], false),
+    section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "pores", "blush", "tired"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
+    section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
     section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold", "soft_face"], false),
 ];
 
@@ -94,7 +95,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 123] = [
+const ALIASES: [(&str, &str); 130] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -214,6 +215,13 @@ const ALIASES: [(&str, &str); 123] = [
     ("paint_golden", "warm yellow"),
     ("paint_jaw_shade", "neck shadow"),
     ("paint_body", "knuckles fingertips collarbone"),
+    ("paint_lines", "comic black telltale crease nostril ear collarbone"),
+    ("paint_hatch", "crosshatch strokes comic shadow telltale"),
+    ("paint_crisp", "hard edge drawn shadow shapes comic cel"),
+    ("paint_patches", "blotches uneven colour color areas"),
+    ("paint_marks", "scratches ticks dots texture lines"),
+    ("paint_pattern", "random other seed different"),
+    ("pores", "texture photo realistic detail"),
     ("painted", "comic toon cartoon"),
     ("ink", "lines comic"),
     ("bold", "comic exaggerate"),
