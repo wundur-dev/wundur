@@ -343,7 +343,7 @@ fn tools() -> Value {
         },
         {
             "name": "character_export",
-            "description": "Write a character as a GLB for a game engine: one skeleton with Mixamo's bone names (mixamorig:Hips...) resting in a T-pose, as tools that carry animations over expect, a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom and shoes, plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), and the animations you name (as they came: fitting them to the body isn't written to the file yet). A drawn style's paint and ink are in the pictures; its outline is not in the file, as a game's toon shader draws its own. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid.",
+            "description": "Write a character as a GLB for a game engine: one skeleton with Mixamo's bone names (mixamorig:Hips...) resting in a T-pose, as tools that carry animations over expect, a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom and shoes, plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), and the animations you name, each fitted to this body and what it wears as the live view shows it (hands kept out of the body and clothes, feet on the floor, with what character_motion decided), unless fit is false. A drawn style's paint and ink are in the pictures; its outline is not in the file, as a game's toon shader draws its own. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -352,6 +352,7 @@ fn tools() -> Value {
                     "triangles": { "type": "integer", "description": "At most about this many triangles (default: all, around 25,000 to 45,000). 15,000 to 25,000 still looks right close up; under 10,000 is for the distance, and skin may come through cloth." },
                     "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048)." },
                     "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
+                    "fit": { "type": "boolean", "description": "Fit the animations to the body (default true); false writes them as they came." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view (default front, back, face); none for no picture." },
                     "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                     "replace": { "type": "boolean", "description": "Write over a file that isn't an exported character." },
