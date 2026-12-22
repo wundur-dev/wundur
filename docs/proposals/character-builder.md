@@ -137,6 +137,16 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   piece of its own beside it, painted smoothly: the picture is twice as wide in the export. On
   hair made as one cap, which has no strands to follow, the streak goes by place. A lock that
   begins below a cut goes entirely.
+- `base_crop`, `base_side_part` and `base_bob` ("Crop", "Side part", "Bob", CC0, `src/grown.rs`)
+  are grown by code instead of modelled, at about 1,500 to 1,900 triangles as they start and
+  under 3,000 however they are set: a smooth cap over the scalp, its strands painted the way it is
+  combed and its edge going strand by strand, one sheet over it, and broad locks on that. The
+  "Hair shape" sliders (`cut_...`) shape them: length, volume, where it is parted (the crop: which
+  way its front lies), a fringe down to the brows, the front lifted, sides and back faded into
+  stubble, waves, ends in or out, ends uneven, fewer or more locks, and how light and dark the
+  strands are. The mesh is made again for each, so nothing is stretched. "Hair position" and "Hair
+  cut and colour" work on them too; `hair_length` grows them shorter instead of cutting them. What
+  hangs below the head moves with the neck and the chest: it has no bones of its own yet.
 - `lock_separation` ("Locks apart") draws the undercut again as 22 separate locks
   (`src/locks.rs`): each is a line of places from the shaved edge over the top to the left, a
   rounded blade along it that ends in a point, and its own part of a picture. At 0 it is the

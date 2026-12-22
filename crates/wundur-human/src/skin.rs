@@ -52,6 +52,8 @@ pub struct Look {
     under: [Option<Layer>; 2],
     /// Hair painted on the scalp, in its colour: stubble where it is shaved.
     pub scalp: Option<([u8; 3], f32, crate::hairdo::Shape)>,
+    /// And the dark under hair that is grown.
+    pub roots: Option<crate::hairdo::Roots>,
     /// A beard and body hair.
     pub beard: Option<crate::beard::Beard>,
 }
@@ -61,7 +63,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, under, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.

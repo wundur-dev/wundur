@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use wundur_render::glam::{EulerRot, Quat, Vec2, Vec3};
 
+use crate::barber::Grey;
 use crate::data::Body;
 use crate::sheet;
 use crate::wear::Under;
@@ -118,7 +119,7 @@ impl Sits {
     }
 
     /// The other way, for what is on the skull itself: where the hair over it was made.
-    fn back(&self, p: Vec3) -> Vec3 {
+    pub fn back(&self, p: Vec3) -> Vec3 {
         MIDDLE + self.turned().inverse() * (p - Vec3::Y * self.up * 0.25 - MIDDLE)
     }
 }
@@ -521,6 +522,44 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
                 run(&mut (0..n).rev());
             }
         }
+    }
+}
+
+/// The dark under hair that is grown ([`crate::grown`]), painted where it is, in its colour and as
+/// grey as it is there.
+pub(crate) fn paint_roots(px: &mut [u8], r: &Roots) {
+    let style = crate::grown::Style::of(r.id, &r.asked);
+    let grey = crate::barber::GREY;
+    for (i, at) in head_at(sheet::N) {
+        let from = r.sits.back(*at);
+        let k = 0.92 * crate::grown::covered(&style, if r.mirror { from.with_x(-from.x) } else { from });
+        if k > 0.0 {
+            let old = 1.0 - (1.0 - r.grey.all) * (1.0 - r.grey.temples * Grey::beside(*at));
+            let p = sheet::texel(*i) * 4;
+            (0..3).for_each(|c| {
+                let own = r.color[c] as f32;
+                let to = (own + (grey[c].max(own) - own) * old) * 0.8;
+                px[p + c] = (px[p + c] as f32 + (to - px[p + c] as f32) * k) as u8;
+            });
+        }
+    }
+}
+
+/// What the scalp is painted from under hair that is grown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Roots {
+    id: &'static str,
+    color: [u8; 3],
+    asked: crate::grown::Asked,
+    sits: Sits,
+    mirror: bool,
+    grey: Grey,
+}
+
+impl Roots {
+    pub fn of(id: &'static str, color: [u8; 3], s: &crate::Settings) -> Roots {
+        let to = crate::wear::Styled::of(s);
+        Roots { id, color, asked: to.grown, sits: to.hair.sits, mirror: to.trim.mirror, grey: to.grey }
     }
 }
 

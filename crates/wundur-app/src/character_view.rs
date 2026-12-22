@@ -2047,9 +2047,10 @@ impl CharacterView {
                 if self.group("Hair, brows and lashes", hair.len(), &[], rows, cx) {
                     rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
                 }
+                let worn = self.doc.wear.get("hair");
                 for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Hair) {
-                    // The undercut's own, while it is worn.
-                    if sec.title != "Undercut" || self.doc.wear.get("hair").is_some_and(|w| w.id == "base_undercut") {
+                    // Some hair's own, while it is worn.
+                    if sections::is_for(sec.title, worn.as_ref().map(|w| w.id.as_ref())) {
                         self.section_rows(sec, rows, cx);
                     }
                 }
