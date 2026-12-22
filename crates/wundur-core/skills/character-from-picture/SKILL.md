@@ -23,7 +23,7 @@ Two limits, whatever is asked:
 
 Call `character_options` once and keep the answer: every slider, every item to wear, the animations. Check the idea against it before you promise anything. What the builder can't do today:
 
-- **Bodies:** adult women only. There is no man's body and no facial hair. Suits and shirts named for men are cut to a woman's body.
+- **Bodies:** adult women and men, and anything between (`masculine`, 0 to 1). Beards are painted on the skin, from a shadow to short and close: no long beards or moustaches that stand off the face.
 - **Clothes and hair:** only what the wardrobe lists, recoloured and refitted. Over a top there is a jacket, an overshirt or a hoodie, open or closed, its hood down; no suits' lapels, long coats or armour, hats, glasses, gloves, jewellery, bags or weapons. A colour laid on a patterned piece turns the pattern into shades of that colour.
 - **Anatomy:** human. No horns, tails, wings, pointed ears or scars.
 - **Face:** one expression, the same on both sides.
@@ -36,9 +36,9 @@ Making a picture spends the person's credits or their own key. Say so first, mak
 
 Steer the picture to what the wardrobe has: describe the actual top, bottom, shoes and hair you would pick. A picture full of things that can't be built only disappoints. A prompt that gives something to measure, portrait size:
 
-> Full-body character reference of [age, build, heritage, face, hair, clothes with colours]. One adult woman, whole body from head to shoes, seen straight from the front at chest height, standing relaxed, arms straight and held about 45 degrees away from the body, hands open, feet slightly apart, neutral face, hair off the face. Plain light grey background, soft even light, no shadows, no props, no text. [Realistic | comic style with inked lines and painted shading].
+> Full-body character reference of [age, build, heritage, face, hair, clothes with colours]. One adult [woman | man], whole body from head to shoes, seen straight from the front at chest height, standing relaxed, arms straight and held about 45 degrees away from the body, hands open, feet slightly apart, neutral face, hair off the face. Plain light grey background, soft even light, no shadows, no props, no text. [Realistic | comic style with inked lines and painted shading].
 
-Show it with `ask_to_choose` and wait for a yes before building. For a small change use `edit_image`. Once the figure is approved, a close-up makes the face far easier to match: offer one made with `edit_image` from the approved picture ("the same woman, head and shoulders, straight from the front, same light"). It is a second charge.
+Show it with `ask_to_choose` and wait for a yes before building. For a small change use `edit_image`. Once the figure is approved, a close-up makes the face far easier to match: offer one made with `edit_image` from the approved picture ("the same person, head and shoulders, straight from the front, same light"). It is a second charge.
 
 ## 4. Measure the picture
 
@@ -57,9 +57,11 @@ In this order, as each step moves what the later ones are judged by:
 
 1. **Build:** `age`, heritage, `height`, `weight`, `muscle`, and `abs` (0 to 1) for a defined stomach where it shows. Views: front, left, three-quarter.
 2. **Proportions:** `shoulders`, `waist`, `hips`, `legs`, `head`, `neck_length`.
+   For a man set `masculine` to 1 before anything else, and give him his own hair at once (`short02` is a plain crop, `short04` combed back, `short03` has a long fringe; also `short01`, `base_undercut`): the usual hair is a ponytail. `chest_muscle`, `lats`, `deltoids`, `arms` and `proportions` make him broad beyond what `muscle` does; `belly` and `weight` make him stout. A man who isn't given a top has a bare chest and trunks. `under_top` with `size` 1, `length` 1 and a `sleeve` of -0.6 is an undershirt, with -1 a tank top.
 3. **Face, with the hair off** (`"hair": null`), because hair hides its outline: first the outline (`round`, `oval`, `jaw`, `chin_width`, `cheeks`, `cheekbones`), then the eyes and brows, nose, mouth. Views: face, face left, face three-quarter.
    With a picture of the face straight from the front, don't do this by eye: `character_match` finds the eyes, brows, nose, mouth and jaw in it and works out the sliders. See below.
 4. **Skin:** `tone`, then `wrinkles`, `freckles`, `blush`, `tired`. Wrinkles come with age by themselves from 35.
+   A man's `beard` is about 0.1 for a day's shadow, 0.25 stubble, 0.6 a short beard, 1 a full close one, in the hair's colour (`beard_shade` makes it lighter or darker). `beard_moustache`, `beard_chin` and `beard_sides` at 0 take that part away: a goatee has no sides, a moustache neither chin nor sides. `beard_line` is the cheek line, `beard_edge` how trimmed it is, `beard_neck` how far down it goes, and `beard_dots` 1 draws it as dots for a drawn face. `chest_hair` and `limb_hair` are for bare skin.
 5. **Hair:** judge by outline and length, not by name; try the two or three nearest. Brows follow the hair's colour unless given their own.
 6. **Clothes:** the item, then its `fit`, then its colour. A jacket goes in `outer` (`base_jacket`, `base_overshirt`, `base_hoodie`), over the top: `open` or closed, with a `front` of zip or buttons. Wundur's own (`base_top`, `base_bottom` and those) also take a `collar` (on a crew neck a shirt collar, on a v a polo), a `cuff`, `tucked` for a top that goes into the trousers, a `material`, a `pattern` with its colour and size, and `worn`: set the material before the colour, as a small `worn` (0.2 to 0.4) is often what makes clothes look real. Colours come out lighter and stronger on cloth than the code you give: compare the picture, then correct. For boots, `base_boots` in `shoes` is cut to the feet: its `length`, `sole` (thick soles lift the character), `toe` and the sole's colour as `pattern_color`; trousers go over them unless the bottom has `boots: true`.
 7. **Tattoos**, if they have any: `tattoos` in `character_edit`, each a `design` (thirteen simple ones), `text` with a `lettering`, or an `image`, at a `place` with a `size` in metres, then `right`, `up`, `turn` and `bend` to put it right. For anything particular use a picture of the drawing alone, black or coloured on plain white; `make_image` can make one (it costs, so ask). `strength` and `age` make it look worn in. Look at each with the view "tattoo 1". Lines finer than a millimetre blur, so a detailed one needs to be large.
@@ -103,7 +105,7 @@ Stop when two rounds in a row bring no visible gain, or when all that is left is
 
 ## 7. The other way: a generated model
 
-Tripo and Meshy make a 3D model straight from the picture. Offer this when the builder can't make what matters (a man, a creature, armour, a coat, unusual clothes or anatomy), or when they ask. Don't start it without their yes.
+Tripo and Meshy make a 3D model straight from the picture. Offer this when the builder can't make what matters (a long beard, a creature, armour, a coat, unusual clothes or anatomy), or when they ask. Don't start it without their yes.
 
 - **How:** `model_from_image`, or `model_from_views` for a truer back and sides, then `rig_model` for a skeleton. These use Tripo and are there only when the person's tool pack is set up. For Meshy, use its tool if you have one; otherwise they can make the model on its website and bring the GLB back. Check any result with `look_at_model`.
 - **Cost:** the service's credits for each model, again for each retry, and again for rigging. Say so before each one.

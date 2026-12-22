@@ -52,10 +52,10 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 151;
+const COUNT: usize = 172;
 
 #[rustfmt::skip]
-pub const SLIDERS: [Slider; COUNT] = [
+pub static SLIDERS: [Slider; COUNT] = [
     // Build
     scale("Build", "age", "Age", 18.0, 90.0, 25.0),
     scale("Build", "height", "Height", 0.25, 0.85, 0.5),
@@ -220,6 +220,30 @@ pub const SLIDERS: [Slider; COUNT] = [
     scale("Body shape", "abs", "Ab definition", 0.0, 1.0, 0.0),
     scale("Style", "soft_face", "Light on the face soft", 0.0, 1.0, 0.0),
     scale("Build", "neckline_shape", "Shape in a low neckline", 0.0, 1.0, 0.0),
+    // From a woman's body, face and skin to a man's, and all between.
+    scale("Build", "masculine", "Feminine / masculine", 0.0, 1.0, 0.0),
+    moves("Chest, back and belly", "chest_muscle", "Chest muscle", &["torso/torso-muscle-pectoral-incr"], &["torso/torso-muscle-pectoral-decr"]),
+    moves("Chest, back and belly", "lats", "Back muscle", &["torso/torso-muscle-dorsi-incr"], &["torso/torso-muscle-dorsi-decr"]),
+    moves("Chest, back and belly", "belly", "Belly flat / round", &["stomach/stomach-tone-decr"], &["stomach/stomach-tone-incr"]),
+    moves("Chest, back and belly", "chest_depth", "Chest depth", &["torso/torso-scale-depth-incr"], &["torso/torso-scale-depth-decr"]),
+    moves("Hands and feet", "hand_size", "Hand size", &["hands/?-hand-scale-incr"], &["hands/?-hand-scale-decr"]),
+    moves("Hands and feet", "foot_size", "Foot size", &["feet/?-foot-scale-incr"], &["feet/?-foot-scale-decr"]),
+    // (A man has half of it: `body::asked`.)
+    moves("Throat", "adams_apple", "Adam's apple", &["face/face-apple-incr"], &[]),
+    moves("Face proportions", "brow_ridge", "Brow ridge", &["eyebrows/eyebrows-trans-forward"], &["eyebrows/eyebrows-trans-backward"]),
+    moves("Face proportions", "nose_hump", "Nose hump", &["nose/nose-hump-incr"], &["nose/nose-hump-decr"]),
+    // A beard painted on the skin, from a shadow to short hair (`beard`).
+    scale("Facial hair", "beard", "Shadow / stubble / short beard", 0.0, 1.0, 0.0),
+    scale("Facial hair", "beard_moustache", "Moustache", 0.0, 1.0, 1.0),
+    scale("Facial hair", "beard_chin", "Chin", 0.0, 1.0, 1.0),
+    scale("Facial hair", "beard_sides", "Jaw and sideburns", 0.0, 1.0, 1.0),
+    scale("Facial hair", "beard_neck", "Down the neck", 0.0, 1.0, 0.15),
+    scale("Facial hair", "beard_line", "Cheek line low / high", -1.0, 1.0, 0.0),
+    scale("Facial hair", "beard_edge", "Edge grown / trimmed", 0.0, 1.0, 0.3),
+    scale("Facial hair", "beard_shade", "Darker / lighter than the hair", -1.0, 1.0, 0.0),
+    scale("Facial hair", "beard_dots", "Dotted, as drawn", 0.0, 1.0, 0.0),
+    scale("Body hair", "chest_hair", "Chest hair", 0.0, 1.0, 0.0),
+    scale("Body hair", "limb_hair", "Arm and leg hair", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -567,7 +591,7 @@ impl Cut {
             "base_jacket" => Some(Cut { sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
             "base_overshirt" => Some(Cut { sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
             "base_hoodie" => Some(Cut { sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
-            "base_under_top" => Some(Cut { length: -0.75, ..Default::default() }),
+            "base_under_top" => Some(Cut { length: -0.75, sleeve: -1.0, ..Default::default() }),
             "base_under_bottom" => Some(Cut { size: -0.5, ..Default::default() }),
             "base_boots" => Some(Cut { length: -0.4, sole: 0.3, ..Default::default() }),
             _ => None,
@@ -579,7 +603,7 @@ impl Cut {
         match id {
             "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves")],
             "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs")],
-            "base_under_top" => &[("size", "Small / full"), ("length", "Short / long")],
+            "base_under_top" => &[("size", "Small / full"), ("length", "Short / long"), ("sleeve", "Straps / sleeves")],
             "base_under_bottom" => &[("size", "Small / full"), ("rise", "Low / high waist")],
             "base_boots" => &[("fit", "Tight / roomy"), ("length", "Low / high shaft"), ("sole", "Thin / chunky sole"), ("toe", "Round / square toe")],
             _ => &[],
@@ -593,6 +617,7 @@ impl Cut {
             "base_bottom" => &[("cuff", "Turned up"), ("boots", "Into boots")],
             "base_jacket" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Ribbed cuffs and hem")],
             "base_overshirt" => &[("open", "Open"), ("collar", "Collar"), ("cuff", "Cuffs")],
+            "base_under_bottom" => &[("cuff", "Waistband in another shade")],
             "base_hoodie" => &[("open", "Open"), ("hood", "Hood"), ("cuff", "Ribbed cuffs and hem")],
             _ => &[],
         }

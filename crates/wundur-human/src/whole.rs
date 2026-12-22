@@ -315,7 +315,7 @@ mod tests {
         let near: std::collections::BTreeSet<usize> = throat().iter().map(|t| t.0).collect();
         assert!((10..200).contains(&near.len()), "{}", near.len());
         let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| near.contains(v))).collect();
-        for s in [Settings::default(), Settings::default().with("age", 18.0).with("neck_angle", 0.45), Settings::default().with("neck_length", -1.0), Settings::default().with("neck_length", 1.0), Settings::default().with("weight", 0.9)] {
+        for s in [Settings::default(), Settings::default().with("age", 18.0).with("neck_angle", 0.45), Settings::default().with("neck_length", -1.0), Settings::default().with("neck_length", 1.0), Settings::default().with("weight", 0.9), Settings::default().with("masculine", 1.0), Settings::default().with("masculine", 1.0).with("muscle", 1.0).with("adams_apple", 1.0), Settings::default().with("masculine", 1.0).with("weight", 0.9)] {
             let mut pos = blend(body, &crate::body::asked(&s));
             crate::body::stand(body, &s, &mut pos);
             let turned = |pos: &[Vec3]| tris.iter().filter(|t| (pos[t[1]] - pos[t[0]]).cross(pos[t[2]] - pos[t[0]]).normalize_or_zero().z < -0.3).count();
