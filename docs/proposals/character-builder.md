@@ -124,6 +124,16 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   and how far forward, how dark and how crisp the stubble is.
 - "Hair position" also makes any hair fuller on either side by itself, and the crown higher or
   flatter; the hairline stays.
+- "Hair cut and colour" (`src/barber.rs`) works on any hair, by the locks it is made of and which
+  way the strands run on its picture. `hair_mirror` turns it the other way round. `hair_length`
+  shortens it, down to the ears: what is above the cut stays as it was, and each lock ends in
+  points on its own surface instead of being squeezed or cut flat. Hair that ends about the ears
+  already stays as it is, and so does the solid undercut, whose picture is in pieces that run no
+  one way (its separate locks can be cut). `hair_front` brings what hangs beside the face closer
+  or further out. `hair_strands` draws finer strands on smooth hair. `hair_grey` greys all of it,
+  the beard too; `grey_streak` is a streak from the parting, with `grey_streak_side` and
+  `grey_streak_width`, by where each lock grows from. A streak keeps four copies of the hair's
+  picture in one, so that picture is larger in the export.
 - `lock_separation` ("Locks apart") draws the undercut again as 22 separate locks
   (`src/locks.rs`): each is a line of places from the shaved edge over the top to the left, a
   rounded blade along it that ends in a point, and its own part of a picture. At 0 it is the

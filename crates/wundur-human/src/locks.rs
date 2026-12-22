@@ -233,7 +233,7 @@ const OUTLINE: [[f32; 2]; 17] = [[-1.2, 1.2], [-1.12, 1.6], [-0.95, 1.86], [-0.5
 const CENTRE: [f32; 2] = [0.0, 0.8];
 
 /// The sliders as the picture was matched with: the varied front is as drawn there.
-const AS_DRAWN: Shape = Shape { hairline: -0.5, sweep: 1.0, tip: 0.0, reach: 0.0, fade: 0.0, apart: 0.55, flick: 0.5, crown: -0.8, variety: 1.0, sides: 0.0, dots: 0.0, sits: crate::hairdo::Sits::sides(-1.0, 0.0) };
+const AS_DRAWN: Shape = Shape { hairline: -0.5, sweep: 1.0, tip: 0.0, reach: 0.0, fade: 0.0, apart: 0.55, flick: 0.5, crown: -0.8, variety: 1.0, sides: 0.0, dots: 0.0, mirror: false, sits: crate::hairdo::Sits::sides(-1.0, 0.0) };
 /// A length between the pupils, on the packed body.
 const LONG: f32 = 0.68;
 

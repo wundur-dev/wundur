@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 23] = [
+pub const SECTIONS: [Section; 24] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -56,6 +56,7 @@ pub const SECTIONS: [Section; 23] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
+    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_grey", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
@@ -102,6 +103,12 @@ const ALIASES: [(&str, &str); 105] = [
     ("beard_edge", "groomed neat sharp facial"),
     ("beard_dots", "stubble comic drawn facial"),
     ("chest_hair", "hairy"),
+    ("hair_mirror", "flip mirror parting side swap"),
+    ("hair_length", "cut shorten trim haircut length"),
+    ("hair_front", "bangs fringe lock"),
+    ("hair_strands", "detail texture"),
+    ("hair_grey", "gray white silver old"),
+    ("grey_streak", "gray white silver highlight"),
     ("limb_hair", "hairy arms legs"),
     ("lid_heavy", "eyelids hooded sleepy tired eyes"),
     ("brow_soft", "eyebrows taper fade blunt"),

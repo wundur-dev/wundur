@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 172;
+const COUNT: usize = 180;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -162,6 +162,15 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair position", "hair_left", "Fuller on their left", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_right", "Fuller on their right", -1.0, 1.0, 0.0),
     scale("Hair position", "hair_crown", "Crown height", -1.0, 1.0, 0.0),
+    // Any hair, as a barber would (`barber`).
+    scale("Hair cut and colour", "hair_mirror", "Other way round (from half on)", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_length", "Shorter", -1.0, 0.0, 0.0),
+    scale("Hair cut and colour", "hair_front", "Front close to the face / out", -1.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_strands", "Finer strands", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_grey", "Grey", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "grey_streak", "Grey streak", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "grey_streak_side", "Streak on their right / left", -1.0, 1.0, 0.4),
+    scale("Hair cut and colour", "grey_streak_width", "Streak width", 0.0, 1.0, 0.3),
     // Hair Wundur makes (`hairdo`).
     scale("Undercut", "hairline", "Hairline height", -1.0, 1.0, 0.0),
     scale("Undercut", "sweep", "Front lock across", 0.0, 1.0, 0.0),

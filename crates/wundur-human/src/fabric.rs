@@ -253,7 +253,7 @@ pub(crate) fn places(g: &Garment, slot: &str) -> Vec<At> {
             };
             // What is drawn on it is where it was before it fell.
             let p = g.rest.get(i).copied().unwrap_or(p);
-            [p.x, p.y, p.z, edge, fade, grime, 1.0, g.seam[i]]
+            [p.x, p.y, p.z, edge, fade, grime, 1.0, g.seam.get(i).copied().unwrap_or(1.0)]
         })
         .collect();
     g.verts.iter().zip(&g.across).map(|(v, across)| { let mut at = places[v.0]; at[6] = *across; at }).collect()
@@ -567,6 +567,18 @@ mod tests {
         // What a corner shows where there is no cloth is the weave alone.
         let rough = |s: Settings| { let m = made(denim, s); let px = &m[1][0][..4 * 4000]; let of = px.iter().step_by(4).map(|c| *c as f32).collect::<Vec<_>>(); let mean = of.iter().sum::<f32>() / of.len() as f32; of.iter().map(|c| (c - mean).abs()).sum::<f32>() };
         assert!(rough(Settings::default().with("painted_clothes", 1.0)) < rough(Settings::default()) * 0.4);
+    }
+
+    /// Whatever Wundur cuts can be painted with everything there is.
+    #[test]
+    fn all_of_it_can_be_worn_and_sewn() {
+        for (slot, id) in [("shoes", "base_boots"), ("bottom", "base_bottom"), ("outer", "base_overshirt"), ("top", "base_top")] {
+            let mut wear = Wear::default().with(slot, id);
+            ["seams", "texture", "worn"].iter().for_each(|n| { wear.sit(slot, n, 1.0); });
+            let mut h = Human::new(Settings::default());
+            h.dress(&wear);
+            h.paint();
+        }
     }
 
     /// The same body and clothes again are the same pictures; another hem moves what depends on it.

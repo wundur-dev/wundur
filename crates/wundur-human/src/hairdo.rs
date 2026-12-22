@@ -63,6 +63,8 @@ pub(crate) struct Shape {
     pub sides: f32,
     /// How far the stubble is drawn as dots, with a clean edge.
     pub dots: f32,
+    /// The other way round, stubble and all.
+    pub mirror: bool,
     pub sits: Sits,
 }
 
@@ -123,7 +125,7 @@ impl Sits {
 
 /// How far the skull goes from its middle, each way round and up, and under that the head and
 /// neck from the line straight down from it: the ears left off, which hair goes behind and over.
-struct Skull(Vec<f32>);
+pub(crate) struct Skull(Vec<f32>);
 
 impl Skull {
     /// Degrees from one to the next.
@@ -136,11 +138,11 @@ impl Skull {
     const ROWS: usize = Self::DOWN + Self::UP + 1;
 
     /// Where `p` is measured from.
-    fn from(p: Vec3) -> Vec3 {
+    pub fn from(p: Vec3) -> Vec3 {
         Vec3::new(MIDDLE.x, p.y.min(MIDDLE.y), MIDDLE.z)
     }
 
-    fn get() -> &'static Skull {
+    pub fn get() -> &'static Skull {
         static SKULL: OnceLock<Skull> = OnceLock::new();
         SKULL.get_or_init(|| {
             let tris: Vec<[Vec3; 3]> = skin_tris();
@@ -174,7 +176,7 @@ impl Skull {
     }
 
     /// How far off it `p` is, straight out.
-    fn off(&self, p: Vec3) -> f32 {
+    pub fn off(&self, p: Vec3) -> f32 {
         let (az, el) = round(p);
         let up = if el < 0.0 { (p.y - MIDDLE.y) / Self::DROP } else { el / Self::STEP as f32 };
         let (x, y) = (az.rem_euclid(360.0) / Self::STEP as f32, (up + Self::DOWN as f32).max(0.0));
@@ -220,7 +222,13 @@ pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), sits: Sits::of(s) }
+        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), mirror: s.of("hair_mirror") >= 0.5, sits: Sits::of(s) }
+    }
+
+    /// What it is the mirror image of, for one that is.
+    pub fn unmirrored(&self) -> Option<Shape> {
+        let s = self.sits;
+        self.mirror.then_some(Shape { mirror: false, sits: Sits { turn: -s.turn, lean: -s.lean, left: s.right, right: s.left, ..s }, ..*self })
     }
 
     /// How far up (degrees) the hairline is moved, `az` round the head: over the forehead
@@ -277,6 +285,9 @@ pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
 
 /// The undercut's places, its hairline and front lock where `shape` has them.
 pub(crate) fn places(shape: Shape) -> Vec<Vec3> {
+    if let Some(of) = shape.unmirrored() {
+        return places(of).into_iter().map(|p| p.with_x(-p.x)).collect();
+    }
     if shape.apart > 0.0 {
         // They are as full and as high as asked already.
         return sit(&crate::locks::made(&shape).at, Sits { left: 0.0, right: 0.0, crown: 0.0, ..shape.sits });
@@ -540,11 +551,13 @@ pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
 /// For each of the skin's picture's pixels `n` wide, what scalp it is: worked out by where it is
 /// on the body, so the edge is as sharp as the picture. The last shape's are kept.
 fn marks(n: usize, shape: Shape) -> Arc<Vec<Scalp>> {
-    type Marks = (usize, Shape, Arc<Vec<Scalp>>);
+    // A mirrored one is looked up on the other side.
+    let (shape, side) = shape.unmirrored().map_or((shape, 1.0), |s| (s, -1.0));
+    type Marks = (usize, Shape, f32, Arc<Vec<Scalp>>);
     static MARKS: Mutex<Option<Marks>> = Mutex::new(None);
     let mut last = MARKS.lock().unwrap();
-    if let Some((m, s, marks)) = &*last
-        && (*m, *s) == (n, shape)
+    if let Some((m, s, x, marks)) = &*last
+        && (*m, *s, *x) == (n, shape, side)
     {
         return marks.clone();
     }
@@ -558,6 +571,7 @@ fn marks(n: usize, shape: Shape) -> Arc<Vec<Scalp>> {
         let parts: Vec<_> = at.chunks(at.len().div_ceil(8).max(1)).map(|part| {
             let locks = &locks;
             s.spawn(move || part.iter().map(|(i, p)| {
+                let p = &p.with_x(p.x * side);
                 // The nearest lock only matters where hair grows.
                 let first = scalp(*p, 1.0, shape);
                 (*i, if first == Scalp::Bare { first } else { scalp(*p, locks.nearest(*p * 0.1).map_or(1.0, |n| n.0), shape) })
@@ -566,7 +580,7 @@ fn marks(n: usize, shape: Shape) -> Arc<Vec<Scalp>> {
     });
     of.into_iter().flatten().for_each(|(i, m)| marks[i] = m);
     let marks = Arc::new(marks);
-    *last = Some((n, shape, marks.clone()));
+    *last = Some((n, shape, side, marks.clone()));
     marks
 }
 
@@ -584,6 +598,13 @@ pub(crate) fn strand(across: f32, along: f32, much: f32) -> f32 {
     let light = smooth(0.62, 0.9, broad) * (0.45 + 0.9 * sheen) + 0.6 * smooth(0.6, 0.9, fine);
     let dark = smooth(0.42, 0.12, broad) * 0.5 + 0.35 * smooth(0.45, 0.1, fine);
     1.0 + much * (1.9 * light - 0.9 * dark)
+}
+
+/// One strand from the next, 0 to 1, over them (one is about 1 wide).
+pub(crate) fn thread(across: f32) -> f32 {
+    let i = across.floor();
+    let at = |i: f32| hash((i as i32 + 4096) as u32, 41);
+    at(i) + (at(i + 1.0) - at(i)) * smooth(0.0, 1.0, across - i)
 }
 
 /// Where on the packed head each pixel of the skin's picture's head half is, for those that are.
