@@ -883,6 +883,7 @@ impl Piece {
             weights: Some(self.verts.iter().map(|v| held[*v].1).collect()),
             indices: self.indices.clone(),
             material: Some(material),
+            shapes: vec![],
         }
     }
 

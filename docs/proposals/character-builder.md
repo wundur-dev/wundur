@@ -422,6 +422,21 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
   locks first, but no lock. About 20,000 holds up close; at 8,000 skin comes through the collar.
 - What must be credited is in the file (`asset.copyright`) and a `.credits.txt` beside it; the
   settings are in `asset.extras.character`.
+- The skeleton is always called `Skeleton`, whatever the file is: engines find a clip's bones by
+  their path, so a name taken from the file broke the animations of a character exported again
+  under another one.
+- `Blink` is a morph target of the body and the lashes (`blink.rs`), with normals: 0 is the face
+  as it rests, 1 is shut. It is worked out from the face as it is, so it holds for any sliders.
+  In each column across an eye the lids' edges are found by looking out from the middle of the
+  eyeball, and the lids turn about the ball until they meet: the upper goes about 80% of the way,
+  the line rises to half way up at both corners, and it fades out a few millimetres past them. A
+  morph goes in a straight line, which would cut through the ball, so the shape ends as far out
+  as keeps every place on the way outside. Where the mesh still leaves a slit, the upper lid goes
+  on. A lash moves with the skin it grows from. With a triangle budget, the lids are kept whole.
+- "Eyes shut", in the Face tab's Eyes and as `eyes_shut` in `character_view`, shows it. It is not
+  saved, and an export doesn't take it on.
+- With every eye slider at its end at once and an old face, hairlines of the eyeball (0.1 mm) can
+  still be seen from very near, and a lid that is folded at rest shows the folds when shut.
 - Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
   through. It is a Generic rig there; Humanoid needs an FBX.
 

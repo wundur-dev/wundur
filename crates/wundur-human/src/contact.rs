@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use wundur_render::glam::{Mat3, Quat, Vec3};
-use wundur_render::pose::{Scene, Trs, pose_with};
+use wundur_render::pose::{Scene, Trs};
 
 use crate::body::{Human, node_of};
 use crate::clips::Clips;
@@ -770,7 +770,7 @@ impl Human {
 
     /// `time` seconds into a clip that was made to fit.
     pub fn pose_fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Scene {
-        pose_with(&self.model, None, &self.fitted(clips, clip, time, fitted))
+        self.posed(&self.fitted(clips, clip, time, fitted))
     }
 
     pub(crate) fn fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Vec<Option<Trs>> {

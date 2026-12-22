@@ -66,6 +66,11 @@ pub fn pose(model: &Model, anim: Option<(usize, f32)>) -> Scene {
 /// The same, with some nodes placed by hand: `set[i]`, when given, replaces node `i`'s own
 /// translation, rotation and scale (and any animation of it).
 pub fn pose_with(model: &Model, anim: Option<(usize, f32)>, set: &[Option<Trs>]) -> Scene {
+    pose_shaped(model, anim, set, None)
+}
+
+/// The same, with what has a shape of this name taken on that far (0 to 1).
+pub fn pose_shaped(model: &Model, anim: Option<(usize, f32)>, set: &[Option<Trs>], shape: Option<(&str, f32)>) -> Scene {
     let n = model.nodes.len();
     let mut trs: Vec<(Vec3, Quat, Vec3)> = model.nodes.iter().map(|nd| (nd.translation, nd.rotation, nd.scale)).collect();
     let mut animated = vec![false; n];
@@ -126,8 +131,13 @@ pub fn pose_with(model: &Model, anim: Option<(usize, f32)>, set: &[Option<Trs>])
         for p in &mesh.prims {
             let base = s.pos.len() as u32;
             let skinned = joint_mats.as_ref().filter(|_| p.joints.is_some() && p.weights.is_some());
+            let shape = shape.filter(|s| s.1 != 0.0).and_then(|(name, k)| Some((p.shapes.iter().find(|s| s.name == name)?, k)));
             for (v, &pos) in p.positions.iter().enumerate() {
-                let nrm = p.normals.as_ref().and_then(|ns| ns.get(v)).copied().unwrap_or(Vec3::Y);
+                let (mut pos, mut nrm) = (pos, p.normals.as_ref().and_then(|ns| ns.get(v)).copied().unwrap_or(Vec3::Y));
+                if let Some((s, k)) = shape {
+                    pos += s.positions.get(v).copied().unwrap_or_default() * k;
+                    nrm = (nrm + s.normals.as_ref().and_then(|n| n.get(v)).copied().unwrap_or_default() * k).normalize_or(nrm);
+                }
                 let (wp, wn) = match skinned {
                     Some(jm) => {
                         let (js, ws) = (p.joints.as_ref().unwrap()[v], p.weights.as_ref().unwrap().get(v).copied().unwrap_or(Vec4::ZERO));

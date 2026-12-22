@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use wundur_render::glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Facts, Material, Mesh, Model, Node, Prim, Skin, TexRef, Texture};
-use wundur_render::pose::{Scene, Trs, pose_with};
+use wundur_render::pose::{Scene, Trs, pose_shaped};
 
 use crate::sheet;
 use crate::clips::Clips;
@@ -338,6 +338,10 @@ pub struct Human {
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     rest: Vec<Rest>,
+    /// How far its eyes are shut as it is posed, which is no part of its settings; and whether
+    /// the shape for that is known for this face.
+    shut: f32,
+    blinks: bool,
     skins: Option<Skins>,
     /// What is inked on it, and whether that has changed since it was painted.
     inks: crate::tattoo::Inks,
@@ -415,6 +419,7 @@ impl Human {
                     weights: Some(verts.iter().map(|v| body.weights[by(v)]).collect()),
                     indices: run.iter().map(|i| i - lo).collect(),
                     material: Some(i),
+                    shapes: vec![],
                 }
             })
             .collect();
@@ -431,7 +436,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], shut: 0.0, blinks: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -1128,6 +1133,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     fn reshape(&mut self) {
         let body = self.body;
+        self.blinks = false;
+        self.model.meshes[0].prims.iter_mut().for_each(|p| p.shapes.clear());
         let used = limited(&self.settings).settings;
         let mut pos = blend(body, &asked(&used));
         crate::handles::push(&mut pos, &used);
@@ -1237,10 +1244,54 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         near.iter().filter(|x| x.1 > 0.0).map(|(v, k)| (*v, k * deep)).collect()
     }
 
+    /// Pose it with its eyes this far shut (0 to 1), until told otherwise. Its resting face, and
+    /// what is written of it, stay as they are.
+    pub fn shut_eyes(&mut self, much: f32) {
+        self.shut = much.clamp(0.0, 1.0);
+        if self.shut > 0.0 {
+            self.learn_blink();
+        }
+    }
+
+    /// Work out the shape its skin and lashes have with the eyes shut, for the face as it is.
+    pub(crate) fn learn_blink(&mut self) {
+        if std::mem::replace(&mut self.blinks, true) {
+            return;
+        }
+        let body = self.body;
+        let part = |k: usize| body.indices[body.parts[k].start..body.parts[k].start + body.parts[k].len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize));
+        let skin = &body.parts[0];
+        let lo = body.indices[skin.start..skin.start + skin.len].iter().min().copied().unwrap_or(0) as usize;
+        let prims = &self.model.meshes[0].prims;
+        let find = |slot: &str| self.worn.iter().position(|p| p.slot() == slot).map(|i| OWN + i);
+        let eyes: Vec<[Vec3; 3]> = match find("eyes").map(|i| &prims[i]) {
+            Some(e) => e.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| e.positions[i as usize])).collect(),
+            None => part(1).map(|t| t.map(|v| self.bare[v])).collect(),
+        };
+        let places: Vec<usize> = (0..prims[0].positions.len()).map(|i| body.verts[lo + i] as usize).collect();
+        let lashes = find("lashes");
+        let Some((face, lash)) = crate::blink::shapes(&prims[0], &places, &part(0).collect::<Vec<_>>(), &eyes, lashes.map(|i| &prims[i])) else { return };
+        let things = self.things();
+        let prims = &mut self.model.meshes[0].prims;
+        // The skin's outline, the first after everything else, goes with it.
+        if let Some(p) = prims.get_mut(things) {
+            p.shapes = vec![face.clone()];
+        }
+        prims[0].shapes = vec![face];
+        if let (Some(i), Some(lash)) = (lashes, lash) {
+            prims[i].shapes = vec![lash];
+        }
+    }
+
+    /// Its model's triangles with these nodes placed by hand, its eyes as far shut as they are.
+    pub(crate) fn posed(&self, set: &[Option<Trs>]) -> Scene {
+        pose_shaped(&self.model, None, set, Some((crate::blink::NAME, self.shut)))
+    }
+
     /// Standing at rest, or `time` seconds into one of `clips`.
     pub fn pose(&self, clip: Option<(&Clips, usize, f32)>) -> Scene {
         let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| c.pose(self, i, t)).unwrap_or_default();
-        pose_with(&self.model, None, &set)
+        self.posed(&set)
     }
 }
 

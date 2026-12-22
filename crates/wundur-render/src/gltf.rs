@@ -59,6 +59,17 @@ pub struct Prim {
     /// Triangles, three indices each (strips and fans unrolled).
     pub indices: Vec<u32>,
     pub material: Option<usize>,
+    /// Other shapes it can take on (morph targets).
+    pub shapes: Vec<Shape>,
+}
+
+/// How far each of a [`Prim`]'s vertices goes in another shape, at full strength, and how much
+/// its normal changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    pub name: String,
+    pub positions: Vec<Vec3>,
+    pub normals: Option<Vec<Vec3>>,
 }
 
 #[derive(Clone)]
@@ -556,6 +567,15 @@ pub fn load(path: &Path) -> Result<Model, String> {
             let joints = read_opt("JOINTS_0", &mut facts).map(|v| v.chunks_exact(4).map(|c| [c[0] as u16, c[1] as u16, c[2] as u16, c[3] as u16]).collect::<Vec<_>>());
             let weights = read_opt("WEIGHTS_0", &mut facts).map(|v| v.chunks_exact(4).map(Vec4::from_slice).collect::<Vec<_>>());
             facts.morph_targets += arr(&p["targets"]).len();
+            let shapes = (arr(&p["targets"]).iter().enumerate())
+                .filter_map(|(k, t)| {
+                    let mut of = |name: &str| t[name].as_u64().map(|i| acc.read(i as usize, &mut facts).chunks_exact(3).map(Vec3::from_slice).collect::<Vec<_>>()).filter(|v| v.len() == positions.len());
+                    let (moved, normals) = (of("POSITION")?, of("NORMAL"));
+                    // glTF names them beside the mesh, by custom.
+                    let name = m["extras"]["targetNames"][k].as_str().map_or_else(|| format!("shape {}", k + 1), str::to_string);
+                    Some(Shape { name, positions: moved, normals })
+                })
+                .collect();
             let n = positions.len() as u32;
             let raw: Vec<u32> = match p["indices"].as_u64() {
                 Some(i) => acc.read(i as usize, &mut facts).iter().map(|&v| v as u32).collect(),
@@ -572,7 +592,7 @@ pub fn load(path: &Path) -> Result<Model, String> {
             if uv0.is_none() && material.and_then(|m| materials[m].base_tex.as_ref()).is_some() {
                 facts.warn(format!("mesh {mi} has a texture but no texture coordinates: it can't show"));
             }
-            prims.push(Prim { positions, normals, uv0, uv1, colors, joints, weights, indices, material });
+            prims.push(Prim { positions, normals, uv0, uv1, colors, joints, weights, indices, material, shapes });
         }
         meshes.push(Mesh { prims });
     }
