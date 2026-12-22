@@ -124,6 +124,10 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   of the left, back and right: each place is where it is seen in one of them, on the outside of
   the hair (`SHELL`). The varied front hangs further back then (`HANG`), and looks the same from
   in front. There are ten more locks, about 4,500 triangles. At 0 it is what it was, exactly.
+- `soft_face` ("Light on the face soft") evens which way the skin of the head faces, over the
+  cheeks, jaw, skull and neck, so that the small dents sliders and handles leave don't catch the
+  light as smudges. The shape stays, and the eyes, nose, lips, chin and ears keep theirs. It is in the
+  exported normals.
 - `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
   clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another
