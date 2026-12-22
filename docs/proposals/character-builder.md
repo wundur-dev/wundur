@@ -259,7 +259,7 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   - A trouser waistband can stand further out than the shirt a close jacket was cut over: what of
     a top or a bottom still lies outside the jacket is pressed in under it
     (`nothing_stands_out_of_a_jacket_at_rest`).
-- Not yet: logos and tattoos. Sleeves hung wide flare when arms go up:
+- Not yet: logos on clothes (tattoos are below). Sleeves hung wide flare when arms go up:
   cloth that falls with gravity needs simulation, which is the game's to do.
 
 ### What they are made of
@@ -308,6 +308,22 @@ What an artist would lay on a face with a brush, each part a slider (`paint_lids
   the place on the body, so it runs over the join at the neck.
 - Nothing is lit from one side: a game adds its own light.
 - `skin_warmth` is the skin's own colour, from pink to golden, painted or not.
+
+### Tattoos
+
+`wundur-human/src/tattoo.rs`; `tattoos` in the file, a list, the later over the earlier.
+
+- One is a `design` (thirteen drawn for Wundur, SVG), `text` in one of four letterings (fonts under
+  the OFL, in `data/tattoos`), or an `image` (PNG, JPEG, SVG). Paper that is light at all four corners
+  of an opaque picture is left out, so a drawing on white works as it is.
+- It is at one of 48 places, moved from there by `right` and `up` in metres over the skin. The skin round
+  its middle is laid flat edge by edge (a discrete exponential map), so it goes round an arm unsmeared.
+  Up is along the bone on limbs. Where both ways round a limb meet, it ends.
+- It is worked out on the usual body and painted into the skin's picture, under the painted-on
+  underclothes and the painted face. So any shape, movement and export has it. The body's half has about
+  0.8 mm a texel: finer lines blur.
+- In the tab it is dragged by a dot; a full repaint takes about 25 ms.
+- Not yet: bands that close round a limb, and the same art as logos on clothes.
 
 ### The skin's picture
 

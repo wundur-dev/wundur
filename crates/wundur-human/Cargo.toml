@@ -12,7 +12,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 wundur-render = { workspace = true }
 flate2 = "1"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Tattoos: drawings, and the outlines of letters.
+resvg = { version = "0.46", default-features = false }
+ttf-parser = "0.25"
 
 [dev-dependencies]
 wundur-render = { workspace = true, features = ["gpu"] }
