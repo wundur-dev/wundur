@@ -159,7 +159,7 @@ impl Texture {
             let src = &levels.last().unwrap().2;
             let mut out = vec![0u8; (nw * nh * 4) as usize];
             let row = |y: u32, out: &mut [u8]| {
-                let line = |y: u32| &src[(y.min(h - 1) * w * 4) as usize..][..(w * 4) as usize].as_chunks::<4>().0[..];
+                let line = |y: u32| src[(y.min(h - 1) * w * 4) as usize..][..(w * 4) as usize].as_chunks::<4>().0;
                 let (a, b) = (line(y * 2), line(y * 2 + 1));
                 for (x, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let (l, r) = (x * 2, (x * 2 + 1).min(w as usize - 1));
