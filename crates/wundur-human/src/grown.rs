@@ -415,6 +415,8 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         let el = round(MIDDLE + d).1;
         // Flat where it leaves the scalp, over the cap from there on.
         let own = beside + (g.top - beside) * smooth(10.0, 55.0, el);
+        // On the very top it lies on the cap, or one sees through under it from in front.
+        let own = own * (1.0 - 0.8 * smooth(52.0, 74.0, el));
         // A sheet's edges lie down on the cap.
         let own = if g.joined && g.low.is_some() { own * smooth(-4.0, 30.0, (az - g.from).min(g.to - az)) } else { own };
         let u = i as f32 / FINE as f32;
@@ -572,11 +574,18 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                 let point = if g.point > 0.0 { 1.0 - smooth(1.0 - g.point, 1.0, t).powf(1.3) * 0.96 } else { 1.0 };
                 let room = if g.tuft > 0.0 { 0.1 * (0.6 + 0.4 * smooth(0.0, 0.3, t)) } else { (sides[0][i].distance(sides[1][i]) * 0.5).clamp(0.03, 0.3) };
                 let w = room * g.wide * own * point;
-                let h = w * g.thick * smooth(0.0, 0.2, t);
+                let h = w * g.thick * smooth(0.0, 0.2, t) * if g.tuft > 0.0 { 1.0 } else { 1.0 - 0.8 * smooth(52.0, 74.0, round(p[i]).1) };
                 for j in 0..a {
                     let x = j as f32 / (a - 1) as f32 * 2.0 - 1.0;
                     m.verts.push(m.at.len());
-                    m.at.push(p[i] + side * x * w + up * (h * (1.0 - x * x) - 0.01 * x * x));
+                    let mut q = p[i] + side * x * w + up * (h * (1.0 - x * x) - 0.01 * x * x);
+                    if g.tuft == 0.0 && (g.low.is_none() || g.crown > 0.0) {
+                        // Its edges come down on the cap, but where it hangs and at a tip that stands off.
+                        let (az, el) = round(q);
+                        let down = if g.low.is_some() { smooth(1.0, 0.7, t) } else { smooth(25.0, 50.0, el) };
+                        q -= (q - MIDDLE).normalize() * (Skull::get().off(q) - cap_off(s, az, el) + 0.015).max(0.0) * down * x * x;
+                    }
+                    m.at.push(q);
                     m.uv.push(on_picture(count(s), k, t, j as f32 / (a - 1) as f32));
                     // Those at its edges come down beside those in its middle.
                     comes.push(if g.tuft > 0.0 { down } else { down - x * span * 0.5 });
