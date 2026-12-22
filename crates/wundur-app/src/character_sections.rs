@@ -42,7 +42,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 
 #[rustfmt::skip]
 pub const SECTIONS: [Section; 19] = [
-    section(Tab::Body, "Build", &["age", "height", "muscle", "weight", "proportions", "bust", "firmness"], false),
+    section(Tab::Body, "Build", &["age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
     section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
@@ -79,7 +79,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 85] = [
+const ALIASES: [(&str, &str); 86] = [
     ("lid_heavy", "eyelids hooded sleepy tired eyes"),
     ("brow_soft", "eyebrows taper fade blunt"),
     ("hair_left", "width volume side wide"),
@@ -99,6 +99,7 @@ const ALIASES: [(&str, &str); 85] = [
     ("proportions", "ideal"),
     ("bust", "breasts chest"),
     ("firmness", "breasts chest sag"),
+    ("neckline_shape", "cleavage chest low cut neckline"),
     ("waist", "belly stomach"),
     ("hips", "pelvis"),
     ("shoulders", "broad"),

@@ -128,6 +128,10 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   cheeks, jaw, skull and neck, so that the small dents sliders and handles leave don't catch the
   light as smudges. The shape stays, and the eyes, nose, lips, chin and ears keep theirs. It is in the
   exported normals.
+- `neckline_shape` ("Shape in a low neckline") gives the chest its shape where a top is cut low;
+  the skin is otherwise smoothed flat there, as cloth would lie. It works only under a top or a
+  whole outfit, goes by how far the bust stands out, and is less in loose clothes. The clothes are
+  fitted first and the skin only goes in behind them, so nothing comes through.
 - `stubble_dots` ("Stubble dotted") draws the shaved side as an artist would: an even tone with a
   clean grainy edge and round dots.
 - `front_variety` ("Front varied") needs `lock_separation` above 0, and turns the front and top of those separate locks into another

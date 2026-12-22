@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 150;
+const COUNT: usize = 151;
 
 #[rustfmt::skip]
 pub const SLIDERS: [Slider; COUNT] = [
@@ -219,6 +219,7 @@ pub const SLIDERS: [Slider; COUNT] = [
     // Added later, kept last: what is laid out by the order of these stays as it was.
     scale("Body shape", "abs", "Ab definition", 0.0, 1.0, 0.0),
     scale("Style", "soft_face", "Light on the face soft", 0.0, 1.0, 0.0),
+    scale("Build", "neckline_shape", "Shape in a low neckline", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -1158,7 +1159,7 @@ mod tests {
         assert_eq!(again, d);
         assert_eq!(again.other["mood"], "calm");
         // Handles, only those moved.
-        assert!(!serde_json::to_string(&d).unwrap().contains("shape"));
+        assert!(!serde_json::to_string(&d).unwrap().contains(r#""shape""#));
         // The picture it is matched to, with its marks.
         let mut matched = d.clone();
         matched.picture = Some(Picture { file: "ref.png".into(), marks: [("chin".to_string(), [10.0, 20.5])].into() });
