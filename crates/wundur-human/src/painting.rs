@@ -738,7 +738,9 @@ fn patches(pattern: u32) -> [Vec<Mask>; 2] {
                     let bent = p * k + Vec3::new(drift(p * k * 2.1, seed + 11), drift(p * k * 2.1, seed + 12), 0.0) * 0.45;
                     // Taller than wide or the other way about: strokes lie aslant.
                     let q = Vec3::new(bent.x + bent.y * 0.5, (bent.y - bent.x * 0.5) * 0.8, bent.z);
-                    much * (0.5 + 0.5 * (drift(q, seed) * 0.8 + drift(q * 2.6, seed + 5) * 0.2)).clamp(0.0, 1.0)
+                    // Not on the chest: its shape is soft shade, which patches would cover.
+                    let chest = smooth(0.2, 0.6, p.z) * smooth(2.6, 3.0, p.y) * smooth(5.25, 4.95, p.y) * smooth(2.0, 1.6, p.x.abs());
+                    (1.0 - chest) * much * (0.5 + 0.5 * (drift(q, seed) * 0.8 + drift(q * 2.6, seed + 5) * 0.2)).clamp(0.0, 1.0)
                 })
                 .map(|m| m.edged(Edge::Always(0.63)))
             })
