@@ -527,6 +527,22 @@ struct Cropped {
     left: Vec<u32>,
 }
 
+/// Where one sees through something worn.
+pub(crate) struct Gaps {
+    near: f32,
+    by: std::collections::HashMap<[i32; 3], Vec<Vec3>>,
+}
+
+impl Gaps {
+    pub(crate) fn at(&self, p: Vec3) -> bool {
+        if self.by.is_empty() {
+            return false;
+        }
+        let [x, y, z] = (p / self.near).floor().as_ivec3().to_array();
+        (0..27).filter_map(|d| self.by.get(&[x + d % 3 - 1, y + d / 3 % 3 - 1, z + d / 9 - 1])).flatten().any(|q| q.distance_squared(p) < self.near * self.near)
+    }
+}
+
 impl Piece {
     pub(crate) fn new(item: &'static Item, color: Option<Color>, sits: Fit) -> Piece {
         Piece::styled(item, color, sits, &Styled::default())
@@ -1076,6 +1092,21 @@ impl Piece {
         fabric::finish(finish, color, (self.slot(), &self.item.id), sheet.as_ref(), painted, self.trims(), self.sewn.as_ref(), relieved)
     }
 
+    /// Whether it has holes or ragged hems.
+    pub(crate) fn is_torn(&self) -> bool {
+        self.finish.is_some_and(|f| fabric::is_torn(&f, self.slot()))
+    }
+
+    /// What isn't covered by it although it lies over it: what is at its holes.
+    pub(crate) fn gaps(&self) -> Gaps {
+        const NEAR: f32 = 0.075;
+        let mut by = std::collections::HashMap::<_, Vec<Vec3>>::new();
+        if let Some((f, g)) = self.finish.as_ref().zip(self.sewn.as_ref()) {
+            fabric::gaps(f, self.slot(), g).into_iter().for_each(|p| by.entry((p / NEAR).floor().as_ivec3().to_array()).or_default().push(p));
+        }
+        Gaps { near: NEAR, by }
+    }
+
     /// Its picture with creases drawn in ink on its collar and down its front.
     pub(crate) fn creased(&self, from: Texture, much: f32) -> Texture {
         let Some(g) = self.sewn.as_ref().filter(|_| much > 0.0 && matches!(self.slot(), "top" | "outer" | "whole")) else { return from };
@@ -1126,6 +1157,7 @@ impl Piece {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),
                 "eyes" | crate::mouth::SLOT => Alpha::Opaque,
+                _ if self.is_torn() => Alpha::Mask(0.5),
                 _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
             },

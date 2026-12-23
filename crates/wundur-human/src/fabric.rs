@@ -24,6 +24,9 @@ const TILE: usize = N / TILES;
 /// A texel in metres.
 const TEXEL: f32 = PICTURE / N as f32;
 
+/// What stains it unless a colour is chosen: mud.
+pub const STAIN: Color = Color([78, 57, 38]);
+
 struct Kind {
     packed: &'static [u8],
     rough: f32,
@@ -213,8 +216,10 @@ fn folds(g: &Garment) -> Option<std::sync::Arc<Folds>> {
 }
 
 /// What is known of a place on a garment: where it is, how far from an edge, how much it fades
-/// and gets grimy with wear, how far it is from the side of the leg, and from a seam.
-type At = [f32; 8];
+/// and gets grimy with wear, how far it is from the side of the leg, and from a seam, how high up
+/// the garment it is (0 to 1), how far from a hem or a sleeve's end (1: from none), whether a
+/// hole may be there, and how much of it is an arm's.
+type At = [f32; 12];
 
 /// A garment laid out on its picture.
 pub(crate) struct Sheet<'a> {
@@ -225,7 +230,7 @@ pub(crate) struct Sheet<'a> {
 
 /// Whether a finish depends on more than where it is on the picture.
 pub(crate) fn placed(f: &Finish, slot: &str) -> bool {
-    f.worn > 0.0 || f.texture > 0.0 || f.pattern == Pattern::Camo || f.pattern == Pattern::TwoTone && slot == "bottom"
+    f.worn > 0.0 || f.texture > 0.0 || f.stain > 0.0 || is_torn(f, slot) || f.pattern == Pattern::Camo || f.pattern == Pattern::TwoTone && slot == "bottom"
 }
 
 /// Each of a garment's corners.
@@ -234,6 +239,8 @@ pub(crate) fn places(g: &Garment, slot: &str) -> Vec<At> {
     let held = |i: usize, name: &str| (0..4).filter(|k| joints[g.bones[i][*k] as usize].name.ends_with(name)).map(|k| g.weights[i][k]).sum::<f32>();
     let n = g.normals();
     let (lo, hi) = g.at.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+    // Where the legs meet: the lowest there is of trousers in the middle.
+    let fork = if g.is_skirt() { g.round } else { g.at.iter().filter(|p| p.x.abs() < 0.02).map(|p| p.y).fold(f32::MAX, f32::min) };
     let places: Vec<At> = (0..g.at.len())
         .map(|i| {
             let (p, n, edge) = (g.at[i], n[i], g.edge[i]);
@@ -251,9 +258,24 @@ pub(crate) fn places(g: &Garment, slot: &str) -> Vec<At> {
                 let elbow = bend("Left", "Arm", "ForeArm") + bend("Right", "Arm", "ForeArm");
                 (0.3 + 0.5 * n.y.max(0.0) + 0.5 * elbow + 0.9 * rim, 0.85 * (-edge / 0.05).exp() + 0.3 * elbow)
             };
+            let up = (p.y - lo) / (hi - lo).max(0.01);
+            // Not the neck, a waist or what an open front ends in.
+            let hem = if slot == "bottom" {
+                if up < 0.6 { edge } else { 1.0 }
+            } else if held(i, "Arm") > 0.3 {
+                edge
+            } else if p.y > g.pit - 0.02 && slot != "shoes" {
+                1.0
+            } else if p.z > 0.0 && p.x.abs() < 0.15 {
+                edge.max(p.y - lo)
+            } else {
+                edge
+            };
+            // Where the legs meet stays whole, and so does what a neck or a waist hangs by.
+            let whole = hem >= 1.0 && edge < 0.03 || matches!(slot, "bottom" | "whole") && (p.y - fork - 0.04).abs() < 0.13 && p.x.abs() < 0.11;
             // What is drawn on it is where it was before it fell.
             let p = g.rest.get(i).copied().unwrap_or(p);
-            [p.x, p.y, p.z, edge, fade, grime, 1.0, g.seam.get(i).copied().unwrap_or(1.0)]
+            [p.x, p.y, p.z, edge, fade, grime, 1.0, g.seam.get(i).copied().unwrap_or(1.0), up, hem, if whole { 0.0 } else { 1.0 }, if slot == "bottom" { 0.0 } else { held(i, "Arm").min(1.0) }]
         })
         .collect();
     g.verts.iter().zip(&g.across).map(|(v, across)| { let mut at = places[v.0]; at[6] = *across; at }).collect()
@@ -279,6 +301,56 @@ fn noise(p: Vec3) -> f32 {
 
 fn cloudy(p: Vec3) -> f32 {
     noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.28 + noise(p * 4.3 + 19.0) * 0.17
+}
+
+/// Whether it has holes or ragged hems. Boots don't.
+pub(crate) fn is_torn(f: &Finish, slot: &str) -> bool {
+    slot != "shoes" && (f.holes > 0.0 || f.ragged > 0.0)
+}
+
+/// How much of something there is at a height (0 to 1), when it is to be low (-1) or high (1).
+fn there(place: f32, up: f32) -> f32 {
+    let far = if place < 0.0 { up } else { 1.0 - up };
+    let t = ((far - 0.15) / 0.6).clamp(0.0, 1.0);
+    1.0 - place.abs() * t * t * (3.0 - 2.0 * t)
+}
+
+/// Where stains and tears are drawn from: elsewhere for each `scatter`.
+fn scattered(f: &Finish, a: &At) -> Vec3 {
+    Vec3::new(a[0], a[1], a[2]) + Vec3::new(3.1, 5.3, 4.7) * f.scatter
+}
+
+/// How far into what is gone a place is, in metres or so: above 0 there is no cloth.
+fn gone(f: &Finish, a: &At) -> f32 {
+    let p = scattered(f, a);
+    let mut into = -1.0f32;
+    if f.ragged > 0.0 && a[9] < 0.2 {
+        // Tongues of cloth between tears that run up from it: along them it hardly changes, or
+        // pieces would be left hanging in the air.
+        let along = Vec3::new(0.75 * a[0].signum(), -0.66, 0.0) * a[11] + Vec3::Y * (1.0 - a[11]);
+        let p = p - along * Vec3::new(a[0], a[1], a[2]).dot(along) * 0.93;
+        let deep = f.ragged * (0.012 + 0.2 * (cloudy(p * 24.0) - 0.3).max(0.0) + 0.018 * noise(p * 130.0));
+        into = into.max(deep - a[9]);
+    }
+    if f.holes > 0.0 && a[10] > 0.0 {
+        let size = 0.085 * 2f32.powf(f.hole_size * 1.3);
+        let much = f.holes * there(f.hole_place, a[8]);
+        // Wider than high, as cloth gives way across.
+        let q = p * Vec3::new(1.0, 1.6, 1.0) / size;
+        let high = noise(q) * 0.6 + noise(q * 2.1 + 7.0) * 0.28 + noise(q * 7.0 + 19.0) * 0.12;
+        into = into.max((high - 0.9 + 0.36 * much) * size * 0.55 - (1.0 - a[10]) - if much > 0.0 { 0.0 } else { 1.0 });
+    }
+    into
+}
+
+/// The places of a garment that are at or near what is torn away: what is under them is seen.
+pub(crate) fn gaps(f: &Finish, slot: &str, g: &Garment) -> Vec<Vec3> {
+    if !is_torn(f, slot) {
+        return vec![];
+    }
+    let mut at: Vec<Vec3> = places(g, slot).iter().zip(&g.verts).filter(|(a, _)| gone(f, a) > -0.02).map(|(_, v)| g.at[v.0]).collect();
+    at.dedup();
+    at
 }
 
 fn mix(a: Vec3, b: Vec3, k: f32) -> Vec3 {
@@ -410,6 +482,9 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
             Pattern::TwoTone => mix(first, other, at.map_or(0.0, |a| ((0.026 * size - a[6]) / TEXEL + 0.5).clamp(0.0, 1.0))),
         }
     };
+    let torn = is_torn(f, slot);
+    // Leather and a coated shell tear clean; the rest frays.
+    let (frays, frays_pale) = match f.material { Fabric::Leather => (0.0, 0.35), Fabric::Shell => (0.25, 0.3), Fabric::Denim => (1.0, 0.95), _ => (0.8, 0.5) };
     let dyed = |x: usize, y: usize, at: Option<&At>| -> ([u8; 4], [u8; 4]) {
         let t = tile[y % TILE * TILE + x % TILE];
         let mut c = print(x, y, at);
@@ -452,11 +527,50 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
                 rough += (0.35 - rough) * m.metal;
             }
         }
+        if let Some(a) = at.filter(|_| f.stain > 0.0) {
+            let p = scattered(f, a) + 11.0;
+            let size = 0.11 * 2f32.powf(f.stain_size * 1.6);
+            let much = f.stain * there(f.stain_place, a[8]);
+            let high = cloudy(p / size) + 0.05 * (noise(p * 160.0) - 0.5);
+            let least = 0.8 - 0.62 * much;
+            let soak = |by: f32| ((high - least + by) / 0.07).clamp(0.0, 1.0);
+            let pool = soak(0.0);
+            // Drops round it, the fewer the further off.
+            let drops = ((noise(p * 105.0) * 0.65 + noise(p * 47.0 + 5.0) * 0.35 - 0.7) / 0.04).clamp(0.0, 1.0) * soak(0.09);
+            let on = if much > 0.0 { pool.max(drops) } else { 0.0 };
+            if on > 0.0 {
+                let wet = f.stain_wet;
+                // Darkest at its rim where it dried, and thinner in the middle.
+                let rim = pool * (1.0 - soak(-0.07)) * (1.0 - wet);
+                let thin = 0.93 + 0.05 * wet + 0.07 * rim - 0.2 * (1.0 - wet) * noise(p * 31.0);
+                let of = vec(f.stain_color.unwrap_or(STAIN)) * (1.0 + t[0] * shows * 0.8) * (1.0 - 0.22 * rim) * (1.0 - 0.2 * wet);
+                c = mix(c, of * (0.6 + 0.4 * first_grey_of(c) / 255.0), on * thin);
+                rough += (0.97 - 0.72 * wet - rough) * on;
+            }
+        }
+        let mut whole = 255;
+        if let Some(a) = at.filter(|_| torn) {
+            let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
+            // What closes it, its waistband and its collar hold.
+            let held = if slot == "bottom" { v > TRIMS - 0.03 } else { v > HOOD - 0.015 || v > STRIPS - 0.01 && (0.88..1.12).contains(&u) };
+            let into = if held { gone(&Finish { holes: 0.0, ..*f }, a) } else { gone(f, a) };
+            // Loose threads reach in from the edge, a few of them right across.
+            let p = Vec3::new(a[0], a[1], a[2]);
+            let row = (a[1] / 0.0046).round();
+            let long = hash(row as i32, (a[0] * 14.0).floor() as i32, 3);
+            let threads = bar(a[1] + 0.0012 * (noise(p * 70.0) - 0.5), 0.0046, 0.0005) * if long > 0.86 { 0.03 } else { 0.007 * long };
+            if into > frays * threads {
+                whole = 0;
+            }
+            // Worn thin and pale up to it.
+            let pale = ((into + 0.0028) / 0.0028).clamp(0.0, 1.0) * frays_pale;
+            c = mix(c, mix(c, Vec3::new(214.0, 210.0, 200.0), 0.75), pale * (0.4 + 0.6 * noise(p * 600.0)));
+        }
         // Less shine when painted, but leather is still leather.
         let dull = painted * 0.45;
         let rough = rough * (1.0 - dull) + 0.95 * dull;
         let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-        ([byte(c.x), byte(c.y), byte(c.z), 255], [255, byte(rough * 255.0), 0, 255])
+        ([byte(c.x), byte(c.y), byte(c.z), whole], [255, byte(rough * 255.0), 0, 255])
     };
 
     let (mut px, mut touch) = (vec![0u8; N * N * 4], vec![0u8; N * N * 4]);
@@ -528,6 +642,10 @@ pub(crate) fn crease(px: &mut [u8], sheet: &Sheet, trims: Trims, much: f32) {
     });
 }
 
+fn first_grey_of(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.3, 0.59, 0.11)).min(255.0)
+}
+
 fn first_grey(c: Color) -> f32 {
     let [r, g, b] = c.0.map(|c| c as f32);
     0.3 * r + 0.59 * g + 0.11 * b
@@ -542,7 +660,7 @@ pub(crate) fn is_sewn(f: &Finish, t: Trims) -> bool {
 /// nothing else shows there from afar, 0 where there is nothing.
 fn lay(s: &Sheet, from: usize, many: usize) -> Vec<(u8, At)> {
     const OVER: f32 = 4.0;
-    let mut out = vec![(0, [0.0; 8]); N * many];
+    let mut out = vec![(0, [0.0; 12]); N * many];
     for t in s.indices.as_chunks::<3>().0 {
         let t = t.map(|i| i as usize);
         let p = t.map(|i| s.uv[i] * N as f32);
@@ -611,6 +729,35 @@ mod tests {
             let mean = t.iter().map(|t| t[0]).sum::<f32>() / t.len() as f32;
             assert!(mean.abs() < 0.03, "{name} would change the colour chosen: {mean}");
         }
+    }
+
+    #[test]
+    fn stains_and_tears_grow_and_what_is_under_a_hole_is_drawn() {
+        let of = |f: Finish| {
+            let mut wear = Wear::default().with("top", "base_top").with("bottom", "base_bottom");
+            ["top", "bottom"].iter().for_each(|s| wear.refinish(s, f));
+            let mut h = Human::new(Settings::default());
+            h.dress(&wear);
+            h.paint();
+            let m = &h.model.materials[h.model.materials.len() - 3];
+            let px = h.model.images[m.base_tex.as_ref().unwrap().image.unwrap()].as_ref().unwrap().levels[2].2.clone();
+            (px, m.alpha, h.model.meshes[0].prims[0].indices.len(), h.under())
+        };
+        let gone = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|p| p[3] < 128).count();
+        let sum = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| p[0] as u64).sum::<u64>();
+        let whole = of(Finish::default());
+        let [some, much] = [0.3, 0.9].map(|stain| of(Finish { stain, ..Default::default() }));
+        assert!(sum(&whole.0) > sum(&some.0) && sum(&some.0) > sum(&much.0));
+        assert!(gone(&much.0) == 0 && much.1 == wundur_render::gltf::Alpha::Opaque && much.2 == whole.2);
+        let [some, much] = [0.3, 0.9].map(|holes| of(Finish { holes, ..Default::default() }));
+        assert!(gone(&some.0) > 0 && gone(&much.0) > gone(&some.0) * 2);
+        assert!(much.1 == wundur_render::gltf::Alpha::Mask(0.5) && much.2 > whole.2);
+        // Nobody is undressed by a hole.
+        assert!(much.3.iter().all(Option::is_some));
+        let [some, much] = [0.3, 0.9].map(|ragged| of(Finish { ragged, ..Default::default() }));
+        assert!(gone(&some.0) > 0 && gone(&much.0) > gone(&some.0) * 2);
+        let other = of(Finish { holes: 0.9, scatter: 0.5, ..Default::default() });
+        assert!(other.0 != of(Finish { holes: 0.9, ..Default::default() }).0);
     }
 
     #[test]
