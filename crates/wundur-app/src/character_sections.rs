@@ -50,10 +50,10 @@ pub const SECTIONS: [Section; 32] = [
     section(Tab::Body, "Tail", &["tail_long", "tail_thick", "tail_taper", "tail_lift", "tail_curl", "tail_side", "tail_fur", "tail_tuft", "tail_spade", "tail_spikes", "tail_stripes", "tail_color", "tail_hue", "tail_vivid", "tail_light", "tail_swing"], true),
     section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
     section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
-    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
+    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "lid_uneven", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
     section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_soft", "brow_taper", "brow_hairs", "brow_angle", "brow_height", "brow_ridge"], true),
     section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_height", "nose_tip", "nose_tip_width", "nose_bridge", "nose_bridge_width", "nostrils", "nose_forward", "nose_hump"], true),
-    section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
+    section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "mouth_crooked", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out", "ear_large", "ear_broad", "ear_point", "ear_long", "ear_back", "ear_side", "ear_lobe"], true),
     section(Tab::Face, "Horns", &["horn_long", "horn_middle", "horn_thick", "horn_curl", "horn_side", "horn_rise", "horn_place", "horn_apart", "horn_ridges", "horn_blunt", "horn_light", "horn_hue", "horn_vivid", "horn_tip"], true),
@@ -71,9 +71,9 @@ pub const SECTIONS: [Section; 32] = [
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
-    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face", "toon_flat", "toon_light", "toon_cloth", "toon_stubble", "toon_lashes"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face", "toon_flat", "toon_light", "toon_cloth", "toon_stubble", "toon_lashes", "toon_lid", "toon_lines"], false),
     section(Tab::Style, "Stylized shapes", &["stylized", "toon_head", "toon_eyes", "toon_nose", "toon_jaw", "toon_neck", "toon_hands", "toon_figure", "toon_legs", "toon_smooth"], false),
-    section(Tab::Style, "Cartoon shapes", &["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_iris", "toon_brows", "toon_hair", "toon_build", "toon_shoulders", "toon_taper", "toon_posture"], false),
+    section(Tab::Style, "Cartoon shapes", &["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_iris", "toon_brows", "toon_hair", "toon_build", "toon_shoulders", "toon_taper", "toon_posture", "toon_proportions", "toon_likeness"], false),
 ];
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
@@ -101,7 +101,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 220] = [
+const ALIASES: [(&str, &str); 226] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -319,6 +319,12 @@ const ALIASES: [(&str, &str); 220] = [
     ("toon_flat", "cartoon cel plain colour"),
     ("toon_cloth", "cartoon plain fabric wrinkles texture"),
     ("toon_stubble", "cartoon beard shadow"),
+    ("lid_uneven", "eyelids lazy droopy eye asymmetry one side"),
+    ("mouth_crooked", "smirk lopsided asymmetry one side"),
+    ("toon_proportions", "cartoon big head hands feet chibi heads tall"),
+    ("toon_likeness", "cartoon caricature exaggerate features"),
+    ("toon_lines", "cartoon wrinkles old"),
+    ("toon_lid", "cartoon eyeliner lash line man"),
     ("toon_posture", "cartoon hunch slouch stoop zombie"),
     ("toon_light", "cartoon cel flat unlit shading"),
     ("soft_face", "smudge shadow smooth shading jaw dents light even"),

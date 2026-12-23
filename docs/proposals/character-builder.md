@@ -187,6 +187,7 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
   upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
   one across from it. In a game they show under any light, and move with the eye.
+- `lid_uneven` and `mouth_crooked` (Face proportions) lower one upper lid or one corner of the mouth.
 - `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
   edges of an open front. They begin in the line `ink` draws there.
 - `stylized` (Style, "Stylized shapes", 2026-12-23, `src/toon.rs`) gives any character the proportions
@@ -201,13 +202,21 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   - Shape: `toon_face` (short below the eyes), `toon_corner` (a round face, or a square jaw), `toon_plain`
     (a nose without wings and nostrils, plain lips), `toon_mouth`, `toon_round` (tall, open eyes),
     `toon_iris` (small in the white, or larger still), `toon_build` (lanky or chunky), `toon_shoulders`,
-    `toon_taper` (limbs), `toon_posture` (a stoop becomes a hunch; nothing for one who stands straight).
+    `toon_taper` (limbs), `toon_posture` (a stoop becomes a hunch; nothing for one who stands straight),
+    `toon_proportions` (head, hands and feet larger still on shorter legs, to read from far off) and
+    `toon_likeness` (a caricature: what the face and build sliders say of someone, exaggerated, so
+    people stay different under one style).
   - Drawing: `toon_flat` (one skin colour; hollow cheeks and tired eyes are then drawn on it),
     `toon_light` (lit evenly: part of each colour shines by itself, in exported files too),
     `toon_cloth` (no grain, no small folds), `toon_stubble` (one patch), `toon_lashes` (a thick line
-    on the upper lid), `toon_brows`, `toon_hair` (fewer and bigger locks, for hair that is grown).
+    on the upper lid, plain on a man), `toon_lid` (that plain line, on anyone), `toon_lines` (age in a
+    few bold lines, as many as age and `wrinkles` say), `toon_brows`, `toon_hair` (fewer and bigger locks, for hair that is grown).
   - However narrow a jaw is, a cartoon's stays wide enough for its teeth; tusks and fangs lean out
     over the lips; the outline leaves the eyes' sockets alone, where it showed as ticks.
+  - A style leaves what someone is: heavy lids aren't opened, brows that hang aren't lifted, small and
+    clouded eyes stay so, and mouths that turn down do.
+  - Big hair that hangs is one closed sheet with its locks modelled in it. Loose locks showed gaps.
+    Exports keep grown hair whole and take their triangles from the body and clothes.
   - The styles are two: Animated film (soft, round, large eyes) and Saturday cartoon (flat colour,
     bold lines, square, small irises). "Cartoon", which they replace, still names the first.
   - Dots for eyes and mittens for hands would need another mesh.

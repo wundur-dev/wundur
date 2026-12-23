@@ -34,7 +34,9 @@ impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
         // A cartoon's go on top of how they are, whatever that is.
         let toon = s.of("toon_brows");
-        Shape { lift: s.of("brow_lift") + 0.6 * toon, apart: s.of("brow_apart"), thick: s.of("brow_thick") + 0.7 * toon, long: s.of("brow_long"), inner: s.of("brow_inner") + 0.1 * toon, outer: s.of("brow_outer"), arch: s.of("brow_arch") + 0.4 * toon, soft: s.of("brow_soft"), taper: s.of("brow_taper"), hairs: s.of("brow_hairs"), off: 0.018 * toon }
+        // Lifted, but for those that hang.
+        let up = 0.6 * toon * (1.0 - s.of("lid_heavy").max(-s.of("brow_lift")).clamp(0.0, 1.0));
+        Shape { lift: s.of("brow_lift") + up, apart: s.of("brow_apart"), thick: s.of("brow_thick") + 0.7 * toon, long: s.of("brow_long"), inner: s.of("brow_inner") + 0.1 * toon, outer: s.of("brow_outer"), arch: s.of("brow_arch") + 0.4 * toon, soft: s.of("brow_soft"), taper: s.of("brow_taper"), hairs: s.of("brow_hairs"), off: 0.018 * toon }
     }
 }
 

@@ -18,7 +18,7 @@ const TOGETHER: [(&str, f32); 9] = [
 ];
 
 /// Those a cartoon has beyond that, each by its own slider alone.
-const APART: [&str; 8] = ["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_build", "toon_taper", "toon_shoulders"];
+const APART: [&str; 9] = ["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_build", "toon_taper", "toon_shoulders", "toon_proportions"];
 
 /// Whether the face or body is a cartoon's, past what `stylized` alone makes of it.
 pub(crate) fn reshaped(s: &Settings) -> bool {
@@ -154,11 +154,17 @@ fn carried(of: &Parts, pos: &[Vec3], moved: HashMap<usize, Vec3>, eyes: &[(Vec3,
 /// Shape the blended mesh (decimetres), before it is stood upright.
 pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
     let [head, eyes, nose, jaw, neck, hands, figure, legs, soft] = TOGETHER.map(|t| much(s, t.0));
-    let [face, corner, plain, mouth, round, build, taper, shoulders] = APART.map(|id| s.of(id));
-    if [head, eyes, nose, jaw, neck, hands, figure, legs, soft, face, corner, plain, mouth, round, build, taper, shoulders].iter().all(|v| *v == 0.0) {
+    let [face, corner, plain, mouth, round, build, taper, shoulders, more] = APART.map(|id| s.of(id));
+    if [head, eyes, nose, jaw, neck, hands, figure, legs, soft, face, corner, plain, mouth, round, build, taper, shoulders, more, s.of("mouth_crooked")].iter().all(|v| *v == 0.0) {
         return;
     }
     let (body, of) = (Body::get(), Parts::get());
+    // Heavy lids aren't opened, and what someone's figure is, a caricature has more of.
+    let likeness = s.of("toon_likeness");
+    let round = if round > 0.0 { round * (1.0 - s.of("lid_heavy").max(0.0)) } else { round };
+    let build = build + likeness * ((s.of("weight") - 0.5) * 1.1 + (s.of("muscle") - 0.5) * 0.3);
+    let build = build.clamp(-1.3, 1.3);
+    let (head, hands, legs) = (head + 2.0 * more, hands + 1.8 * more, legs - 2.2 * more);
     let joint = |pos: &[Vec3], name: &str| { let j = &body.joints[body.joint(&format!("mixamorig:{name}")).expect("a joint")]; j.head.iter().map(|v| pos[*v]).sum::<Vec3>() / j.head.len() as f32 };
     let on = |pos: &[Vec3], id: &str| { let [l, r] = handles::places()[handles::find(id).unwrap()]; (pos[l] + pos[r]) * 0.5 };
 
@@ -231,7 +237,7 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
         let t = |p: Vec3| (eye - p.y) / (eye - chin);
         let wide = |pos: &[Vec3], at: f32| pos.iter().zip(&of.head).filter(|(p, h)| **h > 0.9 && p.z > deep + 0.25 && (t(**p) - at).abs() < 0.06).map(|(p, _)| p.x.abs()).fold(0.0, f32::max);
         let cheek = wide(pos, 0.3);
-        let more = [(0.62, 0.76), (0.8, 0.58), (0.95, 0.38)].iter().map(|(at, least)| cheek * least / wide(pos, *at).max(0.05) - 1.0).fold(0.0, f32::max).min(0.6) * held;
+        let more = [(0.62, 0.76), (0.8, 0.58), (0.95, 0.38)].iter().map(|(at, least)| cheek * least / wide(pos, *at).max(0.05) - 1.0).fold(0.0, f32::max).min(1.1) * held;
         if more > 0.0 {
             for (v, p) in pos.iter_mut().enumerate().filter(|x| of.head[x.0] > 0.0) {
                 p.x *= 1.0 + more * smooth(0.3, 0.9, t(*p)) * smooth(-0.1, 0.5, p.z - deep) * of.head[v];
@@ -277,7 +283,7 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
     }
 
     // The mouth smaller, its lips thinner and its corners up a little.
-    if mouth != 0.0 {
+    if mouth != 0.0 || plain != 0.0 {
         let line = on(pos, "mouth_line");
         let wide = pos[handles::places()[handles::find("mouth_corner").unwrap()][0]].x.abs();
         let (over, under) = (on(pos, "nose_base").y - line.y, line.y - on(pos, "chin").y);
@@ -286,7 +292,18 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
             let w = smooth(3.6 * wide, 1.0 * wide, p.x.abs()) * smooth(1.0, 0.45, if up > 0.0 { up / over } else { -up / under }) * smooth(line.z - 0.75, line.z - 0.35, p.z);
             let corners = smooth(0.35 * wide, wide, p.x.abs());
             p.x *= 1.0 - 0.34 * mouth * w;
-            p.y += (corners * 0.15 * wide * mouth.abs() - up * 0.24 * mouth) * w;
+            p.y += (corners * (0.15 + 0.15 * plain) * wide * mouth.abs().max(0.6 * plain) * (1.0 + s.of("mouth_corners").min(0.0)) - up * 0.24 * mouth) * w;
+        }
+    }
+
+    // One corner of it lower, and the other a little higher.
+    let crooked = s.of("mouth_crooked") * (1.0 + 0.6 * likeness);
+    if crooked != 0.0 {
+        let line = on(pos, "mouth_line");
+        let wide = pos[handles::places()[handles::find("mouth_corner").unwrap()][0]].x.abs();
+        for (p, _) in pos.iter_mut().zip(&of.head).filter(|x| *x.1 > 0.5) {
+            let w = smooth(3.2 * wide, 1.0 * wide, p.x.abs()) * smooth(0.55, 0.1, (p.y - line.y).abs()) * smooth(line.z - 0.75, line.z - 0.35, p.z);
+            p.y -= crooked * 0.3 * wide * (p.x / wide).clamp(-1.0, 1.0) * w;
         }
     }
 
@@ -459,7 +476,7 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
         for (v, p) in pos.iter_mut().enumerate() {
             let arm = 1.0 - of.trunk[v];
             let trunk = (p.x.abs() / at.x).min(1.0) * smooth(low - 0.6, at.y - 0.3, p.y) * (1.0 - of.head[v] - of.neck[v]).max(0.0);
-            p.x += p.x.signum() * 0.3 * at.x * shoulders * (arm + (1.0 - arm) * trunk);
+            p.x += p.x.signum() * 0.4 * at.x * shoulders * (arm + (1.0 - arm) * trunk);
         }
     }
 
@@ -475,9 +492,9 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
                 let on = a + (b - a) * if bone.limb == Limb::Trunk { t } else { t.clamp(-0.3, 1.2) };
                 let along = |half: f32| half + t.clamp(0.0, 1.0);
                 let by = match bone.limb {
-                    Limb::Arm(half) => build * if build > 0.0 { 0.42 } else { 0.24 } + taper * (0.1 - 0.42 * smooth(0.2, 2.0, along(half))),
-                    Limb::Leg(half) => build * if build > 0.0 { 0.3 } else { 0.2 } + taper * (0.08 - 0.38 * smooth(0.2, 2.0, along(half))),
-                    Limb::Trunk => build * if build > 0.0 { 0.3 } else { 0.17 },
+                    Limb::Arm(half) => build * if build > 0.0 { 0.55 } else { 0.32 } + taper * (0.16 - 0.55 * smooth(0.2, 2.0, along(half))),
+                    Limb::Leg(half) => build * if build > 0.0 { 0.42 } else { 0.28 } + taper * (0.14 - 0.5 * smooth(0.2, 2.0, along(half))),
+                    Limb::Trunk => build * if build > 0.0 { 0.45 } else { 0.24 },
                 };
                 to += (*p - on) * by * *w;
                 all += w;
@@ -493,7 +510,7 @@ pub(crate) fn shape(pos: &mut [Vec3], s: &Settings) {
     }
 
     // The legs longer or shorter, from the hips down.
-    let legs = legs - 0.9 * build;
+    let legs = legs - 1.1 * build;
     if legs != 0.0 {
         let top = (joint(pos, "LeftUpLeg").y + joint(pos, "RightUpLeg").y) * 0.5;
         // Hands hang beside them, and are no longer.

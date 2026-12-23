@@ -473,7 +473,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris") + s.of("toon_iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
     }
 }
 
@@ -854,6 +854,129 @@ impl Piece {
         let (a, b) = (self.stands_off(&both), other.stands_off(&both));
         // Never each over the other.
         a > b || (a == b && self.slot() < other.slot())
+    }
+
+    /// Whether it is hair that hangs in one sheet.
+    pub(crate) fn is_sheet(&self) -> bool {
+        self.barber.grown.as_ref().is_some_and(crate::grown::Style::is_sheet)
+    }
+
+    /// Long hair in one sheet, laid over what is worn (`over`) and the skin: before the chest or
+    /// behind the back, no part of it in them.
+    pub(crate) fn drape_over(&self, over: &[&Prim], skin: (f32, &Under), prim: &mut Prim) {
+        /// How fine, and how fast it may come in again beside or over what it lies on.
+        const CELL: f32 = 0.01;
+        const STEEP: f32 = 1.3;
+        const WIDE: usize = 41;
+        let Some(stands) = self.barber.grown.as_ref().and_then(|s| crate::grown::stands(s, &self.first, &self.barber.comes)) else { return };
+        let low = prim.positions.iter().map(|p| p.y).fold(f32::MAX, f32::min) - 0.03;
+        let high = ((prim.positions.iter().map(|p| p.y).fold(f32::MIN, f32::max) - low) / CELL) as usize + 2;
+        let from = Vec2::new(-(WIDE as f32 - 1.0) * 0.5 * CELL, low);
+        // How far forward and how far back what is there reaches: the trunk, not the head or arms.
+        let mut reach = [1.0f32, -1.0].map(|way| (way, vec![f32::MIN; WIDE * high]));
+        let body = Body::get();
+        let not: Vec<bool> = body.joints.iter().map(|j| ["Head", "Arm", "Hand"].iter().any(|n| j.name.contains(n))).collect();
+        for p in over {
+            let (joints, weights) = (p.joints.as_ref().unwrap(), p.weights.as_ref().unwrap());
+            let aside = |v: usize| joints[v].iter().zip(weights[v].to_array()).filter(|x| not.get(*x.0 as usize) == Some(&true)).map(|x| x.1).sum::<f32>() > 0.6;
+            for t in p.indices.as_chunks::<3>().0 {
+                let t = t.map(|i| i as usize);
+                if t.iter().any(|v| aside(*v)) {
+                    continue;
+                }
+                let at = t.map(|v| p.positions[v]);
+                let q = at.map(|p| (p.truncate() - from) / CELL);
+                let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+                let (lo, hi) = (q[0].min(q[1]).min(q[2]).floor().max(Vec2::ZERO), q[0].max(q[1]).max(q[2]).ceil().min(Vec2::new(WIDE as f32 - 1.0, high as f32 - 1.0)));
+                if area.abs() < 1e-9 || lo.x > hi.x || lo.y > hi.y {
+                    continue;
+                }
+                for y in lo.y as usize..=hi.y as usize {
+                    for x in lo.x as usize..=hi.x as usize {
+                        let c = Vec2::new(x as f32, y as f32);
+                        let k = [0, 1, 2].map(|k| (q[(k + 1) % 3] - c).perp_dot(q[(k + 2) % 3] - c) / area);
+                        if k.iter().all(|v| *v >= -0.05) {
+                            let z = (0..3).map(|i| at[i].z * k[i]).sum::<f32>();
+                            reach.iter_mut().for_each(|(way, all)| all[y * WIDE + x] = all[y * WIDE + x].max(z * *way));
+                        }
+                    }
+                }
+            }
+        }
+        for (_, all) in &mut reach {
+            for _ in 0..2 {
+                for y in 0..high {
+                    for x in 0..WIDE {
+                        let near = [(x > 0).then(|| y * WIDE + x - 1), (y > 0).then(|| (y - 1) * WIDE + x)];
+                        all[y * WIDE + x] = near.into_iter().flatten().map(|i| all[i] - STEEP * CELL).fold(all[y * WIDE + x], f32::max);
+                    }
+                }
+                for y in (0..high).rev() {
+                    for x in (0..WIDE).rev() {
+                        let near = [(x + 1 < WIDE).then(|| y * WIDE + x + 1), (y + 1 < high).then(|| (y + 1) * WIDE + x)];
+                        all[y * WIDE + x] = near.into_iter().flatten().map(|i| all[i] - STEEP * CELL).fold(all[y * WIDE + x], f32::max);
+                    }
+                }
+            }
+        }
+        let mut moved = false;
+        // Outside the ears, the jaw and the neck, which a cartoon may have wider than its head: how
+        // far those reach each way round, by height.
+        const ROUND: usize = 72;
+        let (middle, skin) = skin;
+        let floor = skin.at.iter().map(|p| p.0.y).fold(f32::MAX, f32::min);
+        let tall = (skin.at.iter().map(|p| p.0.y).fold(floor, f32::max) - floor) / CELL;
+        let tall = tall as usize + 2;
+        let cell = |p: Vec3| ((p.x.atan2(p.z - middle) / std::f32::consts::TAU + 0.5) * ROUND as f32, (p.y - floor) / CELL);
+        let mut wide = vec![0f32; ROUND * tall];
+        for (p, _) in &skin.at {
+            let (a, y) = cell(*p);
+            let at = &mut wide[y as usize * ROUND + a as usize % ROUND];
+            *at = at.max(p.x.hypot(p.z - middle));
+        }
+        // Eased, so that hair comes over an ear and not round it.
+        for _ in 0..4 {
+            let was = wide.clone();
+            for (i, w) in wide.iter_mut().enumerate() {
+                let (y, a) = (i / ROUND, i % ROUND);
+                let near = [Some(y * ROUND + (a + 1) % ROUND), Some(y * ROUND + (a + ROUND - 1) % ROUND), (y > 0).then(|| i - ROUND), (y + 1 < tall).then(|| i + ROUND)];
+                *w = near.into_iter().flatten().map(|j| was[j] - 0.004).fold(*w, f32::max);
+            }
+        }
+        for (p, v) in prim.positions.iter_mut().zip(&self.verts) {
+            let low = crate::hairdo::smooth(-0.3, 0.2, crate::hairdo::MIDDLE.y - self.first[*v].y);
+            let (a, y) = cell(*p);
+            if low <= 0.0 || y < 0.0 || y as usize >= tall {
+                continue;
+            }
+            let far = p.x.hypot(p.z - middle);
+            let by = (wide[y as usize * ROUND + a as usize % ROUND] + 0.007 + stands[*v] * 0.05 - far) * low;
+            if by > 0.0 && far > 1e-3 {
+                (p.x, p.z) = (p.x * (1.0 + by / far), middle + (p.z - middle) * (1.0 + by / far));
+                moved = true;
+            }
+        }
+        for (p, v) in prim.positions.iter_mut().zip(&self.verts) {
+            // What is still on the head stays on it.
+            let hangs = crate::hairdo::smooth(0.55, 1.1, crate::hairdo::MIDDLE.y - self.first[*v].y);
+            let (way, all) = &reach[usize::from(self.barber.comes[*v].abs() > crate::grown::BEHIND)];
+            let q = ((p.truncate() - from) / CELL).clamp(Vec2::ZERO, Vec2::new(WIDE as f32 - 1.01, high as f32 - 1.01));
+            let i = q.y as usize * WIDE + q.x as usize;
+            let to = [all[i], all[i + 1], all[i + WIDE], all[i + WIDE + 1]].into_iter().fold(f32::MIN, f32::max) + 0.007 + stands[*v] * 0.1;
+            let by = (to - p.z * way).max(0.0) * hangs;
+            if by > 0.0 && by < 0.4 {
+                p.z += by * way;
+                moved = true;
+            }
+        }
+        if moved {
+            let mut out = vec![Vec3::ZERO; self.first.len()];
+            for t in self.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| prim.positions[i as usize]);
+                t.iter().for_each(|i| out[self.verts[*i as usize]] += (b - a).cross(c - a));
+            }
+            prim.normals = Some(self.verts.iter().map(|v| out[*v].normalize_or(Vec3::Y)).collect());
+        }
     }
 
     /// Its triangles but those under another of `all`.
@@ -1305,7 +1428,7 @@ impl Piece {
 
     /// How large the iris is on its eye's square of the picture.
     pub(crate) fn iris(&self) -> f32 {
-        IRIS * if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { (1.0 + 0.4 * self.styled.iris).max(0.42) }
+        IRIS * if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { (1.0 + 0.4 * self.styled.iris).max(0.34) }
     }
 
     /// The eyes' picture, the iris in the colour chosen.
@@ -1986,9 +2109,9 @@ mod tests {
                 let (lowest, highest, wide) = match i.slot.as_str() {
                     // From the crown down to the hips at most.
                     "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.17, 0.46),
-                    "top" => (top * 0.33, top * 0.92, 1.0),
+                    "top" => (top * 0.3, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
-                    "outer" => (top * 0.33, top * 0.95, 1.0),
+                    "outer" => (top * 0.3, top * 0.95, 1.0),
                     // The longest dress, on a very tall man.
                     "whole" => (-0.025, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),

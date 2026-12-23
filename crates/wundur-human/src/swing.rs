@@ -296,6 +296,9 @@ impl Human {
         let find = |n: &str| self.joint(&format!("mixamorig:{n}")).expect("a joint of the body");
         let (head, neck, chest) = (find("Head"), find("Neck"), find("Spine2"));
         let loose = 1.7f32.powf(self.settings().of("cut_swing"));
+        // In one sheet it bends at the nape as far as the neck does, and lies along the back: held
+        // straighter there, what is lower would stand up again.
+        let sheet = self.settings().of("toon_hair") > 0.5;
         let n = worlds.len();
         let loops = n > 16 && worlds[0].iter().zip(&worlds[n - 1]).all(|(a, b)| a.0.distance(b.0) < 0.03);
         // It has swung for a while when a clip that goes round begins; else it hung still.
@@ -350,6 +353,16 @@ impl Human {
                     if d.length() < least {
                         p += d.normalize_or(h * Vec3::Z) * (least - d.length());
                     }
+                    // A sheet stays behind the neck: pushed out to its sides, it would part there.
+                    if sheet && matches!(i / LONG, 2 | 3) {
+                        let (a, l) = (rest[neck].at, rest[head].at - rest[neck].at);
+                        let off = b.end - a - l * ((b.end - a).dot(l) / l.length_squared()).clamp(-0.5, 1.0);
+                        let back = turned(neck) * Vec3::new(0.0, off.y, off.z).normalize_or(Vec3::NEG_Z);
+                        let short = off.with_x(0.0).length().min(0.1) - (p - line.0 - line.1 * t).dot(back);
+                        if short > 0.0 {
+                            p += back * short;
+                        }
+                    }
                     // Before the chest or behind the back, as it rests, but for a little.
                     let q = on_chest(p);
                     let side = (b.end.z - rest[neck].at.z).signum();
@@ -360,7 +373,7 @@ impl Human {
                 }
                 // It bends only so far from how it lies on the head, or its locks would turn inside out.
                 let (lies, now_to) = ((h * way) / long, (p - from).normalize_or(aim / long));
-                let (bent, most) = (lies.angle_between(now_to), [0.6, 0.85, 1.05][k] * loose.sqrt());
+                let (bent, most) = (lies.angle_between(now_to), (if sheet { [1.25, 1.4, 1.5] } else { [0.6, 0.85, 1.05] })[k] * loose.sqrt());
                 let to_way = if bent > most { Quat::from_axis_angle(lies.cross(now_to).normalize_or(Vec3::X), most) * lies } else { now_to };
                 // Nor does it snap over from one moment to the next.
                 let to_way = match lay.get(i) {

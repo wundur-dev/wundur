@@ -90,17 +90,17 @@ pub const KINDS: [Kind; 5] = [
         name: "Undead",
         sets: &[
             ("drained", 1.0), ("skin_color", 0.5), ("skin_hue", 66.0), ("skin_vivid", 0.28), ("skin_light", -0.3), ("tired", 1.0), ("wrinkles", 0.9), ("moles", 0.7),
-            ("eye_cloudy", 0.85), ("eye_bloodshot", 0.9), ("eye_yellow", 0.7), ("lid_heavy", 0.5), ("eye_size", -0.2), ("iris", -0.5),
-            ("cheek_hollow", -1.0), ("cheeks", -0.8), ("cheekbones", 0.7), ("temple_width", -0.5), ("upper_lip", -0.5), ("lower_lip", -0.4), ("mouth_corners", -0.4), ("nose_width", -0.2), ("brow_ridge", 0.3),
+            ("eye_cloudy", 0.85), ("eye_bloodshot", 0.9), ("eye_yellow", 0.7), ("lid_heavy", 0.7), ("lid_uneven", 0.45), ("eye_size", -0.2), ("iris", -0.5),
+            ("cheek_hollow", -1.0), ("cheeks", -0.8), ("cheekbones", 0.7), ("temple_width", -0.5), ("upper_lip", -0.5), ("lower_lip", -0.4), ("mouth_corners", -0.7), ("mouth_crooked", 0.5), ("brow_lift", -0.7), ("brow_inner", -0.3), ("nose_width", -0.2), ("brow_ridge", 0.3),
             ("weight", 0.14), ("muscle", 0.32), ("neck_width", -0.5), ("adams_apple", 0.4), ("head_forward", 1.0), ("shoulder_roll", -1.0), ("upper_back", -1.0), ("hand_size", 0.3),
         ],
         shows: &["drained", "skin_color", "skin_hue", "skin_light", "tired", "eye_cloudy", "eye_bloodshot", "eye_yellow", "cheek_hollow", "cheeks", "cheekbones", "wrinkles", "head_forward", "shoulder_roll", "neck_width"],
         // Fresh or long dead, of any colour people had and any that is left of it.
         varies: &[
             ("skin_hue", &[28.0, 46.0, 62.0, 78.0, 205.0, 222.0]), ("skin_color", &[0.25, 0.7]), ("skin_vivid", &[0.14, 0.44]), ("skin_light", &[-0.7, -0.08]), ("drained", &[0.55, 1.0]),
-            ("eye_cloudy", &[0.0, 0.5, 1.0]), ("eye_bloodshot", &[0.2, 1.0]), ("eye_yellow", &[0.1, 1.0]), ("iris", &[-0.8, 0.1]), ("lid_heavy", &[0.0, 1.0]), ("tired", &[0.5, 1.0]),
+            ("eye_cloudy", &[0.0, 0.5, 1.0]), ("eye_bloodshot", &[0.2, 1.0]), ("eye_yellow", &[0.1, 1.0]), ("iris", &[-0.8, 0.1]), ("lid_heavy", &[0.35, 1.0]), ("lid_uneven", &[-0.8, 0.8]), ("mouth_crooked", &[-0.9, 0.9]), ("brow_lift", &[-1.0, -0.2]), ("brow_inner", &[-0.8, 0.4]), ("tired", &[0.5, 1.0]),
             ("cheek_hollow", &[-1.0, 0.0]), ("cheeks", &[-1.0, 0.1]), ("cheekbones", &[0.1, 1.0]), ("temple_width", &[-1.0, 0.2]), ("wrinkles", &[0.3, 1.0]), ("moles", &[0.2, 1.0]),
-            ("upper_lip", &[-1.0, 0.2]), ("lower_lip", &[-0.9, 0.3]), ("mouth_corners", &[-0.9, 0.3]), ("nose_width", &[-0.8, 0.8]), ("brow_ridge", &[0.0, 1.0]),
+            ("upper_lip", &[-1.0, 0.2]), ("lower_lip", &[-0.9, 0.3]), ("mouth_corners", &[-1.0, 0.0]), ("nose_width", &[-0.8, 0.8]), ("brow_ridge", &[0.0, 1.0]),
             ("weight", &[0.04, 0.5]), ("muscle", &[0.15, 0.55]), ("head_forward", &[0.2, 1.0]), ("shoulder_roll", &[-1.0, 0.1]), ("upper_back", &[-1.0, 0.1]),
             ("nose_length", &[-0.7, 0.8]), ("nose_hump", &[-0.5, 0.9]), ("nose_bridge", &[-0.7, 0.7]), ("jaw_width", &[-0.8, 0.9]), ("chin_length", &[-0.7, 0.9]), ("head_width", &[-0.7, 0.7]), ("mouth_width", &[-0.6, 0.8]), ("eye_tilt", &[-0.8, 0.6]), ("eye_spacing", &[-0.5, 0.6]),
         ],
@@ -275,10 +275,10 @@ pub const STYLES: [Style; 6] = [
         id: "film",
         name: "Animated film",
         sets: &[
-            ("toon_posture", 0.7), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.6), ("toon_round", 0.7), ("toon_iris", 0.45), ("toon_lashes", 0.7), ("toon_brows", 0.5),
-            ("toon_face", 0.5), ("toon_corner", -0.6), ("toon_plain", 0.6), ("toon_mouth", 0.5), ("toon_nose", 0.2), ("toon_head", 0.9), ("toon_neck", 0.5), ("toon_hands", 0.4), ("toon_figure", 0.3),
-            ("toon_hair", 0.8), ("toon_build", -0.2), ("toon_shoulders", -0.5), ("toon_taper", 0.6), ("toon_flat", 0.8), ("toon_cloth", 0.9), ("toon_stubble", 1.0), ("toon_light", 0.15), ("paint_all", 0.8),
-            ("paint_rosy", 1.0), ("paint_lips", 0.8), ("paint_nose_light", 0.4), ("paint_nose_shade", 0.6), ("paint_lip_shadow", 0.4), ("paint_golden", 0.15), ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.8),
+            ("toon_posture", 0.8), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.6), ("toon_round", 0.35), ("toon_iris", 0.45), ("toon_lashes", 0.7), ("toon_brows", 0.5),
+            ("toon_face", 0.5), ("toon_corner", -0.6), ("toon_plain", 0.45), ("toon_mouth", 0.2), ("toon_nose", 0.2), ("toon_head", 0.9), ("toon_neck", 0.5), ("toon_hands", 0.5), ("toon_figure", 0.6),
+            ("toon_hair", 0.8), ("toon_build", -0.1), ("toon_shoulders", -0.3), ("toon_taper", 0.9), ("toon_flat", 0.8), ("toon_cloth", 0.9), ("toon_stubble", 1.0), ("toon_light", 0.15), ("paint_all", 0.8),
+            ("paint_rosy", 1.0), ("paint_lips", 0.8), ("paint_nose_light", 0.4), ("paint_nose_shade", 0.6), ("paint_lip_shadow", 0.4), ("paint_golden", 0.15), ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.8), ("toon_proportions", 0.55), ("toon_likeness", 0.6), ("toon_lines", 1.0),
         ],
     },
     // Flat colour in bold lines, square and broad, with small irises in white eyes.
@@ -286,11 +286,11 @@ pub const STYLES: [Style; 6] = [
         id: "saturday",
         name: "Saturday cartoon",
         sets: &[
-            ("toon_posture", 0.7), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 0.7), ("ink", 0.6), ("outline", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.55), ("toon_round", 0.75), ("toon_iris", -0.45),
-            ("toon_lashes", 1.0), ("toon_brows", 1.0), ("toon_face", 0.15), ("toon_corner", 1.0), ("toon_plain", 1.0), ("toon_mouth", -0.25), ("toon_nose", 0.6), ("toon_head", 1.0), ("toon_neck", 0.6),
-            ("toon_hands", 1.0), ("toon_shoulders", 0.6), ("toon_build", 0.25), ("toon_figure", 0.6), ("toon_hair", 1.0), ("toon_taper", 1.0), ("toon_flat", 1.0), ("toon_cloth", 1.0), ("toon_stubble", 1.0),
-            ("toon_light", 1.0), ("paint_all", 1.0), ("paint_crisp", 1.0), ("paint_jaw_shade", 1.0), ("paint_lip_line", 0.8), ("paint_nose_shade", 0.8), ("paint_lips", 0.25), ("paint_lip_shadow", 0.6), ("eye_light", 1.0),
-            ("eye_light_size", 0.2),
+            ("toon_posture", 0.8), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 0.7), ("ink", 0.6), ("outline", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.65), ("toon_round", 0.25), ("toon_iris", -0.45),
+            ("toon_lashes", 1.0), ("toon_brows", 1.0), ("toon_face", 0.15), ("toon_corner", 1.0), ("toon_plain", 0.6), ("toon_mouth", -0.15), ("toon_nose", 0.6), ("toon_head", 1.0), ("toon_neck", 0.6),
+            ("toon_hands", 1.0), ("toon_shoulders", 0.4), ("toon_build", 0.15), ("toon_figure", 0.8), ("toon_hair", 1.0), ("toon_taper", 1.0), ("toon_flat", 1.0), ("toon_cloth", 1.0), ("toon_stubble", 1.0),
+            ("toon_light", 1.0), ("paint_all", 1.0), ("paint_crisp", 1.0), ("paint_jaw_shade", 1.0), ("paint_lip_line", 1.0), ("paint_nose_shade", 0.8), ("paint_lips", 0.7), ("paint_lip_shadow", 0.6), ("eye_light", 1.0),
+            ("eye_light_size", 0.2), ("toon_proportions", 1.0), ("toon_likeness", 0.8), ("toon_lines", 1.0), ("paint_upper_lip", 0.5),
         ],
     },
 ];

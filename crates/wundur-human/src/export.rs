@@ -80,7 +80,10 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
         let closed = human.settings().of("lock_separation") > 0.0 && human.wears_undercut();
-        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed) {
+        // Grown hair is few triangles as it is, and one closed mass: it stays whole and keeps its
+        // own light, unless there is hardly room for the rest.
+        let grown = human.wears_grown();
+        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed && !grown) {
             one_sided(p);
         }
         // Little is seen of the teeth, but with fewer than this they are fangs.
@@ -97,6 +100,10 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // Hair first: it is loose locks, all of which must stay, so it may not come down as far
         // as its share. The rest share what it leaves.
         for hair in [true, false] {
+            if hair && grown {
+                prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair").for_each(|(p, _)| glb::simplify(p, most * 3 / 10, false, &[]));
+                continue;
+            }
             let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
             let count = |of: bool| prims.iter().zip(&names).filter(|x| cut(x.1.0) == of).map(|x| x.0.indices.len() / 3).sum::<usize>();
             let lids = glb::held(&prims[0], &whole);

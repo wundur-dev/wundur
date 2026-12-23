@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 292;
+const COUNT: usize = 298;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -365,7 +365,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Stylized", "toon_mouth", "Mouth wide / small", -1.0, 1.0, 0.0),
     scale("Stylized", "toon_round", "Eyes narrowed / tall and round", -1.0, 1.0, 0.0),
     scale("Stylized", "toon_iris", "Irises small in the white / larger still", -1.0, 1.0, 0.0),
-    scale("Stylized", "toon_lashes", "Thick line on the upper lids, no lower lashes", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_lashes", "Thick line on the upper lids, plain on a man, no lower lashes", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_brows", "Brows thick, and lifted off the eyes", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_hair", "Hair in fewer, bigger shapes", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_shoulders", "Shoulders narrow / broad", -1.0, 1.0, 0.0),
@@ -376,6 +376,13 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Stylized", "toon_stubble", "Stubble as one flat patch", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_light", "Lit evenly, in flat colour", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_posture", "Posture, whatever it is, exaggerated", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_proportions", "Head, hands and feet larger still, legs shorter", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_likeness", "What sets this one apart, exaggerated", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_lines", "Age in a few bold lines", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_lid", "Plain line on the upper lids", 0.0, 1.0, 0.0),
+    // What nobody has quite alike on both sides.
+    scale("Face proportions", "lid_uneven", "Upper lid lower on their right / left", -1.0, 1.0, 0.0),
+    scale("Face proportions", "mouth_crooked", "Mouth lower on their right / left", -1.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

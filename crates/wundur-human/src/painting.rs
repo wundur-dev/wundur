@@ -87,12 +87,16 @@ enum Part {
     Hatch,
     /// The upper lid's edge as one thick line.
     Lid,
+    /// The same, plain: no wing, and thinner.
+    PlainLid,
+    /// Age, in a few lines.
+    Age,
 }
 
 /// Their sliders, in the same order.
-pub const SLIDERS: [&str; 26] = [
+pub const SLIDERS: [&str; 28] = [
     "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow",
-    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body", "abs", "paint_patches", "paint_marks", "paint_lines", "paint_hatch", "toon_lashes",
+    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body", "abs", "paint_patches", "paint_marks", "paint_lines", "paint_hatch", "toon_lashes", "toon_lid", "toon_lines",
 ];
 
 /// How much of each there is.
@@ -102,10 +106,15 @@ pub fn amounts(s: &Settings) -> Amounts {
     // Abs are as defined as they are, and painted as much as the skin is.
     SLIDERS.map(|id| match id {
         "abs" => s.of(id) * s.of("painted"),
-        "toon_lashes" => s.of(id),
+        // A man's line is plain.
+        "toon_lashes" => s.of(id) * (1.0 - s.of("masculine")),
+        "toon_lid" => s.of(id).max(s.of("toon_lashes") * s.of("masculine")),
+        "toon_lines" => s.of(id) * s.lined(),
+        // Sockets are dark round tired eyes.
+        "paint_brow_shade" | "paint_lids" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.4 * (s.of("tired") - 0.3).max(0.0)),
         // Skin of one colour shows no hollow by itself: hollow cheeks and tired eyes are drawn.
         "paint_cheek_shade" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.8 * (-s.of("cheek_hollow")).max(0.0)),
-        "paint_under_eye" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 0.9 * s.of("tired")),
+        "paint_under_eye" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.2 * s.of("tired")),
         _ => s.of(id) * s.of("paint_all"),
     })
 }
@@ -155,6 +164,13 @@ const STROKES: &[Stroke] = &[
     stroke(Part::Lash, Kind::Ink, 1.25, 1.5, &[[358.0, 485.5, 0.0], [369.0, 488.0, 1.0], [381.0, 490.5, 2.8], [394.0, 491.8, 5.2], [408.0, 491.0, 6.2], [422.0, 491.2, 6.0], [432.0, 493.8, 4.2], [439.0, 499.0, 1.2], [444.0, 504.0, 0.2]]),
     // A cartoon's: as thick as a finger is to a hand, and up into a wing.
     stroke(Part::Lid, Kind::Ink, 1.3, 1.5, &[[366.0, 484.0, 0.0], [372.0, 486.5, 2.2], [380.0, 488.5, 5.6], [393.0, 488.5, 8.8], [408.0, 487.5, 9.8], [422.0, 488.0, 9.0], [433.0, 491.5, 6.4], [440.0, 498.0, 2.2], [445.0, 504.0, 0.2]]),
+    stroke(Part::PlainLid, Kind::Ink, 1.2, 1.3, &[[378.0, 489.7, 0.0], [385.0, 490.4, 1.4], [394.0, 490.0, 3.0], [408.0, 489.2, 4.8], [422.0, 489.6, 4.2], [433.0, 493.0, 2.4], [440.0, 499.5, 0.2]]),
+    // Age as a cartoon has it: from the nose to beside the mouth, under the eyes and over
+    // the forehead.
+    stroke(Part::Age, Kind::Line, 2.3, 1.8, &[[420.0, 606.0, 0.0], [398.0, 632.0, 2.4], [384.0, 664.0, 2.4], [380.0, 698.0, 0.0]]),
+    stroke(Part::Age, Kind::Line, 1.9, 1.5, &[[382.0, 512.0, 0.0], [396.0, 524.0, 1.6], [413.0, 529.0, 2.2], [430.0, 526.0, 1.5], [444.0, 516.0, 0.0]]),
+    stroke(Part::Age, Kind::Line, 1.8, 1.6, &[[412.0, 402.0, 0.0], [450.0, 398.0, 1.7], [480.0, 401.0, 2.0], [500.0, 402.5, 2.0]]),
+    stroke(Part::Age, Kind::Line, 1.6, 1.6, &[[430.0, 371.0, 0.0], [462.0, 369.0, 1.5], [484.0, 371.5, 1.8], [500.0, 373.0, 1.8]]),
     // Under the eye: the rim, a soft shade, a thin fold, and light under that.
     stroke(Part::UnderEye, Kind::Line, 0.5, 2.4, &[[391.0, 500.0, 0.3], [402.0, 503.0, 0.8], [418.0, 503.5, 0.8], [434.0, 502.5, 0.3]]),
     stroke(Part::UnderEye, Kind::Shade, 0.17, 9.0, &[[384.0, 506.0, 1.0], [396.0, 514.0, 3.0], [412.0, 517.0, 3.5], [430.0, 514.0, 2.5], [444.0, 507.0, 0.5]]),
@@ -1030,9 +1046,13 @@ mod tests {
             h.dress(&crate::Wear::default().with("hair", "base_undercut").with("brows", "base_brows"));
             let plain = picture(&mut h);
             // (A cartoon's line on the lids is its own, not one of the painting's.)
-            h.set(all(person, 1.0).with("paint_all", 0.0).with("toon_lashes", 0.0));
+            h.set(all(person, 1.0).with("paint_all", 0.0).with("toon_lashes", 0.0).with("toon_lid", 0.0).with("toon_lines", 0.0));
             assert!(picture(&mut h) == plain);
             for id in SLIDERS {
+                // There are lines only on one who has them.
+                let person = if id == "toon_lines" { person.with("wrinkles", 1.0) } else { person };
+                h.set(person);
+                let plain = picture(&mut h);
                 h.set(person.with(id, 1.0));
                 let is = picture(&mut h);
                 let most = is.iter().zip(&plain).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
