@@ -2240,6 +2240,10 @@ impl Shell {
                 crate::image_view::show(PathBuf::from(arg), cx);
                 "ok".into()
             }
+            "zoom-image" => {
+                // Tests: + - or 0, as those keys.
+                format!("{}", crate::image_view::key(arg, window, cx))
+            }
             "installer" => return Some(crate::skill_installer::test_command(arg, cx)),
             "close-image" => {
                 crate::image_view::close(cx);
@@ -4796,12 +4800,14 @@ impl Render for Shell {
             .font_weight(crate::fonts::weight(&crate::fonts::ui(cx)))
             // An image opened full size: Esc closes it and Cmd+C copies it, wherever the
             // keyboard is.
-            .capture_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|_, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" && crate::image_view::is_open(cx) {
                     crate::image_view::close(cx);
                     cx.stop_propagation();
                 } else if ev.keystroke.key == "c" && ev.keystroke.modifiers.secondary(cx) && crate::image_view::copy(cx) {
                     // Cmd+C with an image open copies the image.
+                    cx.stop_propagation();
+                } else if crate::image_view::key(&ev.keystroke.key, window, cx) {
                     cx.stop_propagation();
                 } else if ev.keystroke.key == "escape" && crate::skill_installer::is_open(cx) {
                     crate::skill_installer::close(cx);
@@ -4923,7 +4929,7 @@ impl Render for Shell {
             .children(play_link)
             .children(switcher)
             .children(crate::skill_installer::render(cx))
-            .children(crate::image_view::render(cx))
+            .children(crate::image_view::render(window, cx))
             .children(sign_in)
     }
 }
