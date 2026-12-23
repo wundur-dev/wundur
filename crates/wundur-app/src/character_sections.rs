@@ -57,7 +57,7 @@ pub const SECTIONS: [Section; 32] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out", "ear_large", "ear_broad", "ear_point", "ear_long", "ear_back", "ear_side", "ear_lobe"], true),
     section(Tab::Face, "Horns", &["horn_long", "horn_middle", "horn_thick", "horn_curl", "horn_side", "horn_rise", "horn_place", "horn_apart", "horn_ridges", "horn_blunt", "horn_light", "horn_hue", "horn_vivid", "horn_tip"], true),
-    section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain"], true),
+    section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain", "tusk_lip", "tusk_worn", "tusk_uneven"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
@@ -101,7 +101,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 226] = [
+const ALIASES: [(&str, &str); 229] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -245,6 +245,9 @@ const ALIASES: [(&str, &str); 226] = [
     ("tusk_curve", "teeth bend"),
     ("tusk_side", "teeth angle"),
     ("tusk_apart", "teeth distance"),
+    ("tusk_lip", "teeth mouth bulge gum root"),
+    ("tusk_worn", "teeth blunt round point"),
+    ("tusk_uneven", "teeth asymmetry crooked broken"),
     ("tusk_stain", "teeth dirty brown"),
     ("tail_long", "demon cat dragon lizard fox animal"),
     ("tail_thick", "width"),

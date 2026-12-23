@@ -768,7 +768,6 @@ impl Human {
         if wide <= 0.0 {
             return;
         }
-        let small = |p: &Piece| matches!(p.slot(), "eyes" | "brows" | "lashes" | crate::mouth::SLOT);
         // A cartoon's sockets are drawn with their lids alone: the line would come through the
         // small folds round large eyes.
         let sockets: Vec<(Vec3, f32)> = if crate::toon::reshaped(&self.settings) {
@@ -783,7 +782,7 @@ impl Human {
         let ink = crate::paint::INK.map(|c| (c / 255.0).powf(2.2));
         let ink = Material { name: "outline".into(), base: Vec4::new(ink[0], ink[1], ink[2], 1.0), roughness: 1.0, unlit: true, ..Default::default() };
         self.model.materials.push(ink.clone());
-        let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !small(&self.worn[i - OWN]))).collect();
+        let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !unlined(self.worn[i - OWN].slot()))).collect();
         for i in of {
             let mut p = prims[i].clone();
             let normals = p.normals.take().unwrap();
@@ -1613,6 +1612,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         self.ears = crate::ears::shape(&pos, &used);
         self.ears.iter().for_each(|(v, by)| pos[*v] += *by);
+        crate::growths::lips(&mut pos, &used);
         self.bare.clone_from(&pos);
         self.fit();
         self.bare_skin();
@@ -1854,6 +1854,12 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 let positions = crate::growths::spoken(&growths, &self.bare, by);
                 Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
             }).collect();
+            // Their outline goes with them.
+            let shapes = prims[OWN + i].shapes.clone();
+            let before = self.worn[..i].iter().filter(|p| !unlined(p.slot())).count();
+            if let Some(p) = prims.get_mut(things + OWN + before) {
+                p.shapes = shapes;
+            }
         }
         if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
             // The jaw hardly turns: they keep the way they face.
@@ -1902,6 +1908,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| self.swinging(c.pose(self, i, t), c, i, t, None)).unwrap_or_default();
         self.posed(&set)
     }
+}
+
+/// Whether what is worn there has no outline.
+fn unlined(slot: &str) -> bool {
+    matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT)
 }
 
 /// A dark line where the lashes grow, drawn on the skin.

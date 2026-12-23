@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 298;
+const COUNT: usize = 301;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -383,6 +383,9 @@ pub static SLIDERS: [Slider; COUNT] = [
     // What nobody has quite alike on both sides.
     scale("Face proportions", "lid_uneven", "Upper lid lower on their right / left", -1.0, 1.0, 0.0),
     scale("Face proportions", "mouth_crooked", "Mouth lower on their right / left", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_lip", "Lips pushed out round their roots", 0.0, 1.0, 0.6),
+    scale("Tusks and fangs", "tusk_worn", "Sharp / worn tips", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_uneven", "One unlike the other", 0.0, 1.0, 0.35),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

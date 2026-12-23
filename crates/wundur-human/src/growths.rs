@@ -30,7 +30,9 @@ pub(crate) const LINKS: usize = 8;
 const SIDES: usize = 16;
 /// Rings along a horn, a tooth and a tail.
 const HORN: usize = 56;
-const TOOTH: usize = 18;
+const TOOTH: usize = 28;
+/// How much of a tooth's rings, and of its picture, is its root in the gum.
+const ROOT: f32 = 0.2;
 const LONG: usize = 88;
 
 /// The "Horns", "Tusks and fangs" and "Tail" sliders.
@@ -45,7 +47,7 @@ pub(crate) struct Growths {
 struct Horn { long: f32, middle: f32, thick: f32, curl: f32, side: f32, rise: f32, place: f32, apart: f32, ridges: f32, blunt: f32, light: f32, hue: f32, vivid: f32, tip: f32 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Teeth { tusk: f32, fang: f32, thick: f32, curve: f32, side: f32, apart: f32, stain: f32, over: bool }
+struct Teeth { tusk: f32, fang: f32, thick: f32, curve: f32, side: f32, apart: f32, stain: f32, lip: f32, worn: f32, uneven: f32, over: bool }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Tail { long: f32, thick: f32, taper: f32, lift: f32, curl: f32, side: f32, fur: f32, tuft: f32, spade: f32, spikes: f32, stripes: f32, color: f32, hue: f32, vivid: f32, light: f32 }
@@ -60,7 +62,7 @@ impl Growths {
             Horn::default()
         };
         let teeth = if v("tusk_long") > 0.0 || v("fang_long") > 0.0 {
-            Teeth { tusk: v("tusk_long"), fang: v("fang_long"), thick: v("tusk_thick"), curve: v("tusk_curve"), side: v("tusk_side"), apart: v("tusk_apart"), stain: v("tusk_stain"), over: crate::toon::reshaped(s) }
+            Teeth { tusk: v("tusk_long"), fang: v("fang_long"), thick: v("tusk_thick"), curve: v("tusk_curve"), side: v("tusk_side"), apart: v("tusk_apart"), stain: v("tusk_stain"), lip: v("tusk_lip"), worn: v("tusk_worn"), uneven: v("tusk_uneven"), over: crate::toon::reshaped(s) }
         } else {
             Teeth::default()
         };
@@ -225,11 +227,69 @@ fn skull(pos: &[Vec3]) -> (Vec3, f32) {
     ((pos[at[0]] + pos[at[1]]) * 0.5, pos[at[2]].distance(pos[at[3]]) / (base[at[2]].distance(base[at[3]]) * 0.1))
 }
 
+/// Where a tusk or a fang comes out: at which side (`x`), at what place on the lips' line and
+/// which of the body's positions is next to it, how wide and long it is, and the line's middle.
+struct Rooted {
+    down: bool,
+    x: f32,
+    lip: Vec3,
+    v: usize,
+    wide: f32,
+    long: f32,
+    from: Vec3,
+}
+
+fn rooted(t: &Teeth, pos: &[Vec3], size: f32) -> Vec<Rooted> {
+    static LIPS: std::sync::OnceLock<[usize; 2]> = std::sync::OnceLock::new();
+    let ends = *LIPS.get_or_init(|| [Vec3::new(0.267, 6.609, 1.415), Vec3::new(-0.267, 6.609, 1.415)].map(nearest));
+    let corners = ends.map(|v| pos[v]);
+    let mouth = (corners[0] + corners[1]) * 0.5;
+    let half = corners[0].distance(corners[1]) * 0.5;
+    [(false, t.tusk), (true, t.fang)].into_iter().filter(|x| x.1 > 0.0).flat_map(|(down, much)| [1.0f32, -1.0].map(|x| {
+        // Fangs are nearer the middle than tusks.
+        let along = if down { 0.52 } else { 0.62 } + 0.24 * t.apart;
+        let side = corners[usize::from(x < 0.0)];
+        let from = Vec3::new(mouth.x + half * along * x, mouth.y + (side.y - mouth.y) * along, mouth.z - 0.03 * size);
+        // A lip pulled far back may not be there: the mouth's corner is.
+        let v = ends[usize::from(x < 0.0)];
+        let (lip, _, v) = out_of(pos, from, Vec3::Z).unwrap_or((Vec3::new(from.x, mouth.y, pos[v].z), Vec3::Z, v));
+        let wide = if down { 0.0036 } else { 0.0054 } * size * 2f32.powf(t.thick) * (0.75 + 0.6 * much);
+        let long = if down { 0.008 + 0.05 * much } else { 0.012 + 0.085 * much } * size;
+        Rooted { down, x, lip, v, wide, long, from }
+    })).collect()
+}
+
+/// The lips make room for them: the lower one is pushed out and down round each tusk's root and
+/// folds over it, the upper one bulges over a fang's (`pos`, in metres).
+pub(crate) fn lips(pos: &mut [Vec3], s: &Settings) {
+    let t = Growths::of(s).teeth;
+    if t.lip == 0.0 || t.tusk <= 0.0 && t.fang <= 0.0 {
+        return;
+    }
+    let size = skull(pos).1;
+    let of = rooted(&t, pos, size);
+    for p in pos.iter_mut() {
+        let mut by = Vec3::ZERO;
+        for r in &of {
+            let d = *p - r.lip;
+            if d.x.abs() > 4.0 * r.wide || d.z < -2.6 * r.wide || d.y.abs() > 6.0 * r.wide {
+                continue;
+            }
+            let near = (-(d.x / (1.5 * r.wide)).powi(2)).exp() * smooth(-2.6 * r.wide, -0.8 * r.wide, d.z);
+            // Below the line of the lips, and above it.
+            let (low, high) = (smooth(0.12 * r.wide, -0.12 * r.wide, d.y), smooth(-0.12 * r.wide, 0.12 * r.wide, d.y));
+            let far = |k: f32| smooth(k * r.wide, 0.6 * r.wide, d.y.abs());
+            by += near * r.wide * if r.down { high * far(4.5) * Vec3::new(0.0, 0.3, 0.75) + low * far(3.0) * Vec3::new(0.0, -0.1, 0.0) } else { low * far(5.0) * Vec3::new(0.0, -0.75, 1.15) + high * far(3.0) * Vec3::new(0.0, 0.4, 0.35) };
+        }
+        *p += by * t.lip * 1.4;
+    }
+}
+
 /// Where horns and teeth are on this body: each place and the way out of it, and for each tube
 /// the body's position it goes with when the mouth moves.
-fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Option<usize>>) {
+fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Option<(usize, bool)>>) {
     let (mut at, mut out, mut with) = (vec![], vec![], vec![]);
-    let mut add = |rings: Vec<Ring>, on: Option<usize>| {
+    let mut add = |rings: Vec<Ring>, on: Option<(usize, bool)>| {
         let (a, n) = tube(&rings);
         at.extend(a);
         out.extend(n);
@@ -290,46 +350,61 @@ fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Option<usize>>
         horn(None, h.middle);
     }
     let t = &g.teeth;
-    static LIPS: std::sync::OnceLock<[usize; 2]> = std::sync::OnceLock::new();
-    let ends = *LIPS.get_or_init(|| [Vec3::new(0.267, 6.609, 1.415), Vec3::new(-0.267, 6.609, 1.415)].map(nearest));
-    let corners = ends.map(|v| pos[v]);
-    let mouth = (corners[0] + corners[1]) * 0.5;
-    let half = corners[0].distance(corners[1]) * 0.5;
-    for (down, much) in [(false, t.tusk), (true, t.fang)].into_iter().filter(|x| x.1 > 0.0) {
-        for x in [1.0f32, -1.0] {
-            // Fangs are nearer the middle than tusks.
-            let along = if down { 0.58 } else { 0.68 } + 0.24 * t.apart;
-            let from = Vec3::new(mouth.x + half * along * x, mouth.y, mouth.z - 0.03 * size);
-            // A lip pulled far back may not be there: the mouth's corner is.
-            let v = ends[usize::from(x < 0.0)];
-            let (lip, _, v) = out_of(pos, from, Vec3::Z).unwrap_or((Vec3::new(from.x, mouth.y, pos[v].z), Vec3::Z, v));
-            let wide = if down { 0.0036 } else { 0.0052 } * size * 2f32.powf(t.thick) * (0.75 + 0.6 * much);
-            let long = if down { 0.008 + 0.05 * much } else { 0.012 + 0.085 * much } * size;
-            let up = if down { Vec3::NEG_Y } else { Vec3::Y };
-            let way = (up + Vec3::Z * if down { 0.12 } else { 0.5 } + Vec3::X * x * (0.12 + 0.55 * t.side)).normalize();
-            // Its root is behind the lip.
-            let root = lip - Vec3::Z * wide * 0.55 - way * wide * 1.3;
-            let step = 1.0 / (TOOTH - 1) as f32;
-            let axis = way.cross(Vec3::new(x * 0.25, up.y * 0.6, -1.0)).normalize_or(Vec3::X);
-            let mut run = line(root, way, long + wide * 1.3, TOOTH, |_, _| Quat::from_axis_angle(axis, (0.35 + 0.9 * t.curve) * if down { 0.6 } else { 1.0 } * step));
-            if t.over {
-                // A small mouth has fuller lips and cheeks over it: it leans out until it is past them.
-                let out = run.iter().enumerate().skip(TOOTH / 5).filter_map(|(i, (p, _))| {
-                    let skin = out_of(pos, Vec3::new(p.x, p.y, from.z), Vec3::Z)?.0;
-                    (skin.z < lip.z + 0.03 * size).then(|| (skin.z + wide * 0.35 - p.z) / (i as f32 * step).sqrt())
-                }).fold(0.0, f32::max);
-                let ahead = |i: usize| Vec3::Z * out * (i as f32 * step).sqrt();
-                run.iter_mut().enumerate().for_each(|(i, r)| r.0 += ahead(i));
-                for i in 0..TOOTH {
-                    run[i].1 = (run[(i + 1).min(TOOTH - 1)].0 - run[i.saturating_sub(1)].0).normalize_or(run[i].1);
-                }
+    for tooth in rooted(t, pos, size) {
+        let Rooted { down, x, lip, v, wide, long, from } = tooth;
+        let up = if down { Vec3::NEG_Y } else { Vec3::Y };
+        // No two grew alike.
+        let odd = t.uneven * if x > 0.0 { 1.0 } else { -1.0 } * if down { -1.0 } else { 1.0 };
+        let long = long * (1.0 + 0.16 * odd);
+        // Out of the mouth first, over the lip, then up beside it.
+        let way = if down { up + Vec3::Z * 0.3 + Vec3::X * x * (0.1 + 0.3 * t.side) } else { up * 0.75 + Vec3::Z * (0.95 + 0.1 * odd) + Vec3::X * x * (0.3 + 0.6 * t.side) }.normalize();
+        let to = if down { up + Vec3::NEG_Z * 0.3 } else { up + Vec3::Z * (0.02 - 0.12 * odd) + Vec3::X * x * (0.02 + 0.45 * t.side + 0.08 * odd) }.normalize();
+        let bend = way.angle_between(to) * (1.0 + 0.95 * t.curve);
+        let axis = way.cross(to).normalize_or(Vec3::X);
+        // Its root is in the gum, behind the lip.
+        let deep = wide * if down { 2.0 } else { 2.4 };
+        let root = lip - way * deep * 0.8 - Vec3::Z * wide * if down { 0.9 } else { 0.5 };
+        const FINE: usize = 65;
+        let whole = deep + long;
+        let mut run = line(root, way, whole, FINE, |s, _| {
+            // Most of its bend is where it comes over the lip.
+            let out = ((s * whole - deep) / long).clamp(0.0, 1.0);
+            Quat::from_axis_angle(axis, if s * whole > deep { bend * 1.35 * (1.0 - 0.52 * out) / (FINE as f32 * long / whole) } else { 0.0 })
+        });
+        let at = |i: usize| i as f32 / (FINE - 1) as f32;
+        if t.over {
+            // A small mouth has fuller lips and cheeks over it: it leans out until it is past them.
+            let start = deep / whole;
+            let shift = |s: f32| ((s - start * 0.5) / (1.0 - start * 0.5)).max(0.0).sqrt();
+            let out = run.iter().enumerate().filter(|(i, _)| at(*i) > start * 1.25).step_by(4).filter_map(|(i, (p, _))| {
+                let skin = out_of(pos, Vec3::new(p.x, p.y, from.z), Vec3::Z)?.0;
+                (skin.z < lip.z + 0.03 * size).then(|| (skin.z + wide * 0.5 - p.z) / shift(at(i)))
+            }).fold(0.0, f32::max);
+            run.iter_mut().enumerate().for_each(|(i, r)| r.0.z += out * shift(at(i)));
+            for i in 0..FINE {
+                run[i].1 = (run[(i + 1).min(FINE - 1)].0 - run[i.saturating_sub(1)].0).normalize_or(run[i].1);
             }
-            let back = backs(&run, Vec3::NEG_Z);
-            add(run.iter().zip(back).enumerate().map(|(i, ((p, d), b))| {
-                let r = wide * (1.0 - (i as f32 * step).powf(1.7)).max(0.0).powf(0.75);
-                Ring { at: *p, way: *d, back: b, wide: Vec2::splat(r), spike: 0.0, shaggy: 0.0 }
-            }).collect(), (!down).then_some(v));
         }
+        // The first rings are the root, close together, and the last its tip.
+        let rings: Vec<(f32, (Vec3, Vec3))> = (0..TOOTH).map(|i| {
+            let r = i as f32 / (TOOTH - 1) as f32;
+            let s = if r < ROOT { r / ROOT * deep } else { deep + long * (1.0 - (1.0 - (r - ROOT) / (1.0 - ROOT)).powf(1.25)) } / whole;
+            let k = (s * (FINE - 1) as f32).min(FINE as f32 - 1.001);
+            let (a, b) = (run[k as usize], run[k as usize + 1]);
+            ((s * whole - deep) / long, (a.0.lerp(b.0, k.fract()), a.1.lerp(b.1, k.fract()).normalize_or(a.1)))
+        }).collect();
+        let back = backs(&rings.iter().map(|r| r.1).collect::<Vec<_>>(), Vec3::NEG_Z);
+        // How wide it still is just before its end, where it is worn round.
+        let blunt = if down { 0.14 } else { 0.34 } * if t.worn < 0.0 { 1.0 + 0.85 * t.worn } else { 1.0 + 0.9 * t.worn };
+        add(rings.iter().zip(back).enumerate().map(|(i, ((s, (p, d)), b))| {
+            let most = if down { 0.1 } else { 0.3 };
+            let u = ((s - most) / (1.0 - most)).clamp(0.0, 1.0);
+            let r = wide * if *s < most { 0.84 + 0.16 * smooth(-0.1, most, *s) } else { (1.0 - (1.0 - blunt) * u.powf(1.35)) * (1.0 - u.powf(3.0 + 6.0 / (0.4 + blunt * 3.0))).max(0.0).sqrt() };
+            // The gum round its root is wider, and turns in to it.
+            let gum = if *s < 0.0 { 1.0 + 0.22 * smooth(-0.02, -0.3, *s * long / wide) } else { 1.0 };
+            let r = if i + 1 == TOOTH { 0.0 } else { r * gum };
+            Ring { at: *p, way: *d, back: b, wide: Vec2::new(r * 0.86, r * 1.12), spike: 0.0, shaggy: 0.0 }
+        }).collect(), Some((v, down)));
     }
     (at, out, with)
 }
@@ -432,16 +507,18 @@ pub(crate) fn lay(slot: &str, g: &Growths, pos: &[Vec3], first: usize, prim: &mu
 }
 
 /// How far each corner of the horns' mesh goes when the mouth moves so (each of the body's
-/// positions, in metres): tusks go with the lip they stand behind.
+/// positions, in metres): tusks go with the lip they stand behind, fangs stay before it.
 pub(crate) fn spoken(g: &Growths, pos: &[Vec3], by: &[Vec3]) -> Vec<Vec3> {
     let with = horns(g, pos).2;
     let low = skull(pos).1 * 0.011;
     g.tubes(HORNS).iter().zip(with).flat_map(|((rings, _), v)| {
         // The lower lip, under where it comes out.
-        let to = v.map_or(Vec3::ZERO, |v| {
+        let to = v.map_or(Vec3::ZERO, |(v, down)| {
             let p = pos[v] - Vec3::Y * low;
             let near = (0..pos.len()).filter(|i| by[*i] != Vec3::ZERO).min_by(|a, b| pos[*a].distance_squared(p).total_cmp(&pos[*b].distance_squared(p)));
-            near.map_or(Vec3::ZERO, |i| by[i])
+            let by = near.map_or(Vec3::ZERO, |i| by[i]);
+            // A fang stays where it is, but before a lip that is pushed out.
+            if down { Vec3::Z * by.z.max(0.0) } else { by }
         });
         std::iter::repeat_n(to, rings * (SIDES + 1))
     }).collect()
@@ -525,12 +602,27 @@ pub(crate) fn pictures(slot: &str, g: &Growths, skin: Vec3, painted: f32, ink: f
                 c
             } else {
                 let around = ((u - 0.77) / 0.21).clamp(0.0, 1.0);
-                let grain = noise(around * 22.0, t * 7.0, 22);
-                let old = Vec3::new(0.62, 0.45, 0.22);
-                let mut c = Vec3::new(0.93, 0.89, 0.79).lerp(old, th.stain * (0.35 + 0.65 * smooth(0.75, 0.1, t)) * (0.7 + 0.5 * grain));
-                c *= 1.0 + (grain - 0.5) * 0.12 * detail;
-                c *= Vec3::ONE.lerp(Vec3::new(0.62, 0.42, 0.34), smooth(0.24, 0.08, t) * 0.8);
-                high[i] = grain * 0.5;
+                // Lines run along it, a few of them cracks.
+                let wander = around * 26.0 + 0.5 * noise(around * 4.0, t * 5.0, 4);
+                let grain = 0.6 * noise(wander, t * 1.8, 26) + 0.4 * noise(around * 60.0, t * 4.0, 60);
+                let cracks = smooth(0.8, 0.95, noise(around * 34.0 + 0.4 * (t * 9.0).sin(), t * 2.2 + 9.0, 34)) * (0.3 + th.stain);
+                // How far along it, from where it leaves the gum.
+                let s = ((t - ROOT) / (1.0 - ROOT)).max(0.0);
+                let (ivory, old, tip) = (Vec3::new(0.86, 0.79, 0.64), Vec3::new(0.5, 0.33, 0.15), Vec3::new(0.97, 0.94, 0.86));
+                let mut c = if th.over {
+                    // Two flat colours, with an edge between them.
+                    let edge = 0.3 + 0.05 * (around * TAU * 2.0).sin();
+                    ivory.lerp(tip, 0.6).lerp(ivory.lerp(old, 0.45 + 0.4 * th.stain), smooth(edge + 0.012, edge - 0.012, s))
+                } else {
+                    let worn = noise(around * 9.0, s * 5.0, 9);
+                    let c = ivory.lerp(tip, smooth(0.45, 0.95, s) * (1.0 - 0.5 * th.stain));
+                    let c = c.lerp(old, ((0.3 + 0.7 * th.stain) * smooth(0.62, 0.0, s + 0.22 * (worn - 0.5)) + 0.3 * th.stain * worn).min(0.92));
+                    c * (1.0 + (grain - 0.5) * 0.3 * detail) * (1.0 - 0.35 * cracks * detail)
+                };
+                // The gum, and the dark where they meet.
+                c = c.lerp(Vec3::new(0.36, 0.13, 0.12), smooth(ROOT + 0.004, ROOT - 0.012, t));
+                c *= 1.0 - 0.7 * smooth(0.05, 0.0, (t - ROOT - 0.008).abs());
+                high[i] = (grain * 1.3 - cracks * 1.5) * detail;
                 c
             };
             let c = (c.clamp(Vec3::ZERO, Vec3::ONE) * 255.0).round();
@@ -579,6 +671,8 @@ mod tests {
         assert!(prim(&h, HORNS).is_none() && prim(&h, TAIL).is_none());
         h.set(with(0.5));
         h.paint();
+        assert!(h.model.meshes[0].prims[0].positions != skin.positions, "the lips make room");
+        h.set(with(0.5).with("tusk_lip", 0.0));
         assert!(h.model.meshes[0].prims[0].positions == skin.positions);
         assert_eq!(h.model.nodes.len(), nodes + LINKS);
         for slot in [HORNS, TAIL] {

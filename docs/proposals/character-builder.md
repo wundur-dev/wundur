@@ -187,6 +187,9 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
   upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
   one across from it. In a game they show under any light, and move with the eye.
+- Tusks and fangs grow out of the mouth: the root is in the gum behind the lip, and `tusk_lip` pushes
+  the lip out and down round it (the upper one over a fang's). They leave the mouth outward and curve
+  up, thickest a third of the way, with `tusk_worn` tips; `tusk_uneven` makes the two differ.
 - `lid_uneven` and `mouth_crooked` (Face proportions) lower one upper lid or one corner of the mouth.
 - `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
   edges of an open front. They begin in the line `ink` draws there.
