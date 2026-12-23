@@ -198,6 +198,12 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   Stylized is what it is: people, exaggerated. Real cartoon shapes (eyes that take up a third of
   the face, a face of a few simple forms, mitten hands) were tried by going further and look like a
   swollen person; they need a head modelled for it.
+- `mannequin` (Body, "Build") makes a character with nothing on a shop's mannequin up to the neck
+  instead of someone in plain underwear: neutral grey, one smooth form at the chest and the seat,
+  and nothing to see. It is on from 0.5, and not in between. Dressed above and below (a man: below),
+  or in underwear that was chosen, it changes nothing: arms and legs are skin. It is grey because the
+  same form in the colour of skin looks like a naked person, which the builder never makes. Tattoos
+  still show on it, to place them.
 - `brow_taper` thins both ends of any brows. `brow_hairs` draws Wundur's own (`base_brows`) as hair
   strokes instead of one solid shape; the others are hairs already.
 

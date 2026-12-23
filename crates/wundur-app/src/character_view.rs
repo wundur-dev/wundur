@@ -2926,7 +2926,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), written);
         // Body starts with two groups open; a search finds across tabs, by other words too.
         run("tab body", cx);
-        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape neckline_height waist hips shoulders back abs seat chest_muscle lats belly chest_depth");
+        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape neckline_height mannequin waist hips shoulders back abs seat chest_muscle lats belly chest_depth");
         run("find neck sloped", cx);
         assert_eq!(shows(cx), "neck_angle");
         run("tab face", cx);

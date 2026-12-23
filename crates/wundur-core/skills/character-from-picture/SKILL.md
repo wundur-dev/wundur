@@ -87,6 +87,7 @@ Each round:
 - Under a low-cut top the chest is smoothed flat; `neckline_shape` (1 is natural, less is fainter) gives it its shape. It does nothing without a top or a whole outfit. `neckline_height` moves it lower or higher.
 - `brow_soft` tapers and fades the inner ends of the brows; `lid_heavy` lowers the upper lids and leaves the corners and pupils.
 - When the picture is of a stylized character (a head, eyes or hands larger than a person's, a tiny nose, a very tapered jaw), set `stylized` (0.3 to 1) early, then the `toon_` sliders for what is still off. It doesn't make a real cartoon: say so when the picture is one.
+- With nothing on, a character stands in plain underwear; `mannequin` 1 makes the bare body a smooth grey mannequin instead (for showing clothes, or a base to dress in an engine). It changes nothing once they are dressed.
 - With `ink` on, `crease_ink` adds drawn creases to collars and open fronts.
 - `brow_taper` thins both ends of the brows, and `brow_hairs` draws `base_brows` as hair strokes. For livelier eyes: `eye_light` (a catchlight; `eye_light_side`, `eye_light_size`), `eye_ring` (a dark edge round the iris), `iris_light` and `lid_shadow`; try 0.6 to 0.9.
 

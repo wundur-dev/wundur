@@ -939,6 +939,14 @@ impl Human {
         out
     }
 
+    /// Whether it is seen as a mannequin: where it is one, and would stand in its underwear.
+    fn is_mannequin(&self) -> bool {
+        let man = self.settings.of("masculine") >= crate::skin::MAN;
+        let on = |slot: &str| self.wear.get(slot).is_some_and(|w| w.cut.is_some()) || self.worn.iter().any(|p| p.slot() == slot);
+        let bare = |over: &str, under: &str| ![over, "whole", under].into_iter().any(on);
+        self.settings.is_mannequin() && (bare("bottom", "under_bottom") || !man && bare("top", "under_top"))
+    }
+
     /// What is painted on the skin, above and below: what is worn under the clothes; else nothing
     /// while clothes hide the skin there, and where they don't, a plain cover. Nobody is ever
     /// undressed.
@@ -959,7 +967,8 @@ impl Human {
                 return Some(Layer { long: -1.0, ..crate::under::cover(half, true, man) });
             }
             if over.is_empty() {
-                return Some(crate::under::cover(half, true, man));
+                // A mannequin has nothing to cover.
+                return (!self.is_mannequin()).then(|| crate::under::cover(half, true, man));
             }
             // What isn't known to be under it may still not be seen.
             let open: Vec<usize> = crate::under::core()[half].iter().copied().filter(|v| !self.hidden[*v]).collect();
@@ -1019,6 +1028,7 @@ impl Human {
     pub fn paint(&mut self) {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
+        want.mannequin = self.is_mannequin();
         want.crease = self.dip / DEEPEST;
         want.crease_up = if self.dip > 0.0 { self.settings.of("neckline_height") } else { 0.0 };
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
@@ -1048,7 +1058,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
             if let Some(b) = want.beard {
-                b.paint(&mut px, |i| skins.bare(i));
+                b.paint(&mut px, |i| skins.skin(&want, i));
             }
             if want.crease > 0.0 {
                 shade_crease(&mut px, want.crease, want.crease_up);
@@ -1067,7 +1077,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 self.model.images[1] = Some(skins.relief(&want));
             }
             if was.is_none_or(|w| !w.same_cover(&want)) {
-                self.model.images[2] = Some(skins.touch());
+                self.model.images[2] = Some(skins.touch(&want));
             }
             self.painted = Some(want);
         }
@@ -1403,13 +1413,36 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         for (v, shares) in &self.flat {
             pos[*v] = shares.iter().map(|&(i, w)| pos[i] * w).sum();
         }
-        let mut smooth = |of: &[(usize, Vec<usize>)], k: f32| {
+        let smooth = |pos: &mut [Vec3], of: &[(usize, Vec<usize>)], k: f32| {
             let moved: Vec<Vec3> = of.iter().map(|(v, near)| pos[*v] + (near.iter().map(|&i| pos[i]).sum::<Vec3>() / near.len() as f32 - pos[*v]) * k).collect();
             for ((v, _), p) in of.iter().zip(moved) {
                 pos[*v] = p;
             }
         };
-        [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&self.cloth, k));
+        [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&mut pos, &self.cloth, k));
+        if self.is_mannequin() {
+            // What is there is spanned from its edge, then lies as the rest does.
+            let of: HashMap<usize, (usize, f32)> = crate::under::plainer().iter().map(|p| (p.0, (p.1, p.2))).collect();
+            let near: Vec<&(usize, Vec<usize>)> = self.cloth.iter().filter(|n| of.contains_key(&n.0)).collect();
+            let mut flat = pos.clone();
+            for _ in 0..250 {
+                for (v, n) in &near {
+                    flat[*v] = n.iter().map(|i| flat[*i]).sum::<Vec3>() / n.len() as f32;
+                }
+            }
+            let mut across = [(Vec3::MAX, Vec3::MIN); 3];
+            for (v, _) in &near {
+                let a = &mut across[of[v].0];
+                *a = (a.0.min(flat[*v]), a.1.max(flat[*v]));
+            }
+            for (v, _) in &near {
+                let (part, k) = of[v];
+                let (lo, hi) = across[part];
+                let from = ((flat[*v] - (lo + hi) * 0.5) / ((hi - lo) * 0.5).max(Vec3::splat(1e-4))).truncate().length_squared();
+                pos[*v] = pos[*v].lerp(flat[*v], k) + Vec3::Z * crate::under::ROUND[part] * (1.0 - from).max(0.0).powi(2);
+            }
+            [0.6, -0.62].repeat(10).into_iter().for_each(|k| smooth(&mut pos, &self.cloth, k));
+        }
         // Clothes lie as they were fitted; the skin goes in behind them.
         let dipped = self.neckline(&pos);
         self.dip = dipped.iter().map(|d| d.1).fold(0.0, f32::max);

@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 222;
+const COUNT: usize = 223;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -301,6 +301,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Stylized", "toon_figure", "Figure plain / pronounced", -1.0, 1.0, 0.0),
     scale("Stylized", "toon_legs", "Legs short / long", -1.0, 1.0, 0.0),
     scale("Stylized", "toon_smooth", "Fewer, smoother planes", 0.0, 1.0, 0.0),
+    // Undressed, a mannequin instead of underwear ([`Settings::is_mannequin`]).
+    scale("Build", "mannequin", "Mannequin when undressed (from half on)", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -369,6 +371,11 @@ impl Settings {
         let of = ["african", "asian", "caucasian"].map(|id| self.of(id));
         let sum: f32 = of.iter().sum();
         if sum < 1e-3 { [1.0 / 3.0; 3] } else { of.map(|x| x / sum) }
+    }
+
+    /// Whether it is a shop's mannequin where it would be in its underwear.
+    pub fn is_mannequin(&self) -> bool {
+        self.of("mannequin") >= 0.5
     }
 
     /// How lined the skin is, 0 to 1: it comes with age, and the slider adds or takes away.
