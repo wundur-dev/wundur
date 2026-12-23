@@ -46,6 +46,8 @@ pub struct Look {
     /// How much of the skin's own pores show, over what a painting or a photograph leaves.
     pores: f32,
     warmth: f32,
+    /// Another colour than people have.
+    tint: crate::tint::Tint,
     /// How defined the abs are.
     abs: f32,
     /// How dark the line along the lashes is.
@@ -71,7 +73,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
@@ -383,6 +385,11 @@ impl Skins {
                 (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 + (left[c] - 1.0) * k)).min(255.0) as u8);
             }
         }
+        if look.tint.is_any() {
+            // What skin is where nothing is on it, as `lay_out` has it.
+            let n = crate::sheet::N;
+            look.tint.paint(&mut px, (n * 38 / 100, n * 17 / 100), n, |i| 1.0 - ((inside(&self.cover[0].2.as_chunks::<4>().0[i]) as f32 - 10.0) / 20.0).clamp(0.0, 1.0));
+        }
         if look.mannequin {
             self.plainly(&mut px);
         }
@@ -569,6 +576,41 @@ mod tests {
             let on_cloth = px.iter().zip(&plain).enumerate().map(|(i, p)| (p, &cloth.as_chunks::<4>().0[i / 4])).filter(|((a, b), s)| inside(s) > 40 && a.abs_diff(**b) > 0).count();
             assert_eq!(on_cloth, 0, "{id}");
         }
+    }
+
+    /// Skin takes any colour, dark and light; what is under the clothes keeps its own.
+    #[test]
+    fn skin_takes_any_colour_and_the_cloth_none() {
+        let mut skins = Skins::read();
+        let under = [0, 1].map(|half| Some(under::cover(half, true, false)));
+        let d = Settings::default();
+        skins.lay(&Look::of(&d, under));
+        let of = |s: Settings| skins.mix(&Look::of(&s, under));
+        let plain = of(d);
+        let cloth = skins.cover[0].2.as_chunks::<4>().0;
+        let mean = |px: &[u8]| {
+            let all: Vec<_> = px.as_chunks::<4>().0.iter().zip(cloth).filter(|x| inside(x.1) == 0).map(|x| x.0).collect();
+            [0, 1, 2].map(|c| all.iter().map(|p| p[c] as f32).sum::<f32>() / all.len() as f32)
+        };
+        let light = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+        // Which colour does nothing until there is some of it.
+        assert!(of(d.with("skin_hue", 300.0).with("skin_vivid", 1.0)) == plain);
+        for tone in [0.55, 1.0, 1.35] {
+            let d = d.with("tone", tone);
+            let was = mean(&of(d));
+            for (hue, most) in [(0.0, 0), (120.0, 1), (240.0, 2)] {
+                let c = mean(&of(d.with("skin_color", 1.0).with("skin_hue", hue).with("skin_vivid", 0.6)));
+                assert!((0..3).all(|i| i == most || c[i] < c[most]), "{hue} is {c:?}");
+                assert!((light(c) - light(was)).abs() < 6.0, "as light as it was: {was:?} to {c:?}");
+            }
+            let (black, white) = (mean(&of(d.with("skin_light", -1.0))), mean(&of(d.with("skin_light", 1.0))));
+            assert!(light(black) < 45.0 && light(white) > 195.0, "{black:?} {white:?}");
+            let grey = mean(&of(d.with("drained", 1.0)));
+            assert!(grey[0] - grey[2] < 0.4 * (was[0] - was[2]), "{was:?} to {grey:?}");
+        }
+        let all = of(d.with("skin_color", 1.0).with("skin_light", -1.0).with("drained", 1.0));
+        let changed = all.as_chunks::<4>().0.iter().zip(plain.as_chunks::<4>().0).zip(cloth).filter(|((a, b), at)| inside(at) > 40 && a != b).count();
+        assert_eq!(changed, 0);
     }
 
     #[test]

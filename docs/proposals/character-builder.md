@@ -439,6 +439,21 @@ What an artist would lay on a face with a brush, each part a slider (`paint_lids
   the place on the body, so it runs over the join at the neck.
 - Nothing is lit from one side: a game adds its own light.
 - `skin_warmth` is the skin's own colour, from pink to golden, painted or not.
+
+### Skin of any colour, and eyes that aren't well
+
+Added 2026-12-23, all off at first: general sliders, from which a pale, sick, dead, green or stone
+person can be made without one for each.
+
+- `tint.rs` colours the skin's picture under tattoos, beards and brushwork, never the cloth.
+  `skin_color` is how much of another colour there is, `skin_hue` which (0 to 360 round the colour
+  wheel), `skin_vivid` how strong it is. It is as light as the skin was, so `tone`, lines, freckles
+  and hollows stay; a colour too light to be that vivid gets paler instead.
+- `skin_light` goes to near black or near white, with or without a colour. A deep red or blue needs
+  it below 0.
+- `drained` takes the blood out: little colour is left, and lips and cheeks are as pale as the rest.
+- `eye_cloudy` lays a veil over iris and pupil, `eye_yellow` and `eye_bloodshot` colour the whites,
+  the last with veins. The iris takes any colour from the eyes' own `color`.
 - `paint_crisp` gives the shade under the jaw, the cheekbones, the hair, the nose and the lip an
   edge, as flat shapes that are one where they meet. The shapes are the same on both sides.
 - `paint_lines` draws ink in the skin: the lids' crease, the nose's wings, the corners of the mouth,
@@ -584,6 +599,17 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
   `character_view` show it. The sentence is made up, with no sound. None of it is saved or taken on by an export.
 - Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
   through. It is a Generic rig there; Humanoid needs an FBX.
+
+### Ears no person has
+
+Added 2026-12-23, all 0 at first: `ear_large`, `ear_broad`, `ear_point`, `ear_long`, `ear_back`,
+`ear_side` and `ear_lobe`, for elves, orcs, fairies, goblins and aliens.
+
+- `ears.rs` works on the ear the other sliders made. Its upper half is laid along a line that is
+  drawn out and bent, and turns on itself as it goes to the side, so that it opens to the front.
+- Which points are the ear's goes by the mesh: all that is cut off from the head by what stands
+  out from it. The first steps from the head are spread evenly, so nothing folds there.
+- Hair is fitted to the head as it was without them, and doesn't go with long ears.
 
 ## Making one, and the agent's tools
 
