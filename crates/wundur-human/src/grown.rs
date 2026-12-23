@@ -593,7 +593,7 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     at.windows(2).for_each(|w| far.push(far.last().unwrap() + w[0].distance(w[1])));
     (0..g.along).map(|i| {
         // Closer together where it hangs, for its waves.
-        let x = far[n] * (i as f32 / (g.along - 1) as f32).powf(if g.drape > 0.0 { 0.8 } else { 1.0 });
+        let x = if g.drape > 0.0 { far[n] * (i as f32 / (g.along - 1) as f32).powf(0.8) } else { far[n] * i as f32 / (g.along - 1) as f32 };
         let k = far.partition_point(|f| *f < x).clamp(1, n);
         at[k - 1].lerp(at[k], (x - far[k - 1]) / (far[k] - far[k - 1]).max(1e-6))
     }).collect()
