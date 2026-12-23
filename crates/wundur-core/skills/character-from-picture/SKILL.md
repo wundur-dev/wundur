@@ -25,7 +25,7 @@ Call `character_options` once and keep the answer: every slider, every item to w
 
 - **Bodies:** adult women and men, and anything between (`masculine`, 0 to 1). Beards are painted on the skin, from a shadow to short and close: no long beards or moustaches that stand off the face.
 - **Clothes and hair:** only what the wardrobe lists, recoloured and refitted. Over a top there is a jacket, an overshirt or a hoodie, open or closed, its hood down; no suits' lapels, long coats or armour, hats, glasses, gloves, jewellery, bags or weapons. A colour laid on a patterned piece turns the pattern into shades of that colour.
-- **Anatomy:** human. No horns, tails, wings, tusks or scars. Ears can be pointed, long, huge or hanging (`ear_point` and those after it).
+- **Anatomy:** human, with ears that can be pointed, long, huge or hanging (`ear_point` and those after it), horns (`horn_long`, `horn_middle` for one), tusks and fangs (`tusk_long`, `fang_long`) and a tail (`tail_long`): each shows once its length is above 0, and the sliders after it shape and colour it. No wings, scars, muzzles, hooves or claws.
 - **Face:** one expression, the same on both sides.
 
 If what matters most to them is on that list, say so now and offer step 7. If it is a detail, name the nearest thing there is and go on.

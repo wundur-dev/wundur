@@ -60,7 +60,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     }
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
-    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, SLOTS.iter().find(|x| x.0 == s).map_or("Mouth", |x| x.1)))).filter(|n| o.speech || n.0 != crate::mouth::SLOT).collect();
+    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, crate::growths::label(s).unwrap_or_else(|| SLOTS.iter().find(|x| x.0 == s).map_or("Mouth", |x| x.1))))).filter(|n| o.speech || n.0 != crate::mouth::SLOT).collect();
     // Not the outline: an engine draws its own, as wide on the screen from near and far.
     let things = names.len();
     let mut prims = from.meshes[0].prims[..things].to_vec();

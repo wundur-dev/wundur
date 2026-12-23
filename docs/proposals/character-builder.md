@@ -619,6 +619,20 @@ Added 2026-12-23, all 0 at first: `ear_large`, `ear_broad`, `ear_point`, `ear_lo
   out from it. The first steps from the head are spread evenly, so nothing folds there.
 - Hair is fitted to the head as it was without them, and doesn't go with long ears.
 
+### Horns, tusks and tails
+
+Added 2026-12-23. `horn_long` (two), `horn_middle` (one), `tusk_long`, `fang_long` and `tail_long`
+are 0 at first; the other sliders of each group say how one is once it is there.
+
+- `growths.rs` draws each as a tube along a line, worked out on the body as it is. Where a horn
+  or a tooth grows is where a line from inside the head comes out of the skin, so it follows
+  every shape of face. They are meshes of their own (`Horns`, `Tail`), with a picture and a relief.
+- Horns go with the head. Tusks stand behind the lower lip and go with it in every sound.
+- A tail has eight bones (`Tail_1` to `Tail_8`) under the hips. They are worked out for each
+  animation as long hair's are (`swing.rs`), with a sway of its own (`tail_swing`), and are in the
+  exported animations, so an engine needs nothing to play them. On the floor it lies; it knows
+  nothing of chairs. A tail goes through the clothes: there is no hole cut for it.
+
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.

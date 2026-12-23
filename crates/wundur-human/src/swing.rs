@@ -118,7 +118,7 @@ pub(crate) struct Bone {
 }
 
 /// The turns of each of them on its parent, at each frame of a clip.
-type Turns = Vec<Vec<Quat>>;
+pub(crate) type Turns = Vec<Vec<Quat>>;
 
 const FPS: f32 = 60.0;
 
@@ -167,7 +167,7 @@ impl Human {
         set
     }
 
-    fn turns(&self, clips: &Clips, clip: usize, long: f32, fitted: Option<&Fitted>) -> std::sync::Arc<Turns> {
+    pub(crate) fn turns(&self, clips: &Clips, clip: usize, long: f32, fitted: Option<&Fitted>) -> std::sync::Arc<Turns> {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
@@ -183,15 +183,116 @@ impl Human {
             let t = long * i as f32 / (n - 1) as f32;
             self.world(&match fitted { Some(f) => self.fitted(clips, clip, t, f), None => clips.pose(self, clip, t) })
         });
-        let made = std::sync::Arc::new(self.swing(&worlds, long / (n - 1) as f32));
+        let dt = long / (n - 1) as f32;
+        let mut turns = self.swing(&worlds, dt);
+        if !self.tail.is_empty() {
+            turns.iter_mut().zip(self.wag(&worlds, dt)).for_each(|(a, b)| a.extend(b));
+        }
+        let made = std::sync::Arc::new(turns);
         *kept = Some((key, made.clone()));
         made
+    }
+
+    /// How a tail goes while the body does: held as it is at rest behind the hips, it lags behind
+    /// them as they move, the more the nearer its end, sways a little by itself, and stays off
+    /// the floor and behind the legs.
+    fn wag(&self, worlds: &[World], dt: f32) -> Turns {
+        let rest = self.rest();
+        let own = rest.len();
+        let hips = self.joint("mixamorig:Hips").expect("the body has hips");
+        let loose = self.settings().of("tail_swing");
+        let n = worlds.len();
+        let loops = n > 16 && worlds[0].iter().zip(&worlds[n - 1]).all(|(a, b)| a.0.distance(b.0) < 0.03);
+        let before = if loops { (2.5 / (dt * (n - 1) as f32)).ceil() as usize * (n - 1) } else { (0.8 / dt) as usize };
+        let long = dt * (n - 1) as f32;
+        // Whole sways in a clip, for it to come round.
+        let sways = (long / 2.6).round().max(1.0);
+        let wide = 0.11 * 2f32.powf(loose * 1.4);
+        let base = self.strands.len() - self.tail.len();
+        let floor = 0.02f32.min(self.tail.iter().map(|b| b.end.y).fold(f32::MAX, f32::min));
+        let mut at: Vec<Vec3> = vec![];
+        let mut speed = vec![Vec3::ZERO; self.tail.len()];
+        let mut aimed: Vec<Vec3> = vec![];
+        // Which way each lay a moment ago, on the hips.
+        let mut lay: Vec<Vec3> = vec![];
+        let mut out: Turns = vec![];
+        for step in 0..before + n {
+            let i = match step.checked_sub(before) { Some(i) => i, None if loops => step % (n - 1), None => 0 };
+            let w = &worlds[i];
+            let h = w[hips].1 * rest[hips].turn.inverse();
+            // Upright, the way the hips face: a tail makes up for how they lean.
+            let ahead = (h * Vec3::Z).with_y(0.0);
+            let level = if ahead.length() > 0.2 { Quat::from_rotation_arc(Vec3::Z, ahead.normalize()) } else { h };
+            // Tipped over, as in a roll, there is no upright: it goes as the hips do.
+            let stands = smooth(0.2, 0.7, (h * Vec3::Y).y);
+            let sway = (i as f32 / (n - 1).max(1) as f32 * sways * std::f32::consts::TAU, wide);
+            let mut to = vec![Vec3::ZERO; self.tail.len()];
+            let mut now = at.clone();
+            now.resize(self.tail.len(), Vec3::ZERO);
+            let mut frames: Vec<Quat> = vec![];
+            let mut lies = vec![];
+            for (k, b) in self.tail.iter().enumerate() {
+                let share = k as f32 / self.tail.len() as f32;
+                let from = if k == 0 { w[hips].0 + h * (b.at - rest[hips].at) } else { now[k - 1] };
+                let way = b.end - b.at;
+                let long = way.length();
+                let turn = Quat::from_rotation_y(sway.1 * (0.4 + share) * (sway.0 - share * 2.6).sin());
+                let aim = (h * turn * way).lerp(level * turn * way, (0.35 + 0.6 * share) * stands).normalize_or(Vec3::NEG_Y) * long;
+                to[k] = from + aim;
+                let mut p = to[k];
+                let was = now[k];
+                if !aimed.is_empty() {
+                    let fast = (15.0 - 8.0 * share) / 1.6f32.powf(loose);
+                    let along = (to[k] - aimed[k]) / dt;
+                    let pull = (to[k] - now[k]) * fast * fast - (speed[k] - along * 0.75) * 2.0 * 0.6 * fast;
+                    speed[k] += pull * dt;
+                    p = now[k] + speed[k] * dt;
+                }
+                for _ in 0..3 {
+                    p = from + (p - from).normalize_or(aim / long) * long;
+                    p.y = p.y.max(floor);
+                    // Behind the hips, no nearer than it rests.
+                    let q = level.inverse() * (p - w[hips].0);
+                    let least = (b.end.z - rest[hips].at.z).max(-0.12);
+                    if q.z > least && q.x.abs() < 0.2 {
+                        p += level * Vec3::Z * (least - q.z) * stands;
+                    }
+                }
+                p = from + (p - from).normalize_or(aim / long) * long;
+                // It bends only so far from how it is held.
+                let (held, goes) = (aim / long, (p - from) / long);
+                let bent = held.angle_between(goes);
+                let most = 0.5 + 0.7 * share;
+                let goes = if bent > most { Quat::from_axis_angle(held.cross(goes).normalize_or(Vec3::X), most) * held } else { goes };
+                // Nor does it snap over from one moment to the next.
+                let goes = match lay.get(k) {
+                    Some(l) if (h * *l).angle_between(goes) > 0.2 => { let l = h * *l; Quat::from_axis_angle(l.cross(goes).normalize_or(Vec3::X), 0.2) * l }
+                    _ => goes,
+                };
+                lies.push(h.inverse() * goes);
+                p = from + goes * long;
+                if !aimed.is_empty() {
+                    speed[k] = (p - was) / dt;
+                }
+                now[k] = p;
+                frames.push((Quat::from_rotation_arc((h * way).normalize_or(Vec3::NEG_Y), goes.normalize_or(Vec3::NEG_Y)) * h * b.turn).normalize());
+            }
+            (at, aimed, lay) = (now, to, lies);
+            if step >= before {
+                out.push(self.tail.iter().zip(&frames).map(|(b, q)| (b.parent.checked_sub(own + base).map_or(w[hips].1, |p| frames[p]).inverse() * *q).normalize()).collect());
+            }
+        }
+        if loops {
+            come_round(&mut out);
+        }
+        out
     }
 
     /// How the hair swings while the body goes through these moments, so long apart.
     fn swing(&self, worlds: &[World], dt: f32) -> Turns {
         let rest = self.rest();
         let own = rest.len();
+        let strands = &self.strands[..self.strands.len() - self.tail.len()];
         let find = |n: &str| self.joint(&format!("mixamorig:{n}")).expect("a joint of the body");
         let (head, neck, chest) = (find("Head"), find("Neck"), find("Spine2"));
         let loose = 1.7f32.powf(self.settings().of("cut_swing"));
@@ -200,7 +301,7 @@ impl Human {
         // It has swung for a while when a clip that goes round begins; else it hung still.
         let before = if loops { (2.5 / (dt * (n - 1) as f32)).ceil() as usize * (n - 1) } else { (0.8 / dt) as usize };
         let mut at: Vec<Vec3> = vec![];
-        let mut speed = vec![Vec3::ZERO; self.strands.len()];
+        let mut speed = vec![Vec3::ZERO; strands.len()];
         let mut aimed: Vec<Vec3> = vec![];
         // Which way each lay a moment ago, on the head.
         let mut lay: Vec<Vec3> = vec![];
@@ -214,12 +315,12 @@ impl Human {
             let ahead = (h * Vec3::Z).with_y(0.0);
             let round = if ahead.length() > 0.2 { Quat::from_rotation_arc(Vec3::Z, ahead.normalize()) } else { h };
             let on_chest = |p: Vec3| c.inverse() * (p - w[chest].0) + rest[chest].at;
-            let mut to = vec![Vec3::ZERO; self.strands.len()];
+            let mut to = vec![Vec3::ZERO; strands.len()];
             let mut now = at.clone();
-            now.resize(self.strands.len(), Vec3::ZERO);
+            now.resize(strands.len(), Vec3::ZERO);
             let mut frames: Vec<Quat> = vec![];
             let mut lies_now = vec![];
-            for (i, b) in self.strands.iter().enumerate() {
+            for (i, b) in strands.iter().enumerate() {
                 let k = i % LONG;
                 let from = if k == 0 { w[head].0 + h * (b.at - rest[head].at) } else { now[i - 1] };
                 let way = b.end - b.at;
@@ -277,22 +378,28 @@ impl Human {
             }
             (at, aimed, lay) = (now, to, lies_now);
             if step >= before {
-                out.push(self.strands.iter().zip(&frames).map(|(b, q)| (b.parent.checked_sub(own).map_or(w[head].1, |p| frames[p]).inverse() * *q).normalize()).collect());
+                out.push(strands.iter().zip(&frames).map(|(b, q)| (b.parent.checked_sub(own).map_or(w[head].1, |p| frames[p]).inverse() * *q).normalize()).collect());
             }
         }
         if loops {
-            // The last little of what is left between its end and its beginning.
-            let first: Vec<Quat> = out[0].clone();
-            let last: Vec<Quat> = out[n - 1].clone();
-            let run = (n / 4).max(1);
-            for i in 0..=run {
-                let k = smooth(0.0, 1.0, i as f32 / run as f32);
-                for (b, q) in out[n - 1 - run + i].iter_mut().enumerate() {
-                    *q = (Quat::IDENTITY.slerp(first[b] * last[b].inverse(), k) * *q).normalize();
-                }
-            }
+            come_round(&mut out);
         }
         out
+    }
+}
+
+/// Have the end of a clip that goes round be its beginning.
+fn come_round(out: &mut Turns) {
+    let n = out.len();
+    // The last little of what is left between its end and its beginning.
+    let first: Vec<Quat> = out[0].clone();
+    let last: Vec<Quat> = out[n - 1].clone();
+    let run = (n / 4).max(1);
+    for i in 0..=run {
+        let k = smooth(0.0, 1.0, i as f32 / run as f32);
+        for (b, q) in out[n - 1 - run + i].iter_mut().enumerate() {
+            *q = (Quat::IDENTITY.slerp(first[b] * last[b].inverse(), k) * *q).normalize();
+        }
     }
 }
 

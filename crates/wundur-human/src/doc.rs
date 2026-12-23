@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 238;
+const COUNT: usize = 275;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -320,6 +320,44 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Eyes", "eye_cloudy", "Cloudy iris and pupil", 0.0, 1.0, 0.0),
     scale("Eyes", "eye_yellow", "Yellowed whites", 0.0, 1.0, 0.0),
     scale("Eyes", "eye_bloodshot", "Bloodshot whites", 0.0, 1.0, 0.0),
+    // What no person grows (`growths`).
+    scale("Horns", "horn_long", "Two horns, how long", 0.0, 1.0, 0.0),
+    scale("Horns", "horn_middle", "One horn in the middle, how long", 0.0, 1.0, 0.0),
+    scale("Horns", "horn_thick", "Horns thin / thick", -1.0, 1.0, 0.0),
+    scale("Horns", "horn_curl", "Curled forward / back round", -1.0, 1.0, 0.15),
+    scale("Horns", "horn_side", "Together / out to the sides", -1.0, 1.0, 0.0),
+    scale("Horns", "horn_rise", "Bent down / up", -1.0, 1.0, 0.0),
+    scale("Horns", "horn_place", "On the forehead / further back", -1.0, 1.0, 0.0),
+    scale("Horns", "horn_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Horns", "horn_ridges", "Ridges", 0.0, 1.0, 0.5),
+    scale("Horns", "horn_blunt", "Blunt ends", 0.0, 1.0, 0.0),
+    scale("Horns", "horn_light", "Horns black / bone", 0.0, 1.0, 0.3),
+    scale("Horns", "horn_hue", "Horns' hue", 0.0, 360.0, 32.0),
+    scale("Horns", "horn_vivid", "Horns' colour greyish / vivid", 0.0, 1.0, 0.3),
+    scale("Horns", "horn_tip", "Tips pale / dark", -1.0, 1.0, 0.5),
+    scale("Tusks and fangs", "tusk_long", "Tusks from below, how long", 0.0, 1.0, 0.0),
+    scale("Tusks and fangs", "fang_long", "Fangs from above, how long", 0.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_thick", "Thin / thick", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_curve", "Curved out / in", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_side", "Leaning in / out", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Tusks and fangs", "tusk_stain", "Old and yellow", 0.0, 1.0, 0.2),
+    scale("Tail", "tail_long", "Tail, how long", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_thick", "Tail thin / thick", -1.0, 1.0, 0.0),
+    scale("Tail", "tail_taper", "As wide all along / to a point", 0.0, 1.0, 0.8),
+    scale("Tail", "tail_lift", "Hanging / held up", -1.0, 1.0, 0.0),
+    scale("Tail", "tail_curl", "End turned down / rolled up", -1.0, 1.0, 0.0),
+    scale("Tail", "tail_side", "Swept to their right / left", -1.0, 1.0, 0.0),
+    scale("Tail", "tail_fur", "Fur", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_tuft", "Tuft at the end", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_spade", "Arrow at the end", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_spikes", "Spikes along it", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_stripes", "Rings of darker colour", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_color", "The skin's colour / its own", 0.0, 1.0, 0.0),
+    scale("Tail", "tail_hue", "Its own hue", 0.0, 360.0, 28.0),
+    scale("Tail", "tail_vivid", "Its own colour greyish / vivid", 0.0, 1.0, 0.4),
+    scale("Tail", "tail_light", "Its own colour dark / light", 0.0, 1.0, 0.35),
+    scale("Tail", "tail_swing", "Stiff / swinging", -1.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -1551,7 +1589,7 @@ mod tests {
         }
         assert_eq!(CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap(), d);
         d.wear.refinish("top", Finish::default());
-        let text = serde_json::to_string(&d).unwrap();
+        let text = serde_json::to_string(&d.wear).unwrap();
         assert!(!["stain", "ragged", "hole", "scatter"].iter().any(|n| text.contains(n)), "{text}");
     }
 

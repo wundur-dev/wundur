@@ -392,6 +392,10 @@ pub struct Human {
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
     finished: Vec<Option<Finished>>,
+    /// What the pictures of horns and a tail were drawn for.
+    grown: Option<crate::growths::Drawn>,
+    /// A tail's bones, as it hangs at rest.
+    pub(crate) tail: Vec<crate::swing::Bone>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
     eyes: (image::RgbaImage, Vec<Vec3>, crate::eyes::Drawn),
 }
@@ -477,7 +481,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -494,7 +498,8 @@ impl Human {
         // The undercut in separate locks is another mesh, and with a varied front or full
         // sides others.
         let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0, s.of("lock_separation") > 0.0 && s.of("full_sides") > 0.0);
-        let other = apart(&settings) != apart(&self.settings) && self.wears_undercut();
+        let there = |s: &Settings| crate::growths::Growths::of(s).there();
+        let other = there(&settings) != there(&self.settings) || apart(&settings) != apart(&self.settings) && self.wears_undercut();
         // So is any the other way round, or with a streak elsewhere, and any that is grown, grown
         // another way.
         let grown = self.worn.iter().any(Piece::is_grown);
@@ -551,12 +556,13 @@ impl Human {
             self.worn = pieces(wear, &crate::wear::Styled::of(&self.settings));
             self.drawn = None;
             self.finished = vec![None; self.worn.len()];
+            self.grown = None;
             self.model.meshes[0].prims.truncate(own);
             self.model.images.truncate(PICTURES);
             for (i, p) in self.worn.iter().enumerate() {
                 self.model.meshes[0].prims.push(p.prim(own + i));
                 // Wundur's own are painted when they are to be drawn.
-                let made = p.finish.is_none();
+                let made = p.finish.is_none() && !crate::growths::is(p.slot());
                 self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (p.slot() == crate::mouth::SLOT).then(crate::mouth::touch)]);
                 if p.slot() == "eyes" {
                     self.eyes = (p.eyes(), vec![], Default::default());
@@ -843,6 +849,8 @@ impl Human {
                 if round {
                     f.add(prim.indices.as_chunks::<3>().0.split_at(p.sewn.as_ref().unwrap().outer).0, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
                 }
+            } else if crate::growths::is(p.slot()) {
+                // Laid once the rest is: `reshape`.
             } else {
                 let sits = p.sits;
                 if let Some(over) = inner {
@@ -1129,7 +1137,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 17]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
             made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
@@ -1137,6 +1145,34 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.drawn = Some(now);
         self.finish(drawn);
         self.shade_eyes();
+        self.draw_growths(drawn);
+    }
+
+    /// The pictures of horns, tusks and a tail, when they are to look otherwise.
+    fn draw_growths(&mut self, (painted, ink): (f32, f32)) {
+        if !self.worn.iter().any(|p| crate::growths::is(p.slot())) {
+            return;
+        }
+        // A tail is as the skin is, where nothing is on it.
+        let n = sheet::N;
+        let px = &self.model.images[0].as_ref().expect("skin is painted first").levels[0];
+        let (wide, at) = (px.0 as usize, (n * 38 / 100, n * 17 / 100));
+        let mut skin = Vec3::ZERO;
+        for y in at.1 - 12..at.1 + 12 {
+            for x in at.0 - 12..at.0 + 12 {
+                let i = (y * wide + x) * 4;
+                skin += Vec3::new(px.2[i] as f32, px.2[i + 1] as f32, px.2[i + 2] as f32) / (255.0 * 24.0 * 24.0);
+            }
+        }
+        let now = crate::growths::Drawn { of: crate::growths::Growths::of(&self.settings), skin, look: [painted, ink] };
+        if self.grown == Some(now) {
+            return;
+        }
+        self.grown = Some(now);
+        for (i, p) in self.worn.iter().enumerate().filter(|x| crate::growths::is(x.1.slot())) {
+            let [color, relief] = crate::growths::pictures(p.slot(), &now.of, skin, painted, ink);
+            (self.model.images[PICTURES + EACH * i], self.model.images[PICTURES + EACH * i + 1]) = (Some(color), Some(relief));
+        }
     }
 
     /// Paint the clothes Wundur makes, those that changed.
@@ -1554,6 +1590,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 lean(&mut bones[i], &mut weights[i], &s.held, s.much);
             }
         }
+        // Horns and a tail, on the skin as it is.
+        let mut hair = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).find_map(|(p, prim)| p.strung(prim)).unwrap_or_default();
+        self.tail.clear();
+        let growths = crate::growths::Growths::of(&self.settings);
+        for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]).filter(|x| crate::growths::is(x.0.slot())) {
+            self.tail.extend(crate::growths::lay(p.slot(), &growths, &pos, body.joints.len() + hair.len(), prim));
+        }
+        hair.extend(self.tail.iter().cloned());
         even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
         self.soften();
         self.outline();
@@ -1581,8 +1625,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             (nd.translation, nd.rotation) = (at, turn);
             self.model.skins[0].inverse_bind[i] = Mat4::from_rotation_translation(r.turn, r.at).inverse();
         }
-        let strands = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).find_map(|(p, prim)| p.strung(prim)).unwrap_or_default();
-        self.hang(strands);
+        self.hang(hair);
     }
 
     /// How far the skin goes in between the breasts, where a top would otherwise show it flat:
@@ -1671,6 +1714,13 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             p.shapes.extend(faces.iter().cloned());
         }
         prims[0].shapes.extend(faces);
+        if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::growths::HORNS) {
+            let growths = crate::growths::Growths::of(&self.settings);
+            prims[OWN + i].shapes = moves.iter().map(|(name, by)| {
+                let positions = crate::growths::spoken(&growths, &self.bare, by);
+                Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
+            }).collect();
+        }
         if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
             // The jaw hardly turns: they keep the way they face.
             prims[OWN + i].shapes = moves.iter().map(|(name, by)| {
@@ -2055,7 +2105,11 @@ mod tests {
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
             // The smallest and the tallest, with what `toon` does to their heads and legs.
-            assert!(scene.min.y.abs() < 0.01 && (1.15..2.65).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            assert!(scene.min.y.abs() < 0.01, "{s:?}: {}", scene.min.y);
+            // Horns and a tail held high go over that.
+            let bare = ["horn_long", "horn_middle", "tail_long"].iter().fold(s, |s, id| s.with(id, 0.0));
+            let top = Human::new(bare).pose(None).max.y;
+            assert!((1.15..2.65).contains(&top), "{s:?}: {top}");
         }
     }
 
@@ -2170,8 +2224,8 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
-                if sl.group == "Hair shape" {
-                    // Tried on the hair it is for: `grown`.
+                if matches!(sl.group, "Hair shape" | "Horns" | "Tusks and fangs" | "Tail") {
+                    // Tried on the hair it is for, and once there is one: `grown`, `growths`.
                     continue;
                 }
                 if matches!(sl.group, "Brows" | "Eyes" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
