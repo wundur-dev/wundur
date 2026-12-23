@@ -649,10 +649,27 @@ are 0 at first; the other sliders of each group say how one is once it is there.
   exported animations, so an engine needs nothing to play them. On the floor it lies; it knows
   nothing of chairs. A tail goes through the clothes: there is no hole cut for it.
 
+## World look
+
+Added 2026-12-23: one art style for a whole cast. `wundur-human/src/world_look.rs`,
+`character_cast.rs` and `character_view/world_look.rs` in `wundur-app`.
+
+- A look is `<name>.look.json` beside the characters. It has the sliders of style alone (the group
+  "Style", `stylized` and `toon_*`, `paint_*`, ink in hair, pores, soft brows, the light in the
+  eyes): how everyone is drawn, never who one is. A slider not in the file is left to each character.
+- Style › World look saves how this one is drawn as a look, puts a look on this one, or gives it to
+  every character in the folder. One open in a tab is changed there, as a step to undo, and isn't
+  saved when there was more that wasn't; the others' files are written.
+- "Give their own back" puts back the style sliders everyone had before, and keeps all else that
+  changed since. It is kept until Wundur closes.
+- Agents have `character_look`: save from a character, change, give, take back.
+- It is given, not linked: changing the look's file changes nobody until it is given again. So a
+  character can go its own way after, and a file alone always says how it is drawn.
+
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.
-- `character_new`, `character_edit`, `character_match`, `character_view`, `character_motion`, `character_export`, `character_options` and
+- `character_new`, `character_edit`, `character_match`, `character_view`, `character_look`, `character_motion`, `character_export`, `character_options` and
   `show_character`
   (`character_tools.rs` in `wundur-app`) give an agent all the tab can do, and eyes.
 - The tab is where the work happens. A change by the agent goes into the open tab (opened if

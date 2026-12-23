@@ -138,7 +138,7 @@ pub fn tool_call(session: Entity<AgentSession>, call: Call, cx: &mut App) {
             });
             return;
         }
-        "character_new" | "character_edit" | "character_match" | "character_view" | "character_motion" | "character_export" | "character_options" | "show_character" => {
+        "character_new" | "character_edit" | "character_match" | "character_view" | "character_motion" | "character_look" | "character_export" | "character_options" | "show_character" => {
             return crate::character_tools::call(session, tool, args, call.reply, cx);
         }
         // Drawn off the UI thread; answered when the picture is made.

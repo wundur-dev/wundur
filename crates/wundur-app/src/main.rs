@@ -69,6 +69,7 @@ mod messaging;
 mod pty;
 mod image_view;
 mod model_view;
+mod character_cast;
 mod character_sections;
 mod character_tools;
 mod character_view;

@@ -41,6 +41,7 @@ use crate::panels::{LIST_SMALL, section_header};
 mod copies;
 mod inking;
 mod matching;
+mod world_look;
 use matching::{FaceAt, on_view};
 
 /// Whether `path` is a character file.
@@ -269,6 +270,8 @@ pub struct CharacterView {
     failed: Option<String>,
     /// The name being typed for it, just after it was cloned.
     naming: Option<copies::Naming>,
+    /// The looks and the cast beside it.
+    world: world_look::Beside,
     sliders: Vec<Entity<SliderState>>,
     /// The colour of what is in each of `SLOTS`.
     colors: Vec<Entity<ColorPickerState>>,
@@ -576,6 +579,7 @@ impl CharacterView {
             doc,
             failed,
             naming: None,
+            world: Default::default(),
             sliders,
             colors,
             fits,
@@ -1326,7 +1330,7 @@ impl CharacterView {
     /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
     /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
-    /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`).
+    /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`), `look …` (see `look_command`).
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1416,6 +1420,11 @@ impl CharacterView {
                 None => return format!("no group {arg}"),
             },
             "panel" => return self.panel_text(),
+            "look" => {
+                if let Err(e) = self.look_command(arg, window, cx) {
+                    return e;
+                }
+            }
             "ink" => {
                 if let Err(e) = self.ink_command(arg, window, cx) {
                     return e;
@@ -1763,6 +1772,9 @@ impl CharacterView {
             self.query.clear();
         }
         (self.tab, self.changed_only) = (tab, false);
+        if tab == Tab::Style {
+            self.find_looks(cx);
+        }
         // The picture beside the face comes and goes with its tab, and the lens with it.
         self.request(cx);
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -2102,6 +2114,7 @@ impl CharacterView {
                 self.credit_rows(rows, cx);
             }
             Tab::Style => {
+                self.look_rows(rows, cx);
                 if self.group("Presets", STYLES.len(), &[], rows, cx) {
                     let s = self.doc.settings;
                     let looks = STYLES.iter().enumerate().map(|(i, (name, style))| {
@@ -2602,6 +2615,7 @@ impl BasePanel for CharacterView {
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if active {
             self.sync(window, cx);
+            self.find_looks(cx);
             cx.emit(CharacterEvent::Activated);
         } else {
             // Behind another tab, nothing needs drawing.
@@ -2730,6 +2744,88 @@ mod tests {
         assert_eq!((waist("ada-1"), waist("sub/eva")), (-0.5, -0.5));
         run("save", cx);
         assert_eq!(waist("sub/eva"), 0.25);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One look for a cast: those open are changed in their tabs, the others in their files, and
+    /// all get their own back.
+    #[gpui_kit::test]
+    async fn a_look_is_given_to_a_cast_and_taken_back(cx: &mut TestAppContext) {
+        use crate::character_cast::{call, given};
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-character-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |n: &str| dir.join(format!("{n}.character.json"));
+        let made = |n: &str, set: &[(&str, f32)]| CharacterDoc { settings: set.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v)), ..CharacterDoc::default() }.write(&at(n)).unwrap();
+        made("ada", &[("age", 61.0), ("outline", 0.5), ("paint_lines", 0.7)]);
+        made("bo", &[("age", 30.0), ("outline", 0.1)]);
+        made("cy", &[("age", 40.0)]);
+        std::fs::write(at("bad"), "{ half").unwrap();
+        let mut views = vec![];
+        let handle = cx.update(|cx| {
+            let bounds = Bounds { origin: Default::default(), size: size(px(900.), px(600.)) };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                for n in ["ada", "bo"] {
+                    let v = cx.new(|cx| CharacterView::new(at(n), window, cx));
+                    crate::character_tools::opened(v.downgrade(), v.entity_id(), window.window_handle(), cx);
+                    views.push(v);
+                }
+                views[0].clone()
+            })
+            .unwrap()
+            .0
+        });
+        let (ada, bo) = (views[0].clone(), views[1].clone());
+        let run = |v: &Entity<CharacterView>, line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap();
+        let of = |n: &str| { let s = CharacterDoc::read(&at(n)).unwrap().settings; (s.of("age"), s.of("outline"), s.of("paint_lines")) };
+        let tool = |args: serde_json::Value, cx: &mut TestAppContext| cx.update(|cx| call(&dir, &args, cx));
+
+        // From the panel: Ada's, whatever ending was typed, to all.
+        run(&ada, &format!("look save {}", dir.join("noir").display()), cx);
+        assert!(dir.join("noir.look.json").is_file());
+        run(&bo, "set waist -0.5", cx);
+        run(&ada, "look give 1", cx);
+        cx.run_until_parked();
+        let note = cx.update(|cx| ada.read(cx).note.clone()).unwrap();
+        assert!(note.contains("Changed 1: cy.") && note.contains("in the tab: bo.") && note.contains("already: ada.") && note.contains("Not changed: bad ("), "{note}");
+        assert_eq!((of("cy"), std::fs::read_to_string(at("bad")).unwrap().as_str()), ((40.0, 0.5, 0.7), "{ half"));
+        // Bo's had more that wasn't saved: it is in the tab, and a step to undo.
+        assert_eq!(of("bo"), (30.0, 0.1, 0.0));
+        cx.update(|cx| { let v = bo.read(cx); assert!(v.doc.settings.of("outline") == 0.5 && v.doc.settings.of("waist") == -0.5 && v.dirty() && v.undo.len() == 2); });
+        run(&bo, "save", cx);
+        // What changed since stays when they get their own back.
+        let mut cy = CharacterDoc::read(&at("cy")).unwrap();
+        cy.settings.set("age", 44.0);
+        cy.write(&at("cy")).unwrap();
+        run(&ada, "look back", cx);
+        cx.run_until_parked();
+        assert_eq!((of("cy"), of("bo"), of("ada")), ((44.0, 0.0, 0.0), (30.0, 0.1, 0.0), (61.0, 0.5, 0.7)));
+        assert_eq!(cx.update(|cx| given(cx)), 0);
+        run(&bo, "look use 1", cx);
+        cx.update(|cx| assert!(bo.read(cx).doc.settings.of("outline") == 0.5 && bo.read(cx).dirty()));
+
+        // An agent's: changed, one slider left to each, and given to one.
+        let said = tool(serde_json::json!({ "look": "noir", "settings": { "outline": 0.25, "paint_lines": null }, "to": ["cy.character.json"] }), cx).unwrap();
+        assert!(said.contains("Saved noir.look.json") && said.contains("outline 0.25") && said.contains("left to each character: paint_lines") && said.contains("Changed 1: cy."), "{said}");
+        assert_eq!(of("cy"), (44.0, 0.25, 0.0));
+        assert!(tool(serde_json::json!({ "undo": true }), cx).unwrap().contains("cy") && of("cy") == (44.0, 0.0, 0.0));
+        assert!(tool(serde_json::json!({ "look": "soft", "from": "bo.character.json" }), cx).unwrap().contains("Saved soft.look.json"));
+        cx.update(|cx| assert_eq!(ada.read(cx).world_looks(), ["noir", "soft"]));
+        let kept = std::fs::read(dir.join("noir.look.json")).unwrap();
+        for (args, says) in [
+            (serde_json::json!({}), "Which look"),
+            (serde_json::json!({ "undo": true }), "no look to take back"),
+            (serde_json::json!({ "look": "grim" }), "There: noir, soft"),
+            (serde_json::json!({ "look": "noir", "settings": { "age": 3 } }), "A look has no \"age\""),
+            (serde_json::json!({ "look": "noir", "settings": { "ink": 3 } }), "0 to 1"),
+            (serde_json::json!({ "look": "noir", "settings": { "ink": 1 }, "to": ["dan.character.json"] }), "no such"),
+        ] {
+            let e = tool(args, cx).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        assert_eq!(std::fs::read(dir.join("noir.look.json")).unwrap(), kept);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

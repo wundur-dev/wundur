@@ -130,7 +130,7 @@ Its tools:\n\
 - list_sessions, send_message: reach the person's other open sessions (other agents, other folders); the person sees every message and may have to allow it.\n\
 - look_at_model: look at 3D models (GLB/glTF) yourself, from fixed angles, several side by side, with their facts and warnings; check every model you make or change with it. show_model: open one in the person's model viewer.\n\
 - voxel_new, voxel_edit, voxel_script, voxel_view, voxel_export: build a game asset from voxels with shape ops or a short script (props, kits, weapons, towers), look at it as you go, and write it as a low-poly GLB.\n\
-- character_new, character_edit, character_match, character_view, character_motion, character_options, character_export, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change, and write it as a rigged GLB.\n\
+- character_new, character_edit, character_match, character_view, character_look, character_motion, character_options, character_export, show_character: build a realistic human with sliders, hair and clothes, live in a tab the person watches and can also change, and write it as a rigged GLB.\n\
 - pack_sprites: cut the sprites out of a sheet (one you made, with a plain or transparent background) and pack them into a game-ready sheet with its JSON; it opens for the person. show_sprite_sheet: open an existing sheet.\n\
 - The person's tool packs (make_image, edit_image, model_from_*, rig_model, music, sound_effect, voice_line and others) make game assets and more: search for them when a task needs one.\n\
 - ask_to_choose: when the person should pick between pictures or models you made (variants, an edit and its original), or confirm one, show them with this rather than describing them or asking in text. Ask when it is a matter of their taste or you are unsure; skip it when they said to just go ahead.\n\
@@ -343,6 +343,20 @@ fn tools() -> Value {
                     "animation": { "type": "string", "description": "Only this animation (its name or part of it), with how it was before and after. Default: all." },
                 },
                 "required": ["character"],
+            },
+        },
+        {
+            "name": "character_look",
+            "description": "One art style for a whole cast. A look is a file beside the characters (noir.look.json) with the sliders of style alone: painting, ink, outline, stylized shapes, light in the eyes; never what makes someone who they are. Save how one character is drawn (from), change it (settings), give it to characters (to); any of these in one call, in that order. One open in the person's tab changes there, as a step they can undo. Look at some of them with character_view afterwards: a look tuned on one face can be too much on another.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "look": { "type": "string", "description": "Its name (noir: beside the characters) or path (art/noir.look.json). With nothing else: what it sets." },
+                    "from": { "type": "string", "description": "The .character.json whose style to save as this look, in place of what the look was." },
+                    "settings": { "type": "object", "description": "Change sliders of the look, like { \"outline\": 0.4, \"paint_lips\": null }. null: not in the look, left to each character." },
+                    "to": { "type": "array", "items": { "type": "string" }, "description": "The .character.json files to give it to, or [\"all\"]: every character in the look's folder. Tell the person who first, when the cast is theirs." },
+                    "undo": { "type": "boolean", "description": "Give everyone back how they were drawn before a look was last given (nothing else that changed since is lost). Until Wundur is restarted." },
+                },
             },
         },
         {
