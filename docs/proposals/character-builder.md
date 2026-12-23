@@ -195,9 +195,22 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   Each has a `toon_` slider of its own on top, most of them both ways. It is worked out on the body
   as the other sliders made it, so who it is stays, and hair, clothes, bones, blinking and speaking
   follow. The skin round the eyes slides along the face, so cheeks and temples keep their form.
-  Stylized is what it is: people, exaggerated. Real cartoon shapes (eyes that take up a third of
-  the face, a face of a few simple forms, mitten hands) were tried by going further and look like a
-  swollen person; they need a head modelled for it.
+  By itself that is people, exaggerated.
+- Cartoons (Style, "Cartoon shapes" and the last of "Effects", 2026-12-23) go past that by leaving things
+  out. All are `toon_` sliders, nothing at 0, so any character can have some of them:
+  - Shape: `toon_face` (short below the eyes), `toon_corner` (a round face, or a square jaw), `toon_plain`
+    (a nose without wings and nostrils, plain lips), `toon_mouth`, `toon_round` (tall, open eyes),
+    `toon_iris` (small in the white, or larger still), `toon_build` (lanky or chunky), `toon_shoulders`,
+    `toon_taper` (limbs), `toon_posture` (a stoop becomes a hunch; nothing for one who stands straight).
+  - Drawing: `toon_flat` (one skin colour; hollow cheeks and tired eyes are then drawn on it),
+    `toon_light` (lit evenly: part of each colour shines by itself, in exported files too),
+    `toon_cloth` (no grain, no small folds), `toon_stubble` (one patch), `toon_lashes` (a thick line
+    on the upper lid), `toon_brows`, `toon_hair` (fewer and bigger locks, for hair that is grown).
+  - However narrow a jaw is, a cartoon's stays wide enough for its teeth; tusks and fangs lean out
+    over the lips; the outline leaves the eyes' sockets alone, where it showed as ticks.
+  - The styles are two: Animated film (soft, round, large eyes) and Saturday cartoon (flat colour,
+    bold lines, square, small irises). "Cartoon", which they replace, still names the first.
+  - Dots for eyes and mittens for hands would need another mesh.
 - `mannequin` (Body, "Build") makes a character with nothing on a shop's mannequin up to the neck
   instead of someone in plain underwear: neutral grey, one smooth form at the chest and the seat,
   and nothing to see. It is on from 0.5, and not in between. Dressed above and below (a man: below),
@@ -683,10 +696,12 @@ page: a type and a style chosen by picture, and the sliders that matter most.
   cheeks, a thin body with its head hanging forward. A quarter of it is someone ill. Torn and stained
   clothes (`ragged`, `holes`, `stain`) and wounds are put on by hand, as on anyone: they aren't sliders of
   the person, and a type leaves them.
-- A style (Realistic, Painted, Comic, Noir, Cartoon) sets every style slider, except shapes the type
+- A style (Realistic, Painted, Comic, Noir, Animated film, Saturday cartoon) sets every style slider, except shapes the type
   gave. The two sets of brows everyone starts with are swapped for each other: photographed ones
   hardly show on a drawn face. Looks saved beside the character are offered with them.
-- "Another one like it" is someone else of the same type and sex, drawn and dressed the same.
+- "Another one like it" is someone else of the same type and sex, drawn and dressed the same. A type
+  whose people differ more than most names the sliders and how far they go (`varies`): the undead come
+  in many colours, fresher and longer dead. The same number always gives the same one.
 - "Save as a type" writes `<name>.type.json` beside the characters: every slider off average, but for
   what types leave. A face shaped by hand isn't in it.
 - What was changed in Advanced and isn't on the page is counted and listed at its end.

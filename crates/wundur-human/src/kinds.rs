@@ -243,7 +243,7 @@ const DRAWN: [(&str, f32); 14] = [
     ("paint_upper_lip", 0.5), ("paint_lip_line", 0.6), ("paint_lip_shadow", 0.6), ("paint_brush", 0.6), ("paint_body", 0.7), ("soft_face", 0.7),
 ];
 
-pub const STYLES: [Style; 5] = [
+pub const STYLES: [Style; 6] = [
     Style { id: "realistic", name: "Realistic", sets: &[] },
     Style {
         id: "painted",
@@ -270,17 +270,34 @@ pub const STYLES: [Style; 5] = [
             ("paint_brow_shade", 1.0), ("paint_cheek_shade", 1.0), ("paint_jaw_shade", 1.0), ("paint_hair_shade", 1.0), ("eye_light", 0.4),
         ],
     },
+    // Soft and round with large eyes, lit as a film is.
     Style {
-        id: "cartoon",
-        name: "Cartoon",
+        id: "film",
+        name: "Animated film",
         sets: &[
-            ("stylized", 0.9), ("painted", 1.0), ("painted_clothes", 1.0), ("outline", 0.35), ("ink", 0.25), ("soft_face", 1.0), ("paint_all", 0.7), ("paint_lids", 0.3), ("paint_lash", 0.6), ("paint_lips", 0.3), ("paint_nose_light", 0.5), ("paint_rosy", 0.7), ("paint_golden", 0.3), ("paint_brush", 0.2),
-            ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.4),
+            ("toon_posture", 0.7), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.6), ("toon_round", 0.7), ("toon_iris", 0.45), ("toon_lashes", 0.7), ("toon_brows", 0.5),
+            ("toon_face", 0.5), ("toon_corner", -0.6), ("toon_plain", 0.6), ("toon_mouth", 0.5), ("toon_nose", 0.2), ("toon_head", 0.9), ("toon_neck", 0.5), ("toon_hands", 0.4), ("toon_figure", 0.3),
+            ("toon_hair", 0.8), ("toon_build", -0.2), ("toon_shoulders", -0.5), ("toon_taper", 0.6), ("toon_flat", 0.8), ("toon_cloth", 0.9), ("toon_stubble", 1.0), ("toon_light", 0.15), ("paint_all", 0.8),
+            ("paint_rosy", 1.0), ("paint_lips", 0.8), ("paint_nose_light", 0.4), ("paint_nose_shade", 0.6), ("paint_lip_shadow", 0.4), ("paint_golden", 0.15), ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.8),
+        ],
+    },
+    // Flat colour in bold lines, square and broad, with small irises in white eyes.
+    Style {
+        id: "saturday",
+        name: "Saturday cartoon",
+        sets: &[
+            ("toon_posture", 0.7), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 0.7), ("ink", 0.6), ("outline", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.55), ("toon_round", 0.75), ("toon_iris", -0.45),
+            ("toon_lashes", 1.0), ("toon_brows", 1.0), ("toon_face", 0.15), ("toon_corner", 1.0), ("toon_plain", 1.0), ("toon_mouth", -0.25), ("toon_nose", 0.6), ("toon_head", 1.0), ("toon_neck", 0.6),
+            ("toon_hands", 1.0), ("toon_shoulders", 0.6), ("toon_build", 0.25), ("toon_figure", 0.6), ("toon_hair", 1.0), ("toon_taper", 1.0), ("toon_flat", 1.0), ("toon_cloth", 1.0), ("toon_stubble", 1.0),
+            ("toon_light", 1.0), ("paint_all", 1.0), ("paint_crisp", 1.0), ("paint_jaw_shade", 1.0), ("paint_lip_line", 0.8), ("paint_nose_shade", 0.8), ("paint_lips", 0.25), ("paint_lip_shadow", 0.6), ("eye_light", 1.0),
+            ("eye_light_size", 0.2),
         ],
     },
 ];
 
+/// A style by its id or name. "Cartoon" was one before there were two of them.
 pub fn style(name: &str) -> Option<&'static Style> {
+    let name = if name.eq_ignore_ascii_case("cartoon") { "film" } else { name };
     STYLES.iter().find(|k| k.id.eq_ignore_ascii_case(name) || k.name.eq_ignore_ascii_case(name))
 }
 
@@ -496,11 +513,16 @@ impl Rolls {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn ada() -> CharacterDoc {
         CharacterDoc { settings: Settings::default().with("age", 61.0).with("muscle", 0.3).with("nose_width", -0.2).with("skin_hue", 200.0), ..Default::default() }
+    }
+
+    /// Whoever it is, drawn in one of the styles.
+    pub(crate) fn cartoon(name: &str, s: Settings) -> Settings {
+        style(name).unwrap().look().on(s)
     }
 
     #[test]
@@ -585,10 +607,12 @@ mod tests {
     fn a_style_leaves_who_they_are() {
         let orc = ada().typed(&Recipe::of(kind("orc").unwrap()), 1.0);
         let cartoon = orc.drawn(&style("cartoon").unwrap().look());
-        assert_eq!((cartoon.settings.of("stylized"), cartoon.settings.of("toon_jaw"), cartoon.settings.of("age")), (0.9, -0.7, 61.0));
+        assert_eq!((cartoon.settings.of("stylized"), cartoon.settings.of("toon_jaw"), cartoon.settings.of("age")), (1.0, -0.7, 61.0));
         assert_eq!(cartoon.drawn(&style("Realistic").unwrap().look()), orc);
         // Its brows go with it, unless others were chosen.
         let brows = |d: &CharacterDoc| d.wear.get("brows").map(|w| w.id).unwrap_or_default();
+        // There were one of them once, and its name still works.
+        assert_eq!(["Cartoon", "animated film", "Saturday cartoon"].map(|n| style(n).unwrap().id), ["film", "film", "saturday"]);
         let inked = orc.styled(style("cartoon").unwrap());
         assert_eq!((brows(&inked), brows(&inked.styled(style("painted").unwrap()))), ("base_brows".into(), "eyebrow001".into()));
         assert!(inked.is_styled(style("cartoon").unwrap()) && !inked.is_styled(style("comic").unwrap()));

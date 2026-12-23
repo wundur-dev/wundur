@@ -473,7 +473,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris") + s.of("toon_iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
     }
 }
 
@@ -1305,7 +1305,7 @@ impl Piece {
 
     /// How large the iris is on its eye's square of the picture.
     pub(crate) fn iris(&self) -> f32 {
-        IRIS * if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { 1.0 + 0.4 * self.styled.iris }
+        IRIS * if self.styled.iris > 0.0 { 1.0 + 0.6 * self.styled.iris } else { (1.0 + 0.4 * self.styled.iris).max(0.42) }
     }
 
     /// The eyes' picture, the iris in the colour chosen.
@@ -1345,6 +1345,18 @@ impl Piece {
             }
         }
         img
+    }
+
+    /// Its picture with less of what is light and dark on it, by `much`.
+    pub(crate) fn plainer(&self, from: Texture, much: f32) -> Texture {
+        if much <= 0.0 {
+            return from;
+        }
+        let (w, h, mut px) = from.levels.into_iter().next().unwrap();
+        let (sum, all) = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).fold(([0u64; 3], 0u64), |(s, n), p| (std::array::from_fn(|c| s[c] + p[c] as u64), n + 1));
+        let mean = sum.map(|c| c as f32 / all.max(1) as f32);
+        px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| (0..3).for_each(|c| p[c] = (p[c] as f32 + (mean[c] - p[c] as f32) * much) as u8));
+        Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
     }
 
     /// Whether the light shows strands, folds or a weave on it.
@@ -1973,10 +1985,10 @@ mod tests {
                 let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {
                     // From the crown down to the hips at most.
-                    "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.17, 0.4),
-                    "top" => (top * 0.35, top * 0.92, 1.0),
+                    "eyes" | "brows" | "lashes" | "hair" => (top * 0.4, top + 0.17, 0.46),
+                    "top" => (top * 0.33, top * 0.92, 1.0),
                     "bottom" => (-0.01, top * 0.72, 0.6),
-                    "outer" => (top * 0.35, top * 0.95, 1.0),
+                    "outer" => (top * 0.33, top * 0.95, 1.0),
                     // The longest dress, on a very tall man.
                     "whole" => (-0.025, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),

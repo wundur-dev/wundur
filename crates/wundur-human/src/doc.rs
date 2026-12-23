@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 275;
+const COUNT: usize = 292;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -358,6 +358,24 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Tail", "tail_vivid", "Its own colour greyish / vivid", 0.0, 1.0, 0.4),
     scale("Tail", "tail_light", "Its own colour dark / light", 0.0, 1.0, 0.35),
     scale("Tail", "tail_swing", "Stiff / swinging", -1.0, 1.0, 0.0),
+    // What a cartoon leaves out, and what it has more of (`toon`, `skin`, `grown`).
+    scale("Stylized", "toon_face", "Face below the eyes long / short", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_corner", "Face round / with corners", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_plain", "Nose without wings and nostrils, plain lips", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_mouth", "Mouth wide / small", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_round", "Eyes narrowed / tall and round", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_iris", "Irises small in the white / larger still", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_lashes", "Thick line on the upper lids, no lower lashes", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_brows", "Brows thick, and lifted off the eyes", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_hair", "Hair in fewer, bigger shapes", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_shoulders", "Shoulders narrow / broad", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_build", "Lanky / chunky", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_taper", "Limbs as wide all along / tapered", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_flat", "Skin in one flat colour", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_cloth", "Clothes without grain and small folds", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_stubble", "Stubble as one flat patch", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_light", "Lit evenly, in flat colour", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_posture", "Posture, whatever it is, exaggerated", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

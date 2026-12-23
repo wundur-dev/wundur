@@ -270,7 +270,7 @@ mod tests {
     use super::*;
     use crate::{Human, Settings};
 
-    fn faces() -> [Settings; 10] {
+    fn faces() -> [Settings; 14] {
         let d = Settings::default();
         [
             d,
@@ -283,6 +283,10 @@ mod tests {
             d.with("toon_eyes", -1.0).with("toon_jaw", -1.0).with("toon_nose", -1.0),
             d.with("masculine", 1.0),
             d.with("masculine", 1.0).with("african", 1.0).with("weight", 0.9).with("jaw_width", 1.0),
+            crate::kinds::tests::cartoon("film", d),
+            crate::kinds::tests::cartoon("film", d.with("masculine", 1.0).with("jaw_taper", 0.7).with("chin_point", 0.6)),
+            crate::kinds::tests::cartoon("saturday", d.with("african", 1.0)),
+            crate::kinds::tests::cartoon("saturday", d.with("masculine", 1.0).with("jaw_taper", 0.7)),
         ]
     }
 

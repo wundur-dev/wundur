@@ -119,6 +119,8 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         m.name = label.to_string();
         // A colour laid on a picture can be lighter than white, which no file can say: it goes
         // into the picture.
+        let (color, left, own) = crate::body::unlit(m);
+        m.base = color;
         if m.base != Vec4::ONE
             && let Some(i) = m.base_tex.as_ref().and_then(|t| t.image)
             && let Some(t) = &mut images[i]
@@ -126,6 +128,9 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
             *t = tinted(t, m.base);
             m.base = Vec4::ONE;
         }
+        // Lit evenly: part of its colour shines by itself.
+        m.emissive = m.base.truncate() * own.min(1.0);
+        m.base = (m.base.truncate() * left).extend(m.base.w);
         // Engines sort blended triangles badly when there are many over each other: hair and
         // lace are cut out, and only what lies flat on the skin blends.
         if matches!(m.alpha, Alpha::Soft(_)) {
@@ -445,6 +450,27 @@ mod tests {
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A flat cartoon's colours shine by themselves in the file as well, and only a cartoon's.
+    #[test]
+    fn the_file_of_a_flat_cartoon_is_lit_evenly() {
+        let dir = std::env::temp_dir().join(format!("wundur-human-flat-{}", std::process::id()));
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": {}, "wear": { "hair": { "id": "base_bob", "color": "#604030" }, "top": { "id": "base_top", "color": "#a03040" } } }"##).unwrap();
+        for (name, flat) in [("realistic", false), ("saturday", true)] {
+            let doc = doc.styled(crate::kinds::style(name).unwrap());
+            let mut human = Human::new(doc.settings);
+            human.dress(&doc.wear);
+            let to = dir.join(format!("{name}.glb"));
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: None, texture: 512, clips: vec![], fit: true, speech: false }).unwrap();
+            let m = wundur_render::gltf::load(&to).unwrap();
+            for of in ["body", "head", "hair", "top"] {
+                let Some(m) = m.materials.iter().find(|m| m.name.to_lowercase().contains(of)) else { continue };
+                assert_eq!(m.emissive.max_element() > 0.3, flat, "{name} {of}");
+            }
+            assert!(m.materials.iter().any(|m| m.emissive.max_element() > 0.3) == flat, "{name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

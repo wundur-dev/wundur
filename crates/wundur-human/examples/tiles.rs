@@ -44,6 +44,6 @@ fn main() {
         shoot(&format!("type-{}", k.id), &who.typed(&Recipe::of(k), 1.0).styled(style("painted").unwrap()), if k.id == "demon" { 0.95 } else { 0.72 });
     }
     for s in &STYLES {
-        shoot(&format!("style-{}", s.id), &someone(false, "base_bob", [92, 56, 36]).styled(s), 0.6);
+        shoot(&format!("style-{}", s.id), &someone(false, "base_bob", [92, 56, 36]).styled(s), if matches!(s.id, "film" | "saturday") { 0.8 } else { 0.6 });
     }
 }

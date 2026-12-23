@@ -407,6 +407,10 @@ pub(crate) mod tests {
             d.with("toon_eyes", -1.0).with("toon_jaw", -1.0).with("toon_nose", -1.0),
             d.with("masculine", 1.0),
             d.with("masculine", 1.0).with("brow_ridge", 1.0).with("lid_heavy", 1.0).with("age", 60.0),
+            crate::kinds::tests::cartoon("film", d),
+            crate::kinds::tests::cartoon("film", d.with("masculine", 1.0).with("asian", 1.0)),
+            crate::kinds::tests::cartoon("saturday", d.with("eye_tilt", 0.8).with("eye_size", 0.4)),
+            crate::kinds::tests::cartoon("saturday", d.with("masculine", 1.0).with("age", 65.0)),
         ].into_iter().enumerate() {
             let h = of(s);
             let skin = &h.model.meshes[0].prims[0];

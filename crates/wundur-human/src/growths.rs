@@ -45,7 +45,7 @@ pub(crate) struct Growths {
 struct Horn { long: f32, middle: f32, thick: f32, curl: f32, side: f32, rise: f32, place: f32, apart: f32, ridges: f32, blunt: f32, light: f32, hue: f32, vivid: f32, tip: f32 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Teeth { tusk: f32, fang: f32, thick: f32, curve: f32, side: f32, apart: f32, stain: f32 }
+struct Teeth { tusk: f32, fang: f32, thick: f32, curve: f32, side: f32, apart: f32, stain: f32, over: bool }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Tail { long: f32, thick: f32, taper: f32, lift: f32, curl: f32, side: f32, fur: f32, tuft: f32, spade: f32, spikes: f32, stripes: f32, color: f32, hue: f32, vivid: f32, light: f32 }
@@ -60,7 +60,7 @@ impl Growths {
             Horn::default()
         };
         let teeth = if v("tusk_long") > 0.0 || v("fang_long") > 0.0 {
-            Teeth { tusk: v("tusk_long"), fang: v("fang_long"), thick: v("tusk_thick"), curve: v("tusk_curve"), side: v("tusk_side"), apart: v("tusk_apart"), stain: v("tusk_stain") }
+            Teeth { tusk: v("tusk_long"), fang: v("fang_long"), thick: v("tusk_thick"), curve: v("tusk_curve"), side: v("tusk_side"), apart: v("tusk_apart"), stain: v("tusk_stain"), over: crate::toon::reshaped(s) }
         } else {
             Teeth::default()
         };
@@ -311,7 +311,19 @@ fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Option<usize>>
             let root = lip - Vec3::Z * wide * 0.55 - way * wide * 1.3;
             let step = 1.0 / (TOOTH - 1) as f32;
             let axis = way.cross(Vec3::new(x * 0.25, up.y * 0.6, -1.0)).normalize_or(Vec3::X);
-            let run = line(root, way, long + wide * 1.3, TOOTH, |_, _| Quat::from_axis_angle(axis, (0.35 + 0.9 * t.curve) * if down { 0.6 } else { 1.0 } * step));
+            let mut run = line(root, way, long + wide * 1.3, TOOTH, |_, _| Quat::from_axis_angle(axis, (0.35 + 0.9 * t.curve) * if down { 0.6 } else { 1.0 } * step));
+            if t.over {
+                // A small mouth has fuller lips and cheeks over it: it leans out until it is past them.
+                let out = run.iter().enumerate().skip(TOOTH / 5).filter_map(|(i, (p, _))| {
+                    let skin = out_of(pos, Vec3::new(p.x, p.y, from.z), Vec3::Z)?.0;
+                    (skin.z < lip.z + 0.03 * size).then(|| (skin.z + wide * 0.35 - p.z) / (i as f32 * step).sqrt())
+                }).fold(0.0, f32::max);
+                let ahead = |i: usize| Vec3::Z * out * (i as f32 * step).sqrt();
+                run.iter_mut().enumerate().for_each(|(i, r)| r.0 += ahead(i));
+                for i in 0..TOOTH {
+                    run[i].1 = (run[(i + 1).min(TOOTH - 1)].0 - run[i.saturating_sub(1)].0).normalize_or(run[i].1);
+                }
+            }
             let back = backs(&run, Vec3::NEG_Z);
             add(run.iter().zip(back).enumerate().map(|(i, ((p, d), b))| {
                 let r = wide * (1.0 - (i as f32 * step).powf(1.7)).max(0.0).powf(0.75);

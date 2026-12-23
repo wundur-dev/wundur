@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 31] = [
+pub const SECTIONS: [Section; 32] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -71,8 +71,9 @@ pub const SECTIONS: [Section; 31] = [
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
-    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face", "toon_flat", "toon_light", "toon_cloth", "toon_stubble", "toon_lashes"], false),
     section(Tab::Style, "Stylized shapes", &["stylized", "toon_head", "toon_eyes", "toon_nose", "toon_jaw", "toon_neck", "toon_hands", "toon_figure", "toon_legs", "toon_smooth"], false),
+    section(Tab::Style, "Cartoon shapes", &["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_iris", "toon_brows", "toon_hair", "toon_build", "toon_shoulders", "toon_taper", "toon_posture"], false),
 ];
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
@@ -100,7 +101,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 203] = [
+const ALIASES: [(&str, &str); 220] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -303,6 +304,23 @@ const ALIASES: [(&str, &str); 203] = [
     ("toon_hands", "cartoon fingers"),
     ("toon_figure", "cartoon silhouette shape hourglass"),
     ("toon_smooth", "cartoon simple planes low detail"),
+    ("toon_face", "cartoon short chin baby"),
+    ("toon_corner", "cartoon square angular jaw chubby cheeks"),
+    ("toon_plain", "cartoon simple nostrils"),
+    ("toon_mouth", "cartoon tiny lips"),
+    ("toon_round", "cartoon big wide open"),
+    ("toon_iris", "cartoon pupils dot"),
+    ("toon_lashes", "cartoon eyeliner lash line"),
+    ("toon_brows", "cartoon bold eyebrows"),
+    ("toon_hair", "cartoon chunky simple locks clumps"),
+    ("toon_shoulders", "cartoon hero"),
+    ("toon_build", "cartoon stocky stout thin tall noodle"),
+    ("toon_taper", "cartoon arms legs noodle"),
+    ("toon_flat", "cartoon cel plain colour"),
+    ("toon_cloth", "cartoon plain fabric wrinkles texture"),
+    ("toon_stubble", "cartoon beard shadow"),
+    ("toon_posture", "cartoon hunch slouch stoop zombie"),
+    ("toon_light", "cartoon cel flat unlit shading"),
     ("soft_face", "smudge shadow smooth shading jaw dents light even"),
 ];
 

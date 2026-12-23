@@ -39,6 +39,8 @@ pub(crate) struct Style {
     pub cap: (usize, usize),
     /// Its locks are whole to their ends, not hair by hair.
     pub solid: bool,
+    /// How sharp the edge of the dark under it is, 0 to 1.
+    pub crisp: f32,
     pub groups: Vec<Group>,
 }
 
@@ -99,7 +101,7 @@ pub(crate) struct Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, groups: vec![] }
     }
 }
 
@@ -139,12 +141,14 @@ pub(crate) struct Asked {
     locks: f32,
     /// How light and dark the strands are, more or less than usual.
     strands: f32,
+    /// How far it is drawn as a few big shapes.
+    big: f32,
 }
 
 impl Asked {
     pub fn of(s: &crate::Settings) -> Asked {
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
-        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands") }
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair") }
     }
 }
 
@@ -264,6 +268,34 @@ impl Style {
             // It has none of its own: between the two sides, from the parting.
             s.groups.push(Group { joined: true, n: 11, from: -41.0, to: 41.0, along: 8, crown: 0.45, start: 0.1, low: Some(24.0), top: 0.07 * full, side: 0.06 * full, uneven: 0.03 + 0.07 * to.uneven, flick: 0.04 + 0.25 * to.ends, feather: 0.14, wave: 0.09 * to.wave, ..Group::default() });
         }
+        if to.big > 0.0 {
+            // Fewer and broader, fuller, with even ends and hardly a strand on them.
+            let k = to.big;
+            (s.top, s.sides, s.stripes) = (s.top * (1.0 + 0.45 * k), s.sides * (1.0 + 0.45 * k), s.stripes * (1.0 - 0.9 * k));
+            (s.taper, s.nape, s.fade) = (s.taper * (1.0 - 0.6 * k), s.nape * (1.0 - 0.6 * k), s.fade * (1.0 - 0.5 * k));
+            s.solid |= k > 0.5;
+            s.crisp = k;
+            for g in &mut s.groups {
+                // What hangs has the ears to clear, which a large head has further out.
+                (g.top, g.side) = (g.top * (1.0 + 0.45 * k), g.side * (1.0 + if g.low.is_none() { 1.6 } else { 0.45 } * k));
+                g.uneven *= 1.0 - 0.5 * k;
+                // Thicker locks, over a chest that may lean, lie further off it.
+                g.drape += if g.drape > 0.0 { 0.38 * k } else { 0.0 };
+                g.hem *= 1.0 - 0.7 * k;
+                g.feather *= 1.0 - 0.75 * k;
+                if !g.joined {
+                    let few = 1.0 - 0.55 * k;
+                    g.n = ((g.n as f32 * few).round() as usize).max(3);
+                    g.thick *= 1.0 + 0.6 * k;
+                    if g.tuft > 0.0 {
+                        g.wide *= 1.0 + 1.1 * k;
+                        g.tuft *= 1.0 + 0.15 * k;
+                        g.spread *= 1.0 - 0.45 * k;
+                        g.raise *= 1.0 + 0.25 * k;
+                    }
+                }
+            }
+        }
         s
     }
 }
@@ -299,7 +331,7 @@ pub(crate) fn covered(s: &Style, p: Vec3) -> f32 {
     // Cut close it is stubble, less and less of it down to where hair grows at all.
     let (first, now) = (on(&LINE, az), grows(s, az));
     let stubble = if now > first + 0.5 { 0.62 * smooth(first - 1.0, now + 4.0, el) } else { 0.0 };
-    smooth(-0.15, 1.1, there(s, p)).max(stubble)
+    smooth(-0.15 + 0.95 * s.crisp, 1.1 - 0.05 * s.crisp, there(s, p)).max(stubble)
 }
 
 fn on_skull(az: f32, el: f32) -> Vec3 {

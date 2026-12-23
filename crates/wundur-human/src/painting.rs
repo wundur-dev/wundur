@@ -85,12 +85,14 @@ enum Part {
     Lines,
     /// Strokes side by side where it is dark.
     Hatch,
+    /// The upper lid's edge as one thick line.
+    Lid,
 }
 
 /// Their sliders, in the same order.
-pub const SLIDERS: [&str; 25] = [
+pub const SLIDERS: [&str; 26] = [
     "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow",
-    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body", "abs", "paint_patches", "paint_marks", "paint_lines", "paint_hatch",
+    "paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body", "abs", "paint_patches", "paint_marks", "paint_lines", "paint_hatch", "toon_lashes",
 ];
 
 /// How much of each there is.
@@ -98,7 +100,14 @@ pub type Amounts = [f32; SLIDERS.len()];
 
 pub fn amounts(s: &Settings) -> Amounts {
     // Abs are as defined as they are, and painted as much as the skin is.
-    SLIDERS.map(|id| if id == "abs" { s.of(id) * s.of("painted") } else { s.of(id) * s.of("paint_all") })
+    SLIDERS.map(|id| match id {
+        "abs" => s.of(id) * s.of("painted"),
+        "toon_lashes" => s.of(id),
+        // Skin of one colour shows no hollow by itself: hollow cheeks and tired eyes are drawn.
+        "paint_cheek_shade" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.8 * (-s.of("cheek_hollow")).max(0.0)),
+        "paint_under_eye" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 0.9 * s.of("tired")),
+        _ => s.of(id) * s.of("paint_all"),
+    })
 }
 
 /// How the painting is done, beside how much of it there is.
@@ -144,6 +153,8 @@ const STROKES: &[Stroke] = &[
     stroke(Part::Crease, Kind::Line, 1.35, 2.0, &[[368.0, 487.5, 0.0], [382.0, 481.5, 0.7], [397.0, 476.5, 1.1], [415.0, 474.2, 1.3], [430.0, 476.0, 1.1], [439.0, 482.0, 0.7], [443.0, 490.0, 0.0]]),
     // The lashes: a wing at the outer corner, and into the inner one.
     stroke(Part::Lash, Kind::Ink, 1.25, 1.5, &[[358.0, 485.5, 0.0], [369.0, 488.0, 1.0], [381.0, 490.5, 2.8], [394.0, 491.8, 5.2], [408.0, 491.0, 6.2], [422.0, 491.2, 6.0], [432.0, 493.8, 4.2], [439.0, 499.0, 1.2], [444.0, 504.0, 0.2]]),
+    // A cartoon's: as thick as a finger is to a hand, and up into a wing.
+    stroke(Part::Lid, Kind::Ink, 1.3, 1.5, &[[366.0, 484.0, 0.0], [372.0, 486.5, 2.2], [380.0, 488.5, 5.6], [393.0, 488.5, 8.8], [408.0, 487.5, 9.8], [422.0, 488.0, 9.0], [433.0, 491.5, 6.4], [440.0, 498.0, 2.2], [445.0, 504.0, 0.2]]),
     // Under the eye: the rim, a soft shade, a thin fold, and light under that.
     stroke(Part::UnderEye, Kind::Line, 0.5, 2.4, &[[391.0, 500.0, 0.3], [402.0, 503.0, 0.8], [418.0, 503.5, 0.8], [434.0, 502.5, 0.3]]),
     stroke(Part::UnderEye, Kind::Shade, 0.17, 9.0, &[[384.0, 506.0, 1.0], [396.0, 514.0, 3.0], [412.0, 517.0, 3.5], [430.0, 514.0, 2.5], [444.0, 507.0, 0.5]]),
@@ -846,7 +857,7 @@ pub fn casts(much: &Amounts) -> bool {
 
 /// The settings that say where those are.
 pub fn cast_by(s: &Settings) -> Vec<f32> {
-    crate::SLIDERS.iter().filter(|x| matches!(x.group, "Brows" | "Hair position" | "Undercut" | "Hair shape") || matches!(x.id, "hair_mirror" | "hair_length" | "hair_front")).map(|x| s.of(x.id)).collect()
+    crate::SLIDERS.iter().filter(|x| matches!(x.group, "Brows" | "Hair position" | "Undercut" | "Hair shape") || matches!(x.id, "toon_brows" | "toon_hair" | "hair_mirror" | "hair_length" | "hair_front")).map(|x| s.of(x.id)).collect()
 }
 
 impl Cast {
@@ -1018,7 +1029,8 @@ mod tests {
             let mut h = Human::new(person);
             h.dress(&crate::Wear::default().with("hair", "base_undercut").with("brows", "base_brows"));
             let plain = picture(&mut h);
-            h.set(all(person, 1.0).with("paint_all", 0.0));
+            // (A cartoon's line on the lids is its own, not one of the painting's.)
+            h.set(all(person, 1.0).with("paint_all", 0.0).with("toon_lashes", 0.0));
             assert!(picture(&mut h) == plain);
             for id in SLIDERS {
                 h.set(person.with(id, 1.0));
