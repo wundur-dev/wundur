@@ -439,6 +439,21 @@ What an artist would lay on a face with a brush, each part a slider (`paint_lids
   the place on the body, so it runs over the join at the neck.
 - Nothing is lit from one side: a game adds its own light.
 - `skin_warmth` is the skin's own colour, from pink to golden, painted or not.
+
+### Skin of any colour, and eyes that aren't well
+
+Added 2026-12-23, all off at first: general sliders, from which a pale, sick, dead, green or stone
+person can be made without one for each.
+
+- `tint.rs` colours the skin's picture under tattoos, beards and brushwork, never the cloth.
+  `skin_color` is how much of another colour there is, `skin_hue` which (0 to 360 round the colour
+  wheel), `skin_vivid` how strong it is. It is as light as the skin was, so `tone`, lines, freckles
+  and hollows stay; a colour too light to be that vivid gets paler instead.
+- `skin_light` goes to near black or near white, with or without a colour. A deep red or blue needs
+  it below 0.
+- `drained` takes the blood out: little colour is left, and lips and cheeks are as pale as the rest.
+- `eye_cloudy` lays a veil over iris and pupil, `eye_yellow` and `eye_bloodshot` colour the whites,
+  the last with veins. The iris takes any colour from the eyes' own `color`.
 - `paint_crisp` gives the shade under the jaw, the cheekbones, the hair, the nose and the lip an
   edge, as flat shapes that are one where they meet. The shapes are the same on both sides.
 - `paint_lines` draws ink in the skin: the lids' crease, the nose's wings, the corners of the mouth,

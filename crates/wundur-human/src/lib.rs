@@ -40,6 +40,7 @@ mod stitch;
 mod swing;
 mod tailor;
 pub mod tattoo;
+mod tint;
 mod toon;
 mod under;
 pub mod wear;

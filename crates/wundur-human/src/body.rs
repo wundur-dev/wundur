@@ -2125,9 +2125,9 @@ mod tests {
                     assert!(at == sl.usual || look(on.with(sl.id, at)) != look(on), "{} at {at}", sl.id);
                     continue;
                 }
-                if sl.group == "Skin details" {
-                    // At an age, and with freckles, for those that are about them.
-                    let on = d.with("age", 60.0).with("freckles", 0.5);
+                if matches!(sl.group, "Skin details" | "Skin colour") {
+                    // At an age, with freckles and of some colour, for those that are about them.
+                    let on = d.with("age", 60.0).with("freckles", 0.5).with("skin_color", if sl.id == "skin_color" { 0.0 } else { 0.5 });
                     assert!(at == sl.usual || Look::of(&on.with(sl.id, at), [None; 2]) != Look::of(&on, [None; 2]), "{} at {at}", sl.id);
                     continue;
                 }

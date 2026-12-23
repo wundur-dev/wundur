@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 27] = [
+pub const SECTIONS: [Section; 28] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -49,7 +49,7 @@ pub const SECTIONS: [Section; 27] = [
     section(Tab::Body, "Body hair", &["chest_hair", "limb_hair"], true),
     section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
     section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
-    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side"], false),
+    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
     section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_soft", "brow_taper", "brow_hairs", "brow_angle", "brow_height", "brow_ridge"], true),
     section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_height", "nose_tip", "nose_tip_width", "nose_bridge", "nose_bridge_width", "nostrils", "nose_forward", "nose_hump"], true),
     section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
@@ -62,6 +62,7 @@ pub const SECTIONS: [Section; 27] = [
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
+    section(Tab::Skin, "Any colour", &["skin_color", "skin_hue", "skin_vivid", "skin_light", "drained"], false),
     section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "pores", "blush", "tired"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
@@ -96,7 +97,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 151] = [
+const ALIASES: [(&str, &str); 159] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -213,6 +214,14 @@ const ALIASES: [(&str, &str); 151] = [
     ("cheeks", "face fat"),
     ("tone", "colour color dark light complexion"),
     ("tired", "bags dark circles"),
+    ("skin_color", "color green blue grey gray purple tint alien fantasy"),
+    ("skin_hue", "color colour green blue purple tint"),
+    ("skin_vivid", "color colour saturation strong"),
+    ("skin_light", "pale white black albino chalk ash dark"),
+    ("drained", "pale grey gray sick ill bloodless dead ashen cold"),
+    ("eye_cloudy", "milky blind white cataract dead pale"),
+    ("eye_yellow", "sclera jaundice sick ill whites"),
+    ("eye_bloodshot", "sclera red veins tired sick whites"),
     ("skin_warmth", "colour color undertone warm yellow olive"),
     ("paint_all", "makeup comic brush strength"),
     ("paint_lids", "eyeshadow makeup eyes"),

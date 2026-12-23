@@ -14,6 +14,9 @@ pub(crate) struct Drawn {
     catch: f32,
     size: f32,
     side: f32,
+    cloudy: f32,
+    yellow: f32,
+    blood: f32,
 }
 
 /// One eye as it is now, in metres: the middle of its iris, how large that is, and the edge of
@@ -78,7 +81,7 @@ impl Lid {
 
 impl Drawn {
     pub fn of(s: &crate::Settings) -> Drawn {
-        let mut d = Drawn { ring: s.of("eye_ring"), glow: s.of("iris_light"), lid: s.of("lid_shadow"), catch: s.of("eye_light"), ..Drawn::default() };
+        let mut d = Drawn { ring: s.of("eye_ring"), glow: s.of("iris_light"), lid: s.of("lid_shadow"), catch: s.of("eye_light"), cloudy: s.of("eye_cloudy"), yellow: s.of("eye_yellow"), blood: s.of("eye_bloodshot"), ..Drawn::default() };
         if d.catch > 0.0 {
             (d.size, d.side) = (s.of("eye_light_size"), s.of("eye_light_side"));
         }
@@ -97,7 +100,25 @@ impl Drawn {
         // A crescent under the pupil, inside the ring.
         let glow = self.glow * smooth(0.1, 0.75, low) * smooth(0.42, 0.58, out) * smooth(0.98, 0.84, out);
         let ring = self.ring * smooth(0.74, 0.92, out) * smooth(1.1, 1.0, out);
-        c.map(|c| (c * (1.0 + 1.3 * glow) + 16.0 * glow) * (1.0 - 0.85 * ring))
+        let mut c = c.map(|c| (c * (1.0 + 1.3 * glow) + 16.0 * glow) * (1.0 - 0.85 * ring));
+        if self.yellow > 0.0 {
+            // Most in the corners.
+            let k = self.yellow * smooth(0.94, 1.08, out) * (0.7 + 0.3 * smooth(1.2, 2.2, out));
+            c = [0, 1, 2].map(|i| c[i] * (1.0 - k * [0.04, 0.17, 0.56][i]));
+        }
+        if self.blood > 0.0 {
+            let k = self.blood * smooth(0.98, 1.12, out);
+            let red = k * (0.16 + 0.34 * smooth(1.05, 2.0, out));
+            let vein = 0.85 * k * veins((at - eye.middle).truncate() / eye.iris, out, eye.middle.x > 0.0);
+            let red = red + (1.0 - red) * vein;
+            c = [0, 1, 2].map(|i| c[i] * (1.0 - red * [0.16, 0.78, 0.76][i]));
+        }
+        if self.cloudy > 0.0 {
+            // A veil: the pupil and the iris's pattern show through less and less.
+            let k = self.cloudy * smooth(1.08, 0.86, out);
+            c = [0, 1, 2].map(|i| c[i] + ([166.0, 176.0, 180.0][i] - c[i]) * 0.84 * k);
+        }
+        c
     }
 
     /// And after: the lid's shadow, then the catchlight over everything.
@@ -125,9 +146,67 @@ impl Drawn {
     }
 }
 
+/// How much of a vein is at a place on the white, `d` from the middle of the iris in its own
+/// size: thin ones that wander in from the corners and stop short of it.
+fn veins(d: Vec2, out: f32, left: bool) -> f32 {
+    const MANY: usize = 44;
+    let turn = d.y.atan2(d.x);
+    let mut most = 0.0f32;
+    for i in 0..MANY {
+        // Uneven, and not the same in both eyes.
+        let any = |k: usize| crate::skin::grain(i * 7 + k, 91 + left as usize) + 0.5;
+        // Most lie near the level of the iris, where the eye is open.
+        let side = if i % 2 == 0 { 0.0 } else { std::f32::consts::PI };
+        let from = side + (any(0) - 0.5) * 1.9;
+        let bend = (0.10 * (out * (4.0 + 3.0 * any(1)) + 6.0 * any(2)).sin() + 0.035 * (out * 17.0 + 6.0 * any(3)).sin()) / out.max(1.0);
+        let end = 1.05 + 0.55 * any(4);
+        // One forks on its way out.
+        let fork = (0.16 * (out - end - 0.35).max(0.0)) * if any(5) > 0.5 { 1.0 } else { -1.0 };
+        for (k, strong) in [(0.0, 1.0), (fork, 0.7)] {
+            let mut a = turn - from - bend - k;
+            a -= (a / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+            let wide = 0.017 + 0.03 * smooth(end, end + 1.0, out) * (0.4 + any(6));
+            most = most.max(strong * smooth(wide * 1.6, wide * 0.3, a.abs() * out) * smooth(end, end + 0.3, out) * (0.6 + 0.4 * any(7)));
+        }
+    }
+    most
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Human, Settings, Wear};
+
+    /// A veil lies on the iris and leaves the white; yellow and blood are on the white alone.
+    #[test]
+    fn cloud_is_on_the_iris_and_yellow_and_blood_on_the_white() {
+        let eyes = |s: Settings| {
+            let mut h = Human::new(s);
+            h.dress(&Wear::default().with("eyes", "brown"));
+            h.paint();
+            let i = h.slots().position(|s| s == "eyes").unwrap();
+            let t = h.model.images[h.model.materials[1 + i].base_tex.as_ref().unwrap().image.unwrap()].as_ref().unwrap();
+            (t.levels[0].1 as usize, t.levels[0].2.clone())
+        };
+        let d = Settings::default();
+        let (n, was) = eyes(d);
+        for (id, on_iris) in [("eye_cloudy", true), ("eye_yellow", false), ("eye_bloodshot", false)] {
+            let (_, px) = eyes(d.with(id, 1.0));
+            for eye in 0..2 {
+                // How many texels changed on the iris, its soft edge with it, and off it.
+                let mut changed = [0; 2];
+                for (i, (a, b)) in px.as_chunks::<4>().0.iter().zip(was.as_chunks::<4>().0).enumerate() {
+                    let (x, y) = (i % (2 * n), i / (2 * n));
+                    if x / n == eye && a != b {
+                        let out = ((x % n) as f32 + 0.5 - n as f32 / 2.0).hypot(y as f32 + 0.5 - n as f32 / 2.0) / n as f32;
+                        changed[(out > 0.22) as usize] += 1;
+                    }
+                }
+                let (there, not) = if on_iris { (changed[0], changed[1]) } else { (changed[1], changed[0]) };
+                println!("{id} {eye}: {changed:?}");
+                assert!(there > 1000 && (!on_iris || not == 0), "{id}: {changed:?}");
+            }
+        }
+    }
 
     /// Each is drawn where it belongs, on both eyes, and at 0 the eyes are as they were.
     #[test]

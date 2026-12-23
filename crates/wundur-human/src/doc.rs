@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 223;
+const COUNT: usize = 231;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -303,6 +303,15 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Stylized", "toon_smooth", "Fewer, smoother planes", 0.0, 1.0, 0.0),
     // Undressed, a mannequin instead of underwear ([`Settings::is_mannequin`]).
     scale("Build", "mannequin", "Mannequin when undressed (from half on)", 0.0, 1.0, 0.0),
+    // Skin of any colour (`tint`).
+    scale("Skin colour", "skin_color", "Another colour, how much", 0.0, 1.0, 0.0),
+    scale("Skin colour", "skin_hue", "Which: red 0, green 120, blue 240", 0.0, 360.0, 120.0),
+    scale("Skin colour", "skin_vivid", "That colour greyish / vivid", 0.0, 1.0, 0.35),
+    scale("Skin colour", "skin_light", "Skin near black / near white", -1.0, 1.0, 0.0),
+    scale("Skin colour", "drained", "Drained of blood", 0.0, 1.0, 0.0),
+    scale("Eyes", "eye_cloudy", "Cloudy iris and pupil", 0.0, 1.0, 0.0),
+    scale("Eyes", "eye_yellow", "Yellowed whites", 0.0, 1.0, 0.0),
+    scale("Eyes", "eye_bloodshot", "Bloodshot whites", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
