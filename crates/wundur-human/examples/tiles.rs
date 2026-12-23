@@ -37,6 +37,7 @@ fn main() {
         let who = match k.id {
             "orc" => someone(true, "", [30, 26, 22]),
             "demon" => someone(true, "base_crop", [26, 22, 22]),
+            "undead" => someone(true, "base_side_part", [52, 46, 40]),
             "elf" => someone(false, "long01", [214, 184, 128]),
             _ => someone(false, "base_bob", [92, 56, 36]),
         };

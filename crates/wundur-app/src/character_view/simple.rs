@@ -13,12 +13,12 @@ const CLOTHES: &str = "Clothes";
 /// What was changed in the other view, by hand.
 pub const BESIDES: &str = "Also changed, in Advanced";
 /// What sliders are called here, where nothing over them says what they are of.
-const NAMES: [(&str, &str); 27] = [
+const NAMES: [(&str, &str); 31] = [
     ("ear_point", "Ears pointed"), ("ear_long", "Ears long"), ("ear_back", "Ears swept back"), ("ear_side", "Ears to the sides"), ("ear_large", "Ears tiny / huge"), ("ear_broad", "Ears broad"), ("ear_lobe", "Ear lobes"),
     ("tusk_long", "Tusks"), ("tusk_thick", "Tusks thick"), ("fang_long", "Fangs"),
     ("horn_long", "Horns"), ("horn_middle", "One horn"), ("horn_thick", "Horns thick"), ("horn_curl", "Horns curled"), ("horn_side", "Horns to the sides"), ("horn_light", "Horns dark / light"),
     ("tail_long", "Tail"), ("tail_spade", "Tail with an arrow"),
-    ("skin_color", "Skin colour"), ("skin_hue", "Skin's hue"), ("skin_vivid", "Skin vivid"), ("skin_light", "Skin dark / light"),
+    ("skin_color", "Skin colour"), ("skin_hue", "Skin's hue"), ("skin_vivid", "Skin vivid"), ("skin_light", "Skin dark / light"), ("drained", "Drained of blood"), ("cheeks", "Cheeks thin / full"), ("head_forward", "Head forward"), ("shoulder_roll", "Shoulders rolled / back"),
     ("eye_size", "Eyes"), ("nose_width", "Nose width"), ("mouth_width", "Mouth width"), ("beard", "Beard"), ("weight", "Weight"),
 ];
 
@@ -43,11 +43,12 @@ fn called(s: &'static Setting) -> std::borrow::Cow<'static, str> {
 /// The group of a type of the person's own.
 const OWN: &str = "Your type";
 
-const PICTURES: [(&str, &[u8]); 9] = [
+const PICTURES: [(&str, &[u8]); 10] = [
     ("human", include_bytes!("../../assets/character/type-human.png")),
     ("elf", include_bytes!("../../assets/character/type-elf.png")),
     ("orc", include_bytes!("../../assets/character/type-orc.png")),
     ("demon", include_bytes!("../../assets/character/type-demon.png")),
+    ("undead", include_bytes!("../../assets/character/type-undead.png")),
     ("realistic", include_bytes!("../../assets/character/style-realistic.png")),
     ("painted", include_bytes!("../../assets/character/style-painted.png")),
     ("comic", include_bytes!("../../assets/character/style-comic.png")),
