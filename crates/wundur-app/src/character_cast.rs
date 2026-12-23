@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, EntityId, Global};
 use serde_json::Value;
+use wundur_human::kinds::{self, Recipe, is_type};
 use wundur_human::world_look::{ENDS, WorldLook, is_look, sliders};
 use wundur_human::{CharacterDoc, SLIDERS};
 
@@ -49,7 +50,7 @@ impl Given {
 /// A character's or a look's name: its file's, without the ending.
 pub fn name(path: &Path) -> String {
     let n = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let end = if is_look(path) { ENDS.len() } else if is_character(path) { ".character.json".len() } else { 0 };
+    let end = if is_look(path) { ENDS.len() } else if is_type(path) { kinds::ENDS.len() } else if is_character(path) { ".character.json".len() } else { 0 };
     n.get(..n.len() - end).unwrap_or(&n).to_string()
 }
 
@@ -69,6 +70,11 @@ pub fn cast(dir: &Path) -> Vec<PathBuf> {
 /// The looks in a folder that can be read.
 pub fn looks(dir: &Path) -> Vec<(PathBuf, WorldLook)> {
     beside(dir, is_look).into_iter().filter_map(|p| { let l = WorldLook::read(&p).ok()?; Some((p, l)) }).collect()
+}
+
+/// The types of the person's own in a folder that can be read.
+pub fn types(dir: &Path) -> Vec<(PathBuf, Recipe)> {
+    beside(dir, is_type).into_iter().filter_map(|p| { let r = Recipe::read(&p).ok().filter(|r| !r.is_empty())?; Some((p, r)) }).collect()
 }
 
 /// How many there are to take a look back from.
@@ -117,7 +123,7 @@ fn give_each(all: &[(PathBuf, WorldLook)], cx: &mut App) -> Given {
 
 /// The character before and after, and whether that is in its file.
 fn give_one(path: &Path, look: &WorldLook, cx: &mut App) -> Result<(CharacterDoc, CharacterDoc, bool), String> {
-    let drawn = |d: &CharacterDoc| CharacterDoc { settings: look.on(d.settings), ..d.clone() };
+    let drawn = |d: &CharacterDoc| d.drawn(look);
     let (open, _) = tabs(path, EntityId::from(0u64), cx);
     let Some((view, window)) = open.first().cloned() else {
         let was = CharacterDoc::read(path)?;

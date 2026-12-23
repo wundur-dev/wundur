@@ -2,7 +2,7 @@
 //! this one or on all of them.
 
 use super::*;
-use crate::character_cast::{self, Given, cast, looks, name};
+use crate::character_cast::{self, Given, cast, looks, name, types};
 use wundur_human::world_look::{ENDS, WorldLook, is_look};
 
 pub const WORLD: &str = "World look";
@@ -12,13 +12,20 @@ pub const WORLD: &str = "World look";
 pub struct Beside {
     looks: Vec<(PathBuf, WorldLook)>,
     cast: Vec<PathBuf>,
+    pub types: Vec<(PathBuf, wundur_human::kinds::Recipe)>,
+}
+
+impl Beside {
+    pub fn looks(&self) -> &[(PathBuf, WorldLook)] {
+        &self.looks
+    }
 }
 
 impl CharacterView {
     /// Look again for looks and characters beside this one.
     pub fn find_looks(&mut self, cx: &mut Context<Self>) {
         let dir = self.dir();
-        self.world = Beside { looks: looks(&dir), cast: cast(&dir) };
+        self.world = Beside { looks: looks(&dir), cast: cast(&dir), types: types(&dir) };
         cx.notify();
     }
 
@@ -92,7 +99,7 @@ impl CharacterView {
         let Some((_, look)) = self.world.looks.get(i).cloned() else { return };
         if !everyone {
             self.note = None;
-            return self.change(CharacterDoc { settings: look.on(self.doc.settings), ..self.doc.clone() }, window, cx);
+            return self.change(self.doc.drawn(&look), window, cx);
         }
         let all = self.world.cast.clone();
         self.with_cast(move |cx| Some(character_cast::give(&look, &all, cx)), cx);
@@ -109,7 +116,7 @@ impl CharacterView {
         let others = self.world.cast.len();
         let who: SharedString = self.world.cast.iter().map(|p| name(p)).collect::<Vec<_>>().join(", ").into();
         for (i, (path, look)) in all.iter().enumerate() {
-            let on = look.on(self.doc.settings) == self.doc.settings;
+            let on = self.doc.drawn(look) == self.doc;
             let here = Button::new(("cv-look-here", i)).ghost().xsmall().label("Use here").selected(on).on_click(cx.listener(move |v, _, window, cx| v.give_look(i, false, window, cx)));
             let give = Button::new(("cv-look-all", i)).ghost().xsmall().label(format!("Give to all {others}")).tooltip(who.clone()).disabled(others == 0).on_click(cx.listener(move |v, _, window, cx| v.give_look(i, true, window, cx)));
             rows.push(div().flex_none().px(px(6.)).min_h(px(26.)).flex().flex_wrap().items_center().gap_1().child(div().flex_1().min_w(px(60.)).truncate().child(name(path))).child(here).child(give).into_any_element());

@@ -666,6 +666,31 @@ Added 2026-12-23: one art style for a whole cast. `wundur-human/src/world_look.r
 - It is given, not linked: changing the look's file changes nobody until it is given again. So a
   character can go its own way after, and a file alone always says how it is drawn.
 
+## Simple and Advanced
+
+Added 2026-12-23. The panel has two views. Advanced is every slider, in six tabs. Simple is one
+page: a type and a style chosen by picture, and the sliders that matter most.
+`wundur-human/src/kinds.rs`, `character_view/simple.rs` in `wundur-app`.
+
+- A type (Human, Elf, Orc, Demon) only puts sliders somewhere, and names up to fifteen to show for
+  it. It is no mode: every slider still works, and an elf can have horns. It leaves sex, age, hair,
+  clothes and how they are drawn.
+- The file keeps, in `type`, what the type set and what was there before. So another type takes its
+  place cleanly, "How orc" mixes the two (hues and the shapes of horns and tusks are whole from the
+  start), and a slider moved by hand since is left where it was put. It also means a later change to
+  a type here moves nobody made from it before.
+- A style (Realistic, Painted, Comic, Noir, Cartoon) sets every style slider, except shapes the type
+  gave. The two sets of brows everyone starts with are swapped for each other: photographed ones
+  hardly show on a drawn face. Looks saved beside the character are offered with them.
+- "Another one like it" is someone else of the same type and sex, drawn and dressed the same.
+- "Save as a type" writes `<name>.type.json` beside the characters: every slider off average, but for
+  what types leave. A face shaped by hand isn't in it.
+- What was changed in Advanced and isn't on the page is counted and listed at its end.
+- The pictures are made by `cargo run --release -p wundur-human --example tiles`: run it again when
+  a type or a style changes.
+- Agents have `type`, `style` and `another` in `character_new` and `character_edit`.
+- More types are to come: ogre, fairy, alien, undead, dragonkin.
+
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.

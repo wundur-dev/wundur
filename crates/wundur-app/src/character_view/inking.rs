@@ -100,7 +100,7 @@ impl CharacterView {
 
     /// Whether the one chosen can be taken hold of on the body.
     pub(super) fn inking(&self) -> bool {
-        self.tab == Tab::Skin && !self.changed_only && self.query.trim().is_empty() && !self.folded.contains(&INKS) && self.picked_ink().is_some()
+        self.at_tab(Tab::Skin) && !self.folded.contains(&INKS) && self.picked_ink().is_some()
     }
 
     /// Change the one chosen, as part of the step going on.
