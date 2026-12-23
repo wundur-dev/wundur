@@ -37,6 +37,7 @@ mod painting;
 mod sheet;
 mod skin;
 mod stitch;
+mod swing;
 mod tailor;
 pub mod tattoo;
 mod under;

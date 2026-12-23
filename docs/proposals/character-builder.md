@@ -148,7 +148,16 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   stubble, waves, ends in or out, ends uneven, fewer or more locks, and how light and dark the
   strands are. The mesh is made again for each, so nothing is stretched. "Hair position" and "Hair
   cut and colour" work on them too; `hair_length` grows them shorter instead of cutting them. What
-  hangs below the head moves with the neck and the chest: it has no bones of its own yet.
+  hangs below the head moves with the neck and the chest.
+- `base_waves` ("Waves", 2026-12-23) is grown the same way: long wavy locks, each with waves of its
+  own, that go before or behind the shoulders and stand off the body there (`Group::drape`), just
+  under 3,000 triangles as it comes. The "Hair shape" sliders work on it. It has bones of its own
+  (`src/swing.rs`): six chains of three under the head (`Hair_Front_L_1` and so on). In every
+  animation they lag behind the head, hang when it tips, and are kept off the neck, the chest and
+  the back; `cut_swing` makes that stiffer or looser. An exported file has the bones and their turns
+  in each animation, so an engine needs nothing more; animations from elsewhere don't move them,
+  but an engine's spring bones can. They are kept off the body as it stands, not off raised arms
+  or thick clothes.
 - `lock_separation` ("Locks apart") draws the undercut again as 22 separate locks
   (`src/locks.rs`): each is a line of places from the shaved edge over the top to the left, a
   rounded blade along it that ends in a point, and its own part of a picture. At 0 it is the

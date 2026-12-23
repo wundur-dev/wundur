@@ -168,6 +168,11 @@ impl Clips {
     }
 
     /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
+    /// Tells one of them from any other there is.
+    pub(crate) fn id(&self, clip: usize) -> (usize, usize) {
+        self.find(clip).map_or((0, clip), |(s, i)| (std::ptr::from_ref(s) as usize, i))
+    }
+
     pub(crate) fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
         self.find(clip).map(|(s, i)| s.pose(human, i, time)).unwrap_or_default()
     }

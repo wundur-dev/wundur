@@ -58,7 +58,7 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -95,7 +95,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 142] = [
+const ALIASES: [(&str, &str); 143] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -118,6 +118,7 @@ const ALIASES: [(&str, &str); 142] = [
     ("hair_length", "cut shorten trim haircut length"),
     ("hair_front", "bangs fringe lock"),
     ("hair_strands", "detail texture"),
+    ("cut_swing", "physics move bones bounce sway"),
     ("hair_ink", "lines drawn comic telltale strands"),
     ("hair_ink_width", "lines thick thin"),
     ("hair_grey", "gray white silver old"),
@@ -298,7 +299,7 @@ mod tests {
         assert_eq!(shown(None), [false, false, true]);
         assert_eq!(shown(Some("bob01")), [false, false, true]);
         assert_eq!(shown(Some("base_undercut")), [true, false, true]);
-        for id in ["base_crop", "base_side_part", "base_bob"] {
+        for id in ["base_crop", "base_side_part", "base_bob", "base_waves"] {
             assert_eq!(shown(Some(id)), [false, true, true]);
         }
     }

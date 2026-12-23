@@ -356,7 +356,10 @@ pub struct Human {
     pub(crate) bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
-    rest: Vec<Rest>,
+    /// Long hair's bones, after the body's, and how they last swung.
+    pub(crate) strands: Vec<crate::swing::Bone>,
+    pub(crate) swung: crate::swing::Swung,
+    pub(crate) rest: Vec<Rest>,
     /// How far it has each of its face's other shapes on as it is posed, which is no part of its
     /// settings; and whether the blink, and those of speaking, are known for this face.
     face: Vec<(&'static str, f32)>,
@@ -467,7 +470,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -1496,6 +1499,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             (nd.translation, nd.rotation) = (at, turn);
             self.model.skins[0].inverse_bind[i] = Mat4::from_rotation_translation(r.turn, r.at).inverse();
         }
+        let strands = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).find_map(|(p, prim)| p.strung(prim)).unwrap_or_default();
+        self.hang(strands);
     }
 
     /// How far the skin goes in between the breasts, where a top would otherwise show it flat:
@@ -1628,7 +1633,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     /// Standing at rest, or `time` seconds into one of `clips`.
     pub fn pose(&self, clip: Option<(&Clips, usize, f32)>) -> Scene {
-        let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| c.pose(self, i, t)).unwrap_or_default();
+        let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| self.swinging(c.pose(self, i, t), c, i, t, None)).unwrap_or_default();
         self.posed(&set)
     }
 }

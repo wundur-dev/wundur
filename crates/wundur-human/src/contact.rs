@@ -197,6 +197,17 @@ pub struct Fitted {
 }
 
 impl Fitted {
+    /// Tells it from another.
+    pub(crate) fn id(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for c in &self.changes {
+            [c.lift, c.feet[0], c.feet[1], c.arms[0].swing, c.arms[1].swing].map(f32::to_bits).hash(&mut h);
+            c.arms.iter().for_each(|a| a.by.to_array().map(f32::to_bits).hash(&mut h));
+        }
+        h.finish()
+    }
+
     fn at(&self, time: f32) -> Change {
         let n = self.changes.len();
         if n == 0 {
@@ -606,7 +617,7 @@ fn smooth(of: &[Change], wide: impl Fn(usize) -> f32, loops: bool) -> Vec<Change
 }
 
 /// `each` of `0..n`, on all the processor's cores.
-fn all<T: Send>(n: usize, each: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn all<T: Send>(n: usize, each: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let cores = std::thread::available_parallelism().map_or(4, |c| c.get()).min(n.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
@@ -770,7 +781,7 @@ impl Human {
 
     /// `time` seconds into a clip that was made to fit.
     pub fn pose_fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Scene {
-        self.posed(&self.fitted(clips, clip, time, fitted))
+        self.posed(&self.swinging(self.fitted(clips, clip, time, fitted), clips, clip, time, Some(fitted)))
     }
 
     pub(crate) fn fitted(&self, clips: &Clips, clip: usize, time: f32, fitted: &Fitted) -> Vec<Option<Trs>> {
