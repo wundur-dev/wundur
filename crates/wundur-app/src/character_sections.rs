@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 15, "{:?}", ids("NOSE"));
+        assert!(ids("NOSE").len() == 16, "{:?}", ids("NOSE"));
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());

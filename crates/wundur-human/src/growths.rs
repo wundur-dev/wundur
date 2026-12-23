@@ -285,11 +285,14 @@ pub(crate) fn lips(pos: &mut [Vec3], s: &Settings) {
     }
 }
 
+/// The body's position a tooth is at, and whether it is a fang; none for a horn.
+type Lip = Option<(usize, bool)>;
+
 /// Where horns and teeth are on this body: each place and the way out of it, and for each tube
 /// the body's position it goes with when the mouth moves.
-fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Option<(usize, bool)>>) {
+fn horns(g: &Growths, pos: &[Vec3]) -> (Vec<Vec3>, Vec<Vec3>, Vec<Lip>) {
     let (mut at, mut out, mut with) = (vec![], vec![], vec![]);
-    let mut add = |rings: Vec<Ring>, on: Option<(usize, bool)>| {
+    let mut add = |rings: Vec<Ring>, on: Lip| {
         let (a, n) = tube(&rings);
         at.extend(a);
         out.extend(n);
