@@ -672,13 +672,17 @@ Added 2026-12-23. The panel has two views. Advanced is every slider, in six tabs
 page: a type and a style chosen by picture, and the sliders that matter most.
 `wundur-human/src/kinds.rs`, `character_view/simple.rs` in `wundur-app`.
 
-- A type (Human, Elf, Orc, Demon) only puts sliders somewhere, and names up to fifteen to show for
+- A type (Human, Elf, Orc, Demon, Undead) only puts sliders somewhere, and names up to fifteen to show for
   it. It is no mode: every slider still works, and an elf can have horns. It leaves sex, age, hair,
   clothes and how they are drawn.
 - The file keeps, in `type`, what the type set and what was there before. So another type takes its
   place cleanly, "How orc" mixes the two (hues and the shapes of horns and tusks are whole from the
   start), and a slider moved by hand since is left where it was put. It also means a later change to
   a type here moves nobody made from it before.
+- Undead is nothing but sliders anyone has: drained and sallow skin, clouded and bloodshot eyes, hollow
+  cheeks, a thin body with its head hanging forward. A quarter of it is someone ill. Torn and stained
+  clothes (`ragged`, `holes`, `stain`) and wounds are put on by hand, as on anyone: they aren't sliders of
+  the person, and a type leaves them.
 - A style (Realistic, Painted, Comic, Noir, Cartoon) sets every style slider, except shapes the type
   gave. The two sets of brows everyone starts with are swapped for each other: photographed ones
   hardly show on a drawn face. Looks saved beside the character are offered with them.
@@ -689,7 +693,7 @@ page: a type and a style chosen by picture, and the sliders that matter most.
 - The pictures are made by `cargo run --release -p wundur-human --example tiles`: run it again when
   a type or a style changes.
 - Agents have `type`, `style` and `another` in `character_new` and `character_edit`.
-- More types are to come: ogre, fairy, alien, undead, dragonkin.
+- More types are to come: ogre, fairy, alien, dragonkin.
 
 ## Making one, and the agent's tools
 

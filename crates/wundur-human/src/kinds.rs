@@ -33,7 +33,7 @@ pub struct Kind {
 pub const ALWAYS: [&str; 6] = ["masculine", "age", "height", "muscle", "weight", "tone"];
 
 /// The first is nobody's type: it sets nothing.
-pub const KINDS: [Kind; 4] = [
+pub const KINDS: [Kind; 5] = [
     Kind {
         id: "human",
         name: "Human",
@@ -70,10 +70,23 @@ pub const KINDS: [Kind; 4] = [
             ("horn_long", 0.55), ("horn_curl", 0.35), ("horn_side", 0.1), ("horn_light", 0.08),
             ("tail_long", 0.75), ("tail_spade", 1.0), ("tail_thick", -0.4), ("tail_lift", 0.1), ("tail_curl", 0.4),
             ("fang_long", 0.35), ("ear_point", 0.85), ("ear_long", 0.2), ("ear_back", 0.3),
-            ("cheekbones", 0.6), ("cheek_hollow", 0.4), ("brow_ridge", 0.4), ("brow_angle", -0.5), ("chin_point", 0.4), ("eye_tilt", 0.3),
+            ("cheekbones", 0.6), ("cheek_hollow", -0.5), ("brow_ridge", 0.4), ("brow_angle", -0.5), ("chin_point", 0.4), ("eye_tilt", 0.3),
             ("skin_color", 1.0), ("skin_hue", 5.0), ("skin_vivid", 0.8), ("skin_light", -0.6), ("eye_yellow", 0.7),
         ],
         shows: &["horn_long", "horn_curl", "horn_side", "horn_thick", "horn_light", "fang_long", "tail_long", "tail_spade", "ear_point", "cheekbones", "brow_ridge", "skin_hue", "skin_color", "skin_vivid", "skin_light"],
+    },
+    // Somebody who was a person: nothing here but general sliders far out. Torn clothes and
+    // wounds are put on them as on anyone.
+    Kind {
+        id: "undead",
+        name: "Undead",
+        sets: &[
+            ("drained", 1.0), ("skin_color", 0.5), ("skin_hue", 66.0), ("skin_vivid", 0.28), ("skin_light", -0.3), ("tired", 1.0), ("wrinkles", 0.9), ("moles", 0.7),
+            ("eye_cloudy", 0.85), ("eye_bloodshot", 0.9), ("eye_yellow", 0.7), ("lid_heavy", 0.5), ("eye_size", -0.2), ("iris", -0.5),
+            ("cheek_hollow", -1.0), ("cheeks", -0.8), ("cheekbones", 0.7), ("temple_width", -0.5), ("upper_lip", -0.5), ("lower_lip", -0.4), ("mouth_corners", -0.4), ("nose_width", -0.2), ("brow_ridge", 0.3),
+            ("weight", 0.14), ("muscle", 0.32), ("neck_width", -0.5), ("adams_apple", 0.4), ("head_forward", 1.0), ("shoulder_roll", -1.0), ("upper_back", -1.0), ("hand_size", 0.3),
+        ],
+        shows: &["drained", "skin_color", "skin_hue", "skin_light", "tired", "eye_cloudy", "eye_bloodshot", "eye_yellow", "cheek_hollow", "cheeks", "cheekbones", "wrinkles", "head_forward", "shoulder_roll", "neck_width"],
     },
 ];
 
@@ -106,6 +119,8 @@ impl Typed {
         match much {
             m if m <= 0.0 => from,
             m if m >= 1.0 || is_whole(id) => *to,
+            // Someone a little ill looks it.
+            m if matches!(id, "drained" | "tired" | "eye_bloodshot") => from + (to - from) * m.sqrt(),
             m => from + (to - from) * m,
         }
     }
@@ -408,7 +423,9 @@ impl CharacterDoc {
             // No two of a type have it quite alike.
             let sets = k.sets.iter().filter_map(|(id, v)| {
                 let s = slider(id)?;
-                let to = if id.ends_with("_hue") { (v + 7.0 * r.bell()).rem_euclid(360.0) } else { s.usual + (v - s.usual) * (1.0 + 0.25 * r.bell()) };
+                let to = if id.ends_with("_hue") { (v + 14.0 * r.bell()).rem_euclid(360.0) } else { s.usual + (v - s.usual) * (1.0 + 0.25 * r.bell()) };
+                // One is darker, another paler.
+                let to = if s.id == "skin_light" { to + 0.25 * r.bell() } else { to };
                 Some((s.id, to.clamp(s.min, s.max)))
             });
             out = out.typed(&Recipe { name: k.name.clone(), sets: sets.collect() }, much);
@@ -498,6 +515,9 @@ mod tests {
         let full = ada.typed(&Recipe::of(kind("orc").unwrap()), 1.0);
         let hint = full.with_much(0.2);
         assert!((hint.settings.of("tusk_long") - 0.064).abs() < 1e-5 && (hint.settings.of("muscle") - 0.43).abs() < 1e-5);
+        // A little undead is plainly ill, and not yet anything else.
+        let ill = ada.typed(&Recipe::of(kind("undead").unwrap()), 0.25).settings;
+        assert!((ill.of("drained") - 0.5).abs() < 1e-5 && ill.of("eye_cloudy") < 0.25 && ill.of("skin_color") < 0.15);
         // A hint of green is green.
         assert_eq!((hint.settings.of("skin_hue"), hint.settings.of("tusk_thick")), (95.0, 0.6));
         assert_eq!(hint.with_much(0.0).settings, ada.settings);
