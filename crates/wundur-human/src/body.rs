@@ -1377,6 +1377,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let mut pos = blend(body, &asked(&used));
         crate::handles::push(&mut pos, &used);
         crate::handles::lids(&mut pos, used.of("lid_heavy"));
+        crate::toon::shape(&mut pos, &used);
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];

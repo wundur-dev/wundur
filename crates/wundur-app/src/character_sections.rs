@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 26] = [
+pub const SECTIONS: [Section; 27] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -68,6 +68,7 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
     section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face"], false),
+    section(Tab::Style, "Stylized shapes", &["stylized", "toon_head", "toon_eyes", "toon_nose", "toon_jaw", "toon_neck", "toon_hands", "toon_figure", "toon_legs", "toon_smooth"], false),
 ];
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
@@ -95,7 +96,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 143] = [
+const ALIASES: [(&str, &str); 150] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -238,6 +239,13 @@ const ALIASES: [(&str, &str); 143] = [
     ("ink", "lines comic"),
     ("crease_ink", "lines comic telltale folds lapel jacket shirt clothes"),
     ("bold", "comic exaggerate"),
+    ("stylized", "cartoon toon animated film proportions exaggerate"),
+    ("toon_head", "cartoon big proportions"),
+    ("toon_eyes", "cartoon big"),
+    ("toon_jaw", "cartoon heart face chin"),
+    ("toon_hands", "cartoon fingers"),
+    ("toon_figure", "cartoon silhouette shape hourglass"),
+    ("toon_smooth", "cartoon simple planes low detail"),
     ("soft_face", "smudge shadow smooth shading jaw dents light even"),
 ];
 
@@ -317,7 +325,7 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 14, "{:?}", ids("NOSE"));
+        assert!(ids("NOSE").len() == 15, "{:?}", ids("NOSE"));
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());

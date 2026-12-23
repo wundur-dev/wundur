@@ -1234,7 +1234,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
     if matches!(what, "all" | "sliders") {
         out.push_str(&format!("\nHandles that shape the face on top of the sliders, in character_edit's shape: {{ \"chin\": [out, up, forward] }}, in millimetres up to {}, on both sides alike\n", handles::FAR));
         out.extend(HANDLES.iter().map(|h| format!("{}: {}{}\n", h.id, h.label, if h.paired() { "" } else { " (on the middle: out is always 0)" })));
-        let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").map(|s| s.id).collect();
+        let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").take(STYLES[0].1.len()).map(|s| s.id).collect();
         out.push_str(&format!("\nLooks to start from ({})\n", ids.join(", ")));
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
     }

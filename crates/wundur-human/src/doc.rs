@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 212;
+const COUNT: usize = 222;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -290,6 +290,17 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Style", "crease_ink", "Ink creases on collars and fronts", 0.0, 1.0, 0.0),
     // How its bones swing (`swing`).
     scale("Hair shape", "cut_swing", "Long hair swings stiff / loose", -1.0, 1.0, 0.0),
+    // Shapes no person has (`toon`).
+    scale("Stylized", "stylized", "Stylized", 0.0, 1.0, 0.0),
+    scale("Stylized", "toon_head", "Head small / large", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_eyes", "Eyes small / large", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_nose", "Nose large / small", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_jaw", "Jaw broad / tapered", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_neck", "Neck thick / slim", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_hands", "Hands and feet small / large", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_figure", "Figure plain / pronounced", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_legs", "Legs short / long", -1.0, 1.0, 0.0),
+    scale("Stylized", "toon_smooth", "Fewer, smoother planes", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

@@ -189,6 +189,15 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   one across from it. In a game they show under any light, and move with the eye.
 - `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
   edges of an open front. They begin in the line `ink` draws there.
+- `stylized` (Style, "Stylized shapes", 2026-12-23, `src/toon.rs`) gives any character the proportions
+  of a stylized game or film: a larger head, larger eyes, a smaller nose, a tapered jaw, a slimmer
+  neck, larger hands and feet, a more pronounced figure, longer legs and fewer, smoother planes.
+  Each has a `toon_` slider of its own on top, most of them both ways. It is worked out on the body
+  as the other sliders made it, so who it is stays, and hair, clothes, bones, blinking and speaking
+  follow. The skin round the eyes slides along the face, so cheeks and temples keep their form.
+  Stylized is what it is: people, exaggerated. Real cartoon shapes (eyes that take up a third of
+  the face, a face of a few simple forms, mitten hands) were tried by going further and look like a
+  swollen person; they need a head modelled for it.
 - `brow_taper` thins both ends of any brows. `brow_hairs` draws Wundur's own (`base_brows`) as hair
   strokes instead of one solid shape; the others are hairs already.
 
