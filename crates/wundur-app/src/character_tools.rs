@@ -18,6 +18,7 @@ use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::doc::Picture;
 use wundur_human::{HANDLES, handles, likeness};
 use wundur_human::tattoo::{self, Art, Lettering, Tattoo};
+use wundur_human::wound;
 use wundur_human::{CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_under};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
@@ -678,13 +679,17 @@ fn tattooed(from: &[Tattoo], given: &Value, cwd: &Path, path: &Path) -> Result<V
 fn tattoo_of(was: Option<&Tattoo>, given: &Value, cwd: &Path, path: &Path) -> Result<Tattoo, String> {
     let o = given.as_object().ok_or(r#"A tattoo is an object, like { "design": "lotus", "place": "nape" }."#)?;
     let said = |key: &str| o.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    let arts: Vec<&str> = ["design", "text", "image"].into_iter().filter(|k| said(k).is_some()).collect();
+    let arts: Vec<&str> = ["design", "text", "image", "wound"].into_iter().filter(|k| said(k).is_some()).collect();
     let art = match arts[..] {
         [] => None,
         ["design"] => {
             let id = said("design").unwrap_or_default().to_lowercase();
             let d = tattoo::DESIGNS.iter().find(|d| d.0 == id || d.1.to_lowercase() == id);
             Some(Art::Design(d.ok_or_else(|| format!("There is no design \"{id}\". There are: {}. For anything else give a picture as image.", designs()))?.0.into()))
+        }
+        ["wound"] => {
+            let id = said("wound").unwrap_or_default();
+            Some(Art::Wound(wound::kind(id).ok_or_else(|| format!("There is no wound \"{id}\". There are: {}.", wounds()))?.into()))
         }
         ["text"] => {
             let t = said("text").unwrap_or_default();
@@ -701,7 +706,7 @@ fn tattoo_of(was: Option<&Tattoo>, given: &Value, cwd: &Path, path: &Path) -> Re
             }
             Some(Art::Image(path.parent().and_then(|d| file.strip_prefix(d).ok()).unwrap_or(&file).to_string_lossy().into()))
         }
-        _ => return Err(format!("A tattoo is one of design, text or image, not {}.", arts.join(" and "))),
+        _ => return Err(format!("A tattoo is one of design, text, image or wound, not {}.", arts.join(" and "))),
     };
     let mut t = match (was, art) {
         (Some(t), art) => Tattoo { art: art.unwrap_or_else(|| t.art.clone()), ..t.clone() },
@@ -709,11 +714,11 @@ fn tattoo_of(was: Option<&Tattoo>, given: &Value, cwd: &Path, path: &Path) -> Re
             let place = said("place").ok_or_else(|| format!("Where does it go? place is one of {}.", places()))?;
             Tattoo::new(art, place)
         }
-        (None, None) => return Err(format!("What is the tattoo? Give design ({}), text, or image (a picture's path).", designs())),
+        (None, None) => return Err(format!("What is the tattoo? Give design ({}), text, image (a picture's path), or wound ({}).", designs(), wounds())),
     };
     for (name, v) in o {
         match name.as_str() {
-            "design" | "text" | "image" => {}
+            "design" | "text" | "image" | "wound" => {}
             "place" => t.place = v.as_str().and_then(tattoo::place).ok_or_else(|| format!("place is one of {}.", places()))?.into(),
             "lettering" => t.lettering = if v.is_null() { Some(Lettering::default()) } else { v.as_str().and_then(Lettering::parse) }.ok_or_else(|| format!("lettering is one of {}.", Lettering::ALL.map(|l| l.0).join(", ")))?,
             "flip" => t.flip = !v.is_null() && v.as_bool().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or("flip is true or false.")?,
@@ -723,13 +728,20 @@ fn tattoo_of(was: Option<&Tattoo>, given: &Value, cwd: &Path, path: &Path) -> Re
                 c => Some(c.and_then(Color::parse).ok_or("A tattoo's color must look like #204060 (null: the colours it is drawn in).")?),
             },
             _ => {
-                let n = tattoo::NUMBERS.iter().find(|n| n.id == name).ok_or_else(|| format!("A tattoo has no \"{name}\". It has: design, text or image, lettering, place, {}, color, flip.", tattoo::NUMBERS.map(|n| n.id).join(", ")))?;
+                let n = tattoo::NUMBERS.iter().find(|n| n.id == name).ok_or_else(|| format!("A tattoo has no \"{name}\". It has: design, text, image or wound, lettering, place, {}, color, flip.", tattoo::NUMBERS.map(|n| n.id).join(", ")))?;
+                if n.is_wounds() && !t.is_wound() {
+                    return Err(format!("Only a wound has {name}, not a tattoo."));
+                }
                 let v = if v.is_null() { n.usual } else { number(v).filter(|x| (n.min..=n.max).contains(x)).ok_or_else(|| format!("A tattoo's {name} is a number from {} to {} (null: {}).", n.min, n.max, n.usual))? };
                 t.set(name, v);
             }
         }
     }
     Ok(t)
+}
+
+fn wounds() -> String {
+    wound::KINDS.map(|k| k.0).join(", ")
 }
 
 fn designs() -> String {
@@ -745,11 +757,11 @@ fn places() -> String {
 /// A tattoo in words.
 fn inked(t: &Tattoo) -> String {
     let what = match &t.art {
-        Art::Design(id) => id.clone(),
+        Art::Design(id) | Art::Wound(id) => id.clone(),
         Art::Text(_) => format!("{} in {}", t.name(), t.lettering.name()),
         Art::Image(f) => f.clone(),
     };
-    let numbers = tattoo::NUMBERS.iter().filter_map(|n| Some((n, t.get(n.id)?))).filter(|(n, v)| n.id == "size" || *v != n.usual).map(|(n, v)| format!("{} {}", n.id, if n.max < 1.0 { format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string() } else { value(v) }));
+    let numbers = t.numbers().filter_map(|n| Some((n, t.get(n.id)?))).filter(|(n, v)| n.id == "size" || *v != n.usual).map(|(n, v)| format!("{} {}", n.id, if n.max < 1.0 { format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string() } else { value(v) }));
     format!("{what} on the {} ({})", t.place, numbers.chain(t.color.map(|c| format!("color {c}"))).chain(t.flip.then(|| "flip".to_string())).collect::<Vec<_>>().join(", "))
 }
 
@@ -1258,17 +1270,21 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.push_str(&format!("What a hand ({}) can touch in one, in character_edit's motion: {}.\n", HANDS.join(", "), PLACES.join(", ")));
     }
     if matches!(what, "all" | "tattoos") {
-        out.push_str(&format!("\nTattoos, in tattoos: a list, each one of\n  design: {}\n  text: up to {} letters (\\n for a new line), with lettering: {}\n  image: a PNG, JPEG or SVG; on white or light paper the paper is left out, so a black drawing on white is best\nplace: {}\nand numbers:\n", designs(), tattoo::LETTERS, Lettering::ALL.map(|l| l.0).join(", "), places()));
+        out.push_str(&format!("\nTattoos, in tattoos: a list, each one of\n  design: {}\n  text: up to {} letters (\\n for a new line), with lettering: {}\n  image: a PNG, JPEG or SVG; on white or light paper the paper is left out, so a black drawing on white is best\n  wound: {}; how it has healed is its age, so an old scar is a wound with age 1\nplace: {}\nand numbers:\n", designs(), tattoo::LETTERS, Lettering::ALL.map(|l| l.0).join(", "), wounds(), places()));
         let what = |id: &str| match id {
             "size" => "its longer side in metres on an average body (the skin's picture has about a millimetre a pixel: fine lines need 0.06 or more, less on the head)",
             "turn" => "degrees clockwise. On arms and legs its top points to the body: 90 or -90 for letters along the limb",
             "right" | "up" => "metres over the skin from the place, seen from outside",
             "bend" => "arched, 1 half a circle; below 0 sagging",
-            "strength" => "how much ink",
-            _ => "0 fresh to 1 old: soft, pale and bluish",
+            "strength" => "how much ink; how plain a wound is",
+            "depth" => "of a wound: how far it goes in, and a scar stands out",
+            "blood" => "of a wound: over it, and from 0.3 up running down from it; none once it is healed",
+            "sore" => "of a wound: how red the skin round it is",
+            "vary" => "of a wound: another number is another like it, so no two need be the same",
+            _ => "0 fresh to 1 old: ink goes soft, pale and bluish; a wound is open at 0, a scab at 0.35, a pink scar at 0.6 and a pale one at 1",
         };
         out.extend(tattoo::NUMBERS.iter().map(|n| format!("  {} {} to {}, {}: {}\n", n.id, n.min, n.max, n.usual, what(n.id))));
-        out.push_str("  color: #rrggbb, all of it in that ink (black unless it is drawn in colours); flip: true mirrors it\nThey are in the skin: clothes cover them, they bend with it, and the export has them. Look at one with views \"tattoo 1\"\n");
+        out.push_str("  color: #rrggbb, all of it in that ink (black unless it is drawn in colours); of a wound, its blood (red unless given); flip: true mirrors it\nThey are in the skin: clothes cover them, they bend with it, and the export has them. Look at one with views \"tattoo 1\"\n");
     }
     for (slot, label, usual) in SLOTS.iter().filter(|s| matches!(what, "all" | "wear") || s.0 == what) {
         let note = match *slot {
@@ -1406,7 +1422,12 @@ mod tests {
         assert_eq!(j.tattoos.iter().map(inked).collect::<Vec<_>>(), ["“Ada” in block on the left inner forearm (size 0.125, turn 90, up -0.01)", "sun on the chest (size 0.1, flip)"]);
         assert_eq!(try_change(&j, json!({ "tattoos": null })).unwrap(), d);
         assert_eq!(try_change(&j, json!({ "reset": true })).unwrap().tattoos, []);
+        // A wound is one too, with numbers of its own.
+        let w = try_change(&d, json!({ "tattoos": [{ "wound": "Stitched cut", "place": "left cheek", "size": 0.05, "blood": 0.6, "vary": 0.2 }] })).unwrap();
+        assert_eq!(differences(&d, &w), ["tattoo 1: none → stitches on the left cheek (size 0.05, blood 0.6, vary 0.2)"]);
         for (bad, says) in [
+            (json!([{ "wound": "dragon", "place": "nape" }]), "scratches"),
+            (json!([{ "design": "sun", "place": "nape", "blood": 1 }]), "Only a wound has blood"),
             (json!([{ "design": "lotus" }]), "back of hand"),
             (json!([{ "place": "nape" }]), "What is the tattoo"),
             (json!([{ "design": "skull", "place": "nape" }]), "mandala"),

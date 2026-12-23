@@ -1,16 +1,20 @@
-//! Tattoos: the group in the Skin tab, and the one chosen dragged over the body.
+//! Tattoos, wounds and scars: the group in the Skin tab, and the one chosen dragged over the body.
 
 use super::*;
+use wundur_human::wound::KINDS;
 use wundur_human::tattoo::{self, Art, DESIGNS, LETTERS, Lettering, MOST, NUMBERS, Spot, Tattoo};
 
 /// The group of these controls in the Skin tab.
-pub const INKS: &str = "Tattoos";
+pub const INKS: &str = "Tattoos and wounds";
 
 /// How far off the camera is at most when one is chosen.
 const NEAR: f32 = 1.3;
 
 /// Inks to start from.
 const COLORS: [[u8; 3]; 8] = [[24, 24, 28], [40, 62, 110], [30, 96, 84], [150, 32, 36], [196, 96, 40], [214, 168, 60], [110, 60, 128], [236, 234, 228]];
+
+/// And blood to start from.
+const BLOODS: [[u8; 3]; 6] = [[112, 9, 9], [58, 12, 16], [24, 20, 26], [52, 110, 40], [40, 70, 150], [190, 170, 60]];
 
 /// What the drawing thread found of the one chosen.
 pub struct Mark {
@@ -167,12 +171,16 @@ impl CharacterView {
     }
 
     pub(super) fn add_ink(&mut self, art: Art, window: &mut Window, cx: &mut Context<Self>) {
+        self.put_ink(Tattoo::new(art, "left upper arm"), window, cx);
+    }
+
+    /// Put on one like this, at a place it is given here.
+    fn put_ink(&mut self, mut t: Tattoo, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.tattoos.len() >= MOST {
-            self.note = Some(format!("{MOST} tattoos are the most there can be"));
+            self.note = Some(format!("{MOST} tattoos and wounds are the most there can be"));
             return cx.notify();
         }
         // Where the last one is, so a sleeve is built up in one place.
-        let mut t = Tattoo::new(art, "left upper arm");
         if let Some(last) = self.picked_ink() {
             t.place = last.place.clone();
         }
@@ -261,7 +269,7 @@ impl CharacterView {
                 .bg(accent.opacity(if held { 0.0 } else { 0.25 }))
                 .hover(|d| d.bg(accent.opacity(0.5)))
                 .cursor(if held { CursorStyle::ClosedHand } else { CursorStyle::PointingHand })
-                .when(!held, |d| d.tooltip(|window, cx| Tooltip::new("Drag to move the tattoo over the skin").build(window, cx)))
+                .when(!held, |d| d.tooltip(|window, cx| Tooltip::new("Drag to move it over the skin").build(window, cx)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |v, e: &MouseDownEvent, window, cx| {
@@ -312,7 +320,21 @@ impl CharacterView {
             }
             menu
         });
-        rows.push(div().flex_none().px(px(6.)).flex().child(add).into_any_element());
+        let me = cx.entity().downgrade();
+        let hurt = Button::new("cv-ink-hurt").ghost().xsmall().label("Add a wound").dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+            menu = menu.scrollable(true);
+            let choice = |label: &'static str, id: &'static str, old: bool| {
+                let me = me.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let _ = me.update(cx, |v, cx| v.hurt(id, old, window, cx));
+                })
+            };
+            for (id, label, _) in KINDS {
+                menu = menu.item(choice(label, id, false));
+            }
+            menu.separator().item(choice("Old scar", "cut", true)).item(choice("Old burn", "burn", true))
+        });
+        rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().gap_1().child(add).child(hurt).into_any_element());
         let Some((i, t)) = self.inking.picked.and_then(|i| Some((i, all.get(i)?))) else { return };
         let was = self.saved.tattoos.get(i);
         let row = |label: &'static str| div().flex_none().px(px(6.)).min_h(px(26.)).flex().flex_wrap().items_center().gap_1().child(div().flex_none().map(|d| if self.narrow { d.w_full() } else { d.w(px(112.)) }).child(label));
@@ -341,6 +363,20 @@ impl CharacterView {
                 });
                 rows.push(row("Design").child(pick).into_any_element());
             }
+            Art::Wound(_) => {
+                let (me, now) = (cx.entity().downgrade(), t.art.clone());
+                let pick = Button::new("cv-ink-kind").ghost().xsmall().label(t.name()).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+                    for (id, label, _) in KINDS {
+                        let (me, art) = (me.clone(), Art::Wound(id.into()));
+                        menu = menu.item(PopupMenuItem::new(label).checked(art == now).on_click(move |_, window, cx| {
+                            let art = art.clone();
+                            let _ = me.update(cx, |v, cx| v.reink_one(|t| t.art = art, window, cx));
+                        }));
+                    }
+                    menu
+                });
+                rows.push(row("Kind").child(pick).into_any_element());
+            }
             Art::Image(_) => {
                 let pick = Button::new("cv-ink-image").ghost().xsmall().label(t.name()).tooltip("Another picture in its place").on_click(cx.listener(|v, _, window, cx| v.pick_drawing(true, window, cx)));
                 rows.push(row("Picture").child(pick).into_any_element());
@@ -358,15 +394,16 @@ impl CharacterView {
             menu
         });
         rows.push(row("Place").child(place).into_any_element());
-        for (n, state) in NUMBERS.iter().zip(&self.inking.numbers) {
+        let wound = t.is_wound();
+        for (n, state) in NUMBERS.iter().zip(&self.inking.numbers).filter(|n| wound || !n.0.is_wounds()) {
             let v = t.get(n.id).unwrap_or(n.usual);
             let changed = was.and_then(|w| w.get(n.id)).is_none_or(|w| (w - v).abs() > 1e-4);
-            rows.push(self.slider_row(n.label, state, said(n.id, v), changed, cx).into_any_element());
+            rows.push(self.slider_row(if wound { n.of_wound() } else { n.label }, state, said(n.id, v), changed, cx).into_any_element());
         }
-        let picker = ColorPicker::new(&self.inking.color).xsmall().featured_colors(COLORS.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The tattoo's ink");
+        let picker = ColorPicker::new(&self.inking.color).xsmall().featured_colors(if wound { &BLOODS[..] } else { &COLORS[..] }.iter().map(|c| shown(Color(*c))).collect()).accessibility_label(if wound { "The blood's colour" } else { "The tattoo's ink" });
         let picker = if t.color.is_none() { picker.icon(gpui_kit::assets::IconName::Palette) } else { picker };
-        let own = t.color.is_some().then(|| Button::new("cv-ink-own").ghost().xsmall().label("As drawn").on_click(cx.listener(|v, _, window, cx| v.reink_one(|t| t.color = None, window, cx))));
-        rows.push(row("One ink").child(picker).children(own).into_any_element());
+        let own = t.color.is_some().then(|| Button::new("cv-ink-own").ghost().xsmall().label(if wound { "Red" } else { "As drawn" }).on_click(cx.listener(|v, _, window, cx| v.reink_one(|t| t.color = None, window, cx))));
+        rows.push(row(if wound { "Blood" } else { "One ink" }).child(picker).children(own).into_any_element());
         let flip = Button::new("cv-ink-flip").ghost().xsmall().label("Mirror").selected(t.flip).on_click(cx.listener(|v, _, window, cx| v.reink_one(|t| t.flip = !t.flip, window, cx)));
         let sided = t.place.starts_with("left ") || t.place.starts_with("right ");
         let both = Button::new("cv-ink-both").ghost().xsmall().label("Copy to the other side").disabled(!sided).on_click(cx.listener(|v, _, window, cx| v.mirror_ink(window, cx)));
@@ -380,6 +417,16 @@ impl CharacterView {
         rows.push(small("Drag its dot on the body to move it.".into()));
     }
 
+    /// Put on a wound of a kind, or the scar one leaves.
+    fn hurt(&mut self, id: &str, old: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut t = Tattoo::new(Art::Wound(id.into()), "left cheek");
+        t.size = 0.06;
+        if old {
+            (t.age, t.blood) = (0.85, 0.0);
+        }
+        self.put_ink(t, window, cx);
+    }
+
     fn place_ink(&mut self, place: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.reink_one(|t| (t.place, t.right, t.up) = (place.into(), 0.0, 0.0), window, cx);
         self.face_ink(cx);
@@ -389,10 +436,10 @@ impl CharacterView {
     pub(super) fn finds_inks(query: &str) -> bool {
         let q = query.to_lowercase();
         let mut q = q.split_whitespace().peekable();
-        q.peek().is_some() && q.all(|w| "tattoos skin ink lettering text drawing design mark".contains(w))
+        q.peek().is_some() && q.all(|w| "tattoos skin ink lettering text drawing design mark wounds scars cuts gash stitches scratches scrape bite burn sores bruises blood injury hurt".contains(w))
     }
 
-    /// `ink design|text|image <what>` (a new one), `ink pick|off <number>`, `ink place <name>`,
+    /// `ink design|text|image|wound <what>` (a new one), `ink scar <kind>`, `ink pick|off <number>`, `ink place <name>`,
     /// `ink <number's id> <value>`, `ink color <#rrggbb>|none`, `ink drop <x> <y>` (shares of the
     /// view), `ink flip|both`.
     pub(super) fn ink_command(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
@@ -401,6 +448,10 @@ impl CharacterView {
         match what {
             "design" if DESIGNS.iter().any(|d| d.0 == rest) => self.add_ink(Art::Design(rest.into()), window, cx),
             "text" => self.add_ink(Art::Text(rest.into()), window, cx),
+            "wound" | "scar" => {
+                let id = wundur_human::wound::kind(rest).ok_or(format!("no wound {rest}"))?;
+                self.hurt(id, what == "scar", window, cx);
+            }
             "image" => self.add_ink(Art::Image(rest.into()), window, cx),
             "pick" => {
                 let i = number()?;

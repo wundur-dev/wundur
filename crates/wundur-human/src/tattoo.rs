@@ -5,6 +5,8 @@
 //! paper wrapped there, and isn't smeared as a picture thrown at the body would be. It is worked
 //! out on the body people usually have and painted into the skin's picture: it goes along with
 //! any shape and any movement, clothes cover it, and an export has it with nothing more to do.
+//!
+//! Wounds and scars ([`crate::wound`]) are put on in the same way, and also have a depth.
 
 use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
@@ -19,6 +21,7 @@ use wundur_render::pose::Scene;
 use crate::data::Body;
 use crate::doc::Color;
 use crate::sheet;
+use crate::wound::{self, How, Wound};
 
 /// What is inked.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,6 +33,8 @@ pub enum Art {
     Text(String),
     /// A picture's file, from the character file's folder or in full.
     Image(String),
+    /// Not ink at all: one of [`wound::KINDS`].
+    Wound(String),
 }
 
 /// How letters are drawn.
@@ -74,7 +79,7 @@ macro_rules! designs {
 designs!("mandala" "Mandala", "lotus" "Lotus", "moons" "Moon phases", "sun" "Sun", "compass" "Compass", "dagger" "Dagger", "snake" "Snake", "waves" "Waves", "mountains" "Mountains", "heart" "Burning heart", "circuit" "Circuit", "soundwave" "Sound wave", "arrow" "Arrow");
 
 /// The most of them someone has, and the most letters in one.
-pub const MOST: usize = 24;
+pub const MOST: usize = 40;
 pub const LETTERS: usize = 80;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +114,16 @@ pub struct Tattoo {
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip: bool,
+    /// Of a wound: how deep, how much blood there is, how sore it is round it, and which of all
+    /// that look like that it is.
+    #[serde(default = "usual_depth", skip_serializing_if = "is_usual_depth")]
+    pub depth: f32,
+    #[serde(default = "usual_blood", skip_serializing_if = "is_usual_blood")]
+    pub blood: f32,
+    #[serde(default = "usual_sore", skip_serializing_if = "is_usual_sore")]
+    pub sore: f32,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub vary: f32,
 }
 
 fn is_usual<T: Default + PartialEq>(v: &T) -> bool {
@@ -121,6 +136,30 @@ fn usual_size() -> f32 {
 
 fn usual_strength() -> f32 {
     0.85
+}
+
+fn usual_depth() -> f32 {
+    1.0
+}
+
+fn usual_blood() -> f32 {
+    0.25
+}
+
+fn usual_sore() -> f32 {
+    0.5
+}
+
+fn is_usual_depth(v: &f32) -> bool {
+    *v == usual_depth()
+}
+
+fn is_usual_blood(v: &f32) -> bool {
+    *v == usual_blood()
+}
+
+fn is_usual_sore(v: &f32) -> bool {
+    *v == usual_sore()
 }
 
 /// A number of a tattoo's: its id, name, limits and usual value.
@@ -136,7 +175,23 @@ const fn number(id: &'static str, label: &'static str, min: f32, max: f32, usual
     Number { id, label, min, max, usual }
 }
 
-pub const NUMBERS: [Number; 7] = [
+impl Number {
+    /// Whether only wounds have it.
+    pub fn is_wounds(&self) -> bool {
+        matches!(self.id, "depth" | "blood" | "sore" | "vary")
+    }
+
+    /// What it is called for a wound.
+    pub fn of_wound(&self) -> &'static str {
+        match self.id {
+            "strength" => "How strong",
+            "age" => "Healed",
+            _ => self.label,
+        }
+    }
+}
+
+pub const NUMBERS: [Number; 11] = [
     number("size", "Size (cm)", 0.01, 0.5, 0.1),
     number("turn", "Turn", -180.0, 180.0, 0.0),
     number("right", "Across (cm)", -0.2, 0.2, 0.0),
@@ -144,11 +199,15 @@ pub const NUMBERS: [Number; 7] = [
     number("bend", "Bend", -1.0, 1.0, 0.0),
     number("strength", "Ink", 0.0, 1.0, 0.85),
     number("age", "Faded with age", 0.0, 1.0, 0.0),
+    number("depth", "Depth", 0.0, 2.0, 1.0),
+    number("blood", "Blood", 0.0, 1.0, 0.25),
+    number("sore", "Sore round it", 0.0, 1.0, 0.5),
+    number("vary", "Another like it", 0.0, 1.0, 0.0),
 ];
 
 impl Tattoo {
     pub fn new(art: Art, place: &str) -> Tattoo {
-        Tattoo { art, lettering: Lettering::default(), place: place.into(), right: 0.0, up: 0.0, size: usual_size(), turn: 0.0, bend: 0.0, strength: usual_strength(), age: 0.0, color: None, flip: false }
+        Tattoo { art, lettering: Lettering::default(), place: place.into(), right: 0.0, up: 0.0, size: usual_size(), turn: 0.0, bend: 0.0, strength: usual_strength(), age: 0.0, color: None, flip: false, depth: usual_depth(), blood: usual_blood(), sore: usual_sore(), vary: 0.0 }
     }
 
     pub fn get(&self, name: &str) -> Option<f32> {
@@ -160,6 +219,10 @@ impl Tattoo {
             "bend" => self.bend,
             "strength" => self.strength,
             "age" => self.age,
+            "depth" => self.depth,
+            "blood" => self.blood,
+            "sore" => self.sore,
+            "vary" => self.vary,
             _ => return None,
         })
     }
@@ -175,15 +238,35 @@ impl Tattoo {
             "up" => &mut self.up,
             "bend" => &mut self.bend,
             "strength" => &mut self.strength,
+            "depth" => &mut self.depth,
+            "blood" => &mut self.blood,
+            "sore" => &mut self.sore,
+            "vary" => &mut self.vary,
             _ => &mut self.age,
         } = v;
         true
+    }
+
+    pub fn is_wound(&self) -> bool {
+        matches!(self.art, Art::Wound(_))
+    }
+
+    /// The numbers one of its kind has.
+    pub fn numbers(&self) -> impl Iterator<Item = &'static Number> {
+        let all = self.is_wound();
+        NUMBERS.iter().filter(move |n| all || !n.is_wounds())
+    }
+
+    fn how(&self) -> How {
+        // As strong as usual is all of it.
+        How { size: self.size, much: (self.strength / usual_strength()).min(1.0), depth: self.depth, blood: self.blood, sore: self.sore, healed: self.age, seed: (self.vary * 100.0).round(), color: self.color.map(|c| c.0.map(|v| v as f32 / 255.0)) }
     }
 
     /// What it is, in a few words.
     pub fn name(&self) -> String {
         match &self.art {
             Art::Design(id) => DESIGNS.iter().find(|d| d.0 == id).map_or(id.clone(), |d| d.1.into()),
+            Art::Wound(id) => wound::KINDS.iter().find(|k| k.0 == id).map_or(id.clone(), |k| k.1.into()),
             Art::Text(t) => format!("“{}”", t.replace('\n', " ")),
             Art::Image(f) => Path::new(f).file_name().map_or(f.clone(), |n| n.to_string_lossy().into()),
         }
@@ -296,6 +379,8 @@ fn read(art: &Art, how: Lettering, dir: &Path) -> Result<Ready, String> {
             img
         }
         Art::Text(t) => letters(t, how)?,
+        // Those are worked out where they are.
+        Art::Wound(id) => return if wound::kind(id).is_some_and(|k| k == id) { Ok(Ready { levels: vec![] }) } else { Err(format!("there is no wound \"{id}\"")) },
         Art::Image(f) => {
             let file = dir.join(f);
             let raw = std::fs::read(&file).map_err(|e| e.to_string())?;
@@ -792,6 +877,21 @@ fn on_drawing(t: &Tattoo, wide: f32, p: Vec2) -> Vec2 {
     p
 }
 
+/// And back: from a place on the drawing to the flat.
+fn off_drawing(t: &Tattoo, wide: f32, mut p: Vec2) -> Vec2 {
+    if t.flip {
+        p.x = -p.x;
+    }
+    if t.bend.abs() > 0.01 {
+        let r = wide / (t.bend.abs() * std::f32::consts::PI);
+        let s = t.bend.signum();
+        let q = Vec2::from_angle(p.x / r).perp() * (r + p.y * s);
+        let q = Vec2::new(-q.x, q.y) + Vec2::new(0.0, r * (1.0 - (t.bend.abs() * std::f32::consts::FRAC_PI_2).cos()) * 0.5);
+        p = Vec2::new(q.x, (q.y - r) * s);
+    }
+    Vec2::from_angle(-t.turn.to_radians()).rotate(p)
+}
+
 /// How far from its middle there can be ink of it.
 fn reach(t: &Tattoo, extent: Vec2) -> f32 {
     extent.length() * if t.bend == 0.0 { 0.5 } else { 0.62 } + 0.002
@@ -834,6 +934,52 @@ fn ink(px: &mut [u8], t: &Tattoo, art: &Ready, laid: &Laid, bare: &dyn Fn(usize)
     }
 }
 
+/// How a wound changes the way light falls on a texel: how steep it is there, right and up on the
+/// picture, and what its shine is.
+struct Pressed {
+    at: u32,
+    slope: Vec2,
+    gloss: f32,
+    rough: f32,
+    shut: f32,
+}
+
+/// Draw a wound on the skin's picture, and what it is to the touch.
+fn hurt(px: &mut [u8], t: &Tattoo, id: &str, laid: &Laid, bare: &(dyn Fn(usize) -> f32 + Sync), felt: &mut Vec<Pressed>) {
+    let how = t.how();
+    let wound = Wound::new(id, how, |p| off_drawing(t, t.size, p));
+    let px = px.as_chunks_mut::<4>().0;
+    let skin = |i: u32| px[i as usize].map(|v| v as f32 / 255.0);
+    // Each spot is worked out on its own: on as many threads as help.
+    let run = laid.texels.len().div_ceil(8).max(4096);
+    let marks: Vec<(u32, [u8; 3], wound::Mark)> = std::thread::scope(|s| {
+        let (wound, skin) = (&wound, &skin);
+        let parts: Vec<_> = laid.texels.chunks(run).map(|part| s.spawn(move || {
+            part.iter().filter_map(|(i, flat, texel)| {
+                let k = bare(*i as usize);
+                let [r, g, b, _] = skin(*i);
+                let skin = [r, g, b];
+                let mut m = if k < 0.01 { None } else { wound.at(on_drawing(t, t.size, *flat), *flat, *texel, skin) }?;
+                // In texels, as steep as it is.
+                m.height *= k / texel.max(1e-5);
+                (m.gloss, m.shut) = (m.gloss * k, m.shut * k);
+                Some((*i, std::array::from_fn(|c| ((skin[c] + (m.color[c] - skin[c]) * k) * 255.0 + 0.5) as u8), m))
+            }).collect::<Vec<_>>()
+        })).collect();
+        parts.into_iter().flat_map(|p| p.join().expect("a wound is drawn")).collect()
+    });
+    for (i, c, _) in &marks {
+        px[*i as usize][..3].copy_from_slice(c);
+    }
+    let high: HashMap<u32, f32> = marks.iter().map(|m| (m.0, m.2.height)).collect();
+    let w = sheet::N as u32 * 2;
+    for (at, _, m) in &marks {
+        let near = |to: Option<u32>| to.and_then(|i| high.get(&i)).copied().unwrap_or(0.0);
+        let slope = Vec2::new(near(Some(at + 1)) - near(at.checked_sub(1)), near(at.checked_sub(w)) - near(Some(at + w))) * 0.5;
+        felt.push(Pressed { at: *at, slope, gloss: m.gloss, rough: m.rough, shut: m.shut });
+    }
+}
+
 type Known = (Option<SystemTime>, Result<Arc<Ready>, String>);
 
 /// What a character has on the skin, and what was worked out for it.
@@ -843,6 +989,8 @@ pub(crate) struct Inks {
     dir: PathBuf,
     arts: HashMap<(Art, Lettering), Known>,
     laid: Vec<(Spot, f32, Arc<Laid>)>,
+    /// What the wounds that were painted last are to the light.
+    felt: Vec<Pressed>,
 }
 
 impl Inks {
@@ -877,15 +1025,19 @@ impl Inks {
     }
 
     /// Ink them all on the skin's picture (`bare`: how much a texel isn't under painted cloth).
-    pub fn paint(&mut self, px: &mut [u8], bare: &dyn Fn(usize) -> f32) {
+    pub fn paint(&mut self, px: &mut [u8], bare: &(dyn Fn(usize) -> f32 + Sync)) {
         let mut kept = vec![];
+        self.felt.clear();
         for t in &self.all {
             let k = (t.art.clone(), if matches!(t.art, Art::Text(_)) { t.lettering } else { Lettering::default() });
             let (Some((_, Ok(art))), Some(spot)) = (self.arts.get(&k), t.spot()) else { continue };
-            let far = reach(t, art.extent(t.size));
+            let far = if let Art::Wound(id) = &t.art { Wound::reach(id, &t.how()) * if t.bend == 0.0 { 1.0 } else { 1.2 } } else { reach(t, art.extent(t.size)) };
             let had = self.laid.iter().find(|l| l.0 == spot && l.1 >= far && l.1 < far * 1.5 + 0.02).cloned();
             let had = had.unwrap_or_else(|| (spot, far * 1.15, Arc::new(lay(spot, far * 1.15))));
-            ink(px, t, art, &had.2, bare);
+            match &t.art {
+                Art::Wound(id) => hurt(px, t, id, &had.2, bare, &mut self.felt),
+                _ => ink(px, t, art, &had.2, bare),
+            }
             kept.push(had);
         }
         self.laid = kept;
@@ -893,6 +1045,44 @@ impl Inks {
 
     pub fn all(&self) -> &[Tattoo] {
         &self.all
+    }
+
+    /// Whether the light falls otherwise on the skin for what was painted.
+    pub fn is_felt(&self) -> bool {
+        !self.felt.is_empty()
+    }
+
+    /// Press the wounds into the skin's relief.
+    pub fn press(&self, relief: &mut [u8]) {
+        let px = relief.as_chunks_mut::<4>().0;
+        for f in &self.felt {
+            let p = &mut px[f.at as usize];
+            let n = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 127.5 - 1.0;
+            let z = n.z.max(0.1);
+            // No steeper than skin can be lit well.
+            let s = (Vec2::new(n.x, n.y) / z - f.slope).clamp_length_max(2.5);
+            let n = Vec3::new(s.x, s.y, 1.0).normalize() * 0.5 + 0.5;
+            (p[0], p[1], p[2]) = ((n.x * 255.0).round() as u8, (n.y * 255.0).round() as u8, (n.z * 255.0).round() as u8);
+        }
+    }
+
+    /// Wet or dry, on the picture of the skin's shine, `w` texels wide.
+    pub fn shine(&self, touch: &mut [u8], w: usize) {
+        let k = sheet::N * 2 / w;
+        let mut sum: HashMap<usize, [f32; 3]> = HashMap::new();
+        for f in &self.felt {
+            let (x, y) = (f.at as usize % (sheet::N * 2), f.at as usize / (sheet::N * 2));
+            let s = sum.entry(y / k * w + x / k).or_default();
+            (s[0], s[1], s[2]) = (s[0] + f.gloss, s[1] + f.gloss * f.rough, s[2] + f.shut);
+        }
+        let px = touch.as_chunks_mut::<4>().0;
+        for (i, [gloss, rough, shut]) in sum.into_iter().filter(|s| s.1[0] > 0.0 || s.1[2] > 0.0) {
+            let (p, all) = (&mut px[i], (k * k) as f32);
+            p[0] = (p[0] as f32 * (1.0 - (shut / all).min(1.0))) as u8;
+            if gloss > 0.0 {
+                p[1] = (p[1] as f32 + (rough / gloss * 255.0 - p[1] as f32) * (gloss / all).min(1.0)) as u8;
+            }
+        }
     }
 }
 
@@ -916,6 +1106,7 @@ mod tests {
         for n in &NUMBERS {
             let mut t = design("sun", "nape");
             assert_eq!(t.get(n.id), Some(n.usual), "{}", n.id);
+            assert!(t.is_wound() || n.is_wounds() || t.numbers().any(|m| m.id == n.id));
             assert!(t.set(n.id, 1e9) && t.get(n.id) == Some(n.max) && t.set(n.id, f32::NAN) && t.get(n.id) == Some(n.usual));
         }
     }
@@ -1019,6 +1210,42 @@ mod tests {
         assert!(half(true) > 200 && half(false) > 200, "{} {}", half(true), half(false));
         h.tattoo(&[], dir);
         assert_eq!(changed(&px(&mut h)), 0);
+    }
+
+    /// A wound is felt, and taken off it leaves the skin as it was; a tattoo isn't.
+    #[test]
+    fn a_wound_changes_how_light_falls_and_leaves_nothing_behind() {
+        let mut h = Human::new(Settings::default());
+        let px = |h: &mut Human| { h.paint(); [0, 1, 2].map(|i| h.model.images[i].as_ref().unwrap().levels[0].2.clone()) };
+        let bare = px(&mut h);
+        let differ = |a: &[Vec<u8>; 3]| [0, 1, 2].map(|i| a[i].as_chunks::<4>().0.iter().zip(bare[i].as_chunks::<4>().0).filter(|(a, b)| a != b).count());
+        let dir = Path::new("/");
+        let mut cut = Tattoo::new(Art::Wound("gash".into()), "left outer forearm");
+        assert!(h.tattoo(std::slice::from_ref(&cut), dir).is_empty());
+        let open = px(&mut h);
+        assert!(differ(&open).iter().all(|n| *n > 100), "{:?}", differ(&open));
+        // Again and again it is no deeper than once.
+        (cut.right, cut.turn) = (0.02, 30.0);
+        h.tattoo(std::slice::from_ref(&cut), dir);
+        px(&mut h);
+        (cut.right, cut.turn) = (0.0, 0.0);
+        h.tattoo(std::slice::from_ref(&cut), dir);
+        assert!(px(&mut h) == open);
+        // Another slider of the skin's, and back.
+        h.set(Settings::default().with("pores", 0.5));
+        assert!(px(&mut h)[1] != open[1]);
+        h.set(Settings::default());
+        assert!(px(&mut h) == open);
+        h.tattoo(&[design("sun", "chest")], dir);
+        assert_eq!(differ(&px(&mut h))[1..], [0, 0]);
+        h.tattoo(&[], dir);
+        assert_eq!(differ(&px(&mut h)), [0; 3]);
+        assert_eq!(h.tattoo(&[Tattoo::new(Art::Wound("dragon".into()), "chest")], dir).len(), 1);
+        // Bent and turned, a place on it is found again.
+        (cut.turn, cut.bend, cut.flip) = (40.0, 0.6, true);
+        for p in [Vec2::new(0.03, 0.01), Vec2::new(-0.02, -0.004)] {
+            assert!(on_drawing(&cut, 0.1, off_drawing(&cut, 0.1, p)).distance(p) < 1e-5);
+        }
     }
 
     #[test]

@@ -380,6 +380,8 @@ pub struct Human {
     /// What is inked on it, and whether that has changed since it was painted.
     inks: crate::tattoo::Inks,
     inked: bool,
+    /// The skin's relief and shine without the wounds on it, while there are any.
+    unhurt: [Option<Texture>; 2],
     /// What is worn under the clothes, once it is known for this shape and these clothes.
     under: Option<[Option<Layer>; 2]>,
     /// What the skin was last painted from.
@@ -481,7 +483,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -1115,11 +1117,27 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 crate::hairdo::paint_roots(&mut px, r);
             }
             self.model.images[0] = Some(crate::skin::picture(px));
-            if was.is_none_or(|w| !w.same_relief(&want)) {
-                self.model.images[1] = Some(skins.relief(&want));
-            }
-            if was.is_none_or(|w| !w.same_cover(&want)) {
-                self.model.images[2] = Some(skins.touch(&want));
+            // Wounds are pressed into what the skin itself is, which is kept while there are any.
+            let felt = self.inks.is_felt();
+            for (i, same) in [(1, was.is_some_and(|w| w.same_relief(&want))), (2, was.is_some_and(|w| w.same_cover(&want)))] {
+                let own = &mut self.unhurt[i - 1];
+                if same && !felt && own.is_none() {
+                    continue;
+                }
+                let whole = match own.take().filter(|_| same) {
+                    Some(t) => t,
+                    None if same => self.model.images[i].take().expect("it was painted"),
+                    None if i == 1 => skins.relief(&want),
+                    None => skins.touch(&want),
+                };
+                if felt {
+                    let (w, h, mut px) = whole.levels[0].clone();
+                    if i == 1 { self.inks.press(&mut px) } else { self.inks.shine(&mut px, w as usize) }
+                    *own = Some(whole);
+                    self.model.images[i] = Some(Texture::new(image::RgbaImage::from_raw(w, h, px).expect("as large as it was")));
+                } else {
+                    self.model.images[i] = Some(whole);
+                }
             }
             self.painted = Some(want);
         }

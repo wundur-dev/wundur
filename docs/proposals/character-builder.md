@@ -488,6 +488,22 @@ person can be made without one for each.
 - In the tab it is dragged by a dot; a full repaint takes about 25 ms.
 - Not yet: bands that close round a limb, and the same art as logos on clothes.
 
+### Wounds and scars
+
+`wundur-human/src/wound.rs`; in the same list as tattoos, as `{"wound": "cut", "place": "left cheek"}`.
+
+- They are placed, dragged, turned, bent and mirrored as tattoos are, but nothing is a picture: a
+  kind (ten: cut, gash, stitches, scratches, scrape, hole, bite, burn, sores, bruise) says at each
+  spot how broken the skin is, how swollen and how sore, and one look for all makes that open, a
+  scab, a pink scar or a pale one (`age`). So one slider heals any of them.
+- Besides the colour they change the skin's normal picture (they go in, a scar stands out) and its
+  roughness and occlusion (wet, scabbed, smooth), so an engine lights them with nothing more to do.
+- `depth`, `blood` (from 0.3 it runs, down the skin whichever way the wound is turned), `sore`,
+  `vary` (another like it) and `color` (the blood's) are theirs alone.
+- The surface doesn't change: a hole is painted deep, and seen from the side it is flat.
+- Blood runs as it would on someone standing, and doesn't go onto clothes; stains on clothes are
+  their own (`stain`).
+
 ### The skin's picture
 
 `sheet.rs`. It is 4096 x 2048: on the left the body, where MakeHuman has it, and on the right the
