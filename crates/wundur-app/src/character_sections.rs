@@ -54,7 +54,7 @@ pub const SECTIONS: [Section; 28] = [
     section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_height", "nose_tip", "nose_tip_width", "nose_bridge", "nose_bridge_width", "nostrils", "nose_forward", "nose_hump"], true),
     section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
-    section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
+    section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out", "ear_large", "ear_broad", "ear_point", "ear_long", "ear_back", "ear_side", "ear_lobe"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
@@ -97,7 +97,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 159] = [
+const ALIASES: [(&str, &str); 166] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -214,6 +214,13 @@ const ALIASES: [(&str, &str); 159] = [
     ("cheeks", "face fat"),
     ("tone", "colour color dark light complexion"),
     ("tired", "bags dark circles"),
+    ("ear_large", "giant big small little"),
+    ("ear_broad", "wide thin goblin orc bat"),
+    ("ear_point", "elf elven fairy goblin orc alien tip sharp"),
+    ("ear_long", "elf elven fairy goblin length"),
+    ("ear_back", "elf angle lean sweep"),
+    ("ear_side", "goblin droop floppy horizontal wide"),
+    ("ear_lobe", "earlobe hanging stretched"),
     ("skin_color", "color green blue grey gray purple tint alien fantasy"),
     ("skin_hue", "color colour green blue purple tint"),
     ("skin_vivid", "color colour saturation strong"),

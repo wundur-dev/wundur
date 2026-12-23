@@ -600,6 +600,17 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
 - Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
   through. It is a Generic rig there; Humanoid needs an FBX.
 
+### Ears no person has
+
+Added 2026-12-23, all 0 at first: `ear_large`, `ear_broad`, `ear_point`, `ear_long`, `ear_back`,
+`ear_side` and `ear_lobe`, for elves, orcs, fairies, goblins and aliens.
+
+- `ears.rs` works on the ear the other sliders made. Its upper half is laid along a line that is
+  drawn out and bent, and turns on itself as it goes to the side, so that it opens to the front.
+- Which points are the ear's goes by the mesh: all that is cut off from the head by what stands
+  out from it. The first steps from the head are spread evenly, so nothing folds there.
+- Hair is fitted to the head as it was without them, and doesn't go with long ears.
+
 ## Making one, and the agent's tools
 
 - New Character… in the Files menus asks for a name and opens it in the builder.

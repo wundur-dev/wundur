@@ -354,6 +354,8 @@ pub struct Human {
     waist: Option<(Rim, f32)>,
     /// The positions before the suit smooths them: what is worn sits on these.
     pub(crate) bare: Vec<Vec3>,
+    /// How far the ears are from where a person's would be ([`crate::ears`]).
+    ears: Vec<(usize, Vec3)>,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
     /// Long hair's bones, after the body's, and how they last swung.
@@ -400,7 +402,7 @@ fn is_laid(slot: &str) -> bool {
 }
 
 /// The body's own parts of the mesh: the skin. The eyes are worn.
-const OWN: usize = 1;
+pub(crate) const OWN: usize = 1;
 
 /// A joint's node.
 pub(crate) fn node_of(joint: usize) -> usize {
@@ -470,7 +472,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -756,6 +758,12 @@ impl Human {
             nrm.iter_mut().for_each(|n| *n = n.normalize_or_zero());
             under.add(self.body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| self.body.verts[i as usize] as usize)).map(|t| (t.map(|v| self.bare[v]), t.map(|v| nrm[v]))));
         }
+        // Hair lies as it would on a person's ears: it doesn't go with long ones.
+        let mut head = std::borrow::Cow::Borrowed(&self.bare);
+        if !self.ears.is_empty() {
+            let head = head.to_mut();
+            self.ears.iter().for_each(|(v, by)| head[*v] -= *by);
+        }
         let styled = crate::wear::Styled::of(&self.settings);
         for p in &mut self.worn {
             if p.style(&styled) {
@@ -820,7 +828,7 @@ impl Human {
                 if let Some(over) = inner {
                     p.sits.loose = sits.loose.min(-0.4 + over.fit * 0.4);
                 }
-                p.fit(&self.bare, SCALE, &under, prim);
+                p.fit(if p.slot() == "hair" { &head } else { &self.bare }, SCALE, &under, prim);
                 p.sits = sits;
             }
             if p.slot() == "shoes" && into.is_some() {
@@ -1407,6 +1415,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 }
             }
         }
+        self.ears = crate::ears::shape(&pos, &used);
+        self.ears.iter().for_each(|(v, by)| pos[*v] += *by);
         self.bare.clone_from(&pos);
         self.fit();
         self.bare_skin();
