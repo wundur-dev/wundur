@@ -446,6 +446,8 @@ pub(crate) struct Styled {
     pub ink: [f32; 2],
     /// How hair that is grown is.
     pub grown: crate::grown::Asked,
+    /// Horns, tusks and a tail.
+    pub growths: crate::growths::Growths,
 }
 
 /// What a hair needs to be cut and coloured.
@@ -471,7 +473,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
     }
 }
 
@@ -1075,6 +1077,8 @@ impl Piece {
             _ if self.finish.is_some() => 1.0,
             "eyes" => 0.12,
             crate::mouth::SLOT => 1.0,
+            crate::growths::HORNS => 0.42,
+            crate::growths::TAIL => 0.7,
             // Solid locks show their shape better less glossy.
             "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
@@ -1156,7 +1160,7 @@ impl Piece {
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),
-                "eyes" | crate::mouth::SLOT => Alpha::Opaque,
+                "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL => Alpha::Opaque,
                 _ if self.is_torn() => Alpha::Mask(0.5),
                 _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
                 _ => Alpha::Soft(0.8),
@@ -1345,7 +1349,7 @@ impl Piece {
 
     /// Whether the light shows strands, folds or a weave on it.
     fn has_relief(&self) -> bool {
-        self.slot() == "hair" || is_clothes(self.slot())
+        self.slot() == "hair" || is_clothes(self.slot()) || crate::growths::is(self.slot())
     }
 
     /// Its normal map: hair's from its strands, light ones standing out; clothes' as their
@@ -1749,6 +1753,16 @@ fn mouth() -> Piece {
     Piece { item, places, verts, uv, indices: m.indices.clone(), group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
 }
 
+/// Horns and tusks, or a tail: where they are is worked out for each body.
+fn growth(slot: &'static str, of: &crate::growths::Growths) -> Piece {
+    static ITEMS: OnceLock<[Item; 2]> = OnceLock::new();
+    let items = ITEMS.get_or_init(|| [crate::growths::HORNS, crate::growths::TAIL].map(|s| Item { slot: s.into(), id: s.into(), name: s.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 }));
+    let item = items.iter().find(|i| i.slot == slot).expect("one of the two");
+    let (uv, indices) = of.mesh(slot);
+    let places = uv.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
+    Piece { item, places, verts: (0..uv.len()).collect(), uv, indices, group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
+}
+
 /// What is worn as hair, by itself.
 pub(crate) fn hair(wear: &Wear, to: &Styled) -> Option<Piece> {
     let w = wear.get("hair")?;
@@ -1762,7 +1776,7 @@ pub(crate) fn pieces(wear: &Wear, to: &Styled) -> Vec<Piece> {
         let mut p = Piece::styled(item(w.slot, &w.id)?, w.color, w.fit, to);
         (p.cut, p.finish) = (w.cut, w.finish);
         Some(p)
-    }).chain([mouth()]).collect()
+    }).chain(to.growths.slots().map(|s| growth(s, &to.growths))).chain([mouth()]).collect()
 }
 
 #[cfg(test)]
@@ -1941,6 +1955,8 @@ mod tests {
         let body = Body::get();
         assert!(items().len() >= 26);
         let ends = SLIDERS.iter().enumerate().fold(Settings::default(), |s, (i, x)| s.with(x.id, if i % 2 == 0 { x.min } else { x.max })).with("outline", 0.0);
+        // Nor anything grown on it, which is drawn on its own.
+        let ends = ["horn_long", "horn_middle", "tusk_long", "fang_long", "tail_long"].iter().fold(ends, |s, id| s.with(id, 0.0));
         for i in items().iter().filter(|i| !is_under(&i.slot)) {
             let p = Piece::new(i, None, Fit::default());
             assert!(p.places.iter().all(|x| x.on.iter().all(|v| *v < body.base.len()) && (x.shares.element_sum() - 1.0).abs() < 0.02), "{}", i.id);

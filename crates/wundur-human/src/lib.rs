@@ -28,6 +28,7 @@ mod eyes;
 pub mod fabric;
 mod drape;
 mod grown;
+mod growths;
 mod hairdo;
 pub mod handles;
 pub mod likeness;

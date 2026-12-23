@@ -463,7 +463,7 @@ impl CharacterView {
         let sliders = SLIDERS
             .iter()
             .map(|s| {
-                let step = if matches!(s.id, "age" | "skin_hue") { 1.0 } else { 0.01 };
+                let step = if s.id == "age" || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
                 let state = cx.new(|_| SliderState::new().min(s.min).max(s.max).step(step).default_value(doc.settings.get(s.id).unwrap_or(s.usual)));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
                     SliderEvent::Change(x) => v.slide(s.id, x.end(), cx),
@@ -1881,7 +1881,7 @@ impl CharacterView {
     /// measured).
     fn value_text(&self, sl: &Setting, value: f32, now: bool) -> String {
         match sl.id {
-            "age" | "skin_hue" => format!("{value:.0}"),
+            id if id == "age" || id.ends_with("_hue") => format!("{value:.0}"),
             "height" if now => format!("{:.2}m", self.height),
             _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
             _ => format!("{:.0}", value * 100.0),
