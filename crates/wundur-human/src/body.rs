@@ -326,6 +326,11 @@ pub struct Rest {
     pub dir: Vec3,
 }
 
+/// What its holes and ragged hems depend on.
+fn tears(f: &Finish) -> [f32; 5] {
+    if f.holes <= 0.0 && f.ragged <= 0.0 { [0.0; 5] } else { [f.ragged, f.holes, f.hole_size, f.hole_place, f.scatter] }
+}
+
 /// What a garment Wundur makes is painted for.
 #[derive(Clone, Copy, PartialEq)]
 struct Finished {
@@ -535,7 +540,8 @@ impl Human {
                 p.color = w.color;
                 // A stiffer cloth falls otherwise.
                 let falls = w.cut.is_some_and(|c| c.folds > -1.0) && p.finish.map(|f| f.material) != w.finish.map(|f| f.material);
-                moved |= p.sits != w.fit || p.cut != w.cut || falls;
+                let torn = p.finish.map(|f| tears(&f)) != w.finish.map(|f| tears(&f));
+                moved |= p.sits != w.fit || p.cut != w.cut || falls || torn;
                 (p.sits, p.cut, p.finish) = (w.fit, w.cut, w.finish);
             }
             if moved {
@@ -582,14 +588,16 @@ impl Human {
         self.hidden = vec![false; self.body.base.len()];
         self.worn.iter().flat_map(|p| p.hides()).for_each(|v| self.hidden[v] = true);
         let out = self.ways_out();
-        for g in self.worn.iter().filter_map(|p| p.sewn.as_ref()) {
-            g.covers(&self.bare, &out).into_iter().for_each(|v| self.hidden[v] = true);
+        for (p, g) in self.worn.iter().filter_map(|p| Some((p, p.sewn.as_ref()?))) {
+            let gaps = p.gaps();
+            g.covers(&self.bare, &out).into_iter().filter(|v| !gaps.at(self.bare[*v])).for_each(|v| self.hidden[v] = true);
         }
         if let Some((rim, deep)) = &self.waist {
             // Between a shirt and a waistband as close as the skin there is no room for that.
+            let gaps: Vec<_> = self.worn.iter().filter(|p| p.is_torn()).map(Piece::gaps).collect();
             for (v, p) in self.bare.iter().enumerate().filter(|x| crate::tailor::on_arm(x.0) < 0.3) {
                 let over = p.y - rim.at(*p);
-                self.hidden[v] |= over > -deep - 0.02 && over < 0.035;
+                self.hidden[v] |= over > -deep - 0.02 && over < 0.035 && !gaps.iter().any(|g| g.at(*p));
             }
         }
         let hidden = self.hidden.clone();
@@ -617,9 +625,10 @@ impl Human {
         const IN: f32 = 0.01;
         const CLOSE: f32 = 0.012;
         let mut up = std::collections::HashMap::<usize, (usize, f32)>::new();
-        let Some(g) = self.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.sewn.as_ref()) else { return up };
+        let Some((p, g)) = self.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| Some((p, p.sewn.as_ref()?))) else { return up };
+        let gaps = p.gaps();
         let near = g.sinks(&self.bare, &self.drawn_skin());
-        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE && g.ends_skin(self.bare[s.v])).map(|s| (s.v, s.edge)).collect();
+        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE && g.ends_skin(self.bare[s.v]) && !gaps.at(self.bare[s.v])).map(|s| (s.v, s.edge)).collect();
         if deep.is_empty() {
             return up;
         }
@@ -701,7 +710,8 @@ impl Human {
         }
         let small = |p: &Piece| matches!(p.slot(), "eyes" | "brows" | "lashes" | crate::mouth::SLOT);
         let ink = crate::paint::INK.map(|c| (c / 255.0).powf(2.2));
-        self.model.materials.push(Material { name: "outline".into(), base: Vec4::new(ink[0], ink[1], ink[2], 1.0), roughness: 1.0, unlit: true, ..Default::default() });
+        let ink = Material { name: "outline".into(), base: Vec4::new(ink[0], ink[1], ink[2], 1.0), roughness: 1.0, unlit: true, ..Default::default() };
+        self.model.materials.push(ink.clone());
         let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !small(&self.worn[i - OWN]))).collect();
         for i in of {
             let mut p = prims[i].clone();
@@ -713,8 +723,14 @@ impl Human {
             // In a tight corner some turn over as they grow, and would show as dark flecks.
             let grown = &p.positions;
             p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| way(&was, t).dot(way(grown, t)) > 0.0).flat_map(|t| [t[0], t[2], t[1]]).collect();
-            p.uv0 = None;
-            p.material = Some(things);
+            if i >= OWN && self.worn[i - OWN].is_torn() && let Some(of) = self.model.materials.get(i).filter(|_| self.model.materials.len() > things).map(|m| m.base_tex.clone()) {
+                // None round what is torn away.
+                p.material = Some(self.model.materials.len());
+                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), ..ink.clone() });
+            } else {
+                p.uv0 = None;
+                p.material = Some(things);
+            }
             prims.push(p);
         }
     }
@@ -737,6 +753,10 @@ impl Human {
         self.bare.iter().zip(&self.body.base).filter(|x| x.1.y < HIGH).for_each(|(p, _)| p.to_array().map(f32::to_bits).hash(&mut h));
         for p in self.worn.iter().filter(|p| is_laid(p.slot())) {
             (p.slot(), p.shown.len(), format!("{:?} {:?} {:?}", p.sits, p.cut, p.finish.map(|f| f.material))).hash(&mut h);
+            // What is under a torn jacket is seen.
+            if p.slot() == "outer" && let Some(f) = p.finish.filter(|_| p.is_torn()) {
+                tears(&f).map(f32::to_bits).hash(&mut h);
+            }
         }
         h.finish()
     }
@@ -913,7 +933,8 @@ impl Human {
 
     /// What is well under a jacket isn't drawn, so it can't come through.
     fn leave_out(&mut self) {
-        let Some((g, cut)) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| p.sewn.as_ref().zip(p.cut)) else { return };
+        let Some((p, g, cut)) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| Some((p, p.sewn.as_ref()?, p.cut?))) else { return };
+        let gaps = p.gaps();
         let low = g.at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         // One sees a way in at the neck, the sleeves and an open front, and none up its hem.
         let deep = |p: Vec3, arm: f32| if arm > 0.2 || p.y > g.pit - 0.03 || cut.open && p.z > 0.0 && p.x.abs() < if p.y < low + 0.05 { 0.075 } else { 0.13 } { 0.03 } else { -0.004 };
@@ -923,6 +944,7 @@ impl Human {
             g.covers_of(&prim.positions, prim.normals.as_ref().unwrap(), &part, deep, true).into_iter().for_each(|v| gone[v] = true);
             // Its hem is level.
             prim.positions.iter().zip(&part).zip(&mut gone).for_each(|((p, k), gone)| *gone |= deep(*p, k[0]) < 0.0 && p.y > low + 0.012);
+            prim.positions.iter().zip(&mut gone).for_each(|(p, gone)| *gone &= !gaps.at(*p));
             prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|v| gone[*v as usize])).flatten().copied().collect();
             // And what still stands out through it goes in under it.
             g.press_in(&mut prim.positions, &part, &prim.indices.clone());
@@ -977,6 +999,10 @@ impl Human {
             if over.is_empty() {
                 // A mannequin has nothing to cover.
                 return (!self.is_mannequin()).then(|| crate::under::cover(half, true, man));
+            }
+            if over.iter().any(|i| self.worn[*i].is_torn()) {
+                // Through a hole.
+                return Some(crate::under::cover(half, true, man));
             }
             // What isn't known to be under it may still not be seen.
             let open: Vec<usize> = crate::under::core()[half].iter().copied().filter(|v| !self.hidden[*v]).collect();

@@ -271,7 +271,7 @@ pub(crate) struct Garment {
     /// How far off the body each must stay.
     off: Vec<f32>,
     /// Below this it hangs round both legs, and only what is outside them holds it off.
-    round: f32,
+    pub(crate) round: f32,
     /// How high the arms' pits are, in a top or a jacket.
     pub(crate) pit: f32,
     /// Round the neck's opening, from the middle of the front over the left shoulder: at each

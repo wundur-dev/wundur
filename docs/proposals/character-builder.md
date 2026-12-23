@@ -407,6 +407,14 @@ engine's plain material shows it and an export carries it.
   each leg), with `pattern_color` and `pattern_scale`. Collar and cuffs are plain beside stripes. Camo is worked out in space, so it has no seams.
 - `worn`, 0 to 1: fades where it rubs (thighs, knees, seat, elbows, shoulders, edges) and gathers
   grime at hems and knees. Joints are found by which bones hold the cloth.
+- Stains (`stain`, `stain_color`, `stain_size`, `stain_place`, `stain_wet`) are painted by place, so
+  they run on over seams and from a shirt to the trousers. Drops lie round them; dried ones have a
+  darker rim, wet ones shine.
+- Tears (`ragged` for hems and sleeve ends, `holes` with `hole_size` and `hole_place`) are cut out
+  of the picture (glTF's `MASK`), with loose threads and pale edges where the cloth frays. What
+  is under a hole is drawn again where cloth usually hides it: skin, or the shirt under a jacket.
+  With a torn top or bottom the full plain cover is painted on the skin, the middle between the
+  legs always stays whole, and so do necklines and waistbands. `scatter` puts all of it elsewhere.
 - A painted look leaves most of the weave out and keeps the pattern.
 - Only for what Wundur cuts: the others have their own pictures, at no known size.
 

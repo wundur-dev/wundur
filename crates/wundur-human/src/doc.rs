@@ -898,6 +898,23 @@ pub struct Finish {
     pub seams: f32,
     /// How strongly its cloth shows, 0 to 1: a deeper weave, and a colour that isn't quite even.
     pub texture: f32,
+    /// How much of it is stained, 0 to 1, and with what (None: mud).
+    pub stain: f32,
+    pub stain_color: Option<Color>,
+    /// From -1, drops and splashes, to 1, soaked.
+    pub stain_size: f32,
+    /// From -1, at the bottom of it, to 1, at the top; 0 is all over.
+    pub stain_place: f32,
+    /// Dried in at 0 to wet at 1.
+    pub stain_wet: f32,
+    /// How far up its hems are torn, 0 to 1.
+    pub ragged: f32,
+    /// How many holes there are, 0 to 1, how large, and where, as with stains.
+    pub holes: f32,
+    pub hole_size: f32,
+    pub hole_place: f32,
+    /// Another number has stains and tears in other places.
+    pub scatter: f32,
 }
 
 impl Finish {
@@ -913,7 +930,8 @@ impl Finish {
     }
 
     /// Its numbers: name in the file, in words, and the least.
-    pub const NUMBERS: [(&str, &str, f32); 4] = [("seams", "Seams and stitching", 0.0), ("texture", "Fabric texture", 0.0), ("pattern_scale", "Pattern size", -1.0), ("worn", "New / worn", 0.0)];
+    pub const NUMBERS: [(&str, &str, f32); 13] = [("seams", "Seams and stitching", 0.0), ("texture", "Fabric texture", 0.0), ("pattern_scale", "Pattern size", -1.0), ("worn", "New / worn", 0.0),
+        ("stain", "Stains", 0.0), ("stain_size", "Stain size", -1.0), ("stain_place", "Stains low / high", -1.0), ("stain_wet", "Dry / wet", 0.0), ("ragged", "Ragged hems", 0.0), ("holes", "Holes", 0.0), ("hole_size", "Hole size", -1.0), ("hole_place", "Holes low / high", -1.0), ("scatter", "Rearrange stains and tears", 0.0)];
 
     pub fn get(&self, name: &str) -> Option<f32> {
         match name {
@@ -921,6 +939,15 @@ impl Finish {
             "worn" => Some(self.worn),
             "seams" => Some(self.seams),
             "texture" => Some(self.texture),
+            "stain" => Some(self.stain),
+            "stain_size" => Some(self.stain_size),
+            "stain_place" => Some(self.stain_place),
+            "stain_wet" => Some(self.stain_wet),
+            "ragged" => Some(self.ragged),
+            "holes" => Some(self.holes),
+            "hole_size" => Some(self.hole_size),
+            "hole_place" => Some(self.hole_place),
+            "scatter" => Some(self.scatter),
             _ => None,
         }
     }
@@ -933,6 +960,15 @@ impl Finish {
             "worn" => self.worn = value.clamp(0.0, 1.0),
             "seams" => self.seams = value.clamp(0.0, 1.0),
             "texture" => self.texture = value.clamp(0.0, 1.0),
+            "stain" => self.stain = value.clamp(0.0, 1.0),
+            "stain_size" => self.stain_size = value.clamp(-1.0, 1.0),
+            "stain_place" => self.stain_place = value.clamp(-1.0, 1.0),
+            "stain_wet" => self.stain_wet = value.clamp(0.0, 1.0),
+            "ragged" => self.ragged = value.clamp(0.0, 1.0),
+            "holes" => self.holes = value.clamp(0.0, 1.0),
+            "hole_size" => self.hole_size = value.clamp(-1.0, 1.0),
+            "hole_place" => self.hole_place = value.clamp(-1.0, 1.0),
+            "scatter" => self.scatter = value.clamp(0.0, 1.0),
             _ => return false,
         }
         true
@@ -1033,6 +1069,26 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     texture: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    stain: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stain_color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stain_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stain_place: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stain_wet: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ragged: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holes: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hole_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hole_place: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scatter: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pockets: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cargo: Option<bool>,
@@ -1059,11 +1115,14 @@ impl Put {
     }
 
     fn finish(&self) -> Finish {
-        let mut f = Finish { material: self.material.unwrap_or(Finish::usual(&self.id).material), pattern: self.pattern.unwrap_or_default(), second: self.pattern_color, ..Default::default() };
+        let mut f = Finish { material: self.material.unwrap_or(Finish::usual(&self.id).material), pattern: self.pattern.unwrap_or_default(), second: self.pattern_color, stain_color: self.stain_color, ..Default::default() };
         f.set("pattern_scale", self.pattern_scale.unwrap_or(0.0));
         f.set("worn", self.worn.unwrap_or(0.0));
         f.set("seams", self.seams.unwrap_or(0.0));
         f.set("texture", self.texture.unwrap_or(0.0));
+        for (name, v) in [("stain", self.stain), ("stain_size", self.stain_size), ("stain_place", self.stain_place), ("stain_wet", self.stain_wet), ("ragged", self.ragged), ("holes", self.holes), ("hole_size", self.hole_size), ("hole_place", self.hole_place), ("scatter", self.scatter)] {
+            f.set(name, v.unwrap_or(0.0));
+        }
         f
     }
 
@@ -1221,9 +1280,11 @@ impl Wear {
         let Some(Some(p)) = self.0.get_mut(slot) else { return };
         p.material = Some(finish.material).filter(|m| *m != Finish::usual(&p.id).material);
         p.pattern = Some(finish.pattern).filter(|m| *m != Pattern::default());
-        p.pattern_color = finish.second;
+        (p.pattern_color, p.stain_color) = (finish.second, finish.stain_color);
         let set = |v: f32| Some(v).filter(|v| *v != 0.0);
         (p.pattern_scale, p.worn, p.seams, p.texture) = (set(finish.scale), set(finish.worn), set(finish.seams), set(finish.texture));
+        (p.stain, p.stain_size, p.stain_place, p.stain_wet) = (set(finish.stain), set(finish.stain_size), set(finish.stain_place), set(finish.stain_wet));
+        (p.ragged, p.holes, p.hole_size, p.hole_place, p.scatter) = (set(finish.ragged), set(finish.holes), set(finish.hole_size), set(finish.hole_place), set(finish.scatter));
     }
 
     /// How what is in a slot sits, whoever cut it: each control's name, its words and its value.
@@ -1474,6 +1535,24 @@ mod tests {
         let mut w = Wear::default().with("top", "base_top");
         w.recut("top", Cut { tucked: true, ..usual("base_top") });
         assert!(!w.tucked() && w.with("bottom", "base_bottom").tucked());
+    }
+
+    #[test]
+    fn stains_and_tears_are_kept_and_nothing_is_written_without_them() {
+        let text = r##"{"format":"wundur-character","version":1,"wear":{"top":{"id":"base_top","stain":0.5,"stain_color":"#4a120e","stain_place":-3.0,"holes":0.25}}}"##;
+        let mut d = CharacterDoc::parse(text).unwrap();
+        let f = d.wear.get("top").unwrap().finish.unwrap();
+        assert_eq!((f.stain, f.stain_color, f.stain_place, f.holes, f.ragged), (0.5, Some(Color([0x4a, 0x12, 0x0e])), -1.0, 0.25, 0.0));
+        for (i, (name, _, least)) in Finish::NUMBERS.into_iter().enumerate() {
+            let v = 0.1 + i as f32 * 0.05;
+            assert!(d.wear.sit("top", name, v) && d.wear.get("top").unwrap().finish.unwrap().get(name) == Some(v), "{name}");
+            let mut f = Finish::default();
+            assert!(f.set(name, -9.0) && f.get(name) == Some(least), "{name}");
+        }
+        assert_eq!(CharacterDoc::parse(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        d.wear.refinish("top", Finish::default());
+        let text = serde_json::to_string(&d).unwrap();
+        assert!(!["stain", "ragged", "hole", "scatter"].iter().any(|n| text.contains(n)), "{text}");
     }
 
     #[test]

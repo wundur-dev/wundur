@@ -149,12 +149,17 @@ type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
 
 /// In `painting`, this and a slot is its pattern's other colour.
 const SECOND: usize = 100;
+/// The same of what stains it.
+const STAINS: usize = 200;
+
+/// What clothes get stained with: mud, dust, soot, grease, blood dried and fresh, moss, paint.
+const FILTH: [[u8; 3]; 8] = [[78, 57, 38], [168, 146, 112], [30, 28, 27], [62, 52, 28], [74, 18, 14], [122, 12, 10], [74, 88, 40], [226, 224, 216]];
 
 /// The Outfit tab's tile that shows every garment's colour.
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 20] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "drape", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
+const SITS: [&str; 29] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "drape", "sole", "toe", "seams", "texture", "pattern_scale", "worn", "stain", "stain_size", "stain_place", "stain_wet", "ragged", "holes", "hole_size", "hole_place", "scatter"];
 
 /// The least a control of how something sits goes to.
 fn least(name: &str) -> f32 {
@@ -508,7 +513,8 @@ impl CharacterView {
             .collect();
         let seconds = (SLOTS.iter().enumerate())
             .filter(|(_, s)| !is_under(s.0) && wundur_human::wear::items().iter().any(|i| i.slot == s.0 && i.is_cut()))
-            .map(|(i, _)| {
+            .flat_map(|(i, _)| [SECOND + i, STAINS + i])
+            .map(|i| {
                 let state = cx.new(|cx| ColorPickerState::new(window, cx));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &ColorPickerEvent, window, cx| {
                     if let ColorPickerEvent::Change(Some(c)) = ev {
@@ -516,7 +522,7 @@ impl CharacterView {
                     }
                 }));
                 subs.push(cx.observe(&state, move |v, state, cx| {
-                    if v.painting == Some(SECOND + i) && !state.read(cx).is_open() {
+                    if v.painting == Some(i) && !state.read(cx).is_open() {
                         v.let_go(cx);
                     }
                 }));
@@ -716,15 +722,19 @@ impl CharacterView {
         self.change(doc, window, cx);
     }
 
-    /// A pattern's other colour, being chosen.
-    fn paint_second(&mut self, slot: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
-        let name = SLOTS[slot].0;
-        let Some(f) = self.doc.wear.get(name).and_then(|w| w.finish).filter(|f| f.second != Some(color)) else { return };
-        self.painting = Some(SECOND + slot);
+    /// A pattern's other colour or a stain's, being chosen (`which`: as in `painting`).
+    fn paint_second(&mut self, which: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, stain) = (SLOTS[which % 100].0, which >= STAINS);
+        let Some(mut f) = self.doc.wear.get(name).and_then(|w| w.finish) else { return };
+        let of = if stain { &mut f.stain_color } else { &mut f.second };
+        if of.replace(color) == Some(color) {
+            return;
+        }
+        self.painting = Some(which);
         self.before.get_or_insert(self.doc.clone());
-        self.doc.wear.refinish(name, Finish { second: Some(color), ..f });
+        self.doc.wear.refinish(name, f);
         self.note = None;
-        self.show_colors(Some(SECOND + slot), window, cx);
+        self.show_colors(Some(which), window, cx);
         self.request(cx);
         cx.notify();
     }
@@ -782,10 +792,10 @@ impl CharacterView {
                 state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
             }
         }
-        for (i, state) in self.seconds.iter().filter(|x| Some(SECOND + x.0) != but) {
-            let Some(w) = self.doc.wear.get(SLOTS[*i].0) else { continue };
+        for (i, state) in self.seconds.iter().filter(|x| Some(x.0) != but) {
+            let Some(w) = self.doc.wear.get(SLOTS[*i % 100].0) else { continue };
             let Some(f) = w.finish else { continue };
-            let c = fabric::second(&f, w.color.unwrap_or_else(|| fabric::usual_color(f.material, w.slot)));
+            let c = if *i >= STAINS { f.stain_color.unwrap_or(fabric::STAIN) } else { fabric::second(&f, w.color.unwrap_or_else(|| fabric::usual_color(f.material, w.slot))) };
             if state.read(cx).value().map(chosen) != Some(c) {
                 state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
             }
@@ -1364,7 +1374,7 @@ impl CharacterView {
                 }
                 self.switch(two.0, name, on == "on", window, cx);
             }
-            "fabric" | "pattern" | "second" => {
+            "fabric" | "pattern" | "second" | "stained" => {
                 let what = two.1.trim();
                 match cmd {
                     "fabric" => match Fabric::parse(what) {
@@ -1376,7 +1386,7 @@ impl CharacterView {
                         None => return format!("no pattern {what}"),
                     },
                     _ => match Color::parse(what) {
-                        Some(c) => self.refinish(two.0, |f| f.second = Some(c), window, cx),
+                        Some(c) => self.refinish(two.0, |f| *if cmd == "stained" { &mut f.stain_color } else { &mut f.second } = Some(c), window, cx),
                         None => return format!("no colour {what}"),
                     },
                 }
@@ -2199,7 +2209,7 @@ impl CharacterView {
         // A boot's sole has the pattern's other colour, whatever the pattern.
         let soled = slot == "shoes";
         if (f.pattern != Pattern::Solid || soled)
-            && let Some((_, state)) = self.seconds.iter().find(|s| SLOTS[s.0].0 == slot)
+            && let Some((_, state)) = self.seconds.iter().find(|s| s.0 < STAINS && SLOTS[s.0 - SECOND].0 == slot)
         {
             let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label(if soled { "The sole's colour" } else { "The pattern's other colour" });
             rows.push(row(if soled { "Sole colour" } else { "Other colour" }).child(picker).into_any_element());
@@ -2207,13 +2217,27 @@ impl CharacterView {
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.
             let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot != "bottom");
-            if name == "pattern_scale" && !sized || name == "seams" && slot == "shoes" {
+            if name == "pattern_scale" && !sized || slot == "shoes" && matches!(name, "seams" | "ragged" | "holes") {
                 continue;
+            }
+            // How stains and holes are, once there are any.
+            if matches!(name, "stain_size" | "stain_place" | "stain_wet") && f.stain <= 0.0 || matches!(name, "hole_size" | "hole_place") && f.holes <= 0.0 || name == "scatter" && f.stain <= 0.0 && f.holes <= 0.0 && f.ragged <= 0.0 {
+                continue;
+            }
+            if name == "stain" {
+                rows.push(self.heading("Stains and tears", cx));
             }
             if let Some((.., state)) = self.fits.iter().find(|x| x.0 == slot && x.1 == name) {
                 let value = f.get(name).unwrap_or(0.0) * 100.0;
                 let changed = self.same_garment(slot) && (sits(&self.saved.wear, slot, name) - value / 100.0).abs() > 1e-4;
                 rows.push(self.slider_row(label, state, if least(name) == 0.0 { format!("{value:.0}") } else { format!("{value:+.0}") }, changed, cx).into_any_element());
+            }
+            if name == "stain"
+                && f.stain > 0.0
+                && let Some((_, state)) = self.seconds.iter().find(|s| s.0 >= STAINS && SLOTS[s.0 - STAINS].0 == slot)
+            {
+                let picker = ColorPicker::new(state).xsmall().featured_colors(FILTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The stains' colour");
+                rows.push(row("Stain colour").child(picker).into_any_element());
             }
         }
         rows

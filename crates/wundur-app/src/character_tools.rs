@@ -486,6 +486,8 @@ fn refinished(f: &mut Finish, usual: &Finish, slot: &str, name: &str, value: &Va
     match name {
         "material" => f.material = if value.is_null() { Some(usual.material) } else { text.and_then(Fabric::parse) }.ok_or_else(|| format!("material is one of {}.", Fabric::ALL.map(|n| n.0).join(", ")))?,
         "pattern" => f.pattern = if value.is_null() { Some(Pattern::default()) } else { text.and_then(Pattern::parse) }.ok_or_else(|| format!("pattern is one of {}.", Pattern::ALL.map(|n| n.0).join(", ")))?,
+        "stain_color" => f.stain_color = if value.is_null() { None } else { Some(text.and_then(|t| Color::parse(t.trim())).ok_or_else(|| format!("{slot}'s stain_color must look like #4e3926 (null: mud)."))?) },
+        "ragged" | "holes" if slot == "shoes" => return Err(format!("Boots can be stained and worn, but have no {name}.")),
         "pattern_color" => f.second = if value.is_null() { None } else { Some(text.and_then(|t| Color::parse(t.trim())).ok_or_else(|| format!("{slot}'s pattern_color must look like #3b2a20 (null: one that stands out)."))?) },
         _ => {
             let Some((_, _, least)) = Finish::NUMBERS.into_iter().find(|n| n.0 == name) else { return Ok(false) };
@@ -568,7 +570,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
                     continue;
                 }
                 if !has.iter().any(|c| c.0 == name) {
-                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if Cut::has_neck(&id) { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, worn" } else { "" }));
+                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if Cut::has_neck(&id) { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, worn, stain, stain_color, stain_size, stain_place, stain_wet, ragged, holes, hole_size, hole_place, scatter" } else { "" }));
                 }
                 let value = if value.is_null() { usual.get(name) } else { number(value).filter(|x| (-1.0..=1.0).contains(x)) };
                 cut.set(name, value.ok_or_else(|| format!("{slot}'s {name} is a number from -1 to 1 (null: its usual {})", self::value(usual.get(name).unwrap_or_default())))?);
@@ -577,7 +579,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             if let Some(f) = finish {
                 doc.wear.refinish(slot, f);
             }
-        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "drape" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "drape" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn" | "stain" | "stain_color" | "stain_size" | "stain_place" | "stain_wet" | "ragged" | "holes" | "hole_size" | "hole_place" | "scatter"))) {
             return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut() && i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
         } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
@@ -969,6 +971,9 @@ fn said_finish(id: &str, f: &Finish) -> Vec<String> {
         out.push(format!("pattern {}", f.pattern.name()));
         out.extend(f.second.map(|c| format!("pattern_color {c}")));
     }
+    if f.stain > 0.0 {
+        out.extend(f.stain_color.map(|c| format!("stain_color {c}")));
+    }
     out.extend(Finish::NUMBERS.iter().filter_map(|n| Some((n.0, f.get(n.0)?))).filter(|n| n.1 != 0.0).map(|(n, v)| format!("{n} {}", value(v))));
     out
 }
@@ -1294,7 +1299,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
             if !is_under(slot) {
                 let of = |all: &[&str]| all.join(", ");
                 out.push_str(&format!(
-                    "  What it is made of: material: {} (usual {}; each has a colour of its own unless color is given); pattern: {} (usual solid; two-tone is {}); pattern_color (one that stands out unless given); pattern_scale -1 small to 1 large; seams 0 to 1: how much its seams, stitches and hems show (1 when put on; none on boots); texture 0 even to 1: a deeper weave and uneven dye (0.4 when put on); worn 0 new to 1 worn out: faded where it rubs, grimy at the hems\n",
+                    "  What it is made of: material: {} (usual {}; each has a colour of its own unless color is given); pattern: {} (usual solid; two-tone is {}); pattern_color (one that stands out unless given); pattern_scale -1 small to 1 large; seams 0 to 1: how much its seams, stitches and hems show (1 when put on; none on boots); texture 0 even to 1: a deeper weave and uneven dye (0.4 when put on); worn 0 new to 1 worn out: faded where it rubs, grimy at the hems\n  Stains and tears, all 0 when put on: stain 0 to 1: how much of it is stained, with stain_color (mud; any colour does: blood #4a120e, soot #1e1c1b, dust #a89270, paint); stain_size -1 drops and splashes to 1 soaked; stain_place -1 only low to 1 only high, 0 all over; stain_wet 0 dried in to 1 wet and shining; ragged 0 to 1: hems and sleeve ends torn, a few millimetres to a hand's width; holes 0 to 1 with hole_size and hole_place, both -1 to 1 (what is under it shows: skin, a shirt, plain underwear); scatter 0 to 1: any other number puts them elsewhere, so that two people don't match. Boots: only stains\n",
                     of(&Fabric::ALL.map(|n| n.0)),
                     Finish::usual(&i.id).material.name(),
                     of(&Pattern::ALL.map(|n| n.0)),
@@ -1420,6 +1425,9 @@ mod tests {
         let made = try_change(&t, json!({ "wear": { "top": { "material": "denim", "pattern": "plaid", "pattern_color": "#102030", "pattern_scale": -0.5, "worn": 0.4 } } })).unwrap();
         assert!(differences(&t, &made)[0].ends_with("neck scoop, material denim, pattern plaid, pattern_color #102030, seams 1, texture 0.4, pattern_scale -0.5, worn 0.4)"));
         assert_eq!(try_change(&made, json!({ "wear": { "top": { "material": null, "pattern": "solid", "pattern_color": null, "pattern_scale": 0, "worn": null } } })).unwrap(), t);
+        let torn = try_change(&t, json!({ "wear": { "top": { "stain": 0.5, "stain_color": "#4a120e", "stain_place": 0.6, "holes": 0.3, "ragged": 1 } } })).unwrap();
+        assert!(differences(&t, &torn)[0].ends_with("stain_color #4a120e, seams 1, texture 0.4, stain 0.5, stain_place 0.6, ragged 1, holes 0.3)"), "{:?}", differences(&t, &torn));
+        assert!(try_change(&t, json!({ "wear": { "shoes": { "id": "base_boots", "holes": 1 } } })).unwrap_err().contains("stained"));
         let t = try_change(&t, json!({ "wear": { "top": { "fit": null, "neck": null } } })).unwrap();
         assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, seams 1, texture 0.4)"]);
         let k = try_change(&t, json!({ "wear": { "top": { "collar": true, "tucked": "true" }, "bottom": { "id": "base_bottom", "cuff": true } } })).unwrap();
