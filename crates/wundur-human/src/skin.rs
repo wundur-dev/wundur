@@ -56,6 +56,8 @@ pub struct Look {
     pub crease_up: f32,
     /// What is worn under the clothes, above and below.
     under: [Option<Layer>; 2],
+    /// It is a mannequin up to the neck.
+    pub mannequin: bool,
     /// Hair painted on the scalp, in its colour: stubble where it is shaved.
     pub scalp: Option<([u8; 3], f32, crate::hairdo::Shape)>,
     /// And the dark under hair that is grown.
@@ -69,7 +71,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
@@ -79,7 +81,7 @@ impl Look {
 
     /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        Layer::same_shape(&self.under, &other.under)
+        self.mannequin == other.mannequin && Layer::same_shape(&self.under, &other.under)
     }
 }
 
@@ -118,6 +120,8 @@ pub struct Packed {
     form: OnceLock<Vec<f32>>,
     /// How abs stand out ([`crate::painting::abs`]), as wide as the skins.
     abs: OnceLock<Vec<f32>>,
+    /// How much of each texel is a mannequin's ([`under::plain`]), as wide as the skins.
+    plain: OnceLock<Vec<f32>>,
 }
 
 impl std::ops::Deref for Skins {
@@ -176,7 +180,7 @@ impl Packed {
                 let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
-            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new() }
+            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new(), plain: OnceLock::new() }
         })
     }
 
@@ -206,6 +210,15 @@ impl Packed {
             // The neck isn't a hollow, though it is behind the chin: its shade is painted apart.
             let values: Vec<f32> = body.verts.iter().map(|v| form[*v as usize] * (1.0 - 0.8 * crate::painting::neck(crate::painting::stood()[*v as usize]))).collect();
             paint::spread(&body.uv, run, &values, self.relief.width() as usize)
+        })
+    }
+
+    fn plain(&self) -> &[f32] {
+        self.plain.get_or_init(|| {
+            let body = Body::get();
+            let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+            let values: Vec<f32> = body.verts.iter().map(|v| crate::body::usual()[*v as usize].y).collect();
+            paint::spread(&body.uv, run, &values, self.relief.width() as usize).into_iter().map(under::plain).collect()
         })
     }
 
@@ -256,6 +269,16 @@ impl Skins {
                 });
             }
         });
+    }
+
+    /// Lay a mannequin's body over the skin: one colour that is nobody's skin, and nothing under it
+    /// to be seen. What is worn stays.
+    fn plainly(&self, px: &mut [u8]) {
+        let color = under::PLAIN.0;
+        for ((p, k), depth) in px.as_chunks_mut::<4>().0.iter_mut().zip(self.plain()).zip(self.cover[0].2.as_chunks::<4>().0) {
+            let k = k * (1.0 - ((inside(depth) as f32 - 12.0) / 16.0).clamp(0.0, 1.0));
+            (0..3).for_each(|c| p[c] = (p[c] as f32 + (color[c] as f32 - p[c] as f32) * k).round() as u8);
+        }
     }
 
     /// The skin for this look, darker for a `tone` under one and lighter over it, in MakeHuman's
@@ -360,6 +383,9 @@ impl Skins {
                 (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 + (left[c] - 1.0) * k)).min(255.0) as u8);
             }
         }
+        if look.mannequin {
+            self.plainly(&mut px);
+        }
         px
     }
 
@@ -381,10 +407,17 @@ impl Skins {
         1.0 - ((inside(&self.cover[0].2.as_chunks::<4>().0[y * crate::sheet::N + x]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0)
     }
 
+    /// How much of it is skin: not under such cloth, nor a mannequin's.
+    pub fn skin(&self, look: &Look, i: usize) -> f32 {
+        let (x, y) = (i % (crate::sheet::N * 2), i / (crate::sheet::N * 2));
+        self.bare(i) * if look.mannequin && x < crate::sheet::N { 1.0 - self.plain()[y * crate::sheet::N + x] } else { 1.0 }
+    }
+
     /// Paint that by hand.
     pub fn by_hand(&self, look: &Look, px: &mut [u8], cast: &crate::painting::Cast) {
         let depth = self.cover[0].2.as_chunks::<4>().0;
-        crate::painting::lay(px, &look.much, look.hand, cast, |i| ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0));
+        let plain = look.mannequin.then(|| self.plain());
+        crate::painting::lay(px, &look.much, look.hand, cast, |i| ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0).max(plain.map_or(0.0, |p| p[i])));
     }
 
     /// What catches the light: pores and creases, the lines, and the weave of the cloth, as a
@@ -393,11 +426,15 @@ impl Skins {
         let n = self.relief.width() as usize;
         let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.cover[0].2);
         let abs = (look.abs > 0.0).then(|| self.abs());
+        let plain = look.mannequin.then(|| self.plain());
         let height: Vec<f32> = (0..n * n)
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
                 let cloth = ((inside(at) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
                 let mut skin = (1.0 - look.painted + look.pores) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                if let Some(plain) = plain {
+                    skin *= 1.0 - plain[i];
+                }
                 if let Some(abs) = abs {
                     skin += (1.0 - 0.6 * look.painted) * abs[i] * look.abs * ABS;
                 }
@@ -409,8 +446,9 @@ impl Skins {
     }
 
     /// Occlusion in red, roughness in green, metal (none) in blue.
-    pub fn touch(&self) -> Texture {
+    pub fn touch(&self, look: &Look) -> Texture {
         let n = self.touch.height();
+        let plain = look.mannequin.then(|| self.plain());
         let (w, _, depth) = &self.cover[1];
         assert_eq!(*w, n);
         let px = image::RgbaImage::from_fn(n, n, |x, y| {
@@ -418,7 +456,9 @@ impl Skins {
             let at: &[u8; 4] = depth[i..i + 4].try_into().unwrap();
             let cloth = inside(at) > 20;
             let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
-            image::Rgba([self.touch.get_pixel(n + x, y)[0], rough, 0, 255])
+            let k = plain.map_or(0.0, |p| p[(y * 2 * n * 2 + x * 2) as usize]);
+            let to = |a: u8, b: f32| (a as f32 + (b - a as f32) * k).round() as u8;
+            image::Rgba([to(self.touch.get_pixel(n + x, y)[0], 255.0), if cloth { rough } else { to(rough, 170.0) }, 0, 255])
         });
         picture(crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]))
     }

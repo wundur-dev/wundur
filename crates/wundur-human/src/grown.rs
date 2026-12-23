@@ -37,6 +37,8 @@ pub(crate) struct Style {
     pub stripes: f32,
     /// How many columns and rows the cap has.
     pub cap: (usize, usize),
+    /// Its locks are whole to their ends, not hair by hair.
+    pub solid: bool,
     pub groups: Vec<Group>,
 }
 
@@ -87,6 +89,9 @@ pub(crate) struct Group {
     pub flick: f32,
     pub wave: f32,
     pub length: f32,
+    /// Long hair: it goes before or behind the shoulders, this far off the body there (0: it is
+    /// short, and hangs straight).
+    pub drape: f32,
     /// One sheet, not locks; its ends feathered over this share of it.
     pub joined: bool,
     pub feather: f32,
@@ -94,18 +99,18 @@ pub(crate) struct Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, groups: vec![] }
     }
 }
 
 impl Default for Group {
     fn default() -> Group {
-        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, joined: false, feather: 0.12 }
+        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, drape: 0.0, joined: false, feather: 0.12 }
     }
 }
 
 /// What it is worn by, and what it is called.
-pub(crate) const KINDS: [(&str, &str); 3] = [("base_crop", "Crop"), ("base_side_part", "Side part"), ("base_bob", "Bob")];
+pub(crate) const KINDS: [(&str, &str); 4] = [("base_crop", "Crop"), ("base_side_part", "Side part"), ("base_bob", "Bob"), ("base_waves", "Waves")];
 
 pub(crate) fn is_grown(id: &str) -> bool {
     KINDS.iter().any(|k| k.0 == id)
@@ -162,6 +167,11 @@ fn between(by: f32, less: f32, usual: f32, more: f32) -> f32 {
 }
 
 impl Style {
+    /// Whether it hangs over the shoulders, and has bones of its own ([`crate::swing`]).
+    pub fn is_long(&self) -> bool {
+        self.groups.iter().any(|g| g.drape > 0.0)
+    }
+
     /// One of [`KINDS`] as it was made.
     fn usual(id: &str) -> Style {
         let (g, s) = (Group::default(), Style::default());
@@ -175,6 +185,20 @@ impl Style {
                 Group { n: 6, from: -92.0, to: -28.0, along: 10, over: 3, low: Some(9.0), top: 0.14, side: 0.065, wide: 1.0, thick: 0.22, point: 0.3, uneven: 0.12, flick: 0.03, ..g },
                 Group { n: 6, from: 132.0, to: 250.0, along: 8, crown: 1.0, start: 0.02, low: Some(2.0), top: 0.1, side: 0.055, wide: 0.75, thick: 0.4, point: 0.5, uneven: 0.45, flick: 0.07, ..g },
             ], ..s },
+            "base_waves" => {
+                let (wave, length) = (0.13, 2.1);
+                let under = Group { joined: true, along: 15, drape: 0.16, top: 0.12, side: 0.2, wave, length, feather: 0.1, uneven: 0.0, hem: 0.04, ..g };
+                let lock = Group { along: 22, drape: 0.34, top: 0.17, side: 0.28, wide: 1.35, thick: 0.6, point: 0.5, uneven: 0.13, flick: 0.6, wave: wave * 1.8, length, ..g };
+                // Beside the face and in front of the shoulders, and behind them; locks over it all.
+                Style { part: Some(0.3), forward: 0.1, back: 0.1, top: 0.17, sides: 0.1, taper: 6.0, cap: (26, 7), solid: true, groups: vec![
+                    Group { n: 6, from: 46.0, to: 95.0, level: 2.75, hug: 1.0, face: 0.25, ..under.clone() },
+                    Group { n: 6, from: 265.0, to: 314.0, level: 2.75, hug: 1.0, face: 0.25, ..under.clone() },
+                    Group { n: 13, from: 97.0, to: 263.0, level: 3.35, vee: 0.1, ..under },
+                    Group { n: 10, from: 99.0, to: 261.0, level: 3.9, vee: 0.12, ..lock.clone() },
+                    Group { n: 5, from: 50.0, to: 95.0, level: 3.2, hug: 0.85, face: 0.35, ..lock.clone() },
+                    Group { n: 5, from: 265.0, to: 310.0, level: 3.2, hug: 0.85, face: 0.35, ..lock },
+                ], ..s }
+            }
             _ => Style { part: Some(0.3), forward: 0.1, back: 0.1, top: 0.12, sides: 0.08, taper: 6.0, cap: (26, 7), groups: vec![
                 Group { joined: true, n: 31, from: 42.0, to: 318.0, along: 13, level: 1.16, top: 0.06, side: 0.18, face: 0.25, uneven: 0.0, hem: 0.05, tuck: 5.0, hug: 1.0, flick: -0.14, feather: 0.06, ..g },
                 Group { n: 13, from: 52.0, to: 312.0, along: 13, level: 1.17, top: 0.07, side: 0.195, face: 0.35, hug: 0.9, wide: 0.85, thick: 0.3, point: 0.35, uneven: 0.07, tuck: 8.0, flick: -0.05, ..g },
@@ -213,7 +237,7 @@ impl Style {
             } else if let Some(low) = &mut g.low {
                 *low = between(to.length, *low + if g.from == -64.0 { 6.0 } else { 16.0 }, *low, *low - if g.from == -64.0 { 8.0 } else { 16.0 });
             } else {
-                g.level = between(to.length, 0.62, g.level, 1.85);
+                g.level = if id == "base_waves" { g.level * between(to.length, 0.62, 1.0, 1.3) } else { between(to.length, 0.62, g.level, 1.85) };
                 g.along += (to.length.max(0.0) * 5.0) as usize;
             }
             if id == "base_side_part" && g.joined {
@@ -221,9 +245,11 @@ impl Style {
                 g.to += 40.0 * to.fringe;
             }
             g.flick += to.ends * if hangs { 0.4 } else { 0.25 };
-            g.wave = to.wave * if hangs { 0.17 } else if g.tuft > 0.0 { 1.0 } else { 0.09 };
-            g.length = 1.15;
-            g.uneven += to.uneven * if g.joined { 0.07 } else { 0.3 };
+            if g.wave == 0.0 {
+                g.length = 1.15;
+            }
+            g.wave += to.wave * if hangs { 0.17 } else if g.tuft > 0.0 { 1.0 } else { 0.09 };
+            g.uneven += to.uneven * if g.joined { 0.07 } else if g.drape > 0.0 { 0.12 } else { 0.3 };
             g.hem += to.uneven * 0.09;
             g.feather *= 1.0 + to.uneven;
             if !g.joined {
@@ -234,7 +260,7 @@ impl Style {
                 }
             }
         }
-        if id == "base_bob" && to.fringe > 0.0 {
+        if matches!(id, "base_bob" | "base_waves") && to.fringe > 0.0 {
             // It has none of its own: between the two sides, from the parting.
             s.groups.push(Group { joined: true, n: 11, from: -41.0, to: 41.0, along: 8, crown: 0.45, start: 0.1, low: Some(24.0), top: 0.07 * full, side: 0.06 * full, uneven: 0.03 + 0.07 * to.uneven, flick: 0.04 + 0.25 * to.ends, feather: 0.14, wave: 0.09 * to.wave, ..Group::default() });
         }
@@ -383,6 +409,85 @@ fn tuft(s: &Style, g: &Group, k: usize, i: usize) -> Vec<Vec3> {
     (0..g.along).map(|i| at[i * FINE / (g.along - 1)]).collect()
 }
 
+/// Round the head from here back (degrees) long hair goes behind the shoulders.
+pub(crate) const BEHIND: f32 = 96.0;
+
+/// How far forward and how far back the body reaches, over tenths of its width and height.
+fn reaches(p: Vec2, behind: bool) -> f32 {
+    const WIDE: usize = 45;
+    const HIGH: usize = 60;
+    static AT: OnceLock<[Vec<f32>; 2]> = OnceLock::new();
+    let all = AT.get_or_init(|| [1.0f32, -1.0].map(|way| {
+        let b = Body::get();
+        let skin = &b.parts[0];
+        let mut z = vec![f32::MIN; WIDE * HIGH];
+        for t in b.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let t = t.map(|i| b.base[b.verts[i as usize] as usize]);
+            let q = t.map(|p| Vec2::new((p.x + 2.2) * 10.0, (MIDDLE.y - p.y) * 10.0));
+            let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+            let (lo, hi) = (q[0].min(q[1]).min(q[2]).ceil().max(Vec2::ZERO), q[0].max(q[1]).max(q[2]).floor());
+            for y in lo.y as usize..=(hi.y.max(-1.0) + 1.0) as usize {
+                for x in lo.x as usize..=(hi.x.max(-1.0) + 1.0) as usize {
+                    let c = Vec2::new(x as f32, y as f32);
+                    let k = [0, 1, 2].map(|k| (q[(k + 1) % 3] - c).perp_dot(q[(k + 2) % 3] - c) / area);
+                    if x < WIDE && y < HIGH && k.iter().all(|v| *v >= -0.01) {
+                        let o = &mut z[y * WIDE + x];
+                        *o = o.max((0..3).map(|i| t[i].z * k[i]).sum::<f32>() * way);
+                    }
+                }
+            }
+        }
+        // Over the shoulders, and past them, it is as it is lower down.
+        for y in (0..HIGH - 1).rev() {
+            (0..WIDE).for_each(|x| if z[y * WIDE + x] == f32::MIN { z[y * WIDE + x] = z[(y + 1) * WIDE + x] });
+        }
+        for _ in 0..3 {
+            let was = z.clone();
+            for (y, x) in (1..HIGH - 1).flat_map(|y| (1..WIDE - 1).map(move |x| (y, x))) {
+                let near = [was[y * WIDE + x - 1], was[y * WIDE + x + 1], was[(y - 1) * WIDE + x], was[(y + 1) * WIDE + x]];
+                z[y * WIDE + x] = was[y * WIDE + x].max(near.iter().sum::<f32>() / 4.0);
+            }
+        }
+        z
+    }));
+    let q = Vec2::new((p.x + 2.2) * 10.0, (MIDDLE.y - p.y) * 10.0).clamp(Vec2::ZERO, Vec2::new(WIDE as f32 - 1.01, HIGH as f32 - 1.01));
+    let (i, f) = (q.y as usize * WIDE + q.x as usize, q.fract());
+    let z = &all[behind as usize];
+    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    l(l(z[i], z[i + 1], f.x), l(z[i + WIDE], z[i + WIDE + 1], f.x), f.y) * if behind { -1.0 } else { 1.0 }
+}
+
+/// Where long hair hangs from `from`, beside the head: down it, and before or behind the shoulder.
+fn draped(g: &Group, az: f32, from: Vec3, level: f32, beside: f32, odd: [f32; 3]) -> Vec<Vec3> {
+    let (side, a) = (if az < 0.0 { -1.0 } else { 1.0 }, az.abs());
+    let behind = a > BEHIND;
+    // How far to the side it comes down on the body.
+    let to = if behind { 1.5 * ((180.0 - a) / (180.0 - BEHIND)).powf(0.9) } else { 0.75 + 0.6 * smooth(46.0, BEHIND, a) };
+    let long = (from.y - level).max(0.1);
+    let skull = Skull::get();
+    (1..=(long / 0.05) as usize).map(|i| {
+        let y = from.y - i as f32 * 0.05;
+        let (down, t) = (MIDDLE.y - y, i as f32 * 0.05 / long);
+        let mut p = Vec3::new(from.x, y, from.z);
+        if behind {
+            // In a little under the back of the head.
+            p.z += 0.25 * smooth(0.3, 1.2, down) * smooth(110.0, 170.0, a);
+        }
+        let hug = g.hug * smooth(104.0, 72.0, a) * smooth(-0.15, 0.6, down) * smooth(1.6, 0.9, down);
+        p -= out(p) * (skull.off(p) - beside * 0.5 - 0.03).max(0.0) * hug;
+        let x = to * side;
+        let z = reaches(Vec2::new(x, y), behind) + if behind { -1.0 } else { 0.6 } * (g.drape + 0.16 * odd[0]);
+        let k = smooth(0.75, 1.75, down);
+        p = p.lerp(Vec3::new(x, y, if behind { z.min(p.z + 0.4) } else { z }), k);
+        // Its end curls out, and to one side.
+        let end = smooth(0.55, 1.0, t) * smooth(0.6, 2.6, long) * if behind { 1.0 } else { 0.7 };
+        let away = Vec3::new(p.x * 0.5, 0.0, if behind { -1.0 } else { 0.4 }).normalize();
+        p += (away * (0.35 + 0.65 * odd[1]) + Vec3::X * (odd[2] * 2.0 - 1.0) * 0.45) * g.flick * end * end * 0.75;
+        p.y += g.flick * 0.3 * end * end * end * odd[1];
+        p
+    }).collect()
+}
+
 /// A lock's middle line: from the parting or the crown over the head, then hanging.
 fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     let az = (az + 180.0).rem_euclid(360.0) - 180.0;
@@ -430,6 +535,10 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     if g.low.is_none() {
         let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()) + g.hem * ((az * 0.07 + 1.0).sin() * 0.5 + (az * 0.173 + 2.3).sin() * 0.35 + (az * 0.31).sin() * 0.25));
         let mut p = at[FINE];
+        if g.drape > 0.0 {
+            at.extend(draped(g, az, p, level, beside, [if g.joined { 0.5 } else { (k % 2) as f32 }, rand(8), rand(9)]));
+            p.y = f32::MIN;
+        }
         let first = p;
         let step = 0.05;
         let mut pull = 0.0;
@@ -468,11 +577,14 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         (1..n).for_each(|i| at[i] = was[i] * 0.5 + (was[i - 1] + was[i + 1]) * 0.25);
     }
     if g.wave > 0.0 {
+        // Long locks each have waves of their own.
+        let own = g.drape > 0.0 && !g.joined;
+        let length = g.length * if own { 0.82 + 0.36 * rand(10) } else { 1.0 };
         let was = at.clone();
         for i in 1..=n {
             let along = (was[(i + 1).min(n)] - was[i - 1]).normalize_or(Vec3::NEG_Y);
             let o = out(was[i]);
-            let turn = ((MIDDLE.y - was[i].y) / g.length + 0.16 * (round(was[i]).0.to_radians() * 2.0).sin() + (rand(7) - 0.5) * 0.12) * std::f32::consts::TAU;
+            let turn = ((MIDDLE.y - was[i].y) / length + 0.16 * (round(was[i]).0.to_radians() * 2.0).sin() + (rand(7) - 0.5) * if own { 0.45 } else { 0.12 }) * std::f32::consts::TAU;
             let much = g.wave * if g.low.is_some() { smooth(0.15, 0.6, i as f32 / n as f32) } else { smooth(0.6, -0.6, was[i].y - MIDDLE.y) };
             at[i] += along.cross(o).normalize_or_zero() * turn.sin() * much + o * ((turn + 1.3).sin() * 0.45 + 0.45) * much;
         }
@@ -480,7 +592,8 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     let mut far = vec![0.0];
     at.windows(2).for_each(|w| far.push(far.last().unwrap() + w[0].distance(w[1])));
     (0..g.along).map(|i| {
-        let x = far[n] * i as f32 / (g.along - 1) as f32;
+        // Closer together where it hangs, for its waves.
+        let x = if g.drape > 0.0 { far[n] * (i as f32 / (g.along - 1) as f32).powf(0.8) } else { far[n] * i as f32 / (g.along - 1) as f32 };
         let k = far.partition_point(|f| *f < x).clamp(1, n);
         at[k - 1].lerp(at[k], (x - far[k - 1]) / (far[k] - far[k - 1]).max(1e-6))
     }).collect()
@@ -571,8 +684,13 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                 let o = out(p[i]);
                 let side = along.cross(o).normalize_or(Vec3::X);
                 let up = side.cross(along);
-                let point = if g.point > 0.0 { 1.0 - smooth(1.0 - g.point, 1.0, t).powf(1.3) * 0.96 } else { 1.0 };
+                let point = if g.drape > 0.0 {
+                    // Broad almost to its end, and round there.
+                    (1.0 - ((t - 1.0 + g.point) / g.point).max(0.0).powf(1.8)).max(0.0).powf(0.8).max(0.05)
+                } else if g.point > 0.0 { 1.0 - smooth(1.0 - g.point, 1.0, t).powf(1.3) * 0.96 } else { 1.0 };
                 let room = if g.tuft > 0.0 { 0.1 * (0.6 + 0.4 * smooth(0.0, 0.3, t)) } else { (sides[0][i].distance(sides[1][i]) * 0.5).clamp(0.03, 0.3) };
+                // Long locks are as broad where they hang, however close together.
+                let room = if g.drape > 0.0 { room + (0.2 - room) * smooth(MIDDLE.y + 0.5, MIDDLE.y - 0.8, p[i].y) } else { room };
                 let w = room * g.wide * own * point;
                 let h = w * g.thick * smooth(0.0, 0.2, t) * if g.tuft > 0.0 { 1.0 } else { 1.0 - 0.8 * smooth(52.0, 74.0, round(p[i]).1) };
                 for j in 0..a {
@@ -588,7 +706,15 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                     m.at.push(q);
                     m.uv.push(on_picture(count(s), k, t, j as f32 / (a - 1) as f32));
                     // Those at its edges come down beside those in its middle.
-                    comes.push(if g.tuft > 0.0 { down } else { down - x * span * 0.5 });
+                    let az = if g.tuft > 0.0 { down } else { down - x * span * 0.5 };
+                    comes.push(if g.drape > 0.0 {
+                        // All of a long one is before the shoulder, or behind it.
+                        let (down, az) = ((down + 180.0).rem_euclid(360.0) - 180.0, (az + 180.0).rem_euclid(360.0) - 180.0);
+                        let far = if down.abs() > BEHIND { az.abs().max(BEHIND + 0.1) } else { az.abs().min(BEHIND - 0.1) };
+                        far * az.signum()
+                    } else {
+                        az
+                    });
                 }
             }
             debug_assert_eq!(first + n * a, m.at.len());
@@ -799,10 +925,10 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let v = k as f32 * 37.3;
             let hair = crate::hairdo::thread(over * 7.0 + v) * 0.6 + crate::hairdo::thread(over * 17.0 + v + 5.0) * 0.4;
             let mut l = 0.96 + s.stripes * ((hair - 0.5) * 0.2 + 0.26 * lights(over * 2.4 + k as f32 * 5.0, t, 9));
-            l *= 1.0 - 0.2 * x * x;
+            l *= if s.solid { 1.0 - 0.12 * x * x - 0.45 * x.powi(8) } else { 1.0 - 0.2 * x * x };
             l *= 0.8 + 0.2 * smooth(0.0, 0.25, t);
             // Its end goes strand by strand too.
-            let ends = smooth(0.0, 1.0, (1.0 - t) / 0.09 + (hair - 0.5) * 1.3);
+            let ends = if s.solid { 1.0 } else { smooth(0.0, 1.0, (1.0 - t) / 0.09 + (hair - 0.5) * 1.3) };
             (l * (0.97 + 0.06 * hash(k as u32, 7)), ends)
         };
         let l = (l * light * lightest).clamp(0.0, 255.0) as u8;
@@ -845,7 +971,7 @@ pub(crate) fn held(p: Vec3) -> ([u16; 4], wundur_render::glam::Vec4) {
 
 /// What of the body (three of its points, and how much of each) a place hangs from: the head,
 /// where `on` it is, and lower down the neck and then the chest or the back it lies on.
-pub(crate) fn hangs(p: Vec3, on: usize) -> Option<([usize; 3], Vec3)> {
+pub(crate) fn hangs(p: Vec3, on: usize, long: bool) -> Option<([usize; 3], Vec3)> {
     static SKIN: OnceLock<Vec<usize>> = OnceLock::new();
     let down = MIDDLE.y - p.y;
     if down < 0.5 {
@@ -865,7 +991,8 @@ pub(crate) fn hangs(p: Vec3, on: usize) -> Option<([usize; 3], Vec3)> {
     };
     let o = Vec3::new(p.x, 0.0, p.z - MIDDLE.z).normalize_or(Vec3::NEG_Z);
     let neck = near(Vec3::new(o.x * 0.55, MIDDLE.y - 1.35, MIDDLE.z - 0.1 + o.z * 0.55), f32::MAX);
-    let chest = near(p, MIDDLE.y - 1.5);
+    // Long hair by a few places alone: before the chest on each side, and behind it.
+    let chest = near(if !long { p } else if p.z > MIDDLE.z - 0.3 { Vec3::new(0.9 * p.x.signum(), MIDDLE.y - 2.7, 3.0) } else { Vec3::new(0.0, MIDDLE.y - 2.6, -3.0) }, MIDDLE.y - 1.5);
     let c = smooth(1.1, 1.9, down);
     let n = smooth(0.5, 1.2, down) * (1.0 - c);
     Some(([on, neck, chest], Vec3::new(1.0 - n - c, n, c)))
@@ -893,10 +1020,11 @@ mod tests {
                 let s = set.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v));
                 let (m, comes) = made(&Style::of(id, &Asked::of(&s)));
                 let many = m.indices.len() / 3;
-                assert!((900..if n == 0 { 2000 } else { 3000 }).contains(&many), "{id} {set:?}: {many} triangles");
+                let most = match (id, n) { ("base_waves", 0) => 3000, ("base_waves", _) => 4800, (_, 0) => 2000, _ => 3000 };
+                assert!((900..most).contains(&many), "{id} {set:?}: {many} triangles");
                 assert!(comes.len() == m.at.len() && comes.iter().all(|a| a.abs() <= 180.1) && m.uv.len() == m.verts.len());
                 assert!(m.uv.iter().all(|p| p.min_element() >= 0.0 && p.max_element() <= 1.0), "{id} {set:?}: off its picture");
-                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < 3.2), "{id} {set:?}");
+                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < if id == "base_waves" { 7.5 } else { 3.2 }), "{id} {set:?}");
                 let inside = m.at.iter().filter(|p| p.y > MIDDLE.y && Skull::get().off(**p) < -0.03).count();
                 assert!(inside * 25 < m.at.len(), "{id} {set:?}: {inside} of {} in the head", m.at.len());
             }
@@ -918,7 +1046,7 @@ mod tests {
                     (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
                 };
                 let was = look(&mut h);
-                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape") {
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && s.id != "cut_swing") {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
                         h.set(Settings::default().with(sl.id, at));
                         assert!(look(&mut h) != was, "{} at {at} on {id}", sl.id);

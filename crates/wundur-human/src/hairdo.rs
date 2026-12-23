@@ -649,6 +649,41 @@ pub(crate) fn strand(across: f32, along: f32, much: f32) -> f32 {
     1.0 + much * (1.9 * light - 0.9 * dark)
 }
 
+/// How much ink is at a place among the strands: strokes along them, each from thin to thin, some
+/// long and some short, and two or three together. `wide`: from fine (-1) to bold (1).
+pub(crate) fn inked(across: f32, along: f32, wide: f32) -> f32 {
+    /// How many strands there are to a stroke, and how far along one may go.
+    const EACH: f32 = 4.2;
+    const LONG: f32 = 3.4;
+    let mut most = 0.0f32;
+    // Two lots, the second shorter and finer, between the first.
+    for (lot, size) in [(0u32, 1.0f32), (1, 0.6)] {
+        let x = across / EACH + lot as f32 * 0.37;
+        for lane in x.floor() as i32 - 1..=x.floor() as i32 + 1 {
+            let y = along / (LONG * size) + hash((lane + 4096) as u32, 61 + lot);
+            let run = y.floor();
+            let rand = |n: u32| hash((lane + 4096) as u32 * 31 + n, (run as i32 + 512) as u32 * 7 + lot + 83);
+            // They come in groups: there are places without any.
+            let group = thread(lane as f32 * 0.31 + run * 5.3 + 200.0);
+            if rand(0) > 0.1 + 0.8 * group {
+                continue;
+            }
+            let long = 0.35 + 0.6 * rand(1);
+            let t = (y - run - (1.0 - long) * rand(2)) / long;
+            if !(0.0..1.0).contains(&t) {
+                continue;
+            }
+            let mid = lane as f32 + 0.5 + 0.6 * (rand(3) - 0.5) + 0.07 * (t * 4.0 + rand(4) * 6.0).sin();
+            // Broadest nearer its beginning, as a brush leaves it.
+            let press = smooth(0.0, 0.3, t) * (1.0 - t).powf(0.8);
+            let half = (0.055 + 0.05 * rand(5)) * size * 1.9f32.powf(wide) * press;
+            let off = (x - mid).abs();
+            most = most.max(smooth(half + 0.02, half - 0.015, off) * smooth(0.0, 0.03, half));
+        }
+    }
+    most
+}
+
 /// One strand from the next, 0 to 1, over them (one is about 1 wide).
 pub(crate) fn thread(across: f32) -> f32 {
     let i = across.floor();

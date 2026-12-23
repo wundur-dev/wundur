@@ -477,6 +477,57 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
     ([px, touch].map(|px| Texture::new(RgbaImage::from_raw(N as u32, N as u32, px).unwrap())), relieved.then(|| relief(f, folds, made)))
 }
 
+/// Creases drawn in ink: on a collar from where it folds over, and off the edges of the neck and
+/// the front, down and outward, as cloth pulls there.
+pub(crate) fn crease(px: &mut [u8], sheet: &Sheet, trims: Trims, much: f32) {
+    // One stroke to so much (`every`) along an edge: `x` along it, `d` in from it, both in metres.
+    let strokes = |x: f32, d: f32, every: f32, long: f32, seed: i32| -> f32 {
+        let at = x / every;
+        (at.floor() as i32 - 1..=at.floor() as i32 + 1).map(|i| {
+            let rand = |n: i32| hash(i, n, seed);
+            if rand(0) > 0.75 {
+                return 0.0;
+            }
+            let long = long * (0.35 + 0.65 * rand(1));
+            let t = d / long;
+            if !(0.0..1.0).contains(&t) {
+                return 0.0;
+            }
+            // A little bent, and thin at its end.
+            let mid = (i as f32 + 0.5 + 0.5 * (rand(2) - 0.5)) * every + (rand(3) - 0.2) * 0.7 * long * t * t;
+            let half = (0.0014 + 0.0008 * rand(4)) * (1.0 - t).powf(0.8) + 0.002 * (1.0 - t * 7.0).max(0.0);
+            ((half - (x - mid).abs()) / TEXEL + 0.5).clamp(0.0, 1.0) * (half / 0.0004).min(1.0)
+        }).fold(0.0, f32::max)
+    };
+    let rows = N.div_ceil(16);
+    std::thread::scope(|s| {
+        for (part, px) in px.chunks_mut(rows * N * 4).enumerate() {
+            let strokes = &strokes;
+            s.spawn(move || {
+                let from = part * rows;
+                let on = lay(sheet, from, px.len() / N / 4);
+                for (i, (p, o)) in px.as_chunks_mut::<4>().0.iter_mut().zip(&on).enumerate().filter(|x| x.1.1.0 > 0) {
+                    let (u, v) = (((i % N) as f32 + 0.5) * TEXEL, PICTURE - ((from + i / N) as f32 + 0.5) * TEXEL);
+                    let [x, _, z, edge, ..] = o.1;
+                    let ink = if v > TRIMS - 0.012 && u < 0.9 {
+                        // The collar, up from its edge and to the back.
+                        let over = v - TRIMS;
+                        strokes((u - 0.5).abs() + over * 0.8, over.max(0.0), 0.034, 0.042, if u < 0.5 { 5 } else { 6 })
+                    } else if v < STRIPS && u < 1.0 && z > 0.0 && trims.open && x.abs() < 0.14 {
+                        // Down an open front.
+                        strokes(v + edge * 0.8, edge, 0.075, 0.085, 9)
+                    } else {
+                        0.0
+                    };
+                    if ink > 0.0 {
+                        (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - 0.8 * much * ink)) as u8);
+                    }
+                }
+            });
+        }
+    });
+}
+
 fn first_grey(c: Color) -> f32 {
     let [r, g, b] = c.0.map(|c| c as f32);
     0.3 * r + 0.59 * g + 0.11 * b

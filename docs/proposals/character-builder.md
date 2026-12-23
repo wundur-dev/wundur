@@ -130,7 +130,9 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   points on its own surface instead of being squeezed or cut flat. Hair that ends about the ears
   already stays as it is, and so does the solid undercut, whose picture is in pieces that run no
   one way (its separate locks can be cut). `hair_front` brings what hangs beside the face closer
-  or further out. `hair_strands` draws finer strands on smooth hair. `hair_grey` greys all of it,
+  or further out. `hair_strands` draws finer strands on smooth hair.
+  `hair_ink` draws ink strokes along the strands of any hair, a few together and thin at both
+  ends, and `hair_ink_width` makes them finer or bolder; on nearly black hair they hardly show. `hair_grey` greys all of it,
   the beard too; `grey_temples` greys only the sides, with the top as it was; `grey_streak` is a
   streak, with `grey_streak_side` and `grey_streak_width`, by where round the head each strand
   comes down, wherever it is parted. Locks share a picture, so one that is partly grey gets a
@@ -146,7 +148,16 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   stubble, waves, ends in or out, ends uneven, fewer or more locks, and how light and dark the
   strands are. The mesh is made again for each, so nothing is stretched. "Hair position" and "Hair
   cut and colour" work on them too; `hair_length` grows them shorter instead of cutting them. What
-  hangs below the head moves with the neck and the chest: it has no bones of its own yet.
+  hangs below the head moves with the neck and the chest.
+- `base_waves` ("Waves", 2026-12-23) is grown the same way: long wavy locks, each with waves of its
+  own, that go before or behind the shoulders and stand off the body there (`Group::drape`), just
+  under 3,000 triangles as it comes. The "Hair shape" sliders work on it. It has bones of its own
+  (`src/swing.rs`): six chains of three under the head (`Hair_Front_L_1` and so on). In every
+  animation they lag behind the head, hang when it tips, and are kept off the neck, the chest and
+  the back; `cut_swing` makes that stiffer or looser. An exported file has the bones and their turns
+  in each animation, so an engine needs nothing more; animations from elsewhere don't move them,
+  but an engine's spring bones can. They are kept off the body as it stands, not off raised arms
+  or thick clothes.
 - `lock_separation` ("Locks apart") draws the undercut again as 22 separate locks
   (`src/locks.rs`): each is a line of places from the shaved edge over the top to the left, a
   rounded blade along it that ends in a point, and its own part of a picture. At 0 it is the
@@ -176,6 +187,23 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
   upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
   one across from it. In a game they show under any light, and move with the eye.
+- `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
+  edges of an open front. They begin in the line `ink` draws there.
+- `stylized` (Style, "Stylized shapes", 2026-12-23, `src/toon.rs`) gives any character the proportions
+  of a stylized game or film: a larger head, larger eyes, a smaller nose, a tapered jaw, a slimmer
+  neck, larger hands and feet, a more pronounced figure, longer legs and fewer, smoother planes.
+  Each has a `toon_` slider of its own on top, most of them both ways. It is worked out on the body
+  as the other sliders made it, so who it is stays, and hair, clothes, bones, blinking and speaking
+  follow. The skin round the eyes slides along the face, so cheeks and temples keep their form.
+  Stylized is what it is: people, exaggerated. Real cartoon shapes (eyes that take up a third of
+  the face, a face of a few simple forms, mitten hands) were tried by going further and look like a
+  swollen person; they need a head modelled for it.
+- `mannequin` (Body, "Build") makes a character with nothing on a shop's mannequin up to the neck
+  instead of someone in plain underwear: neutral grey, one smooth form at the chest and the seat,
+  and nothing to see. It is on from 0.5, and not in between. Dressed above and below (a man: below),
+  or in underwear that was chosen, it changes nothing: arms and legs are skin. It is grey because the
+  same form in the colour of skin looks like a naked person, which the builder never makes. Tattoos
+  still show on it, to place them.
 - `brow_taper` thins both ends of any brows. `brow_hairs` draws Wundur's own (`base_brows`) as hair
   strokes instead of one solid shape; the others are hairs already.
 

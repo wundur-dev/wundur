@@ -121,6 +121,34 @@ fn bottom(p: Vec3, size: f32, long: f32) -> f32 {
     waist(p, long).min(leg).min(3.2 - q)
 }
 
+/// A mannequin's: nobody's skin.
+pub const PLAIN: Color = Color([146, 145, 142]);
+
+/// How much a place this high on the usual body is a mannequin's: all of it up to the neck.
+pub fn plain(y: f32) -> f32 {
+    ((THROAT - 0.25 - y) / 0.03 + 0.5).clamp(0.0, 1.0)
+}
+
+/// How far a mannequin's chest, belly and seat are rounded out, in metres to the front.
+pub const ROUND: [f32; 3] = [0.045, 0.006, -0.02];
+
+/// Where a mannequin's form is plainer than a person's, which of [`ROUND`] it is, and how much:
+/// the chest and the seat are one gentle curve each, and there is nothing at all where nobody is
+/// seen bare.
+pub fn plainer() -> &'static [(usize, usize, f32)] {
+    static OF: std::sync::OnceLock<Vec<(usize, usize, f32)>> = std::sync::OnceLock::new();
+    OF.get_or_init(|| {
+        let near = |a: f32, r: f32| crate::hairdo::smooth(r, r * 0.65, a);
+        usual().iter().enumerate().filter_map(|(v, p)| {
+            let q = p.x.abs();
+            let front = crate::hairdo::smooth(-0.1, 0.3, p.z);
+            let k = [near((q / 1.15).hypot(p.y - CHEST), 1.6) * front, near(q.hypot(p.y - 1.7), 0.6) * front, near((q / 1.3).hypot(p.y - 0.2), 1.35) * 0.8 * (1.0 - front)];
+            let of = (0..3).max_by(|a, b| k[*a].total_cmp(&k[*b]))?;
+            (k[of] > 0.0).then_some((v, of, k[of]))
+        }).collect()
+    })
+}
+
 /// The places nobody is seen without something on, above and below.
 pub fn core() -> &'static [Vec<usize>; 2] {
     static CORE: std::sync::OnceLock<[Vec<usize>; 2]> = std::sync::OnceLock::new();
@@ -252,6 +280,57 @@ mod tests {
             }
         }
         assert!(core().iter().all(|c| c.len() > 40));
+    }
+
+    /// Undressed, a mannequin has nothing on and nothing to see: no skin up to the neck, and one
+    /// plain form. With anything on it that covers, it is a person like any other.
+    #[test]
+    fn a_mannequin_is_no_one_undressed_and_changes_nothing_dressed() {
+        let make = |wear: &str, man: f32, on: f32| {
+            let d = CharacterDoc::parse(&format!(r#"{{"format":"wundur-character","version":1,"wear":{wear}}}"#)).unwrap();
+            let mut h = Human::new(Settings::default().with("masculine", man).with("mannequin", on).with("bust", 1.0).with("chest_hair", 1.0).with("freckles", 1.0).with("paint_all", 1.0));
+            h.dress(&d.wear);
+            h.paint();
+            h
+        };
+        let picture = |h: &Human| h.model.images[0].as_ref().unwrap().levels[0].2.clone();
+        let at = |h: &Human| h.model.meshes[0].prims[0].positions.clone();
+        let body = Body::get();
+        let skin = &body.parts[0];
+        let run = &body.indices[skin.start..skin.start + skin.len];
+        let lo = *run.iter().min().unwrap() as usize;
+        for man in [0.0, 1.0] {
+            let h = make("{}", man, 1.0);
+            assert_eq!(make("{}", man, 1.0).under(), [None; 2]);
+            // Everywhere under the neck is grey.
+            let px = picture(&h);
+            let n = crate::sheet::N;
+            let uv = h.model.meshes[0].prims[0].uv0.as_ref().unwrap();
+            let mut seen = 0;
+            for (i, t) in uv.iter().enumerate() {
+                if usual()[body.verts[lo + i] as usize].y < THROAT - 0.6 && t.x < 0.5 {
+                    let (x, y) = (((t.x * 2.0 * n as f32) as usize).min(2 * n - 1), ((t.y * n as f32) as usize).min(n - 1));
+                    let p = &px[(y * 2 * n + x) * 4..][..3];
+                    assert!(p.iter().max().unwrap() - p.iter().min().unwrap() < 12, "{p:?} at {x} {y}");
+                    seen += 1;
+                }
+            }
+            assert!(seen > 5000, "{seen}");
+            // Nothing stands out on either half of the chest: all of it there faces one way.
+            let prim = &h.model.meshes[0].prims[0];
+            for side in [1.0, -1.0] {
+                let of: Vec<Vec3> = (0..prim.positions.len()).filter(|i| { let v = body.verts[lo + i] as usize; usual()[v].x * side > 0.0 && core()[0].contains(&v) }).map(|i| prim.normals.as_ref().unwrap()[i]).collect();
+                let mean = of.iter().sum::<Vec3>().normalize();
+                let least = of.iter().map(|n| n.dot(mean)).fold(1.0, f32::min);
+                assert!(of.len() > 40 && least > 0.93, "{least}");
+            }
+        }
+        let half = make(r#"{"bottom":{"id":"base_bottom"}}"#, 0.0, 1.0);
+        assert!(picture(&half) != picture(&make(r#"{"bottom":{"id":"base_bottom"}}"#, 0.0, 0.0)));
+        for (wear, man) in [(r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"}}"#, 0.0), (r#"{"whole":{"id":"base_dress"}}"#, 0.0), (r#"{"bottom":{"id":"base_bottom"}}"#, 1.0), (r#"{"under_top":{"id":"base_under_top"},"under_bottom":{"id":"base_under_bottom"}}"#, 0.0)] {
+            let (a, b) = (make(wear, man, 1.0), make(wear, man, 0.0));
+            assert!(picture(&a) == picture(&b) && at(&a) == at(&b), "{wear}");
+        }
     }
 
     /// Longer sleeves cover more, never the hands or the hips, and leave no hole where they meet

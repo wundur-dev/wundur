@@ -333,6 +333,7 @@ struct Finished {
     color: Option<Color>,
     painted: f32,
     ink: f32,
+    crease: f32,
     laid: u64,
     trims: crate::fabric::Trims,
 }
@@ -355,7 +356,10 @@ pub struct Human {
     pub(crate) bare: Vec<Vec3>,
     /// Nodes: 0 the mesh, then each joint.
     pub model: Model,
-    rest: Vec<Rest>,
+    /// Long hair's bones, after the body's, and how they last swung.
+    pub(crate) strands: Vec<crate::swing::Bone>,
+    pub(crate) swung: crate::swing::Swung,
+    pub(crate) rest: Vec<Rest>,
     /// How far it has each of its face's other shapes on as it is posed, which is no part of its
     /// settings; and whether the blink, and those of speaking, are known for this face.
     face: Vec<(&'static str, f32)>,
@@ -376,7 +380,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 15]>,
+    drawn: Option<[f32; 17]>,
     /// The clothes as last cut and laid, and what for: a face can change without them.
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
@@ -466,7 +470,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], eyes: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -935,6 +939,14 @@ impl Human {
         out
     }
 
+    /// Whether it is seen as a mannequin: where it is one, and would stand in its underwear.
+    fn is_mannequin(&self) -> bool {
+        let man = self.settings.of("masculine") >= crate::skin::MAN;
+        let on = |slot: &str| self.wear.get(slot).is_some_and(|w| w.cut.is_some()) || self.worn.iter().any(|p| p.slot() == slot);
+        let bare = |over: &str, under: &str| ![over, "whole", under].into_iter().any(on);
+        self.settings.is_mannequin() && (bare("bottom", "under_bottom") || !man && bare("top", "under_top"))
+    }
+
     /// What is painted on the skin, above and below: what is worn under the clothes; else nothing
     /// while clothes hide the skin there, and where they don't, a plain cover. Nobody is ever
     /// undressed.
@@ -955,7 +967,8 @@ impl Human {
                 return Some(Layer { long: -1.0, ..crate::under::cover(half, true, man) });
             }
             if over.is_empty() {
-                return Some(crate::under::cover(half, true, man));
+                // A mannequin has nothing to cover.
+                return (!self.is_mannequin()).then(|| crate::under::cover(half, true, man));
             }
             // What isn't known to be under it may still not be seen.
             let open: Vec<usize> = crate::under::core()[half].iter().copied().filter(|v| !self.hidden[*v]).collect();
@@ -1015,6 +1028,7 @@ impl Human {
     pub fn paint(&mut self) {
         let under = self.under();
         let mut want = Look::of(&self.settings, under);
+        want.mannequin = self.is_mannequin();
         want.crease = self.dip / DEEPEST;
         want.crease_up = if self.dip > 0.0 { self.settings.of("neckline_height") } else { 0.0 };
         want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
@@ -1044,7 +1058,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
             if let Some(b) = want.beard {
-                b.paint(&mut px, |i| skins.bare(i));
+                b.paint(&mut px, |i| skins.skin(&want, i));
             }
             if want.crease > 0.0 {
                 shade_crease(&mut px, want.crease, want.crease_up);
@@ -1063,7 +1077,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 self.model.images[1] = Some(skins.relief(&want));
             }
             if was.is_none_or(|w| !w.same_cover(&want)) {
-                self.model.images[2] = Some(skins.touch());
+                self.model.images[2] = Some(skins.touch(&want));
             }
             self.painted = Some(want);
         }
@@ -1077,8 +1091,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let hair = crate::wear::Styled::of(&self.settings);
         let (g, worn) = (hair.grey, self.wear.get("hair"));
         let grey = if worn.is_some() && g.is_any() { [g.all, g.temples, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 6] };
-        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 15]) {
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }, if worn.is_some() { hair.ink[0] } else { 0.0 }, if worn.is_some() && hair.ink[0] > 0.0 { hair.ink[1] } else { 0.0 }];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 17]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
                 let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
@@ -1093,13 +1107,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     /// Paint the clothes Wundur makes, those that changed.
     fn finish(&mut self, (painted, ink): (f32, f32)) {
+        let crease = self.settings.of("crease_ink");
         let prims = &self.model.meshes[0].prims;
         let made: Vec<_> = std::thread::scope(|s| {
             let finished = &self.finished;
             let all: Vec<_> = (self.worn.iter().enumerate())
                 .filter_map(|(i, p)| {
                     let f = p.finish?;
-                    let want = Finished { finish: f, color: p.color, painted, ink, laid: p.laid(&f, painted > 0.0 || ink > 0.0), trims: p.trims() };
+                    let want = Finished { finish: f, color: p.color, painted, ink, crease, laid: p.laid(&f, painted > 0.0 || ink > 0.0 || crease > 0.0), trims: p.trims() };
                     let was = finished[i];
                     (was != Some(want)).then(|| {
                         s.spawn(move || {
@@ -1108,6 +1123,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                             if painted > 0.0 || ink > 0.0 {
                                 color = p.drawn(color, &prims[OWN + i], painted, ink, 0.0);
                             }
+                            color = p.creased(color, crease);
                             (i, want, color, relief, rough)
                         })
                     })
@@ -1371,6 +1387,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let mut pos = blend(body, &asked(&used));
         crate::handles::push(&mut pos, &used);
         crate::handles::lids(&mut pos, used.of("lid_heavy"));
+        crate::toon::shape(&mut pos, &used);
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];
@@ -1396,13 +1413,36 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         for (v, shares) in &self.flat {
             pos[*v] = shares.iter().map(|&(i, w)| pos[i] * w).sum();
         }
-        let mut smooth = |of: &[(usize, Vec<usize>)], k: f32| {
+        let smooth = |pos: &mut [Vec3], of: &[(usize, Vec<usize>)], k: f32| {
             let moved: Vec<Vec3> = of.iter().map(|(v, near)| pos[*v] + (near.iter().map(|&i| pos[i]).sum::<Vec3>() / near.len() as f32 - pos[*v]) * k).collect();
             for ((v, _), p) in of.iter().zip(moved) {
                 pos[*v] = p;
             }
         };
-        [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&self.cloth, k));
+        [0.6, -0.62].repeat(6).into_iter().for_each(|k| smooth(&mut pos, &self.cloth, k));
+        if self.is_mannequin() {
+            // What is there is spanned from its edge, then lies as the rest does.
+            let of: HashMap<usize, (usize, f32)> = crate::under::plainer().iter().map(|p| (p.0, (p.1, p.2))).collect();
+            let near: Vec<&(usize, Vec<usize>)> = self.cloth.iter().filter(|n| of.contains_key(&n.0)).collect();
+            let mut flat = pos.clone();
+            for _ in 0..250 {
+                for (v, n) in &near {
+                    flat[*v] = n.iter().map(|i| flat[*i]).sum::<Vec3>() / n.len() as f32;
+                }
+            }
+            let mut across = [(Vec3::MAX, Vec3::MIN); 3];
+            for (v, _) in &near {
+                let a = &mut across[of[v].0];
+                *a = (a.0.min(flat[*v]), a.1.max(flat[*v]));
+            }
+            for (v, _) in &near {
+                let (part, k) = of[v];
+                let (lo, hi) = across[part];
+                let from = ((flat[*v] - (lo + hi) * 0.5) / ((hi - lo) * 0.5).max(Vec3::splat(1e-4))).truncate().length_squared();
+                pos[*v] = pos[*v].lerp(flat[*v], k) + Vec3::Z * crate::under::ROUND[part] * (1.0 - from).max(0.0).powi(2);
+            }
+            [0.6, -0.62].repeat(10).into_iter().for_each(|k| smooth(&mut pos, &self.cloth, k));
+        }
         // Clothes lie as they were fitted; the skin goes in behind them.
         let dipped = self.neckline(&pos);
         self.dip = dipped.iter().map(|d| d.1).fold(0.0, f32::max);
@@ -1493,6 +1533,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             (nd.translation, nd.rotation) = (at, turn);
             self.model.skins[0].inverse_bind[i] = Mat4::from_rotation_translation(r.turn, r.at).inverse();
         }
+        let strands = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).find_map(|(p, prim)| p.strung(prim)).unwrap_or_default();
+        self.hang(strands);
     }
 
     /// How far the skin goes in between the breasts, where a top would otherwise show it flat:
@@ -1625,7 +1667,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     /// Standing at rest, or `time` seconds into one of `clips`.
     pub fn pose(&self, clip: Option<(&Clips, usize, f32)>) -> Scene {
-        let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| c.pose(self, i, t)).unwrap_or_default();
+        let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| self.swinging(c.pose(self, i, t), c, i, t, None)).unwrap_or_default();
         self.posed(&set)
     }
 }
@@ -1964,7 +2006,8 @@ mod tests {
             let s = mixed(n);
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
-            assert!(scene.min.y.abs() < 0.01 && (1.25..2.5).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            // The smallest and the tallest, with what `toon` does to their heads and legs.
+            assert!(scene.min.y.abs() < 0.01 && (1.15..2.65).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
     }
 
@@ -1999,6 +2042,31 @@ mod tests {
         assert_eq!(h.model.materials.len(), h.model.meshes[0].prims.len());
     }
 
+    /// Ink in hair and on creases only darkens, a little of it, whichever hair it is; and it comes
+    /// off again.
+    #[test]
+    fn ink_strokes_are_a_small_part_of_hair_and_collars() {
+        std::thread::scope(|t| for id in ["base_undercut", "base_bob", "culturalibre_hair_17"] {
+            t.spawn(move || {
+                let jacket: Wear = serde_json::from_str(r#"{"outer":{"id":"base_jacket","collar":true,"open":true}}"#).unwrap();
+                let mut h = Human::new(Settings::default());
+                h.dress(&jacket.with("hair", id));
+                let at: Vec<usize> = ["hair", "outer"].iter().map(|s| PICTURES + EACH * h.slots().position(|x| x == *s).unwrap()).collect();
+                let mut look = |s: Settings| { h.set(s); h.paint(); at.iter().map(|i| h.model.images[*i].as_ref().unwrap().levels[0].2.clone()).collect::<Vec<_>>() };
+                let plain = look(Settings::default());
+                let inked = look(Settings::default().with("hair_ink", 1.0).with("crease_ink", 1.0));
+                for (what, (a, b)) in ["hair", "outer"].iter().zip(plain.iter().zip(&inked)) {
+                    assert!(a.iter().zip(b).all(|(a, b)| b <= a), "{id}: lighter {what}");
+                    let share = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|(a, b)| a[0] as i32 - b[0] as i32 > 8).count() as f32 / (a.len() / 4) as f32;
+                    assert!((0.0002..0.2).contains(&share), "{id}: {share} of the {what}");
+                }
+                let bold = look(Settings::default().with("hair_ink", 1.0).with("hair_ink_width", 1.0));
+                assert!(bold[0] != inked[0] && bold[1] == plain[1]);
+                assert!(look(Settings::default()) == plain, "{id}: and off again");
+            });
+        });
+    }
+
     /// Drawn: the pictures are painted over, and a dark shell is round everything but the eyes,
     /// their hair and the mouth; undone, nothing of it is left.
     #[test]
@@ -2030,7 +2098,7 @@ mod tests {
         for sl in &SLIDERS {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
-                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "outline") || sl.group == "Painted face" {
+                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "crease_ink" | "outline") || sl.group == "Painted face" {
                     // These are in the pictures and the outline.
                     continue;
                 }
@@ -2073,6 +2141,7 @@ mod tests {
                         "front_variety" | "full_sides" | "hair_length" => s.with("lock_separation", 0.5),
                         "eye_light_size" | "eye_light_side" => s.with("eye_light", 0.8),
                         "grey_streak_side" | "grey_streak_width" => s.with("grey_streak", 0.8),
+                        "hair_ink_width" => s.with("hair_ink", 0.8),
                         _ => s,
                     };
                     let (mut to, mut was) = (on(apart(s)), on(apart(d)));

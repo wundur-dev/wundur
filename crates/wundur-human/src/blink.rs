@@ -402,6 +402,9 @@ pub(crate) mod tests {
             d.with("eye_open", -1.0).with("lid_heavy", 1.0),
             d.with("asian", 1.0).with("eye_fold", 1.0).with("eye_tilt", -1.0),
             d.with("eye_size", -1.0).with("eye_height", 1.0).with("weight", 0.9).with("age", 60.0),
+            d.with("stylized", 1.0),
+            d.with("toon_eyes", 1.0).with("toon_jaw", 1.0).with("toon_nose", 1.0).with("masculine", 1.0),
+            d.with("toon_eyes", -1.0).with("toon_jaw", -1.0).with("toon_nose", -1.0),
             d.with("masculine", 1.0),
             d.with("masculine", 1.0).with("brow_ridge", 1.0).with("lid_heavy", 1.0).with("age", 60.0),
         ].into_iter().enumerate() {

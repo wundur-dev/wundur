@@ -166,6 +166,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
                     Some(f) => human.fitted(clips, i, *t, f),
                     None => clips.pose(human, i, *t),
                 };
+                let pose = human.swinging(pose, clips, i, *t, fitted.as_ref());
                 for (j, trs) in pose[1..].iter().enumerate() {
                     let Some((p, mut q, _)) = *trs else { continue };
                     // The short way round between frames.

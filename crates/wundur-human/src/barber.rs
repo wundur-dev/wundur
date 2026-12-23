@@ -624,7 +624,7 @@ mod tests {
         p.1.iter().map(|i| p.0[*i as usize])
     }
 
-    const SOME: [&str; 9] = ["culturalibre_hair_17", "long01", "toigo_blunt_bob", "short02", "o4saken_long01", "base_undercut", "base_crop", "base_side_part", "base_bob"];
+    const SOME: [&str; 10] = ["culturalibre_hair_17", "long01", "toigo_blunt_bob", "short02", "o4saken_long01", "base_undercut", "base_crop", "base_side_part", "base_bob", "base_waves"];
 
     #[test]
     fn hair_goes_the_other_way_round() {
@@ -739,7 +739,7 @@ mod tests {
     /// Grey temples leave the top as it was.
     #[test]
     fn temples_are_grey_at_the_sides() {
-        for id in ["short02", "culturalibre_hair_17", "base_crop", "base_bob"] {
+        for id in ["short02", "culturalibre_hair_17", "base_crop", "base_bob", "base_waves"] {
             let of = grey(id, &[], ("grey_temples", 1.0));
             let top = of.iter().map(|p| p.0.y).fold(0.0, f32::max);
             let mean = |on: &dyn Fn(Vec3) -> bool| { let l: Vec<f32> = of.iter().filter(|p| on(p.0)).map(|p| p.1).collect(); l.iter().sum::<f32>() / l.len().max(1) as f32 };

@@ -41,8 +41,8 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 26] = [
-    section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height"], false),
+pub const SECTIONS: [Section; 27] = [
+    section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
     section(Tab::Body, "Hands and feet", &["hand_size", "foot_size"], true),
@@ -56,9 +56,9 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
-    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
+    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -67,7 +67,8 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
-    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold", "soft_face"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face"], false),
+    section(Tab::Style, "Stylized shapes", &["stylized", "toon_head", "toon_eyes", "toon_nose", "toon_jaw", "toon_neck", "toon_hands", "toon_figure", "toon_legs", "toon_smooth"], false),
 ];
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
@@ -95,7 +96,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 139] = [
+const ALIASES: [(&str, &str); 151] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -118,6 +119,9 @@ const ALIASES: [(&str, &str); 139] = [
     ("hair_length", "cut shorten trim haircut length"),
     ("hair_front", "bangs fringe lock"),
     ("hair_strands", "detail texture"),
+    ("cut_swing", "physics move bones bounce sway"),
+    ("hair_ink", "lines drawn comic telltale strands"),
+    ("hair_ink_width", "lines thick thin"),
     ("hair_grey", "gray white silver old"),
     ("grey_temples", "gray white silver sides salt pepper distinguished"),
     ("grey_streak", "gray white silver highlight"),
@@ -162,6 +166,7 @@ const ALIASES: [(&str, &str); 139] = [
     ("firmness", "breasts chest sag"),
     ("neckline_shape", "cleavage chest low cut neckline"),
     ("neckline_height", "cleavage chest low cut neckline up down move"),
+    ("mannequin", "dummy underwear undressed bare plain smooth doll"),
     ("waist", "belly stomach"),
     ("hips", "pelvis"),
     ("shoulders", "broad"),
@@ -233,7 +238,15 @@ const ALIASES: [(&str, &str); 139] = [
     ("pores", "texture photo realistic detail"),
     ("painted", "comic toon cartoon"),
     ("ink", "lines comic"),
+    ("crease_ink", "lines comic telltale folds lapel jacket shirt clothes"),
     ("bold", "comic exaggerate"),
+    ("stylized", "cartoon toon animated film proportions exaggerate"),
+    ("toon_head", "cartoon big proportions"),
+    ("toon_eyes", "cartoon big"),
+    ("toon_jaw", "cartoon heart face chin"),
+    ("toon_hands", "cartoon fingers"),
+    ("toon_figure", "cartoon silhouette shape hourglass"),
+    ("toon_smooth", "cartoon simple planes low detail"),
     ("soft_face", "smudge shadow smooth shading jaw dents light even"),
 ];
 
@@ -295,7 +308,7 @@ mod tests {
         assert_eq!(shown(None), [false, false, true]);
         assert_eq!(shown(Some("bob01")), [false, false, true]);
         assert_eq!(shown(Some("base_undercut")), [true, false, true]);
-        for id in ["base_crop", "base_side_part", "base_bob"] {
+        for id in ["base_crop", "base_side_part", "base_bob", "base_waves"] {
             assert_eq!(shown(Some(id)), [false, true, true]);
         }
     }
@@ -313,7 +326,7 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 14, "{:?}", ids("NOSE"));
+        assert!(ids("NOSE").len() == 15, "{:?}", ids("NOSE"));
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
