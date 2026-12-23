@@ -2049,7 +2049,7 @@ impl CharacterView {
         rows.push(self.heading("Changed since the last save", cx));
         if self.doc.tattoos != self.saved.tattoos {
             let n = self.saved.tattoos.len();
-            rows.push(was(format!("Skin › Tattoos · Saved {}", if n == 0 { "none".into() } else { format!("{n}, or otherwise placed") }), restore("tattoos").on_click(cx.listener(|v, _, window, cx| v.change(CharacterDoc { tattoos: v.saved.tattoos.clone(), ..v.doc.clone() }, window, cx)))));
+            rows.push(was(format!("Skin › {} · Saved {}", inking::INKS, if n == 0 { "none".into() } else { format!("{n}, or otherwise placed") }), restore("tattoos").on_click(cx.listener(|v, _, window, cx| v.change(CharacterDoc { tattoos: v.saved.tattoos.clone(), ..v.doc.clone() }, window, cx)))));
         } else if sliders.is_empty() && slots.is_empty() {
             rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Nothing has changed since it was saved.").into_any_element());
         }
