@@ -2006,7 +2006,8 @@ mod tests {
             let s = mixed(n);
             let scene = Human::new(s).pose(None);
             assert!(scene.pos.iter().all(|p| p.is_finite()));
-            assert!(scene.min.y.abs() < 0.01 && (1.25..2.5).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
+            // The smallest and the tallest, with what `toon` does to their heads and legs.
+            assert!(scene.min.y.abs() < 0.01 && (1.15..2.65).contains(&scene.max.y), "{s:?}: {} to {}", scene.min.y, scene.max.y);
         }
     }
 
