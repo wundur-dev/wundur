@@ -27,6 +27,10 @@ pub struct Kind {
     pub sets: &'static [(&'static str, f32)],
     /// The sliders that matter most for it, in the order they are shown.
     pub shows: &'static [&'static str],
+    /// How much those of it differ ([`CharacterDoc::another`]), where that is more than people do:
+    /// a slider, and places for it. Another one has it somewhere between two that follow each
+    /// other; a hue, near one of them, as what lies between two colours is a third.
+    pub varies: &'static [(&'static str, &'static [f32])],
 }
 
 /// Shown whatever the type.
@@ -39,6 +43,7 @@ pub const KINDS: [Kind; 5] = [
         name: "Human",
         sets: &[],
         shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_tilt", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "wrinkles", "freckles", "beard"],
+        varies: &[],
     },
     Kind {
         id: "elf",
@@ -49,6 +54,7 @@ pub const KINDS: [Kind; 5] = [
             ("wrinkles", -0.8), ("skin_light", 0.15), ("weight", 0.36), ("neck_length", 0.25), ("legs", 0.25),
         ],
         shows: &["ear_point", "ear_long", "ear_back", "ear_side", "eye_size", "eye_tilt", "cheekbones", "jaw_taper", "chin_point", "neck_length", "legs", "skin_light", "skin_color", "skin_hue", "wrinkles"],
+        varies: &[],
     },
     Kind {
         id: "orc",
@@ -62,6 +68,7 @@ pub const KINDS: [Kind; 5] = [
             ("skin_color", 0.9), ("skin_hue", 95.0), ("skin_vivid", 0.45), ("skin_light", -0.4), ("eye_yellow", 0.7),
         ],
         shows: &["tusk_long", "tusk_thick", "horn_long", "ear_point", "ear_large", "jaw_width", "brow_ridge", "nose_width", "shoulders", "arms", "skin_hue", "skin_color", "skin_vivid", "skin_light", "wrinkles"],
+        varies: &[],
     },
     Kind {
         id: "demon",
@@ -74,6 +81,7 @@ pub const KINDS: [Kind; 5] = [
             ("skin_color", 1.0), ("skin_hue", 5.0), ("skin_vivid", 0.8), ("skin_light", -0.6), ("eye_yellow", 0.7),
         ],
         shows: &["horn_long", "horn_curl", "horn_side", "horn_thick", "horn_light", "fang_long", "tail_long", "tail_spade", "ear_point", "cheekbones", "brow_ridge", "skin_hue", "skin_color", "skin_vivid", "skin_light"],
+        varies: &[],
     },
     // Somebody who was a person: nothing here but general sliders far out. Torn clothes and
     // wounds are put on them as on anyone.
@@ -87,6 +95,15 @@ pub const KINDS: [Kind; 5] = [
             ("weight", 0.14), ("muscle", 0.32), ("neck_width", -0.5), ("adams_apple", 0.4), ("head_forward", 1.0), ("shoulder_roll", -1.0), ("upper_back", -1.0), ("hand_size", 0.3),
         ],
         shows: &["drained", "skin_color", "skin_hue", "skin_light", "tired", "eye_cloudy", "eye_bloodshot", "eye_yellow", "cheek_hollow", "cheeks", "cheekbones", "wrinkles", "head_forward", "shoulder_roll", "neck_width"],
+        // Fresh or long dead, of any colour people had and any that is left of it.
+        varies: &[
+            ("skin_hue", &[28.0, 46.0, 62.0, 78.0, 205.0, 222.0]), ("skin_color", &[0.25, 0.7]), ("skin_vivid", &[0.14, 0.44]), ("skin_light", &[-0.7, -0.08]), ("drained", &[0.55, 1.0]),
+            ("eye_cloudy", &[0.0, 0.5, 1.0]), ("eye_bloodshot", &[0.2, 1.0]), ("eye_yellow", &[0.1, 1.0]), ("iris", &[-0.8, 0.1]), ("lid_heavy", &[0.0, 1.0]), ("tired", &[0.5, 1.0]),
+            ("cheek_hollow", &[-1.0, 0.0]), ("cheeks", &[-1.0, 0.1]), ("cheekbones", &[0.1, 1.0]), ("temple_width", &[-1.0, 0.2]), ("wrinkles", &[0.3, 1.0]), ("moles", &[0.2, 1.0]),
+            ("upper_lip", &[-1.0, 0.2]), ("lower_lip", &[-0.9, 0.3]), ("mouth_corners", &[-0.9, 0.3]), ("nose_width", &[-0.8, 0.8]), ("brow_ridge", &[0.0, 1.0]),
+            ("weight", &[0.04, 0.5]), ("muscle", &[0.15, 0.55]), ("head_forward", &[0.2, 1.0]), ("shoulder_roll", &[-1.0, 0.1]), ("upper_back", &[-1.0, 0.1]),
+            ("nose_length", &[-0.7, 0.8]), ("nose_hump", &[-0.5, 0.9]), ("nose_bridge", &[-0.7, 0.7]), ("jaw_width", &[-0.8, 0.9]), ("chin_length", &[-0.7, 0.9]), ("head_width", &[-0.7, 0.7]), ("mouth_width", &[-0.6, 0.8]), ("eye_tilt", &[-0.8, 0.6]), ("eye_spacing", &[-0.5, 0.6]),
+        ],
     },
 ];
 
@@ -420,9 +437,25 @@ impl CharacterDoc {
         }
         out.settings.set("hair_grey", ((age - 42.0) / 30.0).max(0.0) * r.next());
         if let Some(k) = &self.kind {
+            let varies = kind(&k.name).map_or(&[][..], |k| k.varies);
+            let mut own = |id: &str| {
+                let of = varies.iter().find(|v| v.0 == id)?.1;
+                Some(if id.ends_with("_hue") {
+                    (of[r.pick(of.len())] + 8.0 * r.bell()).rem_euclid(360.0)
+                } else {
+                    let i = r.pick(of.len() - 1);
+                    of[i] + (of[i + 1] - of[i]) * r.next()
+                })
+            };
+            let own: BTreeMap<&str, f32> = varies.iter().filter_map(|(id, _)| Some((*id, own(id)?))).collect();
+            // What the type itself doesn't set is this one's face.
+            own.iter().filter(|x| !k.sets.contains_key(*x.0)).for_each(|(id, v)| { out.settings.set(id, *v); });
             // No two of a type have it quite alike.
             let sets = k.sets.iter().filter_map(|(id, v)| {
                 let s = slider(id)?;
+                if let Some(v) = own.get(s.id) {
+                    return Some((s.id, v.clamp(s.min, s.max)));
+                }
                 let to = if id.ends_with("_hue") { (v + 14.0 * r.bell()).rem_euclid(360.0) } else { s.usual + (v - s.usual) * (1.0 + 0.25 * r.bell()) };
                 // One is darker, another paler.
                 let to = if s.id == "skin_light" { to + 0.25 * r.bell() } else { to };
@@ -515,6 +548,16 @@ mod tests {
         let full = ada.typed(&Recipe::of(kind("orc").unwrap()), 1.0);
         let hint = full.with_much(0.2);
         assert!((hint.settings.of("tusk_long") - 0.064).abs() < 1e-5 && (hint.settings.of("muscle") - 0.43).abs() < 1e-5);
+        // A horde is of every colour, and one is always the same.
+        let dead = ada.typed(&Recipe::of(kind("undead").unwrap()), 1.0);
+        let all: Vec<_> = (0..40).map(|i| dead.another(i)).collect();
+        assert_eq!(all[3], dead.another(3));
+        let far = |id: &str| { let of = all.iter().map(|d| d.settings.of(id)); of.clone().fold(f32::MIN, f32::max) - of.fold(f32::MAX, f32::min) };
+        assert!(far("skin_hue") > 150.0 && far("skin_light") > 0.45 && far("eye_cloudy") > 0.7 && far("cheek_hollow") > 0.7 && far("jaw_width") > 1.2);
+        assert!(all.iter().all(|d| d.kind.as_ref().unwrap().has(&d.settings, "skin_hue") && !(95.0..195.0).contains(&d.settings.of("skin_hue"))));
+        for k in &KINDS {
+            assert!(k.varies.iter().all(|(id, of)| of.len() > 1 && slider(id).is_some_and(|s| of.iter().all(|v| (s.min..=s.max).contains(v)))), "{}", k.id);
+        }
         // A little undead is plainly ill, and not yet anything else.
         let ill = ada.typed(&Recipe::of(kind("undead").unwrap()), 0.25).settings;
         assert!((ill.of("drained") - 0.5).abs() < 1e-5 && ill.of("eye_cloudy") < 0.25 && ill.of("skin_color") < 0.15);
