@@ -318,6 +318,8 @@ pub struct Settings {
     pub model_viewer: ViewerLook,
     /// The character builder's, when one was chosen.
     pub character_viewer: Option<ViewerLook>,
+    /// The character builder opens with every slider, not the few of its simple view.
+    pub character_advanced: bool,
     /// The Wundur account ([`crate::account`]): the API's address, this machine's key id.
     pub account: crate::account::Config,
     /// Parent mode ([`crate::parent`]): off until a parent sets it up.
