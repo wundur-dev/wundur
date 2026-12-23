@@ -484,15 +484,20 @@ Fingers are lined up to their last joint, so they bend as much as they do in the
 library's hands were drawn for a mannequin's, so the packer sets them: hands that hit, push, or
 hold a wheel, torch, sword or pistol are held as people hold them; free hands are let go, with no
 finger curled or fanned out further than goes with the others; and no finger snaps from one frame
-to the next. Hands that say something (the two talking clips) stay as they were made.
+to the next. Hands that say something (talking, a thumb up, a zombie's) stay as they were made.
 
 MakeHuman's Mixamo weights tie the first joints of the right index and middle finger half to the
 shoulder, which moved those knuckles when the body was stood up. `pack.rs` mirrors the left hand's
 weights. Its toes and feet are uneven between the sides too, and are left so.
 
-46 come with Wundur (`data/clips.bin`, `examples/pack_clips.rs`): 43 from Quaternius's Universal
-Animation Library (CC0), and three made here: a reach overhead, a relaxed idle (weight on both
-feet, arms hanging) and sitting upright. Mixamo's are not bundled: its terms
+84 come with Wundur (`examples/pack_clips.rs`): 43 from Quaternius's Universal Animation Library
+(CC0) and three made here, a reach overhead, a relaxed idle (weight on both feet, arms hanging)
+and sitting upright, in `data/clips.bin`; and 38 from the library's second part (CC0) in
+`data/clips-2.bin`. Where the two parts have a move for the same thing they were compared side by
+side, and none replaced another: the second part's sword cuts start and end standing, the first's
+in the guard of "Sword idle"; its leap is tucked, the other jump is not; its lantern is held out,
+the torch close. "Climb up" really goes, a metre up and over a metre and a half on; everything else
+stays in place. An attack and its recovery, two clips there, are one here. Mixamo's are not bundled: its terms
 don't let the files be handed on. A person's own GLB of them still works.
 
 `character_options` says how fast each goes over the ground for that character, for a game to move
@@ -512,7 +517,7 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
   most where hands are nearly still, where the least jump is seen. Loops close as they did.
 - What is kept is rules, never poses. Those for the clips that come with Wundur are `MADE`: sitting (both),
   sitting down and getting up have hands on their own thighs. The others were measured and touch
-  nothing. A character's file has only what a person changed:
+  nothing, but a phone is held to the head. A character's file has only what a person changed:
   `"motion": { "Sitting": { "touch": { "left hand": null }, "move": { "right hand": [0, 0.02, 0] } } }`.
   `touch` names a place (and " when near"), null for nothing; `move` is out, up and forward in
   metres on a body 1.7 m tall, for the whole clip.
@@ -521,11 +526,11 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
 - In the tab: "Fit to body" turns it off to compare, marks under the slider are the flagged moments,
   a dot on each hand is dragged to move it, and the group Animation says what each hand rests on.
   An agent has `character_motion` (the list) and `motion` in `character_edit`.
-- Over the 46 clips, in a sweater and cargo pants, those with a hand over 5 mm inside went from 15
+- Over the first 46 clips, in a sweater and cargo pants, those with a hand over 5 mm inside went from 15
   to 3 on a narrow body, 25 to 6 on an average one and 27 to 5 on a wide one. Left: Fall dead
   (1.9 cm), Roll (1.1), Get up (1.0), Sit down (0.9), and less in Kneel and fix, Jump and Hit in the head.
-- All of them take about 0.55 s. An export writes each clip as it was fitted (`fit: false` in
-  `character_export` writes them as they came), so exporting all 46 takes some 25 s more.
+- Those 46 take about 0.55 s. An export writes each clip as it was fitted (`fit: false` in
+  `character_export` writes them as they came), so exporting those 46 takes some 25 s more.
 
 ## Export
 

@@ -79,11 +79,12 @@ impl ClipRules {
 pub type Motion = BTreeMap<String, ClipRules>;
 
 /// What hands touch in the clips that come with Wundur: the left one, then the right.
-const MADE: [(&str, [Option<&str>; 2]); 4] = [
+const MADE: [(&str, [Option<&str>; 2]); 5] = [
     ("Sit down", [Some("left thigh when near"), Some("right thigh when near")]),
     ("Sitting", [Some("left thigh"), Some("right thigh")]),
     ("Sitting, upright", [Some("left thigh"), Some("right thigh")]),
     ("Get up", [Some("left thigh when near"), Some("right thigh when near")]),
+    ("On the phone", [None, Some("head")]),
 ];
 
 /// What each hand touches in a clip, as the clip has it.

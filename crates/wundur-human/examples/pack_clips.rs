@@ -1,6 +1,8 @@
 //! `cargo run -p wundur-human --release --example pack_clips -- <UAL1_Standard.glb> <out dir>`:
 //! makes `clips.bin` (read by `src/clips.rs`) from the free part of Quaternius's Universal
 //! Animation Library (CC0, https://quaternius.com/packs/universalanimationlibrary.html), and
+//! `clips-2.bin` from that of its second part (UAL2_Standard.glb, CC0,
+//! https://quaternius.com/packs/universalanimationlibrary2.html). The first also gets
 //! three made here: a reach overhead from its idle, a relaxed idle, and upright sitting from
 //! its sitting. Its lowest spine bone never turns, so its backs are unfolded (see `unfolds`). Its hands were drawn for a mannequin's and are fists
 //! wherever nobody set them: free hands are let go, and those that hold something or hit are held
@@ -40,6 +42,7 @@ fn unfolds(clip: &str) -> Unfold {
         "Sword_Idle" | "Sword_Attack" | "Crouch_Idle_Loop" | "Crouch_Fwd_Loop" | "Pistol_Aim_Down" | "Jump_Start" | "Jump_Loop" | "Jump_Land" => Unfold { easy: 0.35, hips: 0.6, back: 0.8, hands_stay: false },
         "Jog_Fwd_Loop" | "Sprint_Loop" | "Roll" | "Death01" | "Swim_Fwd_Loop" | "Swim_Idle_Loop" => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: false },
         c if c.starts_with("Pistol") => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: false },
+        c if ["Sword_", "Shield_", "Melee_", "Zombie_", "NinjaJump_", "Slide_"].iter().any(|p| c.starts_with(p)) || matches!(c, "Hit_Knockback" | "LayToIdle" | "OverhandThrow" | "Idle_Shield_Break") => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: false },
         _ => Unfold { easy: 0.35, hips: 0.4, back: 0.0, hands_stay: true },
     }
 }
@@ -89,6 +92,48 @@ const LIST: [(&str, &str); 43] = [
     ("Spell_Simple_Shoot", "Spell cast"),
     ("Spell_Simple_Exit", "Spell end"),
     ("A_TPose", "T-pose"),
+];
+
+/// And of its second part: more than one is one after the other.
+const SECOND: [(&[&str], &str); 38] = [
+    (&["Yes"], "Thumbs up"),
+    (&["Idle_No_Loop"], "Shake the head"),
+    (&["Idle_FoldArms_Loop"], "Arms folded"),
+    (&["Idle_TalkingPhone_Loop"], "On the phone"),
+    (&["Idle_Rail_Loop"], "Lean on a rail"),
+    (&["Idle_Rail_Call"], "Lean on a rail, call"),
+    (&["Idle_Lantern_Loop"], "Hold a lantern"),
+    (&["Walk_Carry_Loop"], "Walk, carrying"),
+    (&["Consume"], "Eat or drink"),
+    (&["Chest_Open"], "Open a chest"),
+    (&["Farm_Harvest"], "Harvest"),
+    (&["Farm_PlantSeed"], "Plant a seed"),
+    (&["Farm_Watering"], "Water plants"),
+    (&["TreeChopping_Loop"], "Chop a tree"),
+    (&["OverhandThrow"], "Throw"),
+    (&["LayToIdle"], "Get up from the floor"),
+    (&["ClimbUp_1m_RM"], "Climb up"),
+    (&["NinjaJump_Start"], "Leap"),
+    (&["NinjaJump_Idle_Loop"], "Leap, in the air"),
+    (&["NinjaJump_Land"], "Leap, land"),
+    (&["Slide_Start"], "Slide"),
+    (&["Slide_Loop"], "Slide on"),
+    (&["Slide_Exit"], "Slide end"),
+    (&["Melee_Hook", "Melee_Hook_Rec"], "Hook punch"),
+    (&["Hit_Knockback"], "Knocked down"),
+    (&["Sword_Regular_A", "Sword_Regular_A_Rec"], "Sword cut"),
+    (&["Sword_Regular_B", "Sword_Regular_B_Rec"], "Sword cut back"),
+    (&["Sword_Regular_C"], "Sword heavy cut"),
+    (&["Sword_Regular_Combo"], "Sword combo"),
+    (&["Sword_Block"], "Sword block"),
+    (&["Sword_Dash_RM"], "Sword dash"),
+    (&["Idle_Shield_Loop"], "Shield idle"),
+    (&["Shield_OneShot"], "Shield bash"),
+    (&["Shield_Dash_RM"], "Shield dash"),
+    (&["Idle_Shield_Break"], "Shield broken"),
+    (&["Zombie_Idle_Loop"], "Zombie idle"),
+    (&["Zombie_Walk_Fwd_Loop"], "Zombie walk"),
+    (&["Zombie_Scratch"], "Zombie attack"),
 ];
 
 /// How a hand is held: how far each finger's three bones are bent from flat, in degrees, index
@@ -164,6 +209,15 @@ fn does(clip: &str) -> [Does; 2] {
         "Jab" | "Cross punch" => [Holds(&FIST), Holds(&FIST)],
         "Drive" => [Holds(&GRIP), Holds(&GRIP)],
         "Push" => [Holds(&FLAT), Holds(&FLAT)],
+        "Hook punch" => [Holds(&FIST), Holds(&FIST)],
+        "Chop a tree" => [Holds(&GRIP), Holds(&GRIP)],
+        "Hold a lantern" | "Water plants" => [Free(60.0), Holds(&GRIP)],
+        c if c.starts_with("Shield") => [Holds(&GRIP), Free(110.0)],
+        c if c.starts_with("Zombie") || c == "On the phone" => [AsMade, AsMade],
+        "Thumbs up" => [AsMade, Free(60.0)],
+        "Eat or drink" => [Free(110.0), Free(60.0)],
+        "Throw" => [Free(60.0), Free(150.0)],
+        c if c.starts_with("Lean") || matches!(c, "Walk, carrying" | "Open a chest" | "Harvest" | "Plant a seed" | "Arms folded") => [Free(130.0), Free(130.0)],
         "Hold a torch" => [Holds(&GRIP), Free(60.0)],
         c if c.starts_with("Sword") => [Free(60.0), Holds(&GRIP)],
         c if c.starts_with("Pistol") => [Together(&SUPPORT, 80.0), Holds(&PISTOL)],
@@ -512,7 +566,29 @@ fn main() {
             l
         }).collect()
     };
-    for (from, to) in &LIST {
+    let first = m.animations.iter().any(|a| a.name == "Walk_Loop");
+    for (from, to) in SECOND.iter().filter(|_| !first) {
+        let mut frames: Vec<Vec<Mat4>> = vec![];
+        for part in *from {
+            let next = sampled(part);
+            frames.extend(next.into_iter().skip(usize::from(!frames.is_empty())));
+        }
+        // Going up isn't at one speed: the hips carry it, and it ends up there. How far others
+        // go is not kept: a game moves them.
+        if *to == "Climb up" {
+            let from = frames[0][0];
+            for l in &mut frames {
+                l[hips] = from.inverse() * l[0] * l[hips];
+                l[0] = from;
+            }
+        }
+        let far = (frames[frames.len() - 1][0].w_axis - frames[0][0].w_axis).truncate();
+        if far.length() > 0.01 {
+            println!("{to}: goes {far} in {:.2} s", (frames.len() - 1) as f32 / FPS);
+        }
+        put(to, frames);
+    }
+    for (from, to) in LIST.iter().filter(|_| first) {
         put(to, sampled(from));
         match *to {
             "Idle" => put("Idle, relaxed", relaxed()),
@@ -567,5 +643,5 @@ fn main() {
     z.write_all(&raw).unwrap();
     let z = z.finish().unwrap();
     println!("{} clips, {} bones, {} bytes, {} packed", clips.len(), bones.len(), raw.len(), z.len());
-    std::fs::write(Path::new(&args[2]).join("clips.bin"), z).unwrap();
+    std::fs::write(Path::new(&args[2]).join(if first { "clips.bin" } else { "clips-2.bin" }), z).unwrap();
 }
