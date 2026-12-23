@@ -1,5 +1,5 @@
 //! The agent's hands on the character builder: `character_new`, `character_edit`,
-//! `character_match`, `character_view`, `character_motion`, `character_export`, `character_options` and
+//! `character_match`, `character_view`, `character_look`, `character_motion`, `character_export`, `character_options` and
 //! `show_character`.
 //!
 //! An agent and the person work on one character together. A change goes into the character's
@@ -50,12 +50,17 @@ pub fn opened(view: WeakEntity<CharacterView>, session: EntityId, window: AnyWin
 }
 
 /// The tabs `path` is open in, those beside `session` first; and whether there are such.
-fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>, AnyWindowHandle)>, bool) {
+pub(crate) fn tabs(path: &Path, session: EntityId, cx: &App) -> (Vec<(Entity<CharacterView>, AnyWindowHandle)>, bool) {
     let all = cx.try_global::<OpenTabs>().map(|t| t.0.as_slice()).unwrap_or_default();
     let mut found: Vec<_> = all.iter().filter_map(|t| Some((t.0.upgrade()?, t.1 == session, t.2))).filter(|t| t.0.read(cx).path == path).collect();
     found.sort_by_key(|t| !t.1);
     let own = found.first().is_some_and(|t| t.1);
     (found.into_iter().map(|t| (t.0, t.2)).collect(), own)
+}
+
+/// Every character's tab there is.
+pub(crate) fn every_tab(cx: &App) -> Vec<(Entity<CharacterView>, AnyWindowHandle)> {
+    cx.try_global::<OpenTabs>().map(|t| t.0.iter().filter_map(|t| Some((t.0.upgrade()?, t.2))).collect()).unwrap_or_default()
 }
 
 /// Whether `path` is open in a tab other than `but`.
@@ -68,6 +73,16 @@ pub fn is_open(path: &Path, but: EntityId, cx: &App) -> bool {
 /// Run one of the tools for a session's agent, and answer.
 pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Option<Reply>, cx: &mut App) {
     let cwd = session.read(cx).cwd().to_path_buf();
+    if tool == "character_look" {
+        let (text, error) = match crate::character_cast::call(&cwd, &args, cx) {
+            Ok(t) => (t, false),
+            Err(e) => (e, true),
+        };
+        if let Some(reply) = reply {
+            reply.send(&json!({ "text": text, "error": error }).to_string());
+        }
+        return;
+    }
     cx.spawn(async move |cx: &mut AsyncApp| {
         // A match is worked out first, and is then a change like any other.
         let (mut tool, mut args, mut told) = (tool, args, String::new());
@@ -234,15 +249,15 @@ pub struct Panel {
     pub size: (u32, u32),
 }
 
-fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
-fn flag(args: &Value, key: &str) -> Option<bool> {
+pub(crate) fn flag(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(|v| v.as_bool().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
 }
 
-fn number(v: &Value) -> Option<f32> {
+pub(crate) fn number(v: &Value) -> Option<f32> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).map(|x| x as f32).filter(|x| x.is_finite())
 }
 
@@ -259,7 +274,7 @@ fn said_by(list: &str) -> Result<Vec<(&'static str, f32)>, String> {
 }
 
 /// An object, or one written out as text (some agents send those).
-fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
     let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else if key == "motion" { r#"{ "Sitting": { "touch": { "left hand": "left thigh" } } }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
     match args.get(key) {
         None | Some(Value::Null) => Ok(Map::new()),
@@ -269,14 +284,14 @@ fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
     }
 }
 
-fn resolve(cwd: &Path, given: &str) -> PathBuf {
+pub(crate) fn resolve(cwd: &Path, given: &str) -> PathBuf {
     match (given.strip_prefix("~/"), dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => cwd.join(given),
     }
 }
 
-fn shown(cwd: &Path, p: &Path) -> String {
+pub(crate) fn shown(cwd: &Path, p: &Path) -> String {
     p.strip_prefix(cwd).unwrap_or(p).display().to_string()
 }
 
@@ -969,7 +984,7 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
     out
 }
 
-fn value(x: f32) -> String {
+pub(crate) fn value(x: f32) -> String {
     format!("{:.2}", x).trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
@@ -1254,6 +1269,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").take(STYLES[0].1.len()).map(|s| s.id).collect();
         out.push_str(&format!("\nLooks to start from ({})\n", ids.join(", ")));
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
+        out.push_str(&crate::character_cast::told());
     }
     if matches!(what, "all" | "animations") {
         let (file, settings) = match text(args, "character") {

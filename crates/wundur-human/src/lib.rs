@@ -47,6 +47,7 @@ mod toon;
 mod under;
 pub mod wear;
 mod whole;
+pub mod world_look;
 pub mod wound;
 
 pub use blink::NAME as BLINK;
