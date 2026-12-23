@@ -154,7 +154,7 @@ const SECOND: usize = 100;
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 19] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
+const SITS: [&str; 20] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "drape", "sole", "toe", "seams", "texture", "pattern_scale", "worn"];
 
 /// The least a control of how something sits goes to.
 fn least(name: &str) -> f32 {
