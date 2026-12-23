@@ -379,12 +379,16 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
   waistbands and shoes, and only more width where a shirt hangs free. How much goes by the room under
   it: what fits close stays smooth. It is worked out standing: folds move with the bones and don't
   change as the character moves. It settles on a coarse cloth first, then a little on the fine one.
+- `drape`, -1 to 1, of tops, jackets and trousers: how it hangs. At -1 cloth goes straight down from
+  what stands out, with its room all round, which looks like a tube whatever the fit. At 1 it rests
+  on the shoulders, chest, shoulder blades and seat with less than a centimetre under it, and falls in
+  below them (`Slices::rest`), less the more cloth there is. Straight legs end a little narrower.
 - `seams` and `texture`, 0 to 1, and `pockets` and `cargo`, true or false (`stitch.rs`): seams, hems
   and stitches (yellow on denim), a waistband with its button and fly, a jeans' yoke, pockets of each
   garment's kind; all drawn on the picture and the relief by where a place is on the cloth before it
   fell, in metres. Only cargo pockets are also in the mesh, standing off the leg. `texture` is a deeper weave
   and dye that took unevenly.
-- What is put on has `folds` 0, `seams` 1, `texture` 0.4 and pockets, written into the file. A file
+- What is put on has `folds` 0 (-0.2 a top and trousers), `drape` 0.5 (0 a jacket), `seams` 1, `texture` 0.4 and pockets, written into the file. A file
   without them is drawn as before.
 - Not yet: logos on clothes (tattoos are below). Sleeves hung wide flare when arms go up: cloth
   that falls as it moves needs simulation, which is the game's to do.

@@ -637,6 +637,9 @@ pub struct Cut {
     pub size: f32,
     /// How much it falls into folds: -1, smooth as it is cut, to 1.
     pub folds: f32,
+    /// How it hangs: -1, straight down from what stands out, with the same room all round; to 1,
+    /// resting on the shoulders, the chest and the seat and falling in between them.
+    pub drape: f32,
     /// Of boots: how thick the sole is, thin to chunky.
     pub sole: f32,
     /// Of boots: the toe, round to square.
@@ -663,16 +666,16 @@ impl Cut {
     /// As it is cut unless the file says.
     pub fn usual(id: &str) -> Option<Cut> {
         match id {
-            "base_top" => Some(Cut { folds: -1.0, sleeve: -0.32, ..Default::default() }),
-            "base_bottom" => Some(Cut { folds: -1.0, length: 1.0, ..Default::default() }),
-            "base_skirt" => Some(Cut { folds: -1.0, pleats: -1.0, slit: -1.0, rise: 0.5, ..Default::default() }),
-            "base_dress" => Some(Cut { folds: -1.0, pleats: -1.0, slit: -1.0, sleeve: -0.32, neck: Neck::Scoop, ..Default::default() }),
-            "base_jacket" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
-            "base_overshirt" => Some(Cut { folds: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
-            "base_hoodie" => Some(Cut { folds: -1.0, sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
-            "base_under_top" => Some(Cut { folds: -1.0, length: -0.75, sleeve: -1.0, ..Default::default() }),
-            "base_under_bottom" => Some(Cut { folds: -1.0, size: -0.5, ..Default::default() }),
-            "base_boots" => Some(Cut { folds: -1.0, length: -0.4, sole: 0.3, ..Default::default() }),
+            "base_top" => Some(Cut { folds: -1.0, drape: -1.0, sleeve: -0.32, ..Default::default() }),
+            "base_bottom" => Some(Cut { folds: -1.0, drape: -1.0, length: 1.0, ..Default::default() }),
+            "base_skirt" => Some(Cut { folds: -1.0, drape: -1.0, pleats: -1.0, slit: -1.0, rise: 0.5, ..Default::default() }),
+            "base_dress" => Some(Cut { folds: -1.0, drape: -1.0, pleats: -1.0, slit: -1.0, sleeve: -0.32, neck: Neck::Scoop, ..Default::default() }),
+            "base_jacket" => Some(Cut { folds: -1.0, drape: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
+            "base_overshirt" => Some(Cut { folds: -1.0, drape: -1.0, sleeve: 1.0, collar: true, cuff: true, open: true, front: Front::Buttons, ..Default::default() }),
+            "base_hoodie" => Some(Cut { folds: -1.0, drape: -1.0, sleeve: 1.0, hood: true, cuff: true, open: true, front: Front::Zip, ..Default::default() }),
+            "base_under_top" => Some(Cut { folds: -1.0, drape: -1.0, length: -0.75, sleeve: -1.0, ..Default::default() }),
+            "base_under_bottom" => Some(Cut { folds: -1.0, drape: -1.0, size: -0.5, ..Default::default() }),
+            "base_boots" => Some(Cut { folds: -1.0, drape: -1.0, length: -0.4, sole: 0.3, ..Default::default() }),
             _ => None,
         }
     }
@@ -680,8 +683,8 @@ impl Cut {
     /// What can be set from -1 to 1: its name in the file, and in words.
     pub fn controls(id: &str) -> &'static [(&'static str, &'static str)] {
         match id {
-            "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves"), ("folds", "Smooth / folded")],
-            "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs"), ("folds", "Smooth / folded")],
+            "base_top" | "base_jacket" | "base_overshirt" | "base_hoodie" => &[("fit", "Tight / baggy"), ("length", "Short / long"), ("sleeve", "Sleeves"), ("drape", "Hangs straight / rests on the body"), ("folds", "Smooth / folded")],
+            "base_bottom" => &[("fit", "Tight / baggy"), ("length", "Shorts / long"), ("rise", "Low / high waist"), ("leg", "Tapered / wide legs"), ("drape", "Hangs straight / rests on the body"), ("folds", "Smooth / folded")],
             "base_skirt" => &[("fit", "Tight / loose"), ("length", "Mini / to the ankle"), ("rise", "Low / high waist"), ("leg", "Pencil / full skirt"), ("pleats", "No / deep pleats"), ("dip", "Hem longer in front / behind"), ("slit", "No / high slit"), ("folds", "Smooth / folded")],
             "base_dress" => &[("fit", "Tight / loose"), ("length", "Mini / to the ankle"), ("sleeve", "Sleeves"), ("waist", "Straight / drawn-in waist"), ("rise", "Low / high waist"), ("leg", "Pencil / full skirt"), ("pleats", "No / deep pleats"), ("dip", "Hem longer in front / behind"), ("slit", "No / high slit"), ("folds", "Smooth / folded")],
             "base_under_top" => &[("size", "Small / full"), ("length", "Short / long"), ("sleeve", "Straps / sleeves")],
@@ -773,6 +776,7 @@ impl Cut {
             "leg" => self.leg,
             "size" => self.size,
             "folds" => self.folds,
+            "drape" => self.drape,
             "sole" => self.sole,
             "toe" => self.toe,
             "waist" => self.waist,
@@ -792,6 +796,7 @@ impl Cut {
             "leg" => &mut self.leg,
             "size" => &mut self.size,
             "folds" => &mut self.folds,
+            "drape" => &mut self.drape,
             "sole" => &mut self.sole,
             "toe" => &mut self.toe,
             "waist" => &mut self.waist,
@@ -968,6 +973,8 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folds: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    drape: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     sole: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     toe: Option<f32>,
@@ -1018,10 +1025,16 @@ struct Put {
 
 impl Put {
     /// Newly put on, what Wundur cuts falls in folds, with its seams, pockets and cloth to be
-    /// seen. It is written down, so that what was saved without them stays as it was.
+    /// seen, and rests on the body. It is written down, so that what was saved without them stays as it was.
     fn sewn(mut self) -> Put {
         if Cut::usual(&self.id).is_some_and(|_| Cut::folds(&self.id)) {
             (self.folds, self.seams, self.texture) = (Some(0.0), Some(1.0), Some(0.4));
+            // Rather on the body than round it; a jacket is stiffer.
+            match self.id.as_str() {
+                "base_top" | "base_bottom" => (self.folds, self.drape) = (Some(-0.2), Some(0.5)),
+                id if Cut::is_outer(id) => self.drape = Some(0.0),
+                _ => {}
+            }
             // A shirt's is a choice.
             self.pockets = (self.id != "base_top").then_some(true);
         }
@@ -1042,7 +1055,7 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("sole", self.sole), ("toe", self.toe), ("waist", self.waist), ("pleats", self.pleats), ("dip", self.dip), ("slit", self.slit)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("drape", self.drape), ("sole", self.sole), ("toe", self.toe), ("waist", self.waist), ("pleats", self.pleats), ("dip", self.dip), ("slit", self.slit)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
@@ -1171,7 +1184,7 @@ impl Wear {
         let of = |name: &str| cut.get(name).filter(|v| Some(*v) != usual.get(name));
         p.fit = of("fit").map_or(Sits::default(), Sits::Cut);
         (p.length, p.sleeve, p.rise, p.leg, p.size, p.folds, p.sole, p.toe) = (of("length"), of("sleeve"), of("rise"), of("leg"), of("size"), of("folds"), of("sole"), of("toe"));
-        (p.waist, p.pleats, p.dip, p.slit) = (of("waist"), of("pleats"), of("dip"), of("slit"));
+        (p.waist, p.pleats, p.dip, p.slit, p.drape) = (of("waist"), of("pleats"), of("dip"), of("slit"), of("drape"));
         p.neck = Some(cut.neck).filter(|n| *n != usual.neck);
         let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name) != usual.has(name)).then(|| cut.has(name));
         (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood, p.pockets, p.cargo) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"), has("pockets"), has("cargo"));
@@ -1486,10 +1499,10 @@ mod tests {
         // It goes over anything.
         assert!(w.get("whole").is_some());
         let usual = Cut::usual("base_hoodie").unwrap();
-        assert!(usual.hood && usual.open && usual.front == Front::Zip && w.get("outer").unwrap().cut == Some(Cut { folds: 0.0, pockets: true, ..usual }));
+        assert!(usual.hood && usual.open && usual.front == Front::Zip && w.get("outer").unwrap().cut == Some(Cut { folds: 0.0, drape: 0.0, pockets: true, ..usual }));
         // Newly put on it has folds, seams and pockets, which are written down: without them it
         // is as it was before there were any.
-        assert_eq!(serde_json::to_value(&w.0["outer"]).unwrap(), serde_json::json!({ "id": "base_hoodie", "folds": 0.0, "pockets": true, "seams": 1.0, "texture": serde_json::json!(0.4f32) }));
+        assert_eq!(serde_json::to_value(&w.0["outer"]).unwrap(), serde_json::json!({ "id": "base_hoodie", "folds": 0.0, "drape": 0.0, "pockets": true, "seams": 1.0, "texture": serde_json::json!(0.4f32) }));
         let old: Wear = serde_json::from_str(r#"{"outer":{"id":"base_hoodie"}}"#).unwrap();
         assert!(old.get("outer").unwrap().cut == Some(usual) && old.get("outer").unwrap().finish == Some(Finish::usual("base_hoodie")));
         w = Wear(old.0.into_iter().chain(w.0.into_iter().filter(|x| x.0 != "outer")).collect());

@@ -199,6 +199,17 @@ impl Slices {
         to
     }
 
+    /// Some of the way (`much`) to how cloth with that much room round it rests on what stands
+    /// out and falls in under it, rather than hanging straight down all round.
+    fn rest(&mut self, bare: &Slices, much: f32, room: f32, fall: f32) {
+        // The more of it there is, the further it hangs off the hollows.
+        let loose = smooth(REGULAR.body, BAGGY.body, room);
+        let to = bare.draped(|_, _| room.min(0.008) + (room - 0.008).max(0.0) * 0.4, |_| fall.max(mix(0.45, 0.16, loose)));
+        for (r, to) in self.reach.iter_mut().flatten().zip(to.reach.iter().flatten()) {
+            *r = mix(*r, r.min(*to), much);
+        }
+    }
+
     /// No slice far from those beside it.
     fn even(&mut self, times: usize) {
         for _ in 0..times {
@@ -1800,6 +1811,7 @@ fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garm
     let frames = (0..n).map(|i| (Vec3::new(0.0, top - i as f32 * STEP, mid(i)), Vec3::Z, Vec3::X)).collect();
     let body = Slices::new(frames, f.points.iter().filter(trunk).map(|p| ((top - p.at.y) / STEP, p.at)));
     let bare = body.clone();
+    let rests = (c.drape + 1.0) / 2.0;
     let skirt = dress.then(|| {
         // Where the trunk is narrowest, or under the bust, or on the hips.
         let round = |i: usize| bare.reach[i].iter().sum::<f32>();
@@ -1808,6 +1820,9 @@ fn shirt(id: &str, c: &Cut, f: &Figure, room: Room, tuck: Option<&Tuck>) -> Garm
         Skirt::of(c, f, three(c.rise, [mix(hips, narrow, 0.3), narrow, mix(narrow, pit, 0.6)]))
     });
     let mut body = body.draped(|i, k| room.body * mix(0.5, 1.1, (k as f32 / ROUND as f32 * TAU).sin().abs()) * smooth(-4.0, 10.0, i as f32).max(0.5), |_| room.fall);
+    if rests > 0.0 {
+        body.rest(&bare, rests, room.body, room.fall);
+    }
     if let Some(s) = &skirt {
         g.marks.waist = s.waist;
         // Drawn in at the waist, and out again below it.
@@ -2567,6 +2582,11 @@ fn trousers(c: &Cut, f: &Figure, room: Room) -> Garment {
     // Held at the waist, with its room below that.
     let bare_hip = hip.clone();
     let hip = hip.draped(|i, _| mix(if c.tucked { 0.009 } else { 0.004 }, (room.body * 0.8).max(if c.tucked { 0.009 } else { 0.0 }), smooth(3.0, 16.0, i as f32)), |_| room.fall.max(0.3));
+    let rests = (c.drape + 1.0) / 2.0;
+    let mut hip = hip;
+    if rests > 0.0 {
+        hip.rest(&bare_hip, rests, room.body * 0.8, room.fall.max(0.3));
+    }
 
     let ankle = f.joint("LeftFoot").y;
     // The same hem and rows whatever the fit, so one fit can be made into another.
@@ -2597,10 +2617,14 @@ fn trousers(c: &Cut, f: &Figure, room: Room) -> Garment {
         let leg = Slices::new(frames, f.points.iter().filter(on).filter(|p| p.at.x * side > 0.0).map(|p| ((head - p.at.y) / STEP, p.at)));
         let bare = leg.clone();
         let mut leg = leg.draped(|_, _| room.limb * 0.8, |_| room.limb_fall.max(0.05) * 1.2);
+        if rests > 0.0 {
+            leg.rest(&bare, rests, room.limb * 0.8, room.limb_fall.max(0.05) * 1.2);
+        }
         // From the thigh straight to the hem, as wide as that is cut.
         let knee = f.joint(&format!("{name}Leg")).y;
         let loose = (room.limb - TIGHT.limb) / (REGULAR.limb - TIGHT.limb);
         let bottom = three(c.leg, [0.052, 0.074, 0.118]) * mix(0.56, 1.0, loose.min(1.0)) + (loose - 1.0).max(0.0) * 0.012;
+        let bottom = bottom * mix(1.0, 0.88, rests * (1.0 - c.leg.max(0.0)));
         let thigh = leg.reach[8.min(m - 1)].iter().sum::<f32>() / ROUND as f32;
         let wide = |y: f32| {
             let k = ((drop - 0.05 - y) / (drop - 0.05 - ankle)).clamp(0.0, 1.0);
@@ -2858,6 +2882,9 @@ pub(crate) mod tests {
             r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_overshirt","fit":-1,"length":1}}"#,
             r#"{"top":{"id":"base_top"},"bottom":{"id":"base_bottom"},"outer":{"id":"base_hoodie","fit":1,"length":1}}"#,
             r#"{"outer":{"id":"base_hoodie","open":false,"fit":-1,"length":-1,"cuff":false},"bottom":{"id":"base_bottom"},"top":{"id":"base_top"}}"#,
+            r#"{"top":{"id":"base_top","drape":1},"bottom":{"id":"base_bottom","drape":1}}"#,
+            r#"{"top":{"id":"base_top","drape":1,"fit":1,"length":1,"tucked":true},"bottom":{"id":"base_bottom","drape":1,"fit":1,"leg":-1}}"#,
+            r#"{"top":{"id":"base_top","drape":1,"fit":-1},"bottom":{"id":"base_bottom","drape":1,"fit":-1},"outer":{"id":"base_jacket","drape":1}}"#,
             r#"{"top":{"id":"base_top"},"bottom":{"id":"base_skirt","folds":0}}"#,
             r#"{"top":{"id":"base_top","tucked":true},"bottom":{"id":"base_skirt","fit":-1,"length":-1,"rise":-1,"leg":-1,"dip":1,"slit":1}}"#,
             r#"{"top":{"id":"base_top"},"bottom":{"id":"base_skirt","fit":0.6,"length":1,"rise":1,"leg":1,"pleats":1,"dip":-1,"slit":0.5}}"#,
@@ -2982,8 +3009,9 @@ pub(crate) mod tests {
     #[test]
     fn nothing_comes_through_as_it_moves() {
         let clips = Clips::built_in();
-        for (fit, neck, more) in [(-1.0, "crew", ""), (-1.0, "v", ""), (0.0, "crew", ""), (0.0, "high", ""), (1.0, "crew", ""), (1.0, "v", ""), (-1.0, "crew", IN), (0.0, "crew", IN), (1.0, "v", IN)] {
-            let wear = format!(r#"{{"top":{{"id":"base_top","fit":{fit},"neck":"{neck}"{more}}},"bottom":{{"id":"base_bottom","fit":{fit}}}}}"#);
+        const RESTS: &str = r#","drape":1"#;
+        for (fit, neck, more) in [(0.0, "crew", r#","drape":0.5,"folds":-0.2"#), (-0.5, "crew", RESTS), (0.0, "v", RESTS), (0.6, "crew", RESTS), (-1.0, "crew", ""), (-1.0, "v", ""), (0.0, "crew", ""), (0.0, "high", ""), (1.0, "crew", ""), (1.0, "v", ""), (-1.0, "crew", IN), (0.0, "crew", IN), (1.0, "v", IN)] {
+            let wear = format!(r#"{{"top":{{"id":"base_top","fit":{fit},"neck":"{neck}"{more}}},"bottom":{{"id":"base_bottom","fit":{fit}{}}}}}"#, if more == IN { "" } else { more });
             for (who, clip, n, far, at) in [Settings::default()].into_iter().chain(men()).enumerate().flat_map(|(i, s)| through(s, &wear, &clips).into_iter().map(move |x| (i, x.0, x.1, x.2, x.3))) {
                 // Deep in a wide sleeve a little of the side may be seen, and in a thick arm's
                 // armpit, which the arm hides.
@@ -2991,6 +3019,25 @@ pub(crate) mod tests {
                 assert!(n <= if fit > 0.5 { 6 } else { 3 } && (fit > 0.5 || pit || far < 0.005), "{who}, {clip} at {fit}{more}: {n} places, {:.0} mm at {at}", far * 1000.0);
             }
         }
+    }
+
+    /// Cloth that rests on the body goes in where that does: at the waist and behind under the
+    /// seat, not at the chest; and what was cut before there was a choice is as it was.
+    #[test]
+    fn cloth_rests_on_the_body_and_falls_in() {
+        let s = Settings::default();
+        let of = |drape: &str| sewn(s, &format!(r#"{{"top":{{"id":"base_top"{drape}}}}}"#));
+        let (hangs, rests) = (of(""), of(r#","drape":1"#));
+        assert!(hangs.at == of(r#","drape":-1"#).at);
+        // How wide and how deep it is at a height.
+        let size = |g: &Garment, y: f32| {
+            let near: Vec<Vec3> = g.at.iter().zip(&g.part).filter(|(p, part)| **part == Part::Trunk && (p.y - y).abs() < 0.03).map(|x| *x.0).collect();
+            let span = |of: fn(&Vec3) -> f32| near.iter().map(of).fold(f32::MIN, f32::max) - near.iter().map(of).fold(f32::MAX, f32::min);
+            Vec2::new(span(|p| p.x), span(|p| p.z))
+        };
+        let (chest, waist) = (hangs.pit, hangs.pit - 0.2);
+        let less = |y: f32| size(&hangs, y).x - size(&rests, y).x;
+        assert!(less(waist) > 0.02 && less(chest) < 0.012, "{} at the waist, {} at the chest", less(waist), less(chest));
     }
 
     /// Nor do legs through a skirt or a dress.

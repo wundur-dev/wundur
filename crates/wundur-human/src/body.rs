@@ -1395,6 +1395,18 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         for p in &mut pos {
             *p = Vec3::new(p.x, p.y - floor, p.z) * SCALE;
         }
+        if self.worn.iter().any(|p| p.slot() == "top" && p.cut.is_some_and(|c| c.drape > -1.0)) {
+            // A shirt that rests on the chest spans its small forms, as cloth does; the skin,
+            // out of sight there, goes with it.
+            let mut small = vec![false; pos.len()];
+            crate::under::core()[0].iter().for_each(|v| small[*v] = true);
+            let near: Vec<&(usize, Vec<usize>)> = self.cloth.iter().filter(|n| small[n.0]).collect();
+            for _ in 0..80 {
+                for (v, n) in &near {
+                    pos[*v] = n.iter().map(|i| pos[*i]).sum::<Vec3>() / n.len() as f32;
+                }
+            }
+        }
         self.bare.clone_from(&pos);
         self.fit();
         self.bare_skin();

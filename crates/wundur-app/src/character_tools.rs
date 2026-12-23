@@ -577,7 +577,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             if let Some(f) = finish {
                 doc.wear.refinish(slot, f);
             }
-        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "drape" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn"))) {
             return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut() && i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
         } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
@@ -1276,7 +1276,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.push_str(&format!("\n{label}: wear.{slot} ({note})\n"));
         for i in items().iter().filter(|i| i.slot == *slot && i.is_cut()) {
             let usual = Cut::usual(&i.id).unwrap_or_default();
-            let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| format!("{n} ({label}; {})", if *n == "folds" { "0 when put on, -1 none: loose cloth hangs and gathers where it would".into() } else { format!("usual {}", value(usual.get(n).unwrap_or(0.0))) })).collect();
+            let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| format!("{n} ({label}; {})", if *n == "folds" { "about 0 when put on, -1 none: loose cloth hangs and gathers where it would".into() } else if *n == "drape" { "0.5 when put on, 0 a jacket; -1 a straight tube round the body, 1 falls in at the waist and the back".into() } else { format!("usual {}", value(usual.get(n).unwrap_or(0.0))) })).collect();
             let neck = if Cut::has_neck(&i.id) { format!(", neck: {}", Neck::ALL.map(|n| n.0).join(", ")) } else { String::new() };
             out.push_str(&format!("{}: {}. {} Beside its id and color, each -1 to 1: {}{neck}\n", i.id, i.name, if is_under(slot) { "From small to full." } else { "START HERE: Wundur cuts it to the body, so it fits any shape and moves cleanly." }, controls.join(", ")));
             match *slot {
@@ -1416,20 +1416,20 @@ mod tests {
             assert!(e.contains(says), "{e}");
         }
         assert!(matches!(shot_of("tattoo 2"), Ok(Shot::Tattoo(1))) && shot_of("tattoo x").is_err());
-        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0, sleeve -1, folds 0, neck scoop, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0, sleeve -1, drape 0.5, folds -0.2, neck scoop, seams 1, texture 0.4)"]);
         let made = try_change(&t, json!({ "wear": { "top": { "material": "denim", "pattern": "plaid", "pattern_color": "#102030", "pattern_scale": -0.5, "worn": 0.4 } } })).unwrap();
         assert!(differences(&t, &made)[0].ends_with("neck scoop, material denim, pattern plaid, pattern_color #102030, seams 1, texture 0.4, pattern_scale -0.5, worn 0.4)"));
         assert_eq!(try_change(&made, json!({ "wear": { "top": { "material": null, "pattern": "solid", "pattern_color": null, "pattern_scale": 0, "worn": null } } })).unwrap(), t);
         let t = try_change(&t, json!({ "wear": { "top": { "fit": null, "neck": null } } })).unwrap();
-        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0, sleeve -1, folds 0, neck crew, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, seams 1, texture 0.4)"]);
         let k = try_change(&t, json!({ "wear": { "top": { "collar": true, "tucked": "true" }, "bottom": { "id": "base_bottom", "cuff": true } } })).unwrap();
-        assert_eq!(differences(&t, &k), ["top base_top #55585c (fit 0, length 0, sleeve -1, folds 0, neck crew, seams 1, texture 0.4) → base_top #55585c (fit 0, length 0, sleeve -1, folds 0, neck crew, collar, tucked, seams 1, texture 0.4)", "bottom nothing → base_bottom (fit 0, length 1, rise 0, leg 0, folds 0, cuff, pockets, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &k), ["top base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, seams 1, texture 0.4) → base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, collar, tucked, seams 1, texture 0.4)", "bottom nothing → base_bottom (fit 0, length 1, rise 0, leg 0, drape 0.5, folds -0.2, cuff, pockets, seams 1, texture 0.4)"]);
         assert_eq!(try_change(&k, json!({ "wear": { "top": { "collar": null, "tucked": false }, "bottom": null } })).unwrap(), t);
         let j = try_change(&t, json!({ "wear": { "outer": { "id": "base_jacket", "open": false, "front": "buttons", "material": "leather", "color": "#2a2624" } } })).unwrap();
-        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, folds 0, front buttons, collar, cuff, pockets, material leather, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, drape 0, folds 0, front buttons, collar, cuff, pockets, material leather, seams 1, texture 0.4)"]);
         // null is as it usually is, which for a jacket is open, with a zip, of shell.
         let j = try_change(&j, json!({ "wear": { "outer": { "open": null, "front": null, "material": null } } })).unwrap();
-        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, folds 0, front zip, open, collar, cuff, pockets, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, drape 0, folds 0, front zip, open, collar, cuff, pockets, seams 1, texture 0.4)"]);
         // What goes under them, beside a whole-body piece too.
         let u = try_change(&d, json!({ "wear": { "whole": "male_worksuit01", "under_top": { "id": "base_under_top", "size": 1 }, "under_bottom": "base_under_bottom" } })).unwrap();
         assert_eq!(differences(&d, &u)[..2], ["under_top nothing → base_under_top (size 1, length -0.75, sleeve -1)", "under_bottom nothing → base_under_bottom (size -0.5, rise 0)"]);
