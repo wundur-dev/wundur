@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 208;
+const COUNT: usize = 211;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -284,6 +284,10 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Eyes", "eye_light_side", "Catchlight to their right / left", -1.0, 1.0, 0.7),
     scale("Brows", "brow_hairs", "Drawn as hair strokes", 0.0, 1.0, 0.0),
     scale("Brows", "brow_taper", "Ends thinner", 0.0, 1.0, 0.0),
+    // Ink inside the hair, along its strands, and on clothes where they crease.
+    scale("Hair cut and colour", "hair_ink", "Ink strokes", 0.0, 1.0, 0.0),
+    scale("Hair cut and colour", "hair_ink_width", "Ink strokes fine / bold", -1.0, 1.0, 0.0),
+    scale("Style", "crease_ink", "Ink creases on collars and fronts", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

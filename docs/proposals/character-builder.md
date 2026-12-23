@@ -130,7 +130,9 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   points on its own surface instead of being squeezed or cut flat. Hair that ends about the ears
   already stays as it is, and so does the solid undercut, whose picture is in pieces that run no
   one way (its separate locks can be cut). `hair_front` brings what hangs beside the face closer
-  or further out. `hair_strands` draws finer strands on smooth hair. `hair_grey` greys all of it,
+  or further out. `hair_strands` draws finer strands on smooth hair.
+  `hair_ink` draws ink strokes along the strands of any hair, a few together and thin at both
+  ends, and `hair_ink_width` makes them finer or bolder; on nearly black hair they hardly show. `hair_grey` greys all of it,
   the beard too; `grey_temples` greys only the sides, with the top as it was; `grey_streak` is a
   streak, with `grey_streak_side` and `grey_streak_width`, by where round the head each strand
   comes down, wherever it is parted. Locks share a picture, so one that is partly grey gets a
@@ -176,6 +178,8 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
   upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
   one across from it. In a game they show under any light, and move with the eye.
+- `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
+  edges of an open front. They begin in the line `ink` draws there.
 - `brow_taper` thins both ends of any brows. `brow_hairs` draws Wundur's own (`base_brows`) as hair
   strokes instead of one solid shape; the others are hairs already.
 

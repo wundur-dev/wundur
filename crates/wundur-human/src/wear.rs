@@ -442,6 +442,8 @@ pub(crate) struct Styled {
     pub trim: Trim,
     pub grey: Grey,
     pub fine: f32,
+    /// How much ink is drawn along its strands, and how bold.
+    pub ink: [f32; 2],
     /// How hair that is grown is.
     pub grown: crate::grown::Asked,
 }
@@ -458,6 +460,7 @@ struct Barbered {
     sheet: Option<barber::Sheet>,
     grey: Grey,
     fine: f32,
+    ink: [f32; 2],
     /// For hair that is grown: how.
     grown: Option<crate::grown::Style>,
     /// And how far round the head the strands at each place come down.
@@ -466,7 +469,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), grown: crate::grown::Asked::of(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: s.of("iris"), strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s) }
     }
 }
 
@@ -633,6 +636,7 @@ impl Piece {
         // The undercut has a slider of its own for them.
         self.strands = if self.item.is_undercut() { to.strands.max(to.fine) } else { 0.0 };
         if self.slot() == "hair" {
+            self.barber.ink = to.ink;
             (self.barber.grey, self.barber.fine) = (to.grey, if self.item.is_undercut() || self.item.is_grown() { 0.0 } else { to.fine });
         }
         let same = match self.slot() {
@@ -1061,6 +1065,14 @@ impl Piece {
         fabric::finish(finish, color, (self.slot(), &self.item.id), sheet.as_ref(), painted, self.trims(), self.sewn.as_ref(), relieved)
     }
 
+    /// Its picture with creases drawn in ink on its collar and down its front.
+    pub(crate) fn creased(&self, from: Texture, much: f32) -> Texture {
+        let Some(g) = self.sewn.as_ref().filter(|_| much > 0.0 && matches!(self.slot(), "top" | "outer" | "whole")) else { return from };
+        let (w, h, mut px) = from.levels.into_iter().next().unwrap();
+        fabric::crease(&mut px, &fabric::Sheet { uv: &self.uv, indices: &self.indices, at: fabric::places(g, self.slot()) }, self.trims(), much);
+        Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
+    }
+
     /// Whether it hangs round both legs together.
     pub(crate) fn is_skirt(&self) -> bool {
         Cut::is_skirt(&self.item.id)
@@ -1141,10 +1153,10 @@ impl Piece {
         Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
     }
 
-    /// Any hair's finer strands, and what of it is grey.
+    /// Any hair's finer strands, the ink along them, and what of it is grey.
     fn dressed(&self, from: Texture) -> Texture {
-        let (fine, grey) = (self.barber.fine, self.barber.grey);
-        if self.slot() != "hair" || fine <= 0.0 && !grey.is_any() {
+        let (fine, grey, [ink, bold]) = (self.barber.fine, self.barber.grey, self.barber.ink);
+        if self.slot() != "hair" || fine <= 0.0 && ink <= 0.0 && !grey.is_any() {
             return from;
         }
         let (w, _, mut px) = from.levels.into_iter().next().unwrap();
@@ -1164,6 +1176,14 @@ impl Piece {
             for (p, (a, b)) in px.as_chunks_mut::<4>().0.iter_mut().zip(&flow) {
                 let k = if a.is_finite() && b.is_finite() { crate::hairdo::strand(*a, *b, fine) } else { 1.0 } / self.room();
                 (0..3).for_each(|c| p[c] = (p[c] as f32 * k).min(255.0) as u8);
+            }
+        }
+        if ink > 0.0 {
+            // The undercut's locks are few, and their strands broad.
+            let finer = if self.item.is_undercut() { 1.4 } else { 1.0 };
+            for (p, (a, b)) in px.as_chunks_mut::<4>().0.iter_mut().zip(&flow).filter(|x| x.1.0.is_finite() && x.1.1.is_finite()) {
+                let k = 1.0 - 0.86 * ink * crate::hairdo::inked(*a * finer, *b, bold);
+                (0..3).for_each(|c| p[c] = (p[c] as f32 * k) as u8);
             }
         }
         let mut wide = n;

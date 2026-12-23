@@ -333,6 +333,7 @@ struct Finished {
     color: Option<Color>,
     painted: f32,
     ink: f32,
+    crease: f32,
     laid: u64,
     trims: crate::fabric::Trims,
 }
@@ -376,7 +377,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 15]>,
+    drawn: Option<[f32; 17]>,
     /// The clothes as last cut and laid, and what for: a face can change without them.
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
@@ -1077,8 +1078,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let hair = crate::wear::Styled::of(&self.settings);
         let (g, worn) = (hair.grey, self.wear.get("hair"));
         let grey = if worn.is_some() && g.is_any() { [g.all, g.temples, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 6] };
-        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 15]) {
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }, if worn.is_some() { hair.ink[0] } else { 0.0 }, if worn.is_some() && hair.ink[0] > 0.0 { hair.ink[1] } else { 0.0 }];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 17]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
                 let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
@@ -1093,13 +1094,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     /// Paint the clothes Wundur makes, those that changed.
     fn finish(&mut self, (painted, ink): (f32, f32)) {
+        let crease = self.settings.of("crease_ink");
         let prims = &self.model.meshes[0].prims;
         let made: Vec<_> = std::thread::scope(|s| {
             let finished = &self.finished;
             let all: Vec<_> = (self.worn.iter().enumerate())
                 .filter_map(|(i, p)| {
                     let f = p.finish?;
-                    let want = Finished { finish: f, color: p.color, painted, ink, laid: p.laid(&f, painted > 0.0 || ink > 0.0), trims: p.trims() };
+                    let want = Finished { finish: f, color: p.color, painted, ink, crease, laid: p.laid(&f, painted > 0.0 || ink > 0.0 || crease > 0.0), trims: p.trims() };
                     let was = finished[i];
                     (was != Some(want)).then(|| {
                         s.spawn(move || {
@@ -1108,6 +1110,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                             if painted > 0.0 || ink > 0.0 {
                                 color = p.drawn(color, &prims[OWN + i], painted, ink, 0.0);
                             }
+                            color = p.creased(color, crease);
                             (i, want, color, relief, rough)
                         })
                     })
@@ -1999,6 +2002,31 @@ mod tests {
         assert_eq!(h.model.materials.len(), h.model.meshes[0].prims.len());
     }
 
+    /// Ink in hair and on creases only darkens, a little of it, whichever hair it is; and it comes
+    /// off again.
+    #[test]
+    fn ink_strokes_are_a_small_part_of_hair_and_collars() {
+        std::thread::scope(|t| for id in ["base_undercut", "base_bob", "culturalibre_hair_17"] {
+            t.spawn(move || {
+                let jacket: Wear = serde_json::from_str(r#"{"outer":{"id":"base_jacket","collar":true,"open":true}}"#).unwrap();
+                let mut h = Human::new(Settings::default());
+                h.dress(&jacket.with("hair", id));
+                let at: Vec<usize> = ["hair", "outer"].iter().map(|s| PICTURES + EACH * h.slots().position(|x| x == *s).unwrap()).collect();
+                let mut look = |s: Settings| { h.set(s); h.paint(); at.iter().map(|i| h.model.images[*i].as_ref().unwrap().levels[0].2.clone()).collect::<Vec<_>>() };
+                let plain = look(Settings::default());
+                let inked = look(Settings::default().with("hair_ink", 1.0).with("crease_ink", 1.0));
+                for (what, (a, b)) in ["hair", "outer"].iter().zip(plain.iter().zip(&inked)) {
+                    assert!(a.iter().zip(b).all(|(a, b)| b <= a), "{id}: lighter {what}");
+                    let share = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|(a, b)| a[0] as i32 - b[0] as i32 > 8).count() as f32 / (a.len() / 4) as f32;
+                    assert!((0.0002..0.2).contains(&share), "{id}: {share} of the {what}");
+                }
+                let bold = look(Settings::default().with("hair_ink", 1.0).with("hair_ink_width", 1.0));
+                assert!(bold[0] != inked[0] && bold[1] == plain[1]);
+                assert!(look(Settings::default()) == plain, "{id}: and off again");
+            });
+        });
+    }
+
     /// Drawn: the pictures are painted over, and a dark shell is round everything but the eyes,
     /// their hair and the mouth; undone, nothing of it is left.
     #[test]
@@ -2030,7 +2058,7 @@ mod tests {
         for sl in &SLIDERS {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
-                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "outline") || sl.group == "Painted face" {
+                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "crease_ink" | "outline") || sl.group == "Painted face" {
                     // These are in the pictures and the outline.
                     continue;
                 }
@@ -2073,6 +2101,7 @@ mod tests {
                         "front_variety" | "full_sides" | "hair_length" => s.with("lock_separation", 0.5),
                         "eye_light_size" | "eye_light_side" => s.with("eye_light", 0.8),
                         "grey_streak_side" | "grey_streak_width" => s.with("grey_streak", 0.8),
+                        "hair_ink_width" => s.with("hair_ink", 0.8),
                         _ => s,
                     };
                     let (mut to, mut was) = (on(apart(s)), on(apart(d)));

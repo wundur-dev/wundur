@@ -56,7 +56,7 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
-    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
+    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
     section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_shade"], false),
@@ -67,7 +67,7 @@ pub const SECTIONS: [Section; 26] = [
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
     section(Tab::Skin, "Ink, edges, patches and marks", &["paint_lines", "paint_hatch", "paint_crisp", "paint_patches", "paint_marks", "paint_pattern"], false),
-    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "outline", "bold", "soft_face"], false),
+    section(Tab::Style, "Effects", &["painted", "painted_clothes", "ink", "crease_ink", "outline", "bold", "soft_face"], false),
 ];
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
@@ -95,7 +95,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 139] = [
+const ALIASES: [(&str, &str); 142] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -118,6 +118,8 @@ const ALIASES: [(&str, &str); 139] = [
     ("hair_length", "cut shorten trim haircut length"),
     ("hair_front", "bangs fringe lock"),
     ("hair_strands", "detail texture"),
+    ("hair_ink", "lines drawn comic telltale strands"),
+    ("hair_ink_width", "lines thick thin"),
     ("hair_grey", "gray white silver old"),
     ("grey_temples", "gray white silver sides salt pepper distinguished"),
     ("grey_streak", "gray white silver highlight"),
@@ -233,6 +235,7 @@ const ALIASES: [(&str, &str); 139] = [
     ("pores", "texture photo realistic detail"),
     ("painted", "comic toon cartoon"),
     ("ink", "lines comic"),
+    ("crease_ink", "lines comic telltale folds lapel jacket shirt clothes"),
     ("bold", "comic exaggerate"),
     ("soft_face", "smudge shadow smooth shading jaw dents light even"),
 ];
