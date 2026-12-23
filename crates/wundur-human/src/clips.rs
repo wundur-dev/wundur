@@ -6,8 +6,8 @@
 //! rest pose, after lining up the limbs' rest directions. The hips' path is scaled by the
 //! length of the legs. It's worked out for each frame as it is drawn, so it follows the shape.
 //!
-//! Some come with Wundur (`data/clips.bin`, made by `examples/pack_clips.rs`): Quaternius's
-//! Universal Animation Library, CC0, and a few made here.
+//! Some come with Wundur (`data/clips.bin` and `clips-2.bin`, made by `examples/pack_clips.rs`):
+//! Quaternius's Universal Animation Library and its second part, CC0, and a few made here.
 
 use std::io::Read;
 use std::path::Path;
@@ -20,14 +20,14 @@ use wundur_render::pose::{Trs, world_at};
 use crate::body::{Human, node_of};
 use crate::data::Body;
 
-static BUILT_IN: &[u8] = include_bytes!("../data/clips.bin");
+static BUILT_IN: [&[u8]; 2] = [include_bytes!("../data/clips.bin"), include_bytes!("../data/clips-2.bin")];
 
 /// Who made the animations that come with Wundur.
-pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https://quaternius.com/packs/universalanimationlibrary.html, CC0";
+pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https://quaternius.com/packs/universalanimationlibrary.html and universalanimationlibrary2.html, CC0";
 
 /// How fast those that go somewhere go, in metres a second on their own skeleton: from the
 /// same library's files in which they do (these stay in place).
-const MOVES: [(&str, f32); 10] = [
+const MOVES: [(&str, f32); 18] = [
     ("Walk", 0.97),
     ("Walk, formal", 0.97),
     ("Jog", 5.36),
@@ -38,6 +38,15 @@ const MOVES: [(&str, f32); 10] = [
     ("Swim", 2.18),
     ("Sword attack", 0.98),
     ("Fall dead", 0.27),
+    // Of the second part: from its feet, which walk in place, and from how far its root goes.
+    ("Walk, carrying", 0.62),
+    ("Zombie walk", 0.93),
+    ("Sword cut", 0.81),
+    ("Sword cut back", 0.2),
+    ("Sword heavy cut", 0.78),
+    ("Sword combo", 0.78),
+    ("Sword dash", 2.36),
+    ("Shield dash", 0.91),
 ];
 
 /// Animations: a file's, then those that come with Wundur.
@@ -147,8 +156,8 @@ impl Clips {
 
     /// Those that come with Wundur.
     pub fn built_in() -> Clips {
-        static READ: OnceLock<Arc<Set>> = OnceLock::new();
-        Clips(vec![READ.get_or_init(|| Arc::new(Set::new(unpack(BUILT_IN)).expect("the packed animations"))).clone()])
+        static READ: OnceLock<[Arc<Set>; 2]> = OnceLock::new();
+        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(unpack(b)).expect("the packed animations")))).to_vec())
     }
 
     /// Each animation's name and length in seconds.
@@ -167,12 +176,12 @@ impl Clips {
         })
     }
 
-    /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
     /// Tells one of them from any other there is.
     pub(crate) fn id(&self, clip: usize) -> (usize, usize) {
         self.find(clip).map_or((0, clip), |(s, i)| (std::ptr::from_ref(s) as usize, i))
     }
 
+    /// `human`'s joints `time` seconds into animation `clip`, for its model's nodes.
     pub(crate) fn pose(&self, human: &Human, clip: usize, time: f32) -> Vec<Option<Trs>> {
         self.find(clip).map(|(s, i)| s.pose(human, i, time)).unwrap_or_default()
     }
@@ -182,7 +191,8 @@ impl Clips {
     /// feet say. None for one that goes nowhere.
     pub fn speed(&self, human: &Human, clip: usize) -> Option<f32> {
         let (set, i) = self.find(clip)?;
-        if !Arc::ptr_eq(&Clips::built_in().0[0], self.set_of(clip)?) {
+        let here = self.set_of(clip)?;
+        if !Clips::built_in().0.iter().any(|s| Arc::ptr_eq(s, here)) {
             return self.by_feet(human, clip);
         }
         let made = MOVES.iter().find(|m| m.0 == set.model.animations[i].name)?.1;
@@ -487,7 +497,7 @@ mod tests {
         let h = Human::new(Settings::default());
         let of = |n: &str| clips.list().iter().position(|c| c.0 == n).unwrap_or_else(|| panic!("{n}"));
         assert!(MOVES.iter().all(|m| clips.speed(&h, of(m.0)).is_some()));
-        for n in ["Walk", "Walk, formal", "Jog", "Sprint", "Crouch walk"] {
+        for n in ["Walk", "Walk, formal", "Jog", "Sprint", "Crouch walk", "Walk, carrying", "Zombie walk"] {
             let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap());
             assert!((seen / said - 1.0).abs() < 0.2, "{n}: {said} {seen}");
         }
@@ -497,6 +507,19 @@ mod tests {
         // Longer legs go further with each step.
         let tall = Human::new(Settings::default().with("height", 0.85));
         assert!(clips.speed(&tall, of("Walk")) > clips.speed(&h, of("Walk")));
+    }
+
+    #[test]
+    fn names_are_each_of_one_and_climbing_goes_up() {
+        let clips = Clips::built_in();
+        let list = clips.list();
+        let names: std::collections::BTreeSet<_> = list.iter().map(|c| &c.0).collect();
+        assert_eq!(names.len(), list.len());
+        let h = Human::new(Settings::default());
+        let n = list.iter().position(|c| c.0 == "Climb up").unwrap();
+        let hips = h.joint("mixamorig:Hips").unwrap();
+        let up = h.world(&clips.pose(&h, n, list[n].1))[hips].0 - h.world(&clips.pose(&h, n, 0.0))[hips].0;
+        assert!((0.8..1.2).contains(&up.y) && up.z > 1.0, "{up}");
     }
 
     #[test]
