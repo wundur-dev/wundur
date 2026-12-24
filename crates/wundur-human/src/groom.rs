@@ -30,6 +30,9 @@ pub(crate) struct Cut {
     /// grows on top ends higher by `layers`.
     pub level: Option<f32>,
     pub vee: f32,
+    /// How much of what grows at the sides comes before the shoulders, 0 to 1: the rest goes
+    /// down the back.
+    pub before: f32,
     pub layers: f32,
     /// How far it stands up from the skin, in degrees, on top and at the sides, and how much body
     /// it has.
@@ -304,9 +307,13 @@ impl Cut {
             let hangs = smooth(42.0, 6.0, el) * smooth(0.25, 0.9, long);
             let mut to = self.flows(root, p) * (1.0 - hangs) + Vec3::NEG_Y * hangs;
             if self.level.is_some_and(|l| l > 1.8) {
-                // Before the shoulders, or behind them.
-                let way = if round(root).0.abs() < 88.0 + 20.0 * hash(k, 12) { 1.0 } else { -1.0 };
-                to += Vec3::Z * way * 0.8 * smooth(MIDDLE.y - 0.4, MIDDLE.y - 1.3, p.y) * smooth(1.5, 0.7, (p.z - MIDDLE.z).abs());
+                // Down the back, but for what grows beside the face, which comes before the
+                // shoulders; all of it in by the neck, not out over the arms.
+                let front = self.before > 0.0 && round(root).0.abs() < 20.0 + 70.0 * self.before + 8.0 * hash(k, 12);
+                let low = smooth(MIDDLE.y + 0.1, MIDDLE.y - if front { 1.1 } else { 0.8 }, p.y);
+                let (x, z) = if front { (0.78, 0.8) } else { (0.7, -0.75) };
+                let x = x * (0.55 + 0.45 * hash(k, 15));
+                to += Vec3::new(if p.x.abs() > x { (x - p.x.abs()) * p.x.signum() * 1.6 } else { 0.0 }, 0.0, ((z - p.z) * 1.1).clamp(-0.85, 0.5)) * low;
             }
             if self.level.is_some() {
                 // Beside the face, not down it.
@@ -363,7 +370,7 @@ impl Cut {
         if self.wave > 0.0 {
             // Hair that grows side by side waves together.
             let (az, el) = round(p[0]);
-            let clump = (crate::hairdo::thread(az * 0.09 + 5.0) + crate::hairdo::thread(el * 0.11 + 40.0)) * 3.4 + 0.7 * hash(k, 21);
+            let clump = crate::hairdo::thread(az * 0.05 + 5.0) * 3.6 + crate::hairdo::thread(el * 0.03 + 40.0) * 0.9 + 0.35 * hash(k, 21);
             for i in 1..at.len() {
                 let gone = i as f32 * part;
                 let along = (p[(i + 1).min(p.len() - 1)] - p[i - 1]).normalize_or(Vec3::NEG_Y);
@@ -734,6 +741,9 @@ impl Cut {
             let (az, el) = round(h.0[0]);
             let burns = |p: &Vec3| { let (az, el) = round(*p); (48.0..112.0).contains(&az.abs()) && el < 8.0 };
             el > grown::first(az) + if self.level.is_some() { 5.0 } else { 8.0 } && !(self.level.is_none() && h.0.iter().any(burns))
+        }).filter(|h| {
+            // None that stands away from the rest by itself, as a loop.
+            self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 })
         }).filter(|h| h.0.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.2).collect();
         let far = |a: &[Vec3], b: &[Vec3]| [(3, 0.6), (9, 1.0), (15, 1.0), (POINTS - 1, 0.9)].iter().map(|(i, w)| a[*i].distance_squared(b[*i]) * w).sum::<f32>();
         let mut left = vec![f32::MAX; lines.len()];
@@ -780,7 +790,7 @@ impl Cut {
             let first = s.made.at.len() as u32;
             // Short ones are only their ends: the rest is on the cap.
             let from = if self.level.is_some() { 0 } else { 7 };
-            let kept: Vec<usize> = fewest(&p[from..], if self.wave > 0.0 { 0.034 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
+            let kept: Vec<usize> = fewest(&p[from..], if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
             for &n in &kept {
                 let o = grown::out(p[n]);
                 let much = if self.level.is_some() { lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)) } else { 0.95 } * (0.9 + 0.15 * hash(*k, 65));
@@ -802,9 +812,53 @@ impl Cut {
             }
             s.ladder(first, kept.len());
         }
+        if self.level.is_some_and(|l| l > 1.8) {
+            self.curtain(&lines, &mut s);
+        }
         let head = Arc::new(self.drawn(hairs, &shots, &high));
         s.drawn = Some([head.clone(), head]);
         s
+    }
+
+    /// What hangs below the head, as one sheet under the strips, so that nothing is seen through
+    /// between them: one before each shoulder, and one down the back.
+    fn curtain(&self, lines: &[(Vec<Vec3>, u32)], s: &mut Strips) {
+        const COLS: usize = 26;
+        const FROM: usize = 6;
+        const ROWS: usize = 11;
+        let mut near = vec![(vec![Vec3::ZERO; POINTS], 0.0f32); COLS];
+        for (p, _) in lines {
+            // By where round the neck it comes down.
+            let low = p[POINTS * 7 / 10];
+            let c = (low.x.atan2(low.z) / std::f32::consts::TAU + 0.5) * COLS as f32 - 0.5;
+            for o in -1i32..=1 {
+                let c = c.round() as i32 + o;
+                let to = &mut near[c.rem_euclid(COLS as i32) as usize];
+                let w = [0.5, 1.0, 0.5][(o + 1) as usize];
+                to.0.iter_mut().zip(p).for_each(|(t, p)| *t += *p * w);
+                to.1 += w;
+            }
+        }
+        let cols: Vec<Option<Vec<Vec3>>> = near.into_iter().map(|(p, w)| (w > 9.0).then(|| p.into_iter().map(|p| p / w).collect())).collect();
+        for c in 0..COLS {
+            let (Some(a), Some(b)) = (&cols[c], &cols[(c + 1) % COLS]) else { continue };
+            // Not from before a shoulder to behind it.
+            if a[POINTS - 1].distance(b[POINTS - 1]) > 0.55 {
+                continue;
+            }
+            let first = s.made.at.len() as u32;
+            for r in 0..ROWS {
+                let t = (FROM as f32 + r as f32 / (ROWS - 1) as f32 * (POINTS - 1 - FROM) as f32).round() as usize;
+                for (x, p) in [(0.0, a), (1.0, b)] {
+                    s.made.verts.push(s.made.at.len());
+                    s.made.at.push(p[t]);
+                    s.made.uv.push(at_cell(c % DENSE, if c % 2 == 0 { x } else { 1.0 - x }, t as f32 / (POINTS - 1) as f32));
+                    s.comes.push(round(p[POINTS - 1]).0);
+                    s.open.push(0.7);
+                }
+            }
+            s.ladder(first, ROWS);
+        }
     }
 
     /// The head's pictures: hairs as they lie by some of the strips, those near the cap from above
@@ -835,7 +889,7 @@ impl Cut {
                 // Laid beside each other from the root on, however they stand.
                 let away = flat(h.at[0] - line[0], sides[0]);
                 let of = |s: u32| hash(h.k, 300 + s);
-                let ends = 1.0 - if self.level.is_some() { 0.12 } else { 0.4 } * of(4).powf(1.4);
+                let ends = 1.0 - if self.level.is_some_and(|l| l > 1.8) { 0.34 } else if self.level.is_some() { 0.12 } else { 0.4 } * of(4).powf(1.4);
                 let begin = if few { 0.05 + 0.3 * of(5) } else if self.level.is_some() { 0.05 + 0.4 * of(5) } else { 0.36 + 0.4 * of(5) };
                 let mut i = 0;
                 let mut at = vec![];

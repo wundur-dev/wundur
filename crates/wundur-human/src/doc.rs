@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 305;
+const COUNT: usize = 306;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -269,6 +269,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair shape", "cut_locks", "Locks fewer / more", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_strands", "Strands plain / light and dark", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_real", "Drawn shapes / single strands", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_before", "Behind / over the shoulders", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_tones", "One color / many tones", 0.0, 1.0, 0.5),
     // How the painting is done, and what is drawn on it.
     scale("Painted face", "paint_crisp", "Painted shadows soft / crisp", 0.0, 1.0, 0.0),
