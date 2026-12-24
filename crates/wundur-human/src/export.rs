@@ -107,7 +107,10 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
             let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
             let count = |of: bool| prims.iter().zip(&names).filter(|x| cut(x.1.0) == of).map(|x| x.0.indices.len() / 3).sum::<usize>();
             let lids = glb::held(&prims[0], &whole);
-            let k = most.saturating_sub(count(false) + lids) as f32 / count(true).saturating_sub(lids).max(1) as f32;
+            // Hair of many separate locks can take more than the whole budget. The body and clothes
+            // keep a third of it all the same: rather too many triangles than nobody there.
+            let room = most.saturating_sub(count(false) + lids).max(if hair { 0 } else { most / 3 });
+            let k = room as f32 / count(true).saturating_sub(lids).max(1) as f32;
             for (p, (slot, _)) in prims.iter_mut().zip(&names).filter(|x| cut(x.1.0) && (x.1.0 == "hair") == hair) {
                 let held: &[bool] = if *slot == "body" { &whole } else { &[] };
                 let (n, kept) = (p.indices.len() / 3, if held.is_empty() { 0 } else { lids });
@@ -457,6 +460,22 @@ mod tests {
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The undercut's locks can't come down to a small budget, and must not take the body's part.
+    #[test]
+    fn hair_of_many_locks_leaves_the_body_there() {
+        let dir = std::env::temp_dir().join(format!("wundur-human-locks-{}", std::process::id()));
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": { "toon_build": 1, "masculine": 1 }, "wear": { "hair": { "id": "base_undercut" }, "top": { "id": "base_top" }, "bottom": { "id": "base_bottom" }, "shoes": { "id": "base_boots" } } }"##).unwrap();
+        let doc = doc.styled(crate::kinds::style("saturday").unwrap());
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        for most in [6_000, 10_000] {
+            let e = write(&doc, &mut human, &Clips::built_in(), &dir.join("a.glb"), &Options { triangles: Some(most), texture: 64, clips: vec![], fit: true, speech: false }).unwrap();
+            let body = e.meshes.iter().find(|m| m.0 == "Body").unwrap().1;
+            assert!(body > most / 10, "{most}: {:?}", e.meshes);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -4,7 +4,7 @@
 //!
 //! All methods block: the window calls them from background threads, never the UI thread.
 //!
-//! Remote plan (see the README): today [`SshHost`] runs one `ssh` command per operation over a
+//! Remote plan (see docs/guide.md): today [`SshHost`] runs one `ssh` command per operation over a
 //! shared control connection, which is fine for an afternoon but not fast. The next step is a
 //! small headless helper binary started on the remote over `ssh`, speaking a compact protocol
 //! over its stdin and stdout (list, read, write, watch, spawn), so one connection carries
