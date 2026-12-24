@@ -108,7 +108,7 @@ impl Cut {
 
     /// Some few hairs are a good deal lighter.
     fn bleached(&self, k: u32) -> f32 {
-        if hash(k, 91) < 0.07 { 0.5 * self.tones } else { 0.0 }
+        if hash(k, 91) < 0.1 { 0.9 * self.tones } else { 0.0 }
     }
 
     /// Where the whorl is: at the parting's end, or a little to one side of the middle.
@@ -1212,8 +1212,9 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
         // The cap's roots are all over it.
         let t = if i / N >= TALL && i % N < CAP || i / N < TALL && i % N >= DENSE * WIDE { 0.16 } else { (i / N % TALL) as f32 / TALL as f32 };
         let l = p[0] * (0.78 + 0.22 * smooth(0.0, 0.3, t)) * 1.32 * lightest;
-        let of = |k: f32| (l * (1.0 + k * p[3])).clamp(0.0, 255.0) as u8;
-        [of(0.09), of(-0.03), of(-0.24), (p[1] * 255.0) as u8]
+        // Warm ones are red, cool ones ashen: never green.
+        let of = |red: f32, ash: f32| (l * (1.0 + red * p[3].max(0.0) + ash * (-p[3]).max(0.0))).clamp(0.0, 255.0) as u8;
+        [of(0.18, -0.08), of(-0.2, 0.02), of(-0.45, 0.3), (p[1] * 255.0) as u8]
     }).collect();
     image::RgbaImage::from_raw(N as u32, N as u32, px).unwrap()
 }
