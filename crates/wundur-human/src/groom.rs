@@ -456,7 +456,7 @@ impl Cut {
             let of = |s: u32| hash(b.k, 210 + s);
             let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.35 * trim(b.root), 2) };
             let first = s.made.at.len() as u32;
-            let mut q = b.root + b.out * if every { -0.004 } else { 0.25 * thick(b.thick, b.long, beard.much) };
+            let mut q = b.root + b.out * if every { -0.004 } else { 0.25 * thick(b.thick, b.long, beard.much) * near_ear(b.root) };
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
             for i in 0..steps {
                 let t = i as f32 / (steps - 1) as f32;
@@ -510,15 +510,15 @@ impl Cut {
             })
         });
         let grows: Vec<f32> = found.iter().map(|f| f.map_or(0.0, |f| beard.hairs(f.2).0)).collect();
-        let own: Vec<f32> = found.iter().zip(&grows).map(|(f, g)| f.map_or(0.0, |f| thick(*g, beard.hairs(f.2).1, beard.much))).collect();
+        let own: Vec<f32> = found.iter().zip(&grows).map(|(f, g)| f.map_or(0.0, |f| thick(*g, beard.hairs(f.2).1, beard.much) * near_ear(f.2))).collect();
         // Not down into the skin right beside where it is thick.
         let high = |i: usize| {
-            if !found[i].is_some_and(|f| f.2.z > 1.25 && (6.5..6.95).contains(&f.2.y)) {
-                return own[i].max(0.004);
+            if !found[i].is_some_and(|f| f.2.z > 1.2 && (6.4..7.0).contains(&f.2.y)) {
+                return if grows[i] < 0.02 { -0.006 } else { own[i].max(0.003) };
             }
             let (r, c) = ((i / (ROUND + 1)) as i32, (i % (ROUND + 1)) as i32);
             (-1..=1).flat_map(|y| (-1..=1).map(move |x| (r + y, c + x))).filter(|(r, c)| (0..=DOWN as i32).contains(r) && (0..=ROUND as i32).contains(c))
-                .map(|(r, c)| own[r as usize * (ROUND + 1) + c as usize] * 0.6).fold(own[i], f32::max).max(0.008)
+                .map(|(r, c)| own[r as usize * (ROUND + 1) + c as usize] * 0.6).fold(own[i], f32::max).max(0.022)
         };
         let mut at = vec![None; found.len()];
         for r in 0..DOWN {
@@ -609,7 +609,11 @@ impl Cut {
             let (fx, fy) = (x - c, y - r as f32);
             let at = |c: f32, r: usize| deep[r * ROUND + (c as i32).rem_euclid(ROUND as i32) as usize];
             let row = |r: usize| at(c, r) + (at(c + 1.0, r) - at(c, r)) * fx;
-            0.012 + (row(r) + (row(r + 1) - row(r)) * fy) * if self.level.is_some() { smooth(0.0, 12.0, el - grown::first(az)) } else { 1.0 }
+            0.012 + (row(r) + (row(r + 1) - row(r)) * fy) * if self.level.is_some() { smooth(0.0, 12.0, el - grown::first(az)) } else {
+                // Close to the skin in front of the ears.
+                let burns = smooth(44.0, 54.0, az.abs()) * smooth(100.0, 88.0, az.abs());
+                1.0 - burns * (1.0 - smooth(-26.0, 12.0, el))
+            }
         };
         const ACROSS: usize = 36;
         const DOWN: usize = 10;
@@ -824,7 +828,7 @@ impl Cut {
                 let front = 0.05 + 0.95 * of(2);
                 // Single ones at its edge are fine and light.
                 let edge = smooth(0.75, 0.25, h.thick / (0.35 + 0.65 * b.much));
-                beard.stroke(&at, (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, 0.6, self.warm(h.k, h.root.x * 60.0) + 0.1 * self.tones);
+                beard.stroke(&at, (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, 0.6, 0.6 * self.warm(h.k, h.root.x * 60.0));
             }
         }
         even(&mut face);
@@ -916,8 +920,8 @@ impl Sheet {
                     let t = ((q - w[0]).dot(d) / long).clamp(0.0, 1.0);
                     let far = q.distance(w[0] + d * t);
                     let gone = (i as f32 + t) / (n - 1) as f32;
-                    let half = half * (1.0 - thin * smooth(0.55, 1.0, gone)) * if self.fine { 0.25 + 0.75 * smooth(0.0, 0.35, gone) } else { 1.0 };
-                    let a = smooth(half + 0.7, half - 0.5, far) * if self.fine { 0.3 + 0.7 * smooth(0.0, 0.3, gone) } else { 1.0 };
+                    let half = half * (1.0 - thin * smooth(0.55, 1.0, gone)) * if self.fine { 0.55 + 0.45 * smooth(0.0, 0.3, gone) } else { 1.0 };
+                    let a = smooth(half + 0.7, half - 0.5, far) * if self.fine { 0.62 + 0.38 * smooth(0.0, 0.25, gone) } else { 1.0 };
                     if a <= 0.0 {
                         continue;
                     }
@@ -964,6 +968,11 @@ struct Bristle {
     thick: f32,
 }
 
+/// How far a beard stands out there, of what it does elsewhere: less up the sides.
+fn near_ear(p: Vec3) -> f32 {
+    1.0 - 0.75 * smooth(6.3, 6.95, p.y) * smooth(1.25, 1.0, p.z)
+}
+
 /// How long hair is left there: over the lip it is kept off the mouth.
 fn trim(root: Vec3) -> f32 {
     1.0 - 0.5 * smooth(6.55, 6.7, root.y) * smooth(0.42, 0.25, root.x.abs()) * smooth(1.1, 1.25, root.z)
@@ -1004,7 +1013,7 @@ fn bristles(beard: &crate::beard::Beard, face: f32, trunk: f32) -> Vec<Bristle> 
             }
             let root = p[0] + (p[1] - p[0]) * a + (p[2] - p[0]) * b;
             let (grows, long, to) = beard.hairs(root);
-            if of(2) > grows || face_only(root) || root.y > 7.0 + 0.25 * of(12) {
+            if of(2) > grows || face_only(root) || root.y > 7.0 + 0.25 * of(12) || (5.3..6.4).contains(&root.y) && root.z < 1.0 && grows < 0.55 * (0.35 + 0.65 * beard.much) {
                 return None;
             }
             let out = (normals[on[0]] * (1.0 - a - b) + normals[on[1]] * a + normals[on[2]] * b).normalize_or(Vec3::Y);

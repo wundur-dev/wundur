@@ -88,7 +88,9 @@ impl Beard {
         // Not the lips, nor in between them.
         let u = (x / 0.27).min(1.0);
         let (above, under) = (6.735 - 0.115 * u * u, 6.47 + 0.135 * u * u);
-        let lips = if x < 0.32 && p.z > 1.2 { smooth(0.0, 0.03, (p.y - above).max(under - p.y).max(x - 0.268)) } else { 1.0 };
+        // Hairs of their own keep further off them, and off the corners.
+        let (off, side) = if self.real { (0.035, 0.3) } else { (0.0, 0.268) };
+        let lips = if x < 0.36 && p.z > 1.15 { smooth(0.0, 0.03, (p.y - above).max(under - off - p.y).max(x - side)) } else { 1.0 };
         // Over the lip, and down past the corners of the mouth.
         let nose = smooth(6.9, 6.83, p.y + 0.12 * (x / 0.3).powi(2));
         let wing = smooth(0.44, 0.33, x);
