@@ -94,9 +94,11 @@ fn flat(v: Vec3, n: Vec3) -> Vec3 {
     v - n * v.dot(n)
 }
 
+const EAR: Vec3 = Vec3::new(0.86, 7.2, 0.36);
+
 /// Whether it is so near an ear that short hair is cut there.
 fn in_ear(p: &Vec3) -> bool {
-    ((Vec3::new(p.x.abs(), p.y, p.z) - Vec3::new(0.86, 7.2, 0.36)) / Vec3::new(0.24, 0.36, 0.3)).length_squared() < 1.0
+    ((Vec3::new(p.x.abs(), p.y, p.z) - EAR) / Vec3::new(0.24, 0.36, 0.3)).length_squared() < 1.0
 }
 
 impl Cut {
@@ -297,7 +299,8 @@ impl Cut {
     fn cut(&self, mut at: Vec<Vec3>, k: u32) -> Vec<Vec3> {
         let Some(level) = self.level else {
             // Cut round the ears.
-            if let Some(i) = at.iter().position(in_ear) {
+            let by = 0.94 + 0.14 * hash(k, 25);
+            if let Some(i) = at.iter().position(|p| in_ear(&(EAR + (*p - EAR.with_x(EAR.x * p.x.signum())) * by * Vec3::new(p.x.signum(), 1.0, 1.0)))) {
                 at.truncate(i.max(2));
             }
             return at;
@@ -451,13 +454,13 @@ impl Cut {
                 continue;
             }
             let of = |s: u32| hash(b.k, 210 + s);
-            let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.35, 2) };
+            let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.35 * trim(b.root), 2) };
             let first = s.made.at.len() as u32;
             let mut q = b.root + b.out * if every { -0.004 } else { 0.25 * thick(b.thick, b.long, beard.much) };
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
             for i in 0..steps {
                 let t = i as f32 / (steps - 1) as f32;
-                let up = b.lift * if every { 1.0 - 0.8 * t } else { 0.6 };
+                let up = b.lift * if every { 1.0 - 0.8 * t } else if b.root.y > 6.6 && b.root.z > 1.1 { 0.2 } else { 0.55 };
                 if i > 0 {
                     q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * if every { 1.0 } else { 0.3 }) * long / (steps - 1) as f32;
                 }
@@ -468,7 +471,7 @@ impl Cut {
                     s.on.push((b.on, b.shares));
                     s.made.uv.push(if every { Vec2::new(0.5 + x * 0.2, 0.35 + 0.65 * t) } else { at_cell(cell, x * 0.5 + 0.5, t) });
                     s.comes.push(0.0);
-                    s.open.push(if every { 0.55 + 0.45 * t } else { 0.82 + 0.18 * t } * if every { 0.75 + 0.5 * of(11) } else { 0.9 + 0.2 * of(11) } * beard.lighter());
+                    s.open.push(if every { 0.55 + 0.45 * t } else { 0.82 + 0.18 * t } * if every { 0.75 + 0.5 * of(11) } else { 0.72 + 0.2 * of(11) } * beard.lighter());
                 }
             }
             s.ladder(first, steps);
@@ -510,6 +513,9 @@ impl Cut {
         let own: Vec<f32> = found.iter().zip(&grows).map(|(f, g)| f.map_or(0.0, |f| thick(*g, beard.hairs(f.2).1, beard.much))).collect();
         // Not down into the skin right beside where it is thick.
         let high = |i: usize| {
+            if !found[i].is_some_and(|f| f.2.z > 1.25 && (6.5..6.95).contains(&f.2.y)) {
+                return own[i].max(0.004);
+            }
             let (r, c) = ((i / (ROUND + 1)) as i32, (i % (ROUND + 1)) as i32);
             (-1..=1).flat_map(|y| (-1..=1).map(move |x| (r + y, c + x))).filter(|(r, c)| (0..=DOWN as i32).contains(r) && (0..=ROUND as i32).contains(c))
                 .map(|(r, c)| own[r as usize * (ROUND + 1) + c as usize] * 0.6).fold(own[i], f32::max).max(0.008)
@@ -529,7 +535,8 @@ impl Cut {
                     s.on.push((on, shares));
                     s.made.uv.push(uv / N as f32);
                     s.comes.push(0.0);
-                    s.open.push(0.95 * beard.lighter());
+                    // Less light gets in under the jaw and the lip's hair.
+                    s.open.push((1.0 - 0.35 * smooth(0.0, -0.8, out.y) - 0.15 * smooth(6.6, 6.5, p.y) * smooth(6.38, 6.46, p.y) * smooth(0.4, 0.2, p.x.abs())) * beard.lighter());
                     s.made.at.len() as u32 - 1
                 }));
                 s.made.indices.extend([a, c, b, a, d, c]);
@@ -642,7 +649,8 @@ impl Cut {
         }).filter(|h| {
             // The hairline is on the cap's picture.
             let (az, el) = round(h.0[0]);
-            el > grown::first(az) + if self.level.is_some() { 5.0 } else { 8.0 }
+            let burns = |p: &Vec3| { let (az, el) = round(*p); (48.0..112.0).contains(&az.abs()) && el < 8.0 };
+            el > grown::first(az) + if self.level.is_some() { 5.0 } else { 8.0 } && !(self.level.is_none() && h.0.iter().any(burns))
         }).filter(|h| h.0.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.2).collect();
         let far = |a: &[Vec3], b: &[Vec3]| [(3, 0.6), (9, 1.0), (15, 1.0), (POINTS - 1, 0.9)].iter().map(|(i, w)| a[*i].distance_squared(b[*i]) * w).sum::<f32>();
         let mut left = vec![f32::MAX; lines.len()];
@@ -721,11 +729,12 @@ impl Cut {
         let cells = over(&(0..CELLS).collect::<Vec<_>>(), |cell| {
             let mut on = Sheet::new(WIDE, TALL);
             if *cell >= TUFTS {
+                on.fine = true;
                 for j in 0..17u32 {
                     let of = |s: u32| hash(j + *cell as u32 * 100, 500 + s);
                     let (x, end, lean) = (0.12 + 0.76 * (j as f32 + of(0)) / 17.0, 0.62 + 0.36 * of(1), (of(2) - 0.5) * 0.3);
                     let bend = (of(3) - 0.5) * 0.24;
-                    let begin = 0.4 * of(7).powf(1.3);
+                    let begin = 0.62 * of(7);
                     let line: Vec<Vec2> = (0..12).map(|i| { let t = begin + (1.0 - begin) * i as f32 / 11.0; Vec2::new((x + lean * t + bend * t * t).clamp(0.03, 0.97) * WIDE as f32, t * end * TALL as f32) }).collect();
                     on.stroke(&line, 3.0 + 1.4 * of(4), 0.8 + 0.4 * of(5), of(6), 0.9, self.warm(j + *cell as u32 * 100, 0.0));
                 }
@@ -796,16 +805,26 @@ impl Cut {
         even(&mut ways);
         let cap = cap.done();
         let mut beard = Sheet::new(BEARD, TALL);
+        beard.fine = true;
         if let Some(b) = self.beard.filter(|b| b.stands()) {
-            for h in bristles(&b, 5200.0, 0.0) {
+            let all = bristles(&b, 5200.0, 0.0);
+            // Dark under the rest where it is thick, so that no skin is seen through it.
+            for h in all.iter().filter(|h| h.thick > 0.8 * (0.35 + 0.65 * b.much) && h.root.y < 6.95) {
+                let from = Vec2::new((DENSE * WIDE) as f32, 0.0);
+                beard.stroke(&[on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], 2.2, 0.62, 0.0, 0.5, 0.0);
+            }
+            for h in all {
                 let of = |s: u32| hash(h.k, 330 + s);
-                let long = h.long * 1.25;
+                let long = h.long * 1.25 * trim(h.root) * (0.6 + 0.4 * smooth(0.2, 0.7, h.thick / (0.35 + 0.65 * b.much)));
                 let at: Vec<Vec2> = (0..6).map(|i| { let t = i as f32 / 5.0; on_face(h.root + (h.to * t + h.side * h.curl * 0.4 * t * t) * long) - Vec2::new((DENSE * WIDE) as f32, 0.0) }).collect();
                 for w in at.windows(2) {
                     let c = (((w[0] + w[1]) * 0.5) / Vec2::new(BEARD as f32, TALL as f32) * WAYS as f32).clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
                     face[c.y as usize * WAYS + c.x as usize] += (w[1] - w[0]).normalize_or_zero();
                 }
-                beard.stroke(&at, 0.6 + 0.35 * of(0), 0.62 + 0.55 * of(1) + self.bleached(h.k), of(2), 0.6, self.warm(h.k, h.root.x * 60.0) + 0.3 * self.tones);
+                let front = 0.05 + 0.95 * of(2);
+                // Single ones at its edge are fine and light.
+                let edge = smooth(0.75, 0.25, h.thick / (0.35 + 0.65 * b.much));
+                beard.stroke(&at, (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, 0.6, self.warm(h.k, h.root.x * 60.0) + 0.1 * self.tones);
             }
         }
         even(&mut face);
@@ -870,12 +889,14 @@ fn fewest(p: &[Vec3], off: f32) -> Vec<usize> {
 struct Sheet {
     w: usize,
     h: usize,
+    /// Whether hairs begin as finely as they end.
+    fine: bool,
     px: Vec<[f32; 4]>,
 }
 
 impl Sheet {
     fn new(w: usize, h: usize) -> Sheet {
-        Sheet { w, h, px: vec![[0.0; 4]; w * h] }
+        Sheet { w, h, fine: false, px: vec![[0.0; 4]; w * h] }
     }
 
     /// One hair, `half` as thick to each side, thinner by `thin` at its end.
@@ -894,8 +915,9 @@ impl Sheet {
                     let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                     let t = ((q - w[0]).dot(d) / long).clamp(0.0, 1.0);
                     let far = q.distance(w[0] + d * t);
-                    let half = half * (1.0 - thin * smooth(0.55, 1.0, (i as f32 + t) / (n - 1) as f32));
-                    let a = smooth(half + 0.7, half - 0.5, far);
+                    let gone = (i as f32 + t) / (n - 1) as f32;
+                    let half = half * (1.0 - thin * smooth(0.55, 1.0, gone)) * if self.fine { 0.25 + 0.75 * smooth(0.0, 0.35, gone) } else { 1.0 };
+                    let a = smooth(half + 0.7, half - 0.5, far) * if self.fine { 0.3 + 0.7 * smooth(0.0, 0.3, gone) } else { 1.0 };
                     if a <= 0.0 {
                         continue;
                     }
@@ -942,9 +964,14 @@ struct Bristle {
     thick: f32,
 }
 
+/// How long hair is left there: over the lip it is kept off the mouth.
+fn trim(root: Vec3) -> f32 {
+    1.0 - 0.5 * smooth(6.55, 6.7, root.y) * smooth(0.42, 0.25, root.x.abs()) * smooth(1.1, 1.25, root.z)
+}
+
 /// Whether it is on an ear or the nose, where no beard grows.
 fn face_only(p: Vec3) -> bool {
-    p.y > 6.6 && p.z < 0.58 || p.y > 7.0 && p.x.abs() < 0.36 && p.z > 1.0
+    p.y > 6.6 && p.z < 0.52 || p.y > 7.0 && p.x.abs() < 0.36 && p.z > 1.0
 }
 
 /// How far off the skin the outside of a beard is, where so many hairs of that length grow.
@@ -977,7 +1004,7 @@ fn bristles(beard: &crate::beard::Beard, face: f32, trunk: f32) -> Vec<Bristle> 
             }
             let root = p[0] + (p[1] - p[0]) * a + (p[2] - p[0]) * b;
             let (grows, long, to) = beard.hairs(root);
-            if of(2) > grows || face_only(root) {
+            if of(2) > grows || face_only(root) || root.y > 7.0 + 0.25 * of(12) {
                 return None;
             }
             let out = (normals[on[0]] * (1.0 - a - b) + normals[on[1]] * a + normals[on[2]] * b).normalize_or(Vec3::Y);
@@ -1221,7 +1248,8 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
 
 /// How high the strands stand on it.
 pub(crate) fn height(cut: &Cut) -> Vec<f32> {
-    cut.strips().drawn.iter().map(|p| (0.3 + 0.7 * p[2]) * p[1]).collect()
+    // A beard is lit more as one shape.
+    cut.strips().drawn.iter().enumerate().map(|(i, p)| (0.3 + 0.7 * p[2]) * p[1] * if i / N < TALL && i % N >= DENSE * WIDE { 0.4 } else { 1.0 }).collect()
 }
 
 /// The way they lie on its picture, over the relief `px`: a whole turn in what is seen through

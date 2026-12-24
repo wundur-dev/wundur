@@ -52,7 +52,7 @@ impl Beard {
         if p.y > 5.2 {
             let g = if self.much > 0.0 { self.grows(p) } else { 0.0 };
             let lip = smooth(6.5, 6.75, p.y) * smooth(0.6, 0.3, p.x.abs()) * smooth(1.0, 1.2, p.z);
-            let to = Vec3::new(p.x * 0.7, -1.0, 0.0).lerp(Vec3::new(p.x.signum() * (0.4 + 2.0 * p.x.abs()), -0.8, 0.0), lip);
+            let to = Vec3::new(p.x * 0.7, -1.0, 0.0).lerp(Vec3::new(0.4 * (p.x / 0.1).clamp(-1.0, 1.0) + 2.0 * p.x, -0.8, 0.0), lip);
             let patchy = 0.55 + 0.45 * smooth(0.25, 0.6, noise(Vec2::new(p.x.atan2(p.z) * 9.0, p.y * 9.0), 5));
             return (g * (0.35 + 0.65 * self.much) * patchy, 0.028 + 0.2 * self.much * self.much, to);
         }
