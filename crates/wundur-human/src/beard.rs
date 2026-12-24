@@ -107,11 +107,13 @@ impl Beard {
         const LINE: [(f32, f32); 6] = [(0.0, 6.5), (13.0, 6.53), (22.0, 6.6), (32.0, 6.7), (39.0, 6.9), (45.0, 7.42)];
         let i = LINE.iter().position(|l| l.0 > az).unwrap_or(LINE.len() - 1).max(1);
         let (a, b) = (LINE[i - 1], LINE[i]);
-        let top = a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) + self.line * 0.22 * smooth(10.0, 24.0, az) * smooth(47.0, 36.0, az);
+        let top = a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) + self.line * 0.22 * smooth(10.0, 24.0, az) * smooth(47.0, 36.0, az)
+            // Hairs of their own close the notch beside the moustache's end.
+            + if self.real { 0.1 * smooth(9.0, 14.0, az) * smooth(36.0, 22.0, az) * self.moustache } else { 0.0 };
         // Up in front of the ear, and under it no further back than the jaw.
         let back = 0.62 + (if self.real { 0.5 } else { 0.25 }) * smooth(6.4, 5.95, p.y);
         let ear = smooth(back - 0.06, back + 0.05, p.z) * smooth(7.42, 7.3, p.y);
-        let sides = over(top - p.y) * smooth(0.34, 0.5, x) * ear;
+        let sides = over(top - p.y) * if self.real { smooth(0.26, 0.4, x) } else { smooth(0.34, 0.5, x) } * ear;
         (lip * self.moustache).max((chin * self.chin).max(sides * self.sides) * low) * lips
     }
 
@@ -161,7 +163,16 @@ impl Beard {
                 let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
                 if self.real {
                     // A soft shadow, and the hairs too short to stand.
-                    return (g * (0.07 + 0.42 * self.much) + 0.08 * k, 1.0);
+                    let soft = g * (0.07 + 0.42 * self.much) + 0.08 * k;
+                    // Under one that stands out, all but the hair's own colour, so that none is seen bare.
+                    // Only well inside it: at its edges the hairs lie away from there, and paint shows.
+                    let mut full = smooth(0.35, 0.6, self.much) * smooth(0.6, 0.9, g);
+                    for d in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+                        if full > 0.0 {
+                            full = full.min(smooth(0.35, 0.65, self.grows(p + d * 0.14)));
+                        }
+                    }
+                    return (soft + (0.85 - soft) * full, 1.0 - 0.3 * full);
                 }
                 if self.flat <= 0.0 { return (k, shade) }
                 // One shape with an edge, of one shade: the darker the more has grown. It ends in

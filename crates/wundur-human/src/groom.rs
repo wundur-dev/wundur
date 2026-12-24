@@ -460,7 +460,7 @@ impl Cut {
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
             for i in 0..steps {
                 let t = i as f32 / (steps - 1) as f32;
-                let up = b.lift * if every { 1.0 - 0.8 * t } else if b.root.y > 6.6 && b.root.z > 1.1 { 0.2 } else { 0.55 };
+                let up = b.lift * if every { 1.0 - 0.8 * t } else if b.root.y > 6.6 && b.root.z > 1.1 { 0.2 } else { 0.55 - 0.4 * smooth(5.95, 6.25, b.root.y) * smooth(1.25, 1.0, b.root.z) };
                 if i > 0 {
                     q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * if every { 1.0 } else { 0.3 }) * long / (steps - 1) as f32;
                 }
@@ -492,8 +492,8 @@ impl Cut {
             .filter(|t| !t.iter().all(|v| { let p = body.base[*v]; p.y > 6.84 && p.z > 1.1 && p.x.abs() < 0.4 && beard.hairs(p).0 < 0.02 }))
             .map(|t| (t, t.map(|v| on_face(body.base[v])))).collect();
         let grid: Vec<usize> = (0..=DOWN * (ROUND + 1) + ROUND).collect();
-        let found = over(&grid, |i| {
-            let at = Vec2::new((DENSE * WIDE) as f32 + (i / (ROUND + 1)) as f32 / DOWN as f32 * BEARD as f32, (i % (ROUND + 1)) as f32 / ROUND as f32 * TALL as f32);
+        let place = |r: f32, c: f32| Vec2::new((DENSE * WIDE) as f32 + r / DOWN as f32 * BEARD as f32, c / ROUND as f32 * TALL as f32);
+        let skin = |at: Vec2| {
             tris.iter().filter_map(|(on, q)| {
                 let (e, f, g) = (q[1] - q[0], q[2] - q[0], at - q[0]);
                 let det = e.perp_dot(f);
@@ -508,17 +508,49 @@ impl Cut {
                 let (on, i, d) = tris.iter().flat_map(|(on, q)| (0..3).map(move |i| (*on, i, q[i].distance(at)))).min_by(|a, b| a.2.total_cmp(&b.2))?;
                 (d < 70.0 && body.base[on[i]].z > 1.1).then(|| (on, Vec3::AXES[i], body.base[on[i]], normals[on[i]], at))
             })
-        });
+        };
+        let found = over(&grid, |i| skin(place((i / (ROUND + 1)) as f32, (i % (ROUND + 1)) as f32)));
+        // How far the skin comes out between them, over a flat piece from one to the next.
+        let mut clear = vec![0.0f32; found.len()];
+        let cells: Vec<usize> = (0..DOWN * (ROUND + 1)).filter(|i| i % (ROUND + 1) < ROUND).collect();
+        for (i, far) in cells.iter().zip(over(&cells, |i| {
+            let of = [*i, i + 1, i + ROUND + 1, i + ROUND + 2].map(|i| found[i]);
+            let [Some(a), Some(b), Some(c), Some(d)] = of else { return 0.0 };
+            let mut far = 0.0f32;
+            for (y, x) in [(0.5, 0.5), (0.25, 0.25), (0.25, 0.75), (0.75, 0.25), (0.75, 0.75), (0.0, 0.5), (0.5, 0.0), (1.0, 0.5), (0.5, 1.0)] {
+                let Some(on) = skin(place((i / (ROUND + 1)) as f32 + y, (i % (ROUND + 1)) as f32 + x)) else { continue };
+                // On either of the two triangles from the first to the last.
+                let flat = if x > y { a.2 + (b.2 - a.2) * x + (d.2 - b.2) * y } else { a.2 + (c.2 - a.2) * y + (d.2 - c.2) * x };
+                far = far.max((on.2 - flat).dot(on.3));
+            }
+            far.min(0.05)
+        })) {
+            for i in [*i, i + 1, i + ROUND + 1, i + ROUND + 2] {
+                clear[i] = clear[i].max(far);
+            }
+        }
         let grows: Vec<f32> = found.iter().map(|f| f.map_or(0.0, |f| beard.hairs(f.2).0)).collect();
         let own: Vec<f32> = found.iter().zip(&grows).map(|(f, g)| f.map_or(0.0, |f| thick(*g, beard.hairs(f.2).1, beard.much) * near_ear(f.2))).collect();
-        // Not down into the skin right beside where it is thick.
+        // It lies on the skin until what is on it can't be seen through all round: off it any
+        // sooner, one sees in under it from the side. A thin place amid the rest is no edge.
+        let by = |of: &[f32], pick: fn(f32, f32) -> f32| -> Vec<f32> {
+            (0..of.len() as i32).map(|i| {
+                let (r, c) = (i / (ROUND as i32 + 1), i % (ROUND as i32 + 1));
+                (-1..=1).flat_map(|y| (-1..=1).map(move |x| (r + y, c + x)))
+                    .map(|(r, c)| if (0..=DOWN as i32).contains(&r) && (0..=ROUND as i32).contains(&c) { of[r as usize * (ROUND + 1) + c as usize] } else { 0.0 })
+                    .fold(of[i as usize], pick)
+            }).collect()
+        };
+        let most = by(&own, f32::max);
+        let inside = by(&by(&most, f32::min), f32::min);
         let high = |i: usize| {
-            if !found[i].is_some_and(|f| f.2.z > 1.2 && (6.4..7.0).contains(&f.2.y)) {
-                return if grows[i] < 0.02 { -0.006 } else { own[i].max(0.003) };
+            // Only over the lip it is kept up.
+            if found[i].is_some_and(|f| f.2.z > 1.2 && f.2.x.abs() < 0.3 && (6.4..7.0).contains(&f.2.y)) {
+                // Down on it again under the nose, where its hairs begin.
+                let y = found[i].unwrap().2.y;
+                return (own[i].max(most[i] * 0.6).max(0.022) * smooth(6.87, 6.74, y)).max(clear[i] * 1.1 + 0.004);
             }
-            let (r, c) = ((i / (ROUND + 1)) as i32, (i % (ROUND + 1)) as i32);
-            (-1..=1).flat_map(|y| (-1..=1).map(move |x| (r + y, c + x))).filter(|(r, c)| (0..=DOWN as i32).contains(r) && (0..=ROUND as i32).contains(c))
-                .map(|(r, c)| own[r as usize * (ROUND + 1) + c as usize] * 0.6).fold(own[i], f32::max).max(0.022)
+            inside[i].max(if grows[i] < 0.02 { -0.004 } else { clear[i] * 1.1 + 0.004 })
         };
         let mut at = vec![None; found.len()];
         for r in 0..DOWN {
@@ -813,7 +845,7 @@ impl Cut {
         if let Some(b) = self.beard.filter(|b| b.stands()) {
             let all = bristles(&b, 5200.0, 0.0);
             // Dark under the rest where it is thick, so that no skin is seen through it.
-            for h in all.iter().filter(|h| h.thick > 0.8 * (0.35 + 0.65 * b.much) && h.root.y < 6.95) {
+            for h in all.iter().filter(|h| h.thick > 0.5 * (0.35 + 0.65 * b.much) && h.root.y < 6.95) {
                 let from = Vec2::new((DENSE * WIDE) as f32, 0.0);
                 beard.stroke(&[on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], 2.2, 0.62, 0.0, 0.5, 0.0);
             }
@@ -985,7 +1017,7 @@ fn face_only(p: Vec3) -> bool {
 
 /// How far off the skin the outside of a beard is, where so many hairs of that length grow.
 fn thick(grows: f32, long: f32, much: f32) -> f32 {
-    long * 0.42 * smooth(0.1, 0.8, grows / (0.35 + 0.65 * much))
+    long * 0.42 * smooth(0.3, 0.75, grows / (0.35 + 0.65 * much))
 }
 
 /// So many to a square decimetre where it is thickest, on the face and on the body.
