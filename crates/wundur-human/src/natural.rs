@@ -4,6 +4,9 @@
 
 use std::sync::OnceLock;
 
+/// Half of the picture: its colours, and how each place leans.
+type Half = (Vec<[u8; 4]>, Vec<[i8; 2]>);
+
 use wundur_render::glam::Vec3;
 
 use crate::data::Body;
@@ -43,7 +46,7 @@ fn at(p: Vec3, head: bool) -> ([f32; 3], f32, f32) {
     let face = if head { smooth(0.35, 0.8, p.z) } else { 0.0 };
     let nose = spot([0.0, 6.92, 1.66], [0.17, 0.2, 0.2]).max(0.9 * spot([0.15, 6.86, 1.48], [0.09, 0.1, 0.12]));
     let cheek = spot([0.42, 6.86, 1.3], [0.22, 0.24, 0.35]);
-    let chin = spot([0.0, 6.28, 1.42], [0.16, 0.12, 0.25]);
+    let chin = spot([0.0, 6.281, 1.42], [0.16, 0.12, 0.25]);
     let brow = face * smooth(7.45, 7.75, p.y);
     let lips = spot([0.0, 6.6, 1.55], [0.24, 0.1, 0.25]);
     let ear = if head { smooth(0.68, 0.78, side.x) * smooth(0.95, 0.75, p.z) } else { 0.0 };
@@ -76,7 +79,7 @@ fn field() -> &'static Field {
         let body = Body::get();
         let skin = &body.parts[0];
         let run = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0;
-        let halves: Vec<(Vec<[u8; 4]>, Vec<[i8; 2]>)> = std::thread::scope(|s| {
+        let halves: Vec<Half> = std::thread::scope(|s| {
             let both = [false, true].map(|head| {
                 s.spawn(move || {
                     let tris: Vec<u32> = run.iter().filter(|t| sheet::on_head(t[0] as usize) == head).flatten().copied().collect();
