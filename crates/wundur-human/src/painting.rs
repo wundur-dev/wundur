@@ -560,7 +560,7 @@ fn left_at(p: Vec2) -> f32 {
 }
 
 /// Broad, smooth noise: from -1 to 1, about as wide as one is.
-fn drift(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn drift(p: Vec3, seed: u32) -> f32 {
     let (c, f) = (p.floor(), p.fract_gl());
     let f = f * f * (3.0 - 2.0 * f);
     let at = |x: i32, y: i32, z: i32| {

@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 301;
+const COUNT: usize = 303;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -266,6 +266,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair shape", "cut_uneven", "Ends uneven", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_locks", "Locks fewer / more", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_strands", "Strands plain / light and dark", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_real", "Drawn shapes / single strands", 0.0, 1.0, 0.0),
     // How the painting is done, and what is drawn on it.
     scale("Painted face", "paint_crisp", "Painted shadows soft / crisp", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_patches", "Patches of skin colour", 0.0, 1.0, 0.0),
@@ -274,6 +275,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Painted face", "paint_hatch", "Hatching in the shade", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_pattern", "Which patches and marks", 0.0, 1.0, 0.0),
     scale("Skin details", "pores", "Pores", 0.0, 1.0, 0.0),
+    scale("Skin details", "skin_natural", "Natural skin: pores, blotches, blood", 0.0, 1.0, 0.0),
     scale("Build", "neckline_height", "Neckline shape lower / higher", -1.0, 1.0, 0.0),
     // What is drawn on the eyes (`eyes`), and the brows as strokes.
     scale("Eyes", "eye_ring", "Dark ring round the iris", 0.0, 1.0, 0.0),

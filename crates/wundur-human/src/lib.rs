@@ -36,6 +36,7 @@ pub mod likeness;
 mod locks;
 mod paint;
 mod painting;
+mod natural;
 mod sheet;
 mod skin;
 mod stitch;

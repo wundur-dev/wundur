@@ -1193,6 +1193,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             skins.lay(&want);
             let was = self.painted;
             let mut px = skins.lay_out(&want);
+            if want.natural > 0.0 {
+                crate::natural::color(&mut px, want.natural, |i| skins.skin(&want, i));
+            }
             if !self.inks.all().is_empty() {
                 self.inks.paint(&mut px, &|i| skins.bare(i));
             }

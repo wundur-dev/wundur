@@ -42,6 +42,8 @@ pub(crate) struct Style {
     /// How sharp the edge of the dark under it is, 0 to 1.
     pub crisp: f32,
     pub groups: Vec<Group>,
+    /// How far it is strands on many narrow strips, 0 to 1, not a few broad shapes.
+    pub real: f32,
 }
 
 /// Locks side by side.
@@ -101,6 +103,10 @@ pub(crate) struct Group {
     /// from every side, and each ends in a round point.
     pub locks: usize,
     pub ridge: f32,
+    /// How unlike each other its locks are: where they begin, how high they lie, where they go.
+    pub loose: f32,
+    /// They end where the hair's own edge is, all the way round.
+    pub lies: bool,
 }
 
 impl Group {
@@ -113,13 +119,13 @@ impl Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, real: 0.0, groups: vec![] }
     }
 }
 
 impl Default for Group {
     fn default() -> Group {
-        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, drape: 0.0, joined: false, feather: 0.12, locks: 0, ridge: 0.0 }
+        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, drape: 0.0, joined: false, feather: 0.12, locks: 0, ridge: 0.0, loose: 0.0, lies: false }
     }
 }
 
@@ -155,12 +161,14 @@ pub(crate) struct Asked {
     strands: f32,
     /// How far it is drawn as a few big shapes.
     big: f32,
+    /// How far it is drawn strand by strand.
+    real: f32,
 }
 
 impl Asked {
     pub fn of(s: &crate::Settings) -> Asked {
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
-        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair") }
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 { 0.0 } else { s.of("cut_real") } }
     }
 }
 
@@ -331,7 +339,42 @@ impl Style {
                 }
             }
         }
+        if to.real > 0.0 {
+            s.stranded(to.real);
+        }
         s
+    }
+
+    /// Lay narrow strips of strands over what it is, in place of its broad locks.
+    fn stranded(&mut self, much: f32) {
+        self.real = much;
+        let was = std::mem::take(&mut self.groups);
+        if was.iter().all(|g| g.low.is_some()) {
+            // Its sides and back, which are only the cap otherwise: what goes down from the parting,
+            // and from the crown.
+            let g = Group { over: 1, thick: 0.0, point: 0.0, loose: 1.0, lies: true, low: Some(0.0), along: 13, top: 0.1, side: 0.065, wide: 3.0, flick: 0.02, ..Group::default() };
+            self.groups.push(Group { n: (62.0 * much) as usize + 3, from: if was.iter().any(|g| g.tuft > 0.0) { 52.0 } else { 14.0 }, to: 125.0, crown: if was.iter().any(|g| g.tuft > 0.0) { 0.7 } else { 0.0 }, ..g.clone() });
+            self.groups.push(Group { n: (30.0 * much) as usize + 3, from: 232.0, to: 304.0, crown: if was.iter().any(|g| g.tuft > 0.0) { 0.7 } else { 0.0 }, ..g.clone() });
+            self.groups.push(Group { n: (130.0 * much) as usize + 3, from: 92.0, to: 268.0, crown: 1.0, start: 0.02, ..g });
+        }
+        for g in was {
+            let thin = Group { over: 1, thick: 0.0, point: 0.0, joined: false, loose: 1.0, ..g.clone() };
+            if g.tuft > 0.0 {
+                self.groups.push(Group { n: (g.n as f32 * 3.6 * much) as usize + 4, wide: 1.15, tuft: g.tuft * 1.05, along: 6, ..thin });
+                continue;
+            }
+            let span = (g.to - g.from).abs();
+            let along = if g.drape > 0.0 { 30 } else { (g.along + 3).clamp(12, 18) };
+            // Broad locks waved further than what is under them.
+            let (wave, flick) = if g.drape > 0.0 && !g.joined { (g.wave * 0.62, g.flick * 0.5) } else { (g.wave, g.flick) };
+            // As many as lie over each other three deep.
+            let n = ((span / if g.joined { 2.3 } else { 3.0 }) * much) as usize + 3;
+            let strips = Group { n, along, wave, flick, wide: 3.4 * (n as f32 / span * 2.0).max(1.0), uneven: g.uneven + if g.low.is_some() { 0.22 } else { 0.07 }, top: g.top + 0.02, side: g.side + 0.01 + if g.drape > 0.0 && !g.joined { -0.07 } else { 0.0 }, ..thin };
+            if g.joined {
+                self.groups.push(Group { feather: 0.4, top: g.top - 0.05, side: g.side * 0.7 - 0.02, ..g });
+            }
+            self.groups.push(strips);
+        }
     }
 }
 
@@ -567,8 +610,11 @@ fn within(g: &Group, az: f32) -> Option<(usize, f32)> {
 /// A lock's middle line: from the parting or the crown over the head, then hanging.
 fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     let lock = within(g, az);
+    let behind = g.goes_behind(az);
     let az = (az + 180.0).rem_euclid(360.0) - 180.0;
     let rand = |n: u32| hash(k as u32 * 17 + n, 991);
+    let az = az + g.loose * ((rand(13) - 0.5) * 6.0 + (hash(k as u32 / 5, 313) - 0.5) * 11.0);
+    let az = if g.loose > 0.0 { let a = (az + 180.0).rem_euclid(360.0) - 180.0; if g.drape > 0.0 { one_way(a, behind) } else { a } } else { az };
     let odd = if g.locks > 0 { 0.0 } else { (rand(1) - 0.5) * 2.0 * g.uneven };
     // Those that come down further back begin further back along the parting.
     let along = smooth(40.0, 140.0, az.abs());
@@ -579,7 +625,8 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         Vec3::new(x, (1.0 - x * x - z * z).max(0.05).sqrt(), z)
     };
     let a = from_part.lerp(way(CROWN.0, CROWN.1), g.crown).normalize();
-    let low = g.low.map_or(-2.0, |l| l + odd * 30.0 - s.fringe * FRINGE * smooth(72.0, 40.0, az.abs()));
+    let low = if g.lies { Some(grows(s, az) + 1.0 + 16.0 * rand(14).powf(1.5)) } else { g.low };
+    let low = low.map_or(-2.0, |l| l + odd * 30.0 - s.fringe * FRINGE * smooth(72.0, 40.0, az.abs()));
     let b = way(az, low);
     let skull = Skull::get();
     let on = |d: Vec3, off: f32| {
@@ -591,12 +638,14 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     };
     let beside = g.side * (g.face + (1.0 - g.face) * smooth(38.0, 85.0, az.abs()));
     let arc = a.angle_between(b).max(1e-3);
+    let begin = g.start + g.loose * 0.55 * rand(11).powf(1.4) * (1.0 - g.start);
+    let lift = 1.0 - g.loose * 0.6 * rand(12);
     let mut at: Vec<Vec3> = (0..=FINE).map(|i| {
-        let t = g.start + (1.0 - g.start) * i as f32 / FINE as f32;
+        let t = begin + (1.0 - begin) * i as f32 / FINE as f32;
         let d = ((a * ((1.0 - t) * arc).sin() + b * (t * arc).sin()) / arc.sin().max(1e-3)).normalize();
         let el = round(MIDDLE + d).1;
         // Flat where it leaves the scalp, over the cap from there on.
-        let own = beside + (g.top - beside) * smooth(10.0, 55.0, el);
+        let own = (beside + (g.top - beside) * smooth(10.0, 55.0, el)) * lift;
         // On the very top it lies on the cap, or one sees through under it from in front.
         let own = own * (1.0 - 0.8 * smooth(52.0, 74.0, el));
         // A sheet's edges lie down on the cap.
@@ -658,6 +707,8 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
     if g.wave > 0.0 {
         // Long locks each have waves of their own.
         let own = g.drape > 0.0 && !g.joined;
+        // Strands beside each other wave together, nearly.
+        let rand = |n: u32| if g.loose > 0.0 { hash((k / 9) as u32 * 17 + n, 991) * 0.75 + rand(n) * 0.25 } else { rand(n) };
         let length = g.length * if own { 0.82 + 0.36 * rand(10) } else { 1.0 };
         let was = at.clone();
         for i in 1..=n {
@@ -736,7 +787,8 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
             let d = way(az, el);
             let mut p = MIDDLE + d;
             for _ in 0..4 {
-                p += d * (cap_off(s, az, el) - Skull::get().off(p));
+                // Single strands lie over it, not through it.
+                p += d * (cap_off(s, az, el) * (1.0 - 0.5 * s.real) - Skull::get().off(p));
             }
             m.verts.push(m.at.len());
             m.at.push(p);
@@ -803,7 +855,7 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                 } else if g.point > 0.0 { 1.0 - smooth(1.0 - g.point, 1.0, t).powf(1.3) * 0.96 } else { 1.0 };
                 let room = if g.tuft > 0.0 { 0.1 * (0.6 + 0.4 * smooth(0.0, 0.3, t)) } else { (sides[0][i].distance(sides[1][i]) * 0.5).clamp(0.03, 0.3) };
                 // Long locks are as broad where they hang, however close together.
-                let room = if g.drape > 0.0 { room + (0.2 - room) * smooth(MIDDLE.y + 0.5, MIDDLE.y - 0.8, p[i].y) } else { room };
+                let room = if g.drape > 0.0 { room + (if g.loose > 0.0 { 0.034 } else { 0.2 } - room) * smooth(MIDDLE.y + 0.5, MIDDLE.y - 0.8, p[i].y) } else { room };
                 let w = room * g.wide * own * point;
                 let h = w * g.thick * smooth(0.0, 0.2, t) * if g.tuft > 0.0 { 1.0 } else { 1.0 - 0.8 * smooth(52.0, 74.0, round(p[i]).1) };
                 for j in 0..a {
@@ -817,7 +869,7 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                         q -= (q - MIDDLE).normalize() * (Skull::get().off(q) - cap_off(s, az, el) + 0.015).max(0.0) * down * x * x;
                     }
                     m.at.push(q);
-                    m.uv.push(on_picture(count(s), k, t, j as f32 / (a - 1) as f32));
+                    m.uv.push(if s.real > 0.0 { on_picture(STRIPS, strip(k), t, j as f32 / (a - 1) as f32) } else { on_picture(count(s), k, t, j as f32 / (a - 1) as f32) });
                     // Those at its edges come down beside those in its middle.
                     let az = if g.tuft > 0.0 { down } else { down - x * span * 0.5 };
                     comes.push(if g.drape > 0.0 {
@@ -843,6 +895,36 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
     }
     comes.iter_mut().for_each(|az| *az = (*az + 180.0).rem_euclid(360.0) - 180.0);
     (m, comes)
+}
+
+/// How many strips of strands are drawn, which all of them share: the last two of a few hairs.
+const STRIPS: usize = 14;
+
+fn strip(k: usize) -> usize {
+    let r = hash(k as u32, 611);
+    if k % 8 == 5 { STRIPS - 1 - (r * 2.0) as usize % 2 } else { (r * (STRIPS - 2) as f32) as usize % (STRIPS - 2) }
+}
+
+/// The strands of a strip at a place on it: how light they are, and how much of it they cover.
+fn hairs(k: usize, t: f32, over: f32) -> (f32, f32) {
+    let few = k >= STRIPS - 2;
+    let many = if few { 6 } else { 24 };
+    let (mut light, mut cover, mut front) = (0.8, 0.0f32, -1.0);
+    for j in 0..many {
+        let at = |n: u32| hash((j * 31 + k * 977) as u32 + n * 131, 919);
+        let from = (j as f32 + 0.1 + 0.8 * at(1)) / many as f32;
+        // They draw together and part again on their way.
+        let x = 0.5 + (from - 0.5) * (0.92 - 0.3 * t * at(2)) + 0.035 * ((t * (2.0 + 3.0 * at(3)) + at(4) * 6.3).sin() - (at(4) * 6.3).sin());
+        let (begin, end) = (0.1 * at(5), 1.0 - 0.5 * at(6).powf(1.6));
+        let wide = (0.011 + 0.019 * at(7)) * smooth(end, end - 0.35, t).max(0.35);
+        let a = smooth(wide + 0.011, wide - 0.009, (over - x).abs()) * smooth(begin, begin + 0.05, t) * smooth(end, end - 0.04, t);
+        if a > 0.05 && at(8) * a > front {
+            front = at(8) * a;
+            light = 0.74 + 0.34 * at(9) + 0.1 * (t * 9.0 + at(10) * 6.0).sin() * at(11);
+        }
+        cover = cover.max(a);
+    }
+    (light, cover)
 }
 
 const N: usize = 1024;
@@ -994,7 +1076,7 @@ fn cap_strands(s: &Style) -> Arc<Vec<f32>> {
 pub(crate) fn picture(s: &Style) -> image::RgbaImage {
     let open = open(&made(s).0);
     let lightest = 255.0 / crate::wear::LIGHTEST;
-    let locks = count(s);
+    let locks = if s.real > 0.0 { STRIPS } else { count(s) };
     let (at, combed) = (cap_at(), cap_strands(s));
     let pixel = |i: usize| -> [u8; 4] {
         let (x, y) = ((i % N) as f32 + 0.5, (i / N) as f32 + 0.5);
@@ -1003,7 +1085,7 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let (az, i) = (at_cap(x, y).0, (i / N) * CAP as usize + i % N);
             let Some(p) = at[i] else { return [0, 0, 0, 0] };
             let hair = combed[i];
-            let mut l = 0.98 + s.stripes * (hair - 0.5) * 0.42 * (0.35 + 0.65 * smooth(0.6, 3.0, there(s, p)));
+            let mut l = 0.98 - 0.3 * s.real + s.stripes * (1.0 - 0.45 * s.real) * (hair - 0.5) * 0.42 * (0.35 + 0.65 * smooth(0.6, 3.0, there(s, p)));
             if let Some(part) = s.part {
                 let d = p - MIDDLE;
                 l *= 1.0 - 0.35 * (-((d.x - part) / 0.05).powi(2)).exp() * smooth(-0.4, 0.0, d.z);
@@ -1037,9 +1119,17 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let edge = if to - from < 200.0 { over.min(1.0 - over) / 0.12 + smooth(0.6, 0.2, t) } else { 1.0 };
             // Not hair by hair, which is noise where the picture is cut hard: a few larger points.
             let points = crate::hairdo::thread(v * 0.42 + 11.0) * 0.8 + hair * 0.2;
+            let points = points + (crate::hairdo::thread(v * 9.0 + 3.0) - points) * s.real;
+            l *= 1.0 - 0.22 * s.real;
             (l, smooth(0.0, 1.0, ends.min(edge) * 1.3 + (points - 0.5) * 1.3))
         } else {
             let (k, t, over) = lock_at(x, y, locks);
+            if s.real > 0.0 {
+                let (l, a) = hairs(k, t, over);
+                // Dark at the roots, which lie under the rest.
+                let l = (l * (0.6 + 0.42 * smooth(0.0, 0.45, t)) * lightest).clamp(0.0, 255.0) as u8;
+                return [l, l, l, (a * 255.0) as u8];
+            }
             let x = over * 2.0 - 1.0;
             let v = k as f32 * 37.3;
             let hair = crate::hairdo::thread(over * 7.0 + v) * 0.6 + crate::hairdo::thread(over * 17.0 + v + 5.0) * 0.4;
@@ -1060,7 +1150,7 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
 /// For each pixel of that picture, where it is across the strands (one is about 1 wide) and along
 /// them: they are drawn already, but turn grey one by one.
 pub(crate) fn strands(s: &Style) -> Vec<(f32, f32)> {
-    let locks = count(s);
+    let locks = if s.real > 0.0 { STRIPS } else { count(s) };
     let (from, to) = sheets(s);
     (0..N * N).map(|i| {
         let (x, y) = ((i % N) as f32 + 0.5, (i / N) as f32 + 0.5);

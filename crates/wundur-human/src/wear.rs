@@ -1194,6 +1194,11 @@ impl Piece {
         self.shown = self.indices.clone();
     }
 
+    /// Whether it is hair of single strands.
+    fn is_real(&self) -> bool {
+        self.barber.grown.as_ref().is_some_and(|g| g.real > 0.0)
+    }
+
     pub(crate) fn roughness(&self) -> f32 {
         match self.slot() {
             // In its picture.
@@ -1203,6 +1208,7 @@ impl Piece {
             crate::growths::HORNS => 0.42,
             crate::growths::TAIL => 0.7,
             // Solid locks show their shape better less glossy.
+            "hair" if self.is_real() => 0.78,
             "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
             _ => 0.94,
@@ -1497,6 +1503,11 @@ impl Piece {
             // Drawn with its picture.
             return None;
         }
+        if let Some(s) = self.barber.grown.as_ref().filter(|s| s.real > 0.0) {
+            let px = crate::grown::picture(s);
+            let height: Vec<f32> = px.pixels().map(|p| p[0] as f32 / 255.0 * (p[3] as f32 / 255.0)).collect();
+            return Some(normals(&height, px.width() as usize, 1.6));
+        }
         if self.item.is_made() {
             // Its shape is in the locks themselves.
             return Some(normals(&[0.0; 16], 4, 1.0));
@@ -1779,7 +1790,7 @@ impl Piece {
         for (i, v) in self.verts.iter().enumerate() {
             prim.positions[i] = at[*v];
         }
-        if self.slot() == "hair" && !self.item.is_made() {
+        if self.slot() == "hair" && (!self.item.is_made() || self.is_real()) {
             // Hair takes the light as the head's shape does, not as each flat lock: the sheen
             // runs over all of it, and the edges of the locks don't shine.
             let body = Body::get();
