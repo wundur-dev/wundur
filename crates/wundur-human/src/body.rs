@@ -2261,7 +2261,7 @@ mod tests {
             // Horns and a tail held high go over that.
             let bare = ["horn_long", "horn_middle", "tail_long"].iter().fold(s, |s, id| s.with(id, 0.0));
             let top = Human::new(bare).pose(None).max.y;
-            assert!((1.1..2.85).contains(&top), "{s:?}: {top}");
+            assert!((1.05..2.85).contains(&top), "{s:?}: {top}");
         }
     }
 

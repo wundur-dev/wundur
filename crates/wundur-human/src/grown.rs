@@ -1315,7 +1315,7 @@ mod tests {
                     (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
                 };
                 let was = look(&mut h);
-                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && s.id != "cut_swing") {
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones"].contains(&s.id)) {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
                         h.set(Settings::default().with(sl.id, at));
                         assert!(look(&mut h) != was, "{} at {at} on {id}", sl.id);
@@ -1323,6 +1323,14 @@ mod tests {
                 }
                 h.set(Settings::default());
                 assert!(look(&mut h) == was, "{id} and back");
+                // The tones are those of single strands.
+                let real = Settings::default().with("cut_real", 1.0);
+                h.set(real);
+                let was = look(&mut h);
+                h.set(real.with("cut_tones", 0.0));
+                assert!(look(&mut h) != was, "cut_tones on {id}");
+                h.set(real);
+                assert!(look(&mut h) == was, "{id} of strands and back");
             });
         });
     }
