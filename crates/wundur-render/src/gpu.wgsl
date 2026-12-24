@@ -287,10 +287,12 @@ fn hair(albedo: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32,
     let s1 = pow(sqrt(max(1.0 - pow(dot(t1, h), 2.0), 0.0)), 90.0);
     let s2 = pow(sqrt(max(1.0 - pow(dot(t2, h), 2.0), 0.0)), 22.0);
     let tint = sqrt(albedo);
-    c = c + li * light * nl * (albedo * around_it * 0.85 + (vec3<f32>(0.045) * s1 + tint * albedo * 1.5 * s2) * open);
+    c = c + li * light * nl * (albedo * around_it * 0.85 + (vec3<f32>(0.03) * s1 + tint * albedo * 1.5 * s2) * open);
     if (i == 0) { c = c + li * tint * albedo * through * 1.5; }
   }
-  return c + albedo * around(n) * F.sky.w * open * open;
+  // What goes from hair to hair comes out warmer, and there is always some, also under the rest.
+  let warm = pow(albedo, vec3<f32>(1.35));
+  return c + (albedo + warm * 0.9) * around(n) * F.sky.w + warm * F.light_col[0].rgb * 0.07;
 }
 
 fn uv_for(s: Slot, in: VOut) -> vec2<f32> {

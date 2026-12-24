@@ -100,14 +100,14 @@ impl Beard {
         let low = over(p.y - (jaw - 0.1 - 0.75 * self.neck)) * if p.y < jaw - 0.1 { 0.72 } else { 1.0 };
         // The chin, with the bare places either side under the lip.
         let bare = 1.0 - 0.4 * (-((x - 0.17) / 0.07).powi(2) - ((p.y - 6.45) / 0.05).powi(2)).exp();
-        let chin = smooth(0.52, 0.36, x) * smooth(6.6, 6.5, p.y) * smooth(0.3, 0.6, p.z) * bare;
+        let chin = smooth(0.52, 0.36, x) * smooth(6.6, 6.5, p.y) * smooth(0.3, 0.6, p.z) * bare * if self.real { smooth(40.0, 27.0, az) } else { 1.0 };
         // The sides under the cheek's line, up to the ears.
         const LINE: [(f32, f32); 6] = [(0.0, 6.5), (13.0, 6.53), (22.0, 6.6), (32.0, 6.7), (39.0, 6.9), (45.0, 7.42)];
         let i = LINE.iter().position(|l| l.0 > az).unwrap_or(LINE.len() - 1).max(1);
         let (a, b) = (LINE[i - 1], LINE[i]);
         let top = a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) + self.line * 0.22 * smooth(10.0, 24.0, az) * smooth(47.0, 36.0, az);
         // Up in front of the ear, and under it no further back than the jaw.
-        let back = 0.62 + 0.25 * smooth(6.4, 5.95, p.y);
+        let back = 0.62 + (if self.real { 0.5 } else { 0.25 }) * smooth(6.4, 5.95, p.y);
         let ear = smooth(back - 0.06, back + 0.05, p.z) * smooth(7.42, 7.3, p.y);
         let sides = over(top - p.y) * smooth(0.34, 0.5, x) * ear;
         (lip * self.moustache).max((chin * self.chin).max(sides * self.sides) * low) * lips

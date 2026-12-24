@@ -42,6 +42,8 @@ pub(crate) struct Cut {
     pub length: f32,
     pub uneven: f32,
     pub frizz: f32,
+    /// How far its hairs are of different colours.
+    pub tones: f32,
     /// How far up the sides and back are cut close.
     pub high: f32,
     /// The hairline's softness, in degrees.
@@ -75,7 +77,7 @@ pub(crate) struct Strips {
     /// For those, the three of the body's positions each is by, and how much of each.
     pub on: Vec<([usize; 3], Vec3)>,
     /// What the strips show ([`N`] a side): how light, how much covered, how near the front.
-    drawn: Vec<[f32; 3]>,
+    drawn: Vec<[f32; 4]>,
     /// The way hair lies on the cap's picture, [`WAYS`] places a side.
     ways: Vec<Vec2>,
 }
@@ -98,6 +100,17 @@ fn in_ear(p: &Vec3) -> bool {
 }
 
 impl Cut {
+    /// How much warmer (to 1) or cooler (to -1) than the rest a hair is: by itself, and as those
+    /// that grow by it are.
+    fn warm(&self, k: u32, by: f32) -> f32 {
+        self.tones * (1.3 * (hash(k, 90) - 0.5) + 0.7 * (crate::hairdo::thread(by * 0.14 + 9.0) - 0.5) * 2.0)
+    }
+
+    /// Some few hairs are a good deal lighter.
+    fn bleached(&self, k: u32) -> f32 {
+        if hash(k, 91) < 0.07 { 0.5 * self.tones } else { 0.0 }
+    }
+
     /// Where the whorl is: at the parting's end, or a little to one side of the middle.
     fn whorl(&self) -> Vec3 {
         let x = self.part.unwrap_or(0.14).clamp(-0.45, 0.45) * 0.55;
@@ -428,16 +441,19 @@ impl Cut {
         s.skin = s.made.at.len();
         let Some(beard) = self.beard else { return };
         let every = self.every > 0;
-        let all = if every { bristles(&beard, 9000.0, 700.0) } else if beard.stands() { bristles(&beard, 800.0, 0.0) } else { vec![] };
+        if !every && beard.stands() {
+            self.on_jaw(&beard, s);
+        }
+        let all = if every { bristles(&beard, 9000.0, 700.0) } else if beard.stands() { bristles(&beard, 560.0, 0.0) } else { vec![] };
         for b in &all {
             // Its edge is in the skin's picture.
-            if !every && b.thick < 0.5 * (0.35 + 0.65 * beard.much) {
+            if !every && b.thick < 0.62 * (0.35 + 0.65 * beard.much) {
                 continue;
             }
             let of = |s: u32| hash(b.k, 210 + s);
-            let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.45, 2) };
+            let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.35, 2) };
             let first = s.made.at.len() as u32;
-            let mut q = b.root - b.out * 0.004;
+            let mut q = b.root + b.out * if every { -0.004 } else { 0.25 * thick(b.thick, b.long, beard.much) };
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
             for i in 0..steps {
                 let t = i as f32 / (steps - 1) as f32;
@@ -445,17 +461,79 @@ impl Cut {
                 if i > 0 {
                     q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * if every { 1.0 } else { 0.3 }) * long / (steps - 1) as f32;
                 }
-                let w = if every { 0.0021 * (0.8 + 0.5 * of(10)) * (1.0 - 0.75 * t) } else { 0.034 * (0.75 + 0.5 * of(10)) * (0.55 + 0.45 * t) };
+                let w = if every { 0.0021 * (0.8 + 0.5 * of(10)) * (1.0 - 0.75 * t) } else { (if b.root.y > 6.6 && b.root.z > 1.1 { 0.017 } else { 0.028 }) * (0.75 + 0.5 * of(10)) * (0.6 + 0.4 * t) };
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
                     s.made.at.push(q + b.side * x * w);
                     s.on.push((b.on, b.shares));
                     s.made.uv.push(if every { Vec2::new(0.5 + x * 0.2, 0.35 + 0.65 * t) } else { at_cell(cell, x * 0.5 + 0.5, t) });
                     s.comes.push(0.0);
-                    s.open.push((0.55 + 0.45 * t) * (0.75 + 0.5 * of(11)) * beard.lighter());
+                    s.open.push(if every { 0.55 + 0.45 * t } else { 0.82 + 0.18 * t } * if every { 0.75 + 0.5 * of(11) } else { 0.9 + 0.2 * of(11) } * beard.lighter());
                 }
             }
             s.ladder(first, steps);
+        }
+    }
+
+    /// A beard's outside, as one piece over the skin it is on, with its hairs on its picture.
+    fn on_jaw(&self, beard: &crate::beard::Beard, s: &mut Strips) {
+        const DOWN: usize = 22;
+        const ROUND: usize = 32;
+        let body = crate::data::Body::get();
+        let part = &body.parts[0];
+        let normals = normals();
+        // The skin there, laid out flat as its picture is.
+        let tris: Vec<([usize; 3], [Vec2; 3])> = body.indices[part.start..part.start + part.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize))
+            .filter(|t| t.iter().all(|v| { let p = body.base[*v]; (5.2..7.7).contains(&p.y) && p.z > 0.05 && !face_only(p) && normals[*v].dot(Vec3::new(p.x, 0.0, p.z).normalize()) > -0.6 }))
+            // Nor the nose over the lip.
+            .filter(|t| !t.iter().all(|v| { let p = body.base[*v]; p.y > 6.84 && p.z > 1.1 && p.x.abs() < 0.4 && beard.hairs(p).0 < 0.02 }))
+            .map(|t| (t, t.map(|v| on_face(body.base[v])))).collect();
+        let grid: Vec<usize> = (0..=DOWN * (ROUND + 1) + ROUND).collect();
+        let found = over(&grid, |i| {
+            let at = Vec2::new((DENSE * WIDE) as f32 + (i / (ROUND + 1)) as f32 / DOWN as f32 * BEARD as f32, (i % (ROUND + 1)) as f32 / ROUND as f32 * TALL as f32);
+            tris.iter().filter_map(|(on, q)| {
+                let (e, f, g) = (q[1] - q[0], q[2] - q[0], at - q[0]);
+                let det = e.perp_dot(f);
+                let (u, v) = (g.perp_dot(f) / det, e.perp_dot(g) / det);
+                (det.abs() > 1e-6 && u >= -1e-3 && v >= -1e-3 && u + v <= 1.001).then(|| {
+                    let shares = Vec3::new(1.0 - u - v, u, v);
+                    let p: Vec3 = (0..3).map(|i| body.base[on[i]] * shares[i]).sum();
+                    (*on, shares, p, (0..3).map(|i| normals[on[i]] * shares[i]).sum::<Vec3>().normalize_or(Vec3::Z), at)
+                })
+            }).max_by(|a, b| a.2.x.hypot(a.2.z).total_cmp(&b.2.x.hypot(b.2.z))).or_else(|| {
+                // None just there: the nearest to it.
+                let (on, i, d) = tris.iter().flat_map(|(on, q)| (0..3).map(move |i| (*on, i, q[i].distance(at)))).min_by(|a, b| a.2.total_cmp(&b.2))?;
+                (d < 70.0 && body.base[on[i]].z > 1.1).then(|| (on, Vec3::AXES[i], body.base[on[i]], normals[on[i]], at))
+            })
+        });
+        let grows: Vec<f32> = found.iter().map(|f| f.map_or(0.0, |f| beard.hairs(f.2).0)).collect();
+        let own: Vec<f32> = found.iter().zip(&grows).map(|(f, g)| f.map_or(0.0, |f| thick(*g, beard.hairs(f.2).1, beard.much))).collect();
+        // Not down into the skin right beside where it is thick.
+        let high = |i: usize| {
+            let (r, c) = ((i / (ROUND + 1)) as i32, (i % (ROUND + 1)) as i32);
+            (-1..=1).flat_map(|y| (-1..=1).map(move |x| (r + y, c + x))).filter(|(r, c)| (0..=DOWN as i32).contains(r) && (0..=ROUND as i32).contains(c))
+                .map(|(r, c)| own[r as usize * (ROUND + 1) + c as usize] * 0.6).fold(own[i], f32::max).max(0.008)
+        };
+        let mut at = vec![None; found.len()];
+        for r in 0..DOWN {
+            for c in 0..ROUND {
+                let i = r * (ROUND + 1) + c;
+                let of = [i, i + 1, i + ROUND + 2, i + ROUND + 1];
+                if of.iter().any(|i| found[*i].is_none()) || of.iter().all(|i| grows[*i] < 0.04) {
+                    continue;
+                }
+                let [a, b, c, d] = of.map(|i| *at[i].get_or_insert_with(|| {
+                    let (on, shares, p, out, uv) = found[i].unwrap();
+                    s.made.verts.push(s.made.at.len());
+                    s.made.at.push(p + out * high(i));
+                    s.on.push((on, shares));
+                    s.made.uv.push(uv / N as f32);
+                    s.comes.push(0.0);
+                    s.open.push(0.95 * beard.lighter());
+                    s.made.at.len() as u32 - 1
+                }));
+                s.made.indices.extend([a, c, b, a, d, c]);
+            }
         }
     }
 
@@ -592,7 +670,7 @@ impl Cut {
                         near.sort_by(f32::total_cmp);
                     }
                 }
-                (near[2].sqrt() * 1.05 * self.wide).clamp(0.05, 0.3)
+                (near[2].sqrt() * 1.05 * self.wide * (1.0 + 0.3 * smooth(-0.6, -1.4, q.y - MIDDLE.y))).clamp(0.05, 0.36)
             }).collect();
             for _ in 0..3 {
                 let was = wide.clone();
@@ -639,17 +717,17 @@ impl Cut {
 
     /// All the pictures: hairs as they lie by some of the strips, those near the cap from above it,
     /// and tufts of a beard.
-    fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> (Vec<[f32; 3]>, Vec<Vec2>) {
+    fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> (Vec<[f32; 4]>, Vec<Vec2>) {
         let cells = over(&(0..CELLS).collect::<Vec<_>>(), |cell| {
             let mut on = Sheet::new(WIDE, TALL);
             if *cell >= TUFTS {
-                for j in 0..13u32 {
+                for j in 0..17u32 {
                     let of = |s: u32| hash(j + *cell as u32 * 100, 500 + s);
-                    let (x, end, lean) = (0.12 + 0.76 * (j as f32 + of(0)) / 13.0, 0.62 + 0.36 * of(1), (of(2) - 0.5) * 0.3);
+                    let (x, end, lean) = (0.12 + 0.76 * (j as f32 + of(0)) / 17.0, 0.62 + 0.36 * of(1), (of(2) - 0.5) * 0.3);
                     let bend = (of(3) - 0.5) * 0.24;
                     let begin = 0.4 * of(7).powf(1.3);
                     let line: Vec<Vec2> = (0..12).map(|i| { let t = begin + (1.0 - begin) * i as f32 / 11.0; Vec2::new((x + lean * t + bend * t * t).clamp(0.03, 0.97) * WIDE as f32, t * end * TALL as f32) }).collect();
-                    on.stroke(&line, 4.2 + 2.0 * of(4), 0.8 + 0.4 * of(5), of(6), 0.9);
+                    on.stroke(&line, 3.0 + 1.4 * of(4), 0.8 + 0.4 * of(5), of(6), 0.9, self.warm(j + *cell as u32 * 100, 0.0));
                 }
                 return on.done();
             }
@@ -688,12 +766,13 @@ impl Cut {
                     let x = 0.93 * x / (1.0 + x.abs().powi(6)).powf(1.0 / 6.0);
                     at.push(Vec2::new((x * 0.5 + 0.5) * WIDE as f32, (i as f32 + t) / (POINTS - 1) as f32 * TALL as f32));
                 }
-                on.stroke(&at, 0.8 + 0.5 * of(2), 0.7 + 0.45 * of(1), of(3), 0.7);
+                on.stroke(&at, 0.8 + 0.5 * of(2), 0.7 + 0.45 * of(1) + self.bleached(h.k), of(3), 0.7, self.warm(h.k, 0.0));
             }
             on.done()
         });
         let mut cap = Sheet::new(CAP, CAP);
         let mut ways = vec![Vec2::ZERO; WAYS * WAYS];
+        let mut face = ways.clone();
         for h in hairs {
             let of = |s: u32| hash(h.k, 300 + s);
             let (mut at, mut up) = (vec![], 0.0);
@@ -712,25 +791,37 @@ impl Cut {
                 let c = ((w[0] + w[1]) * 0.5 / CAP as f32 * WAYS as f32).clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
                 ways[c.y as usize * WAYS + c.x as usize] += (w[1] - w[0]).normalize_or_zero() * front * front;
             }
-            cap.stroke(&at, 0.62 + 0.4 * of(2), 0.72 + 0.4 * of(1), front, 0.6);
+            cap.stroke(&at, 0.55 + 0.4 * of(2), 0.72 + 0.4 * of(1) + self.bleached(h.k), front, 0.6, self.warm(h.k, round(h.at[0]).0));
         }
-        for _ in 0..3 {
-            let was = ways.clone();
-            for (i, w) in ways.iter_mut().enumerate() {
-                let (x, y) = (i % WAYS, i / WAYS);
-                let at = |x: usize, y: usize| was[y.min(WAYS - 1) * WAYS + x.min(WAYS - 1)];
-                *w = (at(x, y) * 2.0 + at(x + 1, y) + at(x.saturating_sub(1), y) + at(x, y + 1) + at(x, y.saturating_sub(1))) / 6.0;
+        even(&mut ways);
+        let cap = cap.done();
+        let mut beard = Sheet::new(BEARD, TALL);
+        if let Some(b) = self.beard.filter(|b| b.stands()) {
+            for h in bristles(&b, 5200.0, 0.0) {
+                let of = |s: u32| hash(h.k, 330 + s);
+                let long = h.long * 1.25;
+                let at: Vec<Vec2> = (0..6).map(|i| { let t = i as f32 / 5.0; on_face(h.root + (h.to * t + h.side * h.curl * 0.4 * t * t) * long) - Vec2::new((DENSE * WIDE) as f32, 0.0) }).collect();
+                for w in at.windows(2) {
+                    let c = (((w[0] + w[1]) * 0.5) / Vec2::new(BEARD as f32, TALL as f32) * WAYS as f32).clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
+                    face[c.y as usize * WAYS + c.x as usize] += (w[1] - w[0]).normalize_or_zero();
+                }
+                beard.stroke(&at, 0.6 + 0.35 * of(0), 0.62 + 0.55 * of(1) + self.bleached(h.k), of(2), 0.6, self.warm(h.k, h.root.x * 60.0) + 0.3 * self.tones);
             }
         }
-        let cap = cap.done();
+        even(&mut face);
+        ways.extend(face);
+        let beard = beard.done();
         let px = (0..N * N).map(|i| {
             let (x, y) = (i % N, i / N);
             if y >= TALL && x < CAP {
-                return if y - TALL < CAP { cap[(y - TALL) * CAP + x] } else { [0.75, 0.0, 0.0] };
+                return if y - TALL < CAP { cap[(y - TALL) * CAP + x] } else { [0.75, 0.0, 0.0, 0.0] };
             }
             let c = x / WIDE;
-            if c >= COLS { return [0.75, 0.0, 0.0] }
-            let cell = if y < TALL { c } else { COLS + c - COLS / 2 };
+            if c >= COLS { return [0.75, 0.0, 0.0, 0.0] }
+            if y < TALL && c >= DENSE {
+                return beard[y * BEARD + x - DENSE * WIDE];
+            }
+            let cell = if y < TALL { c } else { DENSE + c - COLS / 2 };
             cells[cell][y % TALL * WIDE + x % WIDE]
         }).collect();
         (px, ways)
@@ -775,20 +866,20 @@ fn fewest(p: &[Vec3], off: f32) -> Vec<usize> {
     kept
 }
 
-/// A picture hairs are drawn on: how light, how much covered, how near the front.
+/// A picture hairs are drawn on: how light, how much covered, how near the front, how warm.
 struct Sheet {
     w: usize,
     h: usize,
-    px: Vec<[f32; 3]>,
+    px: Vec<[f32; 4]>,
 }
 
 impl Sheet {
     fn new(w: usize, h: usize) -> Sheet {
-        Sheet { w, h, px: vec![[0.0; 3]; w * h] }
+        Sheet { w, h, px: vec![[0.0; 4]; w * h] }
     }
 
     /// One hair, `half` as thick to each side, thinner by `thin` at its end.
-    fn stroke(&mut self, at: &[Vec2], half: f32, light: f32, front: f32, thin: f32) {
+    fn stroke(&mut self, at: &[Vec2], half: f32, light: f32, front: f32, thin: f32, warm: f32) {
         let n = at.len();
         for (i, w) in at.windows(2).enumerate() {
             let d = w[1] - w[0];
@@ -812,6 +903,7 @@ impl Sheet {
                     let p = &mut self.px[y * self.w + x];
                     if front >= p[2] {
                         p[0] = if p[1] > 0.0 { p[0] + (l - p[0]) * a } else { l };
+                        p[3] += (warm - p[3]) * a;
                         p[2] += (front - p[2]) * a;
                     } else if a > p[1] {
                         p[0] = l;
@@ -823,7 +915,7 @@ impl Sheet {
     }
 
     /// With colour under what is seen through, so that no edge is dark.
-    fn done(mut self) -> Vec<[f32; 3]> {
+    fn done(mut self) -> Vec<[f32; 4]> {
         let (sum, n) = self.px.iter().filter(|p| p[1] > 0.5).fold((0.0f64, 0.0f64), |(s, n), p| (s + p[0] as f64, n + 1.0));
         let mean = if n > 0.0 { (sum / n) as f32 } else { 0.75 };
         self.px.iter_mut().filter(|p| p[1] < 0.5).for_each(|p| p[0] = mean + (p[0] - mean) * p[1] * 2.0);
@@ -848,6 +940,16 @@ struct Bristle {
     curl: f32,
     /// How many grow there, of all there could be.
     thick: f32,
+}
+
+/// Whether it is on an ear or the nose, where no beard grows.
+fn face_only(p: Vec3) -> bool {
+    p.y > 6.6 && p.z < 0.58 || p.y > 7.0 && p.x.abs() < 0.36 && p.z > 1.0
+}
+
+/// How far off the skin the outside of a beard is, where so many hairs of that length grow.
+fn thick(grows: f32, long: f32, much: f32) -> f32 {
+    long * 0.42 * smooth(0.1, 0.8, grows / (0.35 + 0.65 * much))
 }
 
 /// So many to a square decimetre where it is thickest, on the face and on the body.
@@ -875,11 +977,11 @@ fn bristles(beard: &crate::beard::Beard, face: f32, trunk: f32) -> Vec<Bristle> 
             }
             let root = p[0] + (p[1] - p[0]) * a + (p[2] - p[0]) * b;
             let (grows, long, to) = beard.hairs(root);
-            if of(2) > grows {
+            if of(2) > grows || face_only(root) {
                 return None;
             }
             let out = (normals[on[0]] * (1.0 - a - b) + normals[on[1]] * a + normals[on[2]] * b).normalize_or(Vec3::Y);
-            let to = (flat(to, out).normalize_or(Vec3::NEG_Y) + Vec3::new(of(3), of(4), of(5)) * 0.7 - 0.35).normalize_or(Vec3::NEG_Y);
+            let to = (flat(to, out).normalize_or(Vec3::NEG_Y) + Vec3::new(of(3), of(4), of(5)) * 0.5 - 0.25).normalize_or(Vec3::NEG_Y);
             let to = flat(to, out).normalize_or(Vec3::NEG_Y);
             Some(Bristle { k, on, shares: Vec3::new(1.0 - a - b, a, b), verts: tris[*i], root, out, to, side: to.cross(out).normalize_or(Vec3::X), long: long * (0.45 + 0.75 * of(6)) * (0.5 + 0.5 * grows), lift: (18.0 + 26.0 * of(7)).to_radians(), curl: (of(8) - 0.5) * 1.1, thick: grows })
         }).collect::<Vec<_>>()
@@ -1033,14 +1135,17 @@ fn corners(c: Vec3, f: Vec3, mut each: impl FnMut(usize, f32)) {
 }
 
 /// The picture: strips side by side along its top, each from its root down, of many strands; the
-/// cap from above on its left; and beside that two strips of few strands and four tufts of a beard.
+/// cap from above on its left; beside that two strips of few strands and four tufts of a beard; and
+/// over those the beard, laid out flat.
 pub(crate) const N: usize = 2048;
 const COLS: usize = 12;
 const WIDE: usize = N / COLS;
 const TALL: usize = N / 2;
 const CAP: usize = WIDE * COLS / 2;
-const DENSE: usize = COLS;
+const DENSE: usize = 8;
 const TUFTS: usize = DENSE + 2;
+/// How wide the beard's picture is, beside the strips.
+const BEARD: usize = (COLS - DENSE) * WIDE;
 const CELLS: usize = TUFTS + 4;
 /// How finely what is off the head is known, round it and up it.
 const ROUND: usize = 36;
@@ -1049,14 +1154,33 @@ const UP: usize = 20;
 const WAYS: usize = 102;
 
 fn at_cell(k: usize, over: f32, t: f32) -> Vec2 {
-    let (c, r) = if k < COLS { (k, 0) } else { (k - COLS / 2, 1) };
+    let (c, r) = if k < DENSE { (k, 0) } else { (k - DENSE + COLS / 2, 1) };
     Vec2::new((c * WIDE) as f32 + 1.0 + over * (WIDE as f32 - 2.0), (r * TALL) as f32 + 2.0 + t * (TALL as f32 - 4.0)) / N as f32
+}
+
+/// Ways next to each other evened out.
+fn even(ways: &mut [Vec2]) {
+    for _ in 0..3 {
+        let was = ways.to_vec();
+        for (i, w) in ways.iter_mut().enumerate() {
+            let (x, y) = (i % WAYS, i / WAYS);
+            let at = |x: usize, y: usize| was[y.min(WAYS - 1) * WAYS + x.min(WAYS - 1)];
+            *w = (at(x, y) * 2.0 + at(x + 1, y) + at(x.saturating_sub(1), y) + at(x, y + 1) + at(x, y.saturating_sub(1))) / 6.0;
+        }
+    }
+}
+
+/// A place on the lower face, laid out flat: round it down the picture, and down it and back
+/// under the chin across.
+fn on_face(p: Vec3) -> Vec2 {
+    let (round, down) = (p.x.atan2(p.z).to_degrees(), -p.y - 0.35 * p.z - 0.35 * (p.z - 1.55) * smooth(6.55, 6.1, p.y));
+    Vec2::new((DENSE * WIDE) as f32 + (down + 7.75) / 2.4 * BEARD as f32, (round / 148.0 + 0.5) * TALL as f32)
 }
 
 /// A place on the cap, as seen from straight above, flattened out.
 fn on_cap(az: f32, el: f32) -> Vec2 {
     let a = az.to_radians();
-    Vec2::new(CAP as f32 * 0.5, TALL as f32 + CAP as f32 * 0.5) + Vec2::new(a.sin(), a.cos()) * (90.0 - el) / 143.0 * (CAP as f32 * 0.5 - 2.0)
+    Vec2::new(CAP as f32 * 0.5, TALL as f32 + CAP as f32 * 0.5) + Vec2::new(a.sin(), a.cos()) * ((90.0 - el) / 151.0).max(0.0).powf(0.75) * (CAP as f32 * 0.5 - 2.0)
 }
 
 /// The skin's ways out at each of the body's positions.
@@ -1086,9 +1210,10 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
     }
     let px = cut.strips().drawn.iter().enumerate().flat_map(|(i, p)| {
         // The cap's roots are all over it.
-        let t = if i / N >= TALL && i % N < CAP { 0.16 } else { (i / N % TALL) as f32 / TALL as f32 };
-        let l = (p[0] * (0.78 + 0.22 * smooth(0.0, 0.3, t)) * 1.32 * lightest).clamp(0.0, 255.0) as u8;
-        [l, l, l, (p[1] * 255.0) as u8]
+        let t = if i / N >= TALL && i % N < CAP || i / N < TALL && i % N >= DENSE * WIDE { 0.16 } else { (i / N % TALL) as f32 / TALL as f32 };
+        let l = p[0] * (0.78 + 0.22 * smooth(0.0, 0.3, t)) * 1.32 * lightest;
+        let of = |k: f32| (l * (1.0 + k * p[3])).clamp(0.0, 255.0) as u8;
+        [of(0.09), of(-0.03), of(-0.24), (p[1] * 255.0) as u8]
     }).collect();
     image::RgbaImage::from_raw(N as u32, N as u32, px).unwrap()
 }
@@ -1102,16 +1227,18 @@ pub(crate) fn height(cut: &Cut) -> Vec<f32> {
 /// it, which nothing else uses; all of it is down the picture.
 pub(crate) fn lay_ways(cut: &Cut, px: &mut [u8]) {
     let s = cut.strips();
-    let at = |x: usize, y: usize| s.ways[y.min(WAYS - 1) * WAYS + x.min(WAYS - 1)];
-    for y in 0..CAP {
-        for x in 0..CAP {
-            let q = (Vec2::new(x as f32, y as f32) / CAP as f32 * WAYS as f32 - 0.5).max(Vec2::ZERO);
-            let (i, f) = (q.floor(), q.fract());
-            let (c, r) = (i.x as usize, i.y as usize);
-            let way = at(c, r).lerp(at(c + 1, r), f.x).lerp(at(c, r + 1).lerp(at(c + 1, r + 1), f.x), f.y);
-            if way != Vec2::ZERO {
-                let turn = way.y.atan2(way.x).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-                px[((y + TALL) * N + x) * 4 + 3] = (turn * 255.0).min(253.0) as u8;
+    for (ways, from, size) in [(&s.ways[..WAYS * WAYS], (0, TALL), (CAP, CAP)), (&s.ways[WAYS * WAYS..], (DENSE * WIDE, 0), (BEARD, TALL))] {
+        let at = |x: usize, y: usize| ways[y.min(WAYS - 1) * WAYS + x.min(WAYS - 1)];
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let q = (Vec2::new(x as f32 / size.0 as f32, y as f32 / size.1 as f32) * WAYS as f32 - 0.5).max(Vec2::ZERO);
+                let (i, f) = (q.floor(), q.fract());
+                let (c, r) = (i.x as usize, i.y as usize);
+                let way = at(c, r).lerp(at(c + 1, r), f.x).lerp(at(c, r + 1).lerp(at(c + 1, r + 1), f.x), f.y);
+                if way != Vec2::ZERO {
+                    let turn = way.y.atan2(way.x).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+                    px[((y + from.1) * N + x + from.0) * 4 + 3] = (turn * 255.0).min(253.0) as u8;
+                }
             }
         }
     }
@@ -1124,3 +1251,4 @@ pub(crate) fn strands() -> Vec<(f32, f32)> {
         (x as f32 / WIDE as f32 * 12.0 + (y / TALL) as f32 * 700.0, (y % TALL) as f32 / TALL as f32 * 3.0)
     }).collect()
 }
+

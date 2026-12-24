@@ -1837,7 +1837,7 @@ impl Piece {
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
-                let flat = if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { 0.85 } else { 0.65 };
+                let flat = if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { 1.0 } else { 0.65 };
                 *n = own * (1.0 - flat * outer) + out * outer;
             }
         }
