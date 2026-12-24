@@ -27,6 +27,8 @@ pub const TILE: u32 = 400;
 pub const LARGE: u32 = 1024;
 /// The picture viewer: as it is, up to a 4K screen's worth.
 pub const FULL: u32 = 4096;
+/// Every pixel of it, while it is zoomed in: as large as a texture can be.
+pub const EVERY: u32 = 16000;
 
 enum State {
     Loading,
