@@ -1534,8 +1534,10 @@ impl Piece {
             if s.groom.is_some_and(|c| c.every > 0) {
                 return Some(normals(&[0.0; 16], 4, 1.0));
             }
-            if s.groom.is_some() {
-                return Some(normals(&crate::groom::height(s.groom.as_ref().unwrap()), crate::groom::N, 1.2));
+            if let Some(cut) = &s.groom {
+                let mut t = normals(&crate::groom::height(cut), crate::groom::N, 1.2);
+                crate::groom::lay_ways(cut, &mut t.levels[0].2);
+                return Some(t);
             }
             let px = crate::grown::picture(s);
             let height: Vec<f32> = px.pixels().map(|p| p[0] as f32 / 255.0 * (p[3] as f32 / 255.0)).collect();
@@ -1835,7 +1837,8 @@ impl Piece {
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
-                *n = own * (1.0 - 0.65 * outer) + out * outer;
+                let flat = if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { 0.85 } else { 0.65 };
+                *n = own * (1.0 - flat * outer) + out * outer;
             }
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());

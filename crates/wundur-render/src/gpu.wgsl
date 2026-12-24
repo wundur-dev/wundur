@@ -410,6 +410,16 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
       let t = normalize(t0 - n * dot(t0, n));
       let b = normalize(b0 - n * dot(b0, n));
       along = b;
+      if (M.pbr.w > 1.5) {
+        // Which way hair lies on its picture, where that is not down it.
+        let size = vec2<f32>(textureDimensions(nrm_t, 0));
+        let way = textureLoad(nrm_t, vec2<i32>(clamp(fract(uv_for(M.slots[2], in)) * size, vec2<f32>(0.0), size - 1.0)), 0).a;
+        if (way < 0.998) {
+          let a = way * 6.2831853;
+          let to = t0 * cos(a) + b0 * sin(a);
+          along = normalize(to - n * dot(to, n));
+        }
+      }
       let amount = M.slots[2].info.z;
       let ts = vec3<f32>((nt.x * 2.0 - 1.0) * amount, (nt.y * 2.0 - 1.0) * amount, nt.z * 2.0 - 1.0);
       n = normalize(mat3x3<f32>(t, -b, n) * ts);

@@ -15,7 +15,7 @@ use crate::sheet::{self, N};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beard {
     color: [u8; 3],
-    much: f32,
+    pub(crate) much: f32,
     moustache: f32,
     chin: f32,
     sides: f32,
