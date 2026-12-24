@@ -563,8 +563,14 @@ impl Piece {
                 comes.iter_mut().for_each(|az| *az = -*az);
                 made.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
             }
-            let rig = style.is_long().then(|| crate::swing::Rig::new(&made.at, &comes));
-            let mut piece = Piece { item, places: on_skull(&made.at, if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
+            // What grows on the face isn't what hangs from the head.
+            let scalp = style.groom.map_or(made.at.len(), |c| c.strips().skin);
+            let rig = style.is_long().then(|| {
+                let mut rig = crate::swing::Rig::new(&made.at[..scalp], &comes[..scalp]);
+                rig.held.resize(made.at.len(), ([0; 4], wundur_render::glam::Vec4::ZERO));
+                rig
+            });
+            let mut piece = Piece { item, places: grown_places(&made.at, scalp, &style.groom.map_or(vec![], |c| c.strips().on.clone()), if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
             piece.greying(&to.grey);
             return piece;
         }
@@ -693,7 +699,7 @@ impl Piece {
             // How long it is it was grown.
             let at = crate::hairdo::sit(&self.first, to.hair.sits);
             let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
-            self.places = on_skull(&at, if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
+            self.places = grown_places(&at, self.on_scalp(), &self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(vec![], |c| c.strips().on.clone()), if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();
@@ -854,6 +860,19 @@ impl Piece {
         let (a, b) = (self.stands_off(&both), other.stands_off(&both));
         // Never each over the other.
         a > b || (a == b && self.slot() < other.slot())
+    }
+
+    /// How many of its places are on the scalp, for hair that is grown; the rest are on the skin.
+    fn on_scalp(&self) -> usize {
+        self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(self.places.len(), |c| c.strips().skin)
+    }
+
+    /// Hair on skin nobody sees isn't drawn (`hidden`: the body's positions).
+    pub(crate) fn shave(&self, hidden: &[bool], prim: &mut Prim) {
+        let scalp = self.on_scalp();
+        if self.item.is_grown() && scalp < self.places.len() {
+            prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| { let p = self.verts[t[0] as usize]; p < scalp || !self.places[p].on.iter().any(|v| hidden[*v]) }).flatten().copied().collect();
+        }
     }
 
     /// Whether it is hair that hangs in one sheet.
@@ -1157,7 +1176,11 @@ impl Piece {
     pub(crate) fn prim(&self, material: usize) -> Prim {
         let mut held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
         if self.item.is_grown() {
+            let scalp = self.on_scalp();
+            let skin = held.split_off(scalp.min(held.len()));
             held = self.barber.rig.as_ref().map_or_else(|| self.first.iter().map(|p| crate::grown::held(*p)).collect(), |r| r.held.clone());
+            held.truncate(scalp);
+            held.extend(skin);
         }
         // Less light gets to hair under other hair.
         let open = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map(|c| c.strips().open.iter().map(|o| wundur_render::glam::Vec4::new(*o, *o, *o, 1.0)).collect());
@@ -1511,7 +1534,7 @@ impl Piece {
                 return Some(normals(&[0.0; 16], 4, 1.0));
             }
             if s.groom.is_some() {
-                return Some(normals(&crate::groom::height(), crate::groom::N, 1.2));
+                return Some(normals(&crate::groom::height(s.groom.as_ref().unwrap()), crate::groom::N, 1.2));
             }
             let px = crate::grown::picture(s);
             let height: Vec<f32> = px.pixels().map(|p| p[0] as f32 / 255.0 * (p[3] as f32 / 255.0)).collect();
@@ -1830,6 +1853,14 @@ enum Low {
     No,
     Hangs,
     Long,
+}
+
+/// For hair that is grown: what is on the scalp, and from `scalp` on what is on the skin elsewhere.
+fn grown_places(at: &[Vec3], scalp: usize, on: &[([usize; 3], Vec3)], low: Low) -> Vec<Place> {
+    let mut all = on_skull(&at[..scalp], low);
+    let base = &Body::get().base;
+    all.extend(at[scalp..].iter().zip(on).map(|(m, (on, shares))| Place { on: *on, shares: *shares, off: *m - (0..3).map(|i| base[on[i]] * shares[i]).sum::<Vec3>() }));
+    all
 }
 
 /// The same for separate locks: each on the skull behind it the same way round, over the ears for

@@ -52,6 +52,8 @@ pub(crate) struct Cut {
     pub along: usize,
     /// Every hair drawn as itself, so many of them, instead of strips (0: strips).
     pub every: usize,
+    /// The beard and the hair on the body, which grow the same way.
+    pub beard: Option<crate::beard::Beard>,
 }
 
 /// One hair, from its root.
@@ -68,6 +70,12 @@ pub(crate) struct Strips {
     pub made: Made,
     pub comes: Vec<f32>,
     pub open: Vec<f32>,
+    /// From which of its places on it grows on the face and the body, not the scalp.
+    pub skin: usize,
+    /// For those, the three of the body's positions each is by, and how much of each.
+    pub on: Vec<([usize; 3], Vec3)>,
+    /// What the strips show ([`N`] a side): how light, how much covered, how near the front.
+    drawn: Vec<[f32; 3]>,
 }
 
 /// So many points a hair has as it falls.
@@ -235,6 +243,12 @@ impl Cut {
                 let way = if round(root).0.abs() < 88.0 + 20.0 * hash(k, 12) { 1.0 } else { -1.0 };
                 to += Vec3::Z * way * 0.8 * smooth(MIDDLE.y - 0.4, MIDDLE.y - 1.3, p.y) * smooth(1.5, 0.7, (p.z - MIDDLE.z).abs());
             }
+            if self.level.is_some() {
+                // Beside the face, not down it.
+                let (az, el) = round(p);
+                let way = if self.part.is_some() { if self.side(root) { 1.0 } else { -1.0 } } else { az.signum() };
+                to += Vec3::new(way, 0.0, -0.5) * 1.8 * smooth(64.0, 44.0, az.abs()) * smooth(48.0, 22.0, el);
+            }
             let turn = smooth(0.0, 0.55, gone) * 0.5 + 0.12;
             dir = (dir * (1.0 - turn) + to * turn).normalize_or(to);
             p += dir * part;
@@ -364,7 +378,7 @@ impl Cut {
 
     fn each(&self) -> Strips {
         let hairs = self.every(self.every);
-        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![] };
+        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, on: vec![], drawn: vec![] };
         let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
         for h in &hairs {
             let (p, n) = (&h.at, h.at.len());
@@ -393,22 +407,185 @@ impl Cut {
         s
     }
 
-    fn lay(&self) -> Strips {
-        if self.every > 0 {
-            return self.each();
+    /// The beard's and the body's hairs: short, stiff and curved, out of the skin they are on.
+    fn on_skin(&self, s: &mut Strips) {
+        s.skin = s.made.at.len();
+        let Some(beard) = self.beard else { return };
+        let body = crate::data::Body::get();
+        let part = &body.parts[0];
+        let normals = normals();
+        let mut k = 0u32;
+        for t in body.indices[part.start..part.start + part.len].as_chunks::<3>().0 {
+            let v = t.map(|i| body.verts[i as usize] as usize);
+            let p = v.map(|v| body.base[v]);
+            let area = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+            let most = p.iter().map(|p| beard.hairs(*p).0).fold(0.0, f32::max).max(beard.hairs((p[0] + p[1] + p[2]) / 3.0).0);
+            if most <= 0.0 {
+                continue;
+            }
+            let face = p[0].y > 5.3;
+            // So many to a square centimetre: fewer and thicker than there are, in tufts when they are strips.
+            let many = if self.every > 0 { if face { 9000.0 } else { 700.0 } } else if face { 4200.0 } else { 420.0 };
+            let n = area * many;
+            let n = n as usize + usize::from(hash(k, 201) < n.fract());
+            for _ in 0..n {
+                k += 1;
+                let of = |s: u32| hash(k, 210 + s);
+                let (mut a, mut b) = (of(0), of(1));
+                if a + b > 1.0 {
+                    (a, b) = (1.0 - a, 1.0 - b);
+                }
+                let root = p[0] + (p[1] - p[0]) * a + (p[2] - p[0]) * b;
+                let (grows, long, to) = beard.hairs(root);
+                if of(2) > grows {
+                    continue;
+                }
+                let o = (normals[v[0]] * (1.0 - a - b) + normals[v[1]] * a + normals[v[2]] * b).normalize_or(Vec3::Y);
+                let to = (flat(to, o).normalize_or(Vec3::NEG_Y) + Vec3::new(of(3), of(4), of(5)) * 0.7 - 0.35).normalize_or(Vec3::NEG_Y);
+                let to = flat(to, o).normalize_or(Vec3::NEG_Y);
+                let long = long * (0.45 + 0.75 * of(6)) * (0.5 + 0.5 * grows);
+                let lift = (18.0 + 26.0 * of(7)).to_radians();
+                let steps = if self.every > 0 { 4 } else { 2 };
+                let (first, side) = (s.made.at.len() as u32, to.cross(o).normalize_or(Vec3::X));
+                let mut q = root - o * 0.004;
+                let curl = (of(8) - 0.5) * 1.1;
+                for i in 0..steps {
+                    let t = i as f32 / (steps - 1) as f32;
+                    let up = if steps == 2 { lift * 0.7 } else { lift * (1.0 - 0.8 * t) };
+                    if i > 0 {
+                        q += (to * up.cos() + o * up.sin() + side * curl * t) * long / (steps - 1) as f32;
+                    }
+                    let w = if self.every > 0 { 0.0021 * (0.8 + 0.5 * of(10)) * (1.0 - 0.75 * t) } else { 0.0032 * (0.8 + 0.5 * of(10)) * (1.0 - 0.8 * t) };
+                    for x in [-1.0f32, 1.0] {
+                        s.made.verts.push(s.made.at.len());
+                        s.made.at.push(q + side * x * w);
+                        s.on.push((v, Vec3::new(1.0 - a - b, a, b)));
+                        // A tuft is the end of a strip.
+                        s.made.uv.push(if self.every > 0 { Vec2::new(0.5 + x * 0.2, 0.35 + 0.65 * t) } else { Vec2::new(1.0 - (4.0 - x) / N as f32, 0.5 + 0.4 * t) });
+                        s.comes.push(0.0);
+                        s.open.push((0.55 + 0.45 * t) * (0.75 + 0.5 * of(11)) * beard.lighter());
+                    }
+                }
+                for i in 0..steps as u32 - 1 {
+                    let [a, b, c, d] = [first + i * 2, first + i * 2 + 1, first + i * 2 + 3, first + i * 2 + 2];
+                    s.made.indices.extend([a, b, c, a, c, d]);
+                }
+            }
         }
+    }
+
+    fn lay(&self) -> Strips {
+        let mut s = if self.every > 0 { self.each() } else { self.laid() };
+        self.on_skin(&mut s);
+        s
+    }
+
+    /// Photograph all the hairs near some of the strips on them, as if each were laid flat.
+    fn drawn(&self, from: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)]) -> Vec<[f32; 3]> {
+        let hairs = self.every(36_000);
+        let cells = over(&from.iter().enumerate().collect::<Vec<_>>(), |(cell, (line, sides, half))| {
+            let mut px = vec![[0.0f32; 3]; WIDE * TALL];
+            let n = line.len();
+            // As many as leave gaps between them; some strips are of a few alone.
+            let near: Vec<&Hair> = hairs.iter().filter(|h| {
+                let d = h.at[0] - line[0];
+                d.length() < half[0] * 2.5 && (d.dot(sides[0]) / half[0]).powi(2) < 0.9 * hash(h.k, 310)
+            }).collect();
+            let want = if cell % 6 == 5 { 9.0 } else { 34.0 + 14.0 * hash(*cell as u32, 311) };
+            let keep = want / near.len().max(1) as f32;
+            for h in near.into_iter().filter(|h| hash(h.k, 312) < keep) {
+                let root = h.at[0];
+                // Laid beside each other from the root on, however they stand.
+                let away = flat(root - line[0], sides[0]);
+                let fine = evenly(&h.at, 40);
+                let of = |s: u32| hash(h.k, 300 + s);
+                let (light, thick) = (0.66 + 0.5 * of(1), 0.75 + 0.5 * of(2));
+                let ends = 1.0 - 0.42 * of(4).powf(1.5);
+                let mut last: Option<(f32, f32, f32)> = None;
+                let mut i = 0;
+                for (j, p) in fine.iter().map(|p| *p - away).enumerate() {
+                    if j as f32 / 39.0 > ends { break; }
+                    let p = &p;
+                    // The nearest place along the strip, never back up it.
+                    while i + 2 < n && (*p - line[i + 1]).dot(line[i + 2] - line[i]) > 0.0 {
+                        i += 1;
+                    }
+                    let d = line[i + 1] - line[i];
+                    let t = (*p - line[i]).dot(d) / d.length_squared();
+                    let c = line[i] + d * t;
+                    let side = sides[i].lerp(sides[i + 1], t.clamp(0.0, 1.0));
+                    let x = (*p - c).dot(side) / half[i];
+                    let deep = (*p - c).dot(d.cross(side).normalize_or_zero()).abs();
+                    let y = (i as f32 + t) / (n - 1) as f32;
+                    // It is on this strip from its root, or it isn't.
+                    if j == 0 && x.abs() > 0.92 || deep > 0.3 || x.abs() > 1.25 {
+                        break;
+                    }
+                    let now = ((x * 0.5 + 0.5) * WIDE as f32, y * TALL as f32, j as f32 / 39.0);
+                    if let Some(was) = last && now.1 > was.1 {
+                        let (a, b) = (was.1.max(0.0) as usize, (now.1.ceil().max(0.0) as usize).min(TALL));
+                        for row in a..b {
+                            let k = ((row as f32 + 0.5 - was.1) / (now.1 - was.1)).clamp(0.0, 1.0);
+                            let (at, t) = (was.0 + (now.0 - was.0) * k, was.2 + (now.2 - was.2) * k);
+                            let half = thick * (1.0 - 0.7 * smooth(ends - 0.35, ends, t));
+                            for col in (at - 3.0).floor() as i32..=(at + 3.0) as i32 {
+                                if col < 1 || col >= WIDE as i32 - 1 {
+                                    continue;
+                                }
+                                let d = col as f32 + 0.5 - at;
+                                let a = smooth(half + 0.8, half - 0.5, d.abs());
+                                let front = of(3);
+                                let l = light * (1.0 - 0.25 * (d / (half + 0.5)).powi(2)) * (0.7 + 0.3 * front);
+                                let p = &mut px[row * WIDE + col as usize];
+                                if a <= 0.0 {
+                                    continue;
+                                }
+                                if front >= p[2] {
+                                    p[0] = if p[1] > 0.0 { p[0] + (l - p[0]) * a } else { l };
+                                    p[2] += (front - p[2]) * a;
+                                } else if a > p[1] {
+                                    p[0] = l;
+                                }
+                                p[1] = p[1].max(a);
+                            }
+                        }
+                    }
+                    last = Some(now);
+                }
+            }
+            for row in px.chunks_mut(WIDE) {
+                let (sum, n) = row.iter().filter(|p| p[1] > 0.3).fold((0.0, 0.0), |(s, n), p| (s + p[0], n + 1.0));
+                let mean = if n > 0.0 { sum / n } else { 0.75 };
+                row.iter_mut().filter(|p| p[1] < 0.3).for_each(|p| p[0] = mean + (p[0] - mean) * p[1] / 0.3);
+            }
+            px
+        });
+        (0..N * N).map(|i| {
+            let (x, y) = (i % N, i / N);
+            let (c, r) = (x / WIDE, y / TALL);
+            if c >= COLS || cells.is_empty() { return [0.78, 1.0, 0.5] }
+            cells[(r * COLS + c) % cells.len()][y % TALL * WIDE + x % WIDE]
+        }).collect()
+    }
+
+    fn laid(&self) -> Strips {
         let hairs = self.hairs(self.strips, 1);
-        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![] };
+        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, on: vec![], drawn: vec![] };
         let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
-        for h in &hairs {
+        // Some of them, all over the head, are photographed for all.
+        let shot: Vec<usize> = (0..CELLS.min(hairs.len())).map(|c| c * hairs.len() / CELLS.min(hairs.len())).collect();
+        let mut lines = vec![];
+        for (j, h) in hairs.iter().enumerate() {
             let long: f32 = h.at.windows(2).map(|w| w[0].distance(w[1])).sum();
             let n = ((self.along as f32 * (long / 2.6).sqrt()).round() as usize).clamp(4, self.along);
             let p = evenly(&h.at, n);
-            let lot = hash(h.k, 61);
-            let few = lot > 0.86;
-            let strip = if few { DENSE + (hash(h.k, 62) * (STRIPS - DENSE) as f32) as usize } else { (hash(h.k, 62) * DENSE as f32) as usize };
             let wide = self.wide * (0.7 + 0.6 * hash(h.k, 63)) * smooth(0.0, 0.5, long).max(0.45);
-            let roll = (hash(h.k, 64) - 0.5) * 0.9;
+            let roll = (hash(h.k, 64) - 0.5) * 0.6;
+            // The picture of one that grows near it.
+            let cell = (0..CELLS.min(shot.len())).map(|_| ()).enumerate().map(|(c, ())| (hairs[shot[c]].at[0].distance(h.at[0]) + 0.5 * hash(h.k, 400 + c as u32), c)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |x| x.1);
+            let turned = hash(h.k, 66) > 0.5;
+            let mut sides = vec![];
+            let mut halves = vec![];
             let first = s.made.at.len() as u32;
             let (low, _) = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0]));
             let mut side = Vec3::ZERO;
@@ -422,7 +599,9 @@ impl Cut {
                 side = if side == Vec3::ZERO { to } else { (side * 0.4 + to * 0.6).normalize_or(to) };
                 // Narrow at the root, where many are side by side.
                 let w = wide * 0.5 * (0.6 + 0.4 * smooth(0.0, 0.25, t));
-                let lit = 1.0 / (1.0 + crowd.over(p[i], o) * 0.3);
+                sides.push(side);
+                halves.push(w);
+                let lit = 1.0 / (1.0 + crowd.over(p[i], o) * 0.14);
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
                     let mut q = p[i] + side * x * w;
@@ -432,7 +611,7 @@ impl Cut {
                         q += o * (0.012 - off);
                     }
                     s.made.at.push(q);
-                    s.made.uv.push(at_strip(strip, x * 0.5 + 0.5, t));
+                    s.made.uv.push(at_cell(cell, if turned { 0.5 - x * 0.5 } else { x * 0.5 + 0.5 }, t));
                     s.comes.push(low);
                     s.open.push(lit * (0.82 + 0.3 * hash(h.k, 65)));
                 }
@@ -441,7 +620,11 @@ impl Cut {
                 let [a, b, c, d] = [first + i * 2, first + i * 2 + 1, first + i * 2 + 3, first + i * 2 + 2];
                 s.made.indices.extend([a, b, c, a, c, d]);
             }
+            if shot.contains(&j) {
+                lines.push((p, sides, halves));
+            }
         }
+        s.drawn = self.drawn(&lines);
         s
     }
 }
@@ -545,84 +728,31 @@ fn corners(c: Vec3, f: Vec3, mut each: impl FnMut(usize, f32)) {
     }
 }
 
-/// The strips on the picture, side by side, each from its root down: those with many strands, and
-/// after them those of a few.
+/// The picture has the strips that were photographed on it, side by side, each from its root down.
 pub(crate) const N: usize = 2048;
-const STRIPS: usize = 16;
-const DENSE: usize = 12;
+const COLS: usize = 24;
+const CELLS: usize = COLS * 2;
+const WIDE: usize = N / COLS;
+const TALL: usize = N / 2;
 
-fn at_strip(k: usize, over: f32, t: f32) -> Vec2 {
-    Vec2::new((k as f32 + 0.03 + 0.94 * over) / STRIPS as f32, 0.004 + 0.992 * t)
+fn at_cell(k: usize, over: f32, t: f32) -> Vec2 {
+    let (c, r) = (k % COLS, k / COLS);
+    Vec2::new((c * WIDE) as f32 + 1.0 + over * (WIDE as f32 - 2.0), (r * TALL) as f32 + 2.0 + t * (TALL as f32 - 4.0)) / N as f32
 }
 
-/// Which strip a pixel is on, where across it, and how far down.
-fn on_strip(i: usize) -> (usize, f32, f32) {
-    let x = ((i % N) as f32 + 0.5) / N as f32 * STRIPS as f32;
-    (x as usize, (x.fract() - 0.03) / 0.94, ((i / N) as f32 + 0.5) / N as f32)
-}
-
-/// The strands of all strips: how light each pixel is, how much hair covers it, and how near the
-/// front that is.
-fn drawn() -> &'static [[f32; 3]] {
-    static DRAWN: OnceLock<Vec<[f32; 3]>> = OnceLock::new();
-    DRAWN.get_or_init(|| {
-        let wide = N / STRIPS;
-        let strips = over(&(0..STRIPS).collect::<Vec<_>>(), |k| {
-            let mut px = vec![[0.0f32; 3]; wide * N];
-            let few = *k >= DENSE;
-            let many = if few { 7 + (*k - DENSE) * 3 } else { 46 + (*k % 4) * 8 };
-            for j in 0..many {
-                let of = |n: u32| hash((j * 53 + *k * 1301) as u32 + n * 7919, 71);
-                // Hairs come together in a few points towards the end.
-                let from = 0.1 + 0.8 * ((j as f32 + of(1)) / many as f32);
-                let points = if few { 2.0 } else { 3.0 + (*k % 3) as f32 };
-                let to = 0.14 + 0.72 * ((from * points).floor() + 0.5) / points;
-                let draw = 0.45 + 0.4 * of(2);
-                let (begin, end) = (if of(3) < 0.75 { 0.0 } else { 0.35 * of(4) }, 1.0 - 0.6 * of(5).powf(1.3));
-                let (depth, light) = (of(6), 0.7 + 0.42 * of(7) + 0.12 * (of(8) - 0.5));
-                let thick = 0.85 + 0.75 * of(9);
-                let (f1, f2, a1, a2) = (1.0 + 2.0 * of(10), 3.0 + 4.0 * of(11), 0.03 * of(12), 0.012 * of(13));
-                for y in 0..N {
-                    let t = (y as f32 + 0.5) / N as f32;
-                    if t < begin || t > end {
-                        continue;
-                    }
-                    let x = from + (to - from) * draw * smooth(0.25, 1.05, t) + a1 * ((t * f1 * 6.3 + of(14) * 6.3).sin() - (of(14) * 6.3).sin()) + a2 * (t * f2 * 6.3 + of(15) * 6.3).sin();
-                    let at = x * wide as f32;
-                    let half = thick * (0.35 + 0.65 * smooth(end, end - 0.25, t)) * (0.6 + 0.4 * smooth(begin, begin + 0.06, t));
-                    let fade = smooth(end, end - 0.03, t) * if begin > 0.0 { smooth(begin, begin + 0.05, t) } else { 1.0 };
-                    for x in (at - 3.0).floor() as i32..=(at + 3.0).ceil() as i32 {
-                        if x < 1 || x >= wide as i32 - 1 {
-                            continue;
-                        }
-                        let d = x as f32 + 0.5 - at;
-                        let a = smooth(half + 0.75, half - 0.45, d.abs()) * fade;
-                        if a <= 0.0 {
-                            continue;
-                        }
-                        let p = &mut px[y * wide + x as usize];
-                        // Round: lighter in its middle than at its edges.
-                        let l = light * (1.0 - 0.28 * (d / (half + 0.5)).powi(2)) * (0.72 + 0.28 * depth);
-                        if depth >= p[2] {
-                            p[0] = if p[1] > 0.0 { p[0] + (l - p[0]) * a } else { l };
-                            p[2] += (depth - p[2]) * a;
-                        } else if a > p[1] {
-                            p[0] = l;
-                        }
-                        p[1] = p[1].max(a);
-                    }
-                }
-            }
-            // Colour under what is seen through, so that no edge is dark.
-            for y in 0..N {
-                let row = &mut px[y * wide..(y + 1) * wide];
-                let (sum, n) = row.iter().filter(|p| p[1] > 0.3).fold((0.0, 0.0), |(s, n), p| (s + p[0], n + 1.0));
-                let mean = if n > 0.0 { sum / n } else { 0.8 };
-                row.iter_mut().filter(|p| p[1] < 0.3).for_each(|p| p[0] = mean + (p[0] - mean) * p[1] / 0.3);
-            }
-            px
-        });
-        (0..N * N).map(|i| strips[i % N / wide][i / N * wide + i % N % wide]).collect()
+/// The skin's ways out at each of the body's positions.
+fn normals() -> &'static [Vec3] {
+    static OUT: OnceLock<Vec<Vec3>> = OnceLock::new();
+    OUT.get_or_init(|| {
+        let b = crate::data::Body::get();
+        let skin = &b.parts[0];
+        let mut n = vec![Vec3::ZERO; b.base.len()];
+        for t in b.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
+            let t = t.map(|i| b.verts[i as usize] as usize);
+            let x = (b.base[t[1]] - b.base[t[0]]).cross(b.base[t[2]] - b.base[t[0]]);
+            t.iter().for_each(|v| n[*v] += x);
+        }
+        n.into_iter().map(Vec3::normalize_or_zero).collect()
     })
 }
 
@@ -635,8 +765,8 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
             image::Rgba([l, l, l, 255])
         });
     }
-    let px = drawn().iter().enumerate().flat_map(|(i, p)| {
-        let t = (i / N) as f32 / N as f32;
+    let px = cut.strips().drawn.iter().enumerate().flat_map(|(i, p)| {
+        let t = (i / N % TALL) as f32 / TALL as f32;
         let l = (p[0] * (0.66 + 0.34 * smooth(0.0, 0.3, t)) * (1.0 + 0.08 * t) * lightest).clamp(0.0, 255.0) as u8;
         [l, l, l, (p[1] * 255.0) as u8]
     }).collect();
@@ -644,14 +774,14 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
 }
 
 /// How high the strands stand on it.
-pub(crate) fn height() -> Vec<f32> {
-    drawn().iter().map(|p| (0.3 + 0.7 * p[2]) * p[1]).collect()
+pub(crate) fn height(cut: &Cut) -> Vec<f32> {
+    cut.strips().drawn.iter().map(|p| (0.3 + 0.7 * p[2]) * p[1]).collect()
 }
 
 /// Across the strands and along them.
 pub(crate) fn strands() -> Vec<(f32, f32)> {
     (0..N * N).map(|i| {
-        let (k, over, t) = on_strip(i);
-        (over * 12.0 + k as f32 * 37.3, t * 3.0)
+        let (x, y) = (i % N, i / N);
+        (x as f32 / WIDE as f32 * 12.0 + (y / TALL) as f32 * 700.0, (y % TALL) as f32 / TALL as f32 * 3.0)
     }).collect()
 }

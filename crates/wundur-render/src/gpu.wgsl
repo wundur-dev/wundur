@@ -233,7 +233,7 @@ fn lobe(ndh: f32, ndl: f32, ndv: f32, rough: f32) -> f32 {
 // round the edge of a shadow, and hardly sees what is small.
 fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
   let got = reached(p, flat, spin_at(at), 0.0035, 0.012);
-  let far = vec3<f32>(0.26, 0.11, 0.06);
+  let far = vec3<f32>(0.2, 0.1, 0.06);
   let ndv = max(dot(n, v), 1e-3);
   var c = vec3<f32>(0.0);
   for (var i = 0; i < 3; i = i + 1) {
@@ -395,7 +395,8 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
     n = geo;
   } else {
     n = normalize(in.nrm);
-    if (!front) {
+    // A strip of hair is lit as what it lies on, whichever side of it is seen.
+    if (!front && M.pbr.w < 1.5) {
       n = -n;
     }
   }

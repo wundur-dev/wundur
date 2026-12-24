@@ -641,6 +641,9 @@ impl Human {
         }
         let hidden = self.hidden.clone();
         self.show_skin(&hidden);
+        for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]) {
+            p.shave(&hidden, prim);
+        }
     }
 
     /// Which of the body's positions are at a corner of skin that is drawn.

@@ -52,7 +52,7 @@ fn at(p: Vec3, head: bool) -> ([f32; 3], f32, f32) {
     // The two pigments: blood and melanin.
     let blood = 0.9 * nose + 0.55 * cheek + 0.4 * chin + 0.85 * ear + 0.35 * lid + 0.12 * brow + (0.30 * n(19.0, 3) + 0.24 * n(7.0, 4) + 0.2 * n(2.6, 5)) * (1.0 - 0.7 * lips);
     let brown = 0.22 * brow + 0.25 * lid + (0.3 * n(31.0, 7) + 0.24 * n(9.0, 8) + 0.2 * n(2.0, 9)) * (1.0 - 0.7 * lips);
-    let mut left = [1.0 - 0.035 * blood - 0.09 * brown, 1.0 - 0.17 * blood - 0.12 * brown, 1.0 - 0.14 * blood - 0.15 * brown];
+    let mut left = [1.0 - 0.035 * blood - 0.09 * brown, 1.0 - 0.12 * blood - 0.12 * brown, 1.0 - 0.10 * blood - 0.15 * brown];
     let mut rough = 0.05 * n(12.0, 12) - 0.12 * nose - 0.07 * brow * spot([0.0, 7.8, 1.5], [0.4, 0.4, 0.5]) - 0.05 * chin;
     let mut high = 0.05 * n(3.2, 14) + 0.03 * n(1.4, 15);
     if head {
