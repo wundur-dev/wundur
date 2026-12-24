@@ -26,11 +26,17 @@ pub(crate) struct Shape {
     taper: f32,
     /// How much they are drawn as hairs and not one stroke.
     pub hairs: f32,
+    /// How much further they stand off the skin.
+    off: f32,
 }
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { lift: s.of("brow_lift"), apart: s.of("brow_apart"), thick: s.of("brow_thick"), long: s.of("brow_long"), inner: s.of("brow_inner"), outer: s.of("brow_outer"), arch: s.of("brow_arch"), soft: s.of("brow_soft"), taper: s.of("brow_taper"), hairs: s.of("brow_hairs") }
+        // A cartoon's go on top of how they are, whatever that is.
+        let toon = s.of("toon_brows");
+        // Lifted, but for those that hang.
+        let up = 0.6 * toon * (1.0 - s.of("lid_heavy").max(-s.of("brow_lift")).clamp(0.0, 1.0));
+        Shape { lift: s.of("brow_lift") + up, apart: s.of("brow_apart"), thick: s.of("brow_thick") + 0.7 * toon, long: s.of("brow_long"), inner: s.of("brow_inner") + 0.1 * toon, outer: s.of("brow_outer"), arch: s.of("brow_arch") + 0.4 * toon, soft: s.of("brow_soft"), taper: s.of("brow_taper"), hairs: s.of("brow_hairs"), off: 0.018 * toon }
     }
 }
 
@@ -100,7 +106,7 @@ pub(crate) fn lay(places: &[Vec3], shape: Shape) -> Vec<Vec3> {
             let (az, el) = line.lay(*from, &shape);
             // It never crosses the nose to the other.
             let (was, to) = (on_skin(from.0, from.1), on_skin(az.max(1.0), el));
-            let to = to + way(az, el) * ((*p - MIDDLE).length() - (was - MIDDLE).length());
+            let to = to + way(az, el) * ((*p - MIDDLE).length() - (was - MIDDLE).length() + shape.off);
             Vec3::new(to.x * p.x.signum(), to.y, to.z)
         })
         .collect()

@@ -187,6 +187,10 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   are drawn into the eyes' picture (`eyes.rs`): a dark ring round the iris, light low in it, the
   upper lid's shadow, which follows the lid as it is shaped, and a catchlight with a small second
   one across from it. In a game they show under any light, and move with the eye.
+- Tusks and fangs grow out of the mouth: the root is in the gum behind the lip, and `tusk_lip` pushes
+  the lip out and down round it (the upper one over a fang's). They leave the mouth outward and curve
+  up, thickest a third of the way, with `tusk_worn` tips; `tusk_uneven` makes the two differ.
+- `lid_uneven` and `mouth_crooked` (Face proportions) lower one upper lid or one corner of the mouth.
 - `crease_ink` draws creases in ink on what Wundur cuts: up from the edge of a collar, and off the
   edges of an open front. They begin in the line `ink` draws there.
 - `stylized` (Style, "Stylized shapes", 2026-12-23, `src/toon.rs`) gives any character the proportions
@@ -195,9 +199,30 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   Each has a `toon_` slider of its own on top, most of them both ways. It is worked out on the body
   as the other sliders made it, so who it is stays, and hair, clothes, bones, blinking and speaking
   follow. The skin round the eyes slides along the face, so cheeks and temples keep their form.
-  Stylized is what it is: people, exaggerated. Real cartoon shapes (eyes that take up a third of
-  the face, a face of a few simple forms, mitten hands) were tried by going further and look like a
-  swollen person; they need a head modelled for it.
+  By itself that is people, exaggerated.
+- Cartoons (Style, "Cartoon shapes" and the last of "Effects", 2026-12-23) go past that by leaving things
+  out. All are `toon_` sliders, nothing at 0, so any character can have some of them:
+  - Shape: `toon_face` (short below the eyes), `toon_corner` (a round face, or a square jaw), `toon_plain`
+    (a nose without wings and nostrils, plain lips), `toon_mouth`, `toon_round` (tall, open eyes),
+    `toon_iris` (small in the white, or larger still), `toon_build` (lanky or chunky), `toon_shoulders`,
+    `toon_taper` (limbs), `toon_posture` (a stoop becomes a hunch; nothing for one who stands straight),
+    `toon_proportions` (head, hands and feet larger still on shorter legs, to read from far off) and
+    `toon_likeness` (a caricature: what the face and build sliders say of someone, exaggerated, so
+    people stay different under one style).
+  - Drawing: `toon_flat` (one skin colour; hollow cheeks and tired eyes are then drawn on it),
+    `toon_light` (lit evenly: part of each colour shines by itself, in exported files too),
+    `toon_cloth` (no grain, no small folds), `toon_stubble` (one patch), `toon_lashes` (a thick line
+    on the upper lid, plain on a man), `toon_lid` (that plain line, on anyone), `toon_lines` (age in a
+    few bold lines, as many as age and `wrinkles` say), `toon_brows`, `toon_hair` (fewer and bigger locks, for hair that is grown).
+  - However narrow a jaw is, a cartoon's stays wide enough for its teeth; tusks and fangs lean out
+    over the lips; the outline leaves the eyes' sockets alone, where it showed as ticks.
+  - A style leaves what someone is: heavy lids aren't opened, brows that hang aren't lifted, small and
+    clouded eyes stay so, and mouths that turn down do.
+  - Big hair that hangs is one closed sheet with its locks modelled in it. Loose locks showed gaps.
+    Exports keep grown hair whole and take their triangles from the body and clothes.
+  - The styles are two: Animated film (soft, round, large eyes) and Saturday cartoon (flat colour,
+    bold lines, square, small irises). "Cartoon", which they replace, still names the first.
+  - Dots for eyes and mittens for hands would need another mesh.
 - `mannequin` (Body, "Build") makes a character with nothing on a shop's mannequin up to the neck
   instead of someone in plain underwear: neutral grey, one smooth form at the chest and the seat,
   and nothing to see. It is on from 0.5, and not in between. Dressed above and below (a man: below),
@@ -683,10 +708,12 @@ page: a type and a style chosen by picture, and the sliders that matter most.
   cheeks, a thin body with its head hanging forward. A quarter of it is someone ill. Torn and stained
   clothes (`ragged`, `holes`, `stain`) and wounds are put on by hand, as on anyone: they aren't sliders of
   the person, and a type leaves them.
-- A style (Realistic, Painted, Comic, Noir, Cartoon) sets every style slider, except shapes the type
+- A style (Realistic, Painted, Comic, Noir, Animated film, Saturday cartoon) sets every style slider, except shapes the type
   gave. The two sets of brows everyone starts with are swapped for each other: photographed ones
   hardly show on a drawn face. Looks saved beside the character are offered with them.
-- "Another one like it" is someone else of the same type and sex, drawn and dressed the same.
+- "Another one like it" is someone else of the same type and sex, drawn and dressed the same. A type
+  whose people differ more than most names the sliders and how far they go (`varies`): the undead come
+  in many colours, fresher and longer dead. The same number always gives the same one.
 - "Save as a type" writes `<name>.type.json` beside the characters: every slider off average, but for
   what types leave. A face shaped by hand isn't in it.
 - What was changed in Advanced and isn't on the page is counted and listed at its end.

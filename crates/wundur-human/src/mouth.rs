@@ -182,10 +182,12 @@ pub(crate) fn parted(body: &Body, pos: &[Vec3]) -> bool {
     let [a, b, ..] = marks(body).map(|v| pos[v]);
     // Looked at from where the teeth are, a centimetre behind the lips.
     let mid = pos[493];
+    // The distances are a person's: a head much larger has them larger.
+    let large = (size(body, pos).x * 8.0).max(1.0);
     (-4..=4).any(|k| {
         let x = mid.x + (a.x - b.x) * 0.5 * 0.2 * k as f32;
-        let c = Vec3::new(x, mid.y, mid.z - 0.009 - 0.10 * (k as f32 / 4.0).powi(2) * (a.x - b.x));
-        [-0.003, 0.0, 0.003].iter().any(|y| crate::blink::gap(&tris, c + Vec3::Y * *y, x, 0.03).is_some())
+        let c = Vec3::new(x, mid.y, mid.z - 0.009 * large - 0.10 * (k as f32 / 4.0).powi(2) * (a.x - b.x));
+        [-0.003, 0.0, 0.003].iter().any(|y| crate::blink::gap(&tris, c + Vec3::Y * *y * large, x, 0.03 * large).is_some())
     })
 }
 
@@ -270,7 +272,7 @@ mod tests {
     use super::*;
     use crate::{Human, Settings};
 
-    fn faces() -> [Settings; 10] {
+    fn faces() -> [Settings; 14] {
         let d = Settings::default();
         [
             d,
@@ -283,6 +285,10 @@ mod tests {
             d.with("toon_eyes", -1.0).with("toon_jaw", -1.0).with("toon_nose", -1.0),
             d.with("masculine", 1.0),
             d.with("masculine", 1.0).with("african", 1.0).with("weight", 0.9).with("jaw_width", 1.0),
+            crate::kinds::tests::cartoon("film", d),
+            crate::kinds::tests::cartoon("film", d.with("masculine", 1.0).with("jaw_taper", 0.7).with("chin_point", 0.6)),
+            crate::kinds::tests::cartoon("saturday", d.with("african", 1.0)),
+            crate::kinds::tests::cartoon("saturday", d.with("masculine", 1.0).with("jaw_taper", 0.7)),
         ]
     }
 
@@ -297,7 +303,7 @@ mod tests {
         };
         let inside = tris(1 + h.slots().position(|s| s == SLOT).unwrap());
         let c = inside.iter().map(|t| t[0]).sum::<Vec3>() / inside.len() as f32;
-        let skin: Vec<_> = tris(0).into_iter().filter(|t| t[0].distance(c) < 0.1).collect();
+        let skin: Vec<_> = tris(0).into_iter().filter(|t| t[0].distance(c) < 0.1 * (size(Body::get(), &h.bare).x * 8.0).max(1.0)).collect();
         [(0.0f32, 0.0f32), (35.0, 0.0), (-35.0, 0.0), (0.0, 15.0), (0.0, -15.0)].iter().map(|(yaw, pitch)| {
             let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
             let way = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());

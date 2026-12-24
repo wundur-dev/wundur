@@ -23,6 +23,7 @@ pub struct Beard {
     line: f32,
     edge: f32,
     dots: f32,
+    flat: f32,
     chest: f32,
     limbs: f32,
 }
@@ -36,10 +37,10 @@ impl Beard {
             let c = c as f32;
             (if shade < 0.0 { c * (1.0 + 0.8 * shade) } else { c + (215.0 - c).max(0.0) * 0.6 * shade }) as u8
         });
-        let b = Beard { color, much: of("beard"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), chest: of("chest_hair"), limbs: of("limb_hair") };
+        let b = Beard { color, much: of("beard"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), flat: of("toon_stubble"), chest: of("chest_hair"), limbs: of("limb_hair") };
         let face = b.much > 0.0 && b.moustache.max(b.chin).max(b.sides) > 0.0;
         // What none of it has makes no difference.
-        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, ..b } })
+        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, flat: 0.0, ..b } })
     }
 
     /// How much beard grows at a place on the packed body, 0 to 1.
@@ -125,7 +126,14 @@ impl Beard {
                 if g <= 0.0 { return (0.0, 1.0) }
                 let wide = if at.x < N as f32 { 1.4 } else { 1.0 };
                 let (k, shade) = grown(p, g, self.much, wide);
-                if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) }
+                let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
+                if self.flat <= 0.0 { return (k, shade) }
+                // One shape with an edge, of one shade: the darker the more has grown. It ends in
+                // a line under the jaw.
+                let under = 6.0 + 0.8 * smooth(1.2, 0.25, p.z) - 0.22 * self.neck;
+                let g = g * smooth(under - 0.03, under + 0.03, p.y);
+                let patch = smooth(0.27, 0.35, g) * (0.12 + 0.55 * smooth(0.0, 0.75, self.much) + 0.27 * smooth(0.5, 1.0, self.much));
+                (k + (patch - k) * self.flat, shade + (1.0 - shade) * self.flat)
             };
             run(face(), &of).into_iter().for_each(|(i, k, shade)| lay(i as usize, k, shade));
         }

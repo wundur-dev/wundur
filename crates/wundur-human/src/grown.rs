@@ -39,6 +39,8 @@ pub(crate) struct Style {
     pub cap: (usize, usize),
     /// Its locks are whole to their ends, not hair by hair.
     pub solid: bool,
+    /// How sharp the edge of the dark under it is, 0 to 1.
+    pub crisp: f32,
     pub groups: Vec<Group>,
 }
 
@@ -95,17 +97,29 @@ pub(crate) struct Group {
     /// One sheet, not locks; its ends feathered over this share of it.
     pub joined: bool,
     pub feather: f32,
+    /// A sheet with so many broad locks in it, side by side, which stand out this far: closed
+    /// from every side, and each ends in a round point.
+    pub locks: usize,
+    pub ridge: f32,
+}
+
+impl Group {
+    /// Whether what comes down there (degrees) goes behind the shoulders. A sheet goes all one way.
+    fn goes_behind(&self, az: f32) -> bool {
+        let a = if self.joined && self.drape > 0.0 { (self.from + self.to) * 0.5 } else { az };
+        ((a + 180.0).rem_euclid(360.0) - 180.0).abs() > BEHIND
+    }
 }
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, groups: vec![] }
     }
 }
 
 impl Default for Group {
     fn default() -> Group {
-        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, drape: 0.0, joined: false, feather: 0.12 }
+        Group { n: 10, from: -60.0, to: 60.0, along: 8, over: 2, crown: 0.0, start: 0.0, low: None, level: 1.0, top: 0.18, side: 0.12, wide: 1.25, thick: 0.25, point: 0.3, uneven: 0.05, gather: 0.0, toward: 180.0, face: 1.0, vee: 0.0, hem: 0.0, tuck: 0.0, rest: 0.0, hug: 0.0, tuft: 0.0, spread: 90.0, raise: 0.1, flick: 0.0, wave: 0.0, length: 1.4, drape: 0.0, joined: false, feather: 0.12, locks: 0, ridge: 0.0 }
     }
 }
 
@@ -139,12 +153,14 @@ pub(crate) struct Asked {
     locks: f32,
     /// How light and dark the strands are, more or less than usual.
     strands: f32,
+    /// How far it is drawn as a few big shapes.
+    big: f32,
 }
 
 impl Asked {
     pub fn of(s: &crate::Settings) -> Asked {
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
-        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands") }
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair") }
     }
 }
 
@@ -167,6 +183,11 @@ fn between(by: f32, less: f32, usual: f32, more: f32) -> f32 {
 }
 
 impl Style {
+    /// Whether what hangs is one sheet with its locks in it.
+    pub fn is_sheet(&self) -> bool {
+        self.groups.iter().any(|g| g.locks > 0)
+    }
+
     /// Whether it hangs over the shoulders, and has bones of its own ([`crate::swing`]).
     pub fn is_long(&self) -> bool {
         self.groups.iter().any(|g| g.drape > 0.0)
@@ -264,6 +285,52 @@ impl Style {
             // It has none of its own: between the two sides, from the parting.
             s.groups.push(Group { joined: true, n: 11, from: -41.0, to: 41.0, along: 8, crown: 0.45, start: 0.1, low: Some(24.0), top: 0.07 * full, side: 0.06 * full, uneven: 0.03 + 0.07 * to.uneven, flick: 0.04 + 0.25 * to.ends, feather: 0.14, wave: 0.09 * to.wave, ..Group::default() });
         }
+        if to.big > 0.0 {
+            // Fewer and broader, fuller, with even ends and hardly a strand on them.
+            let k = to.big;
+            (s.top, s.sides, s.stripes) = (s.top * (1.0 + 0.45 * k), s.sides * (1.0 + 0.45 * k), s.stripes * (1.0 - 0.9 * k));
+            (s.taper, s.nape, s.fade) = (s.taper * (1.0 - 0.6 * k), s.nape * (1.0 - 0.6 * k), s.fade * (1.0 - 0.5 * k));
+            s.solid |= k > 0.5;
+            s.crisp = k;
+            let long = s.is_long();
+            if k > 0.5 && s.groups.iter().any(|g| g.joined && g.low.is_none()) {
+                // What hangs is one closed mass with its locks in it: loose ones show what is
+                // behind them.
+                s.groups.retain(|g| g.joined || g.low.is_some());
+                let more = between(to.locks, 0.6, 1.0, 1.6);
+                for g in s.groups.iter_mut().filter(|g| g.low.is_none()) {
+                    if long {
+                        // Before and behind the shoulders, one goes some way under the other.
+                        if g.goes_behind(g.from) { (g.from, g.to) = (g.from - 11.0, g.to + 11.0) } else if g.from < 180.0 { g.to += 11.0 } else { g.from -= 11.0 }
+                        g.along = g.along.max(20);
+                    }
+                    g.hug *= 0.6;
+                    g.locks = (((g.to - g.from) / 25.0 * more).round() as usize).max(2);
+                    g.n = g.locks * 4 + 1;
+                    g.ridge = 0.24 * k * full.min(1.2);
+                }
+            }
+            for g in &mut s.groups {
+                // What hangs has the ears to clear, which a large head has further out.
+                (g.top, g.side) = (g.top * (1.0 + 0.45 * k), g.side * (1.0 + if g.low.is_none() { if g.locks > 0 { 1.1 } else { 1.6 } } else { 0.45 } * k));
+                g.uneven *= 1.0 - 0.5 * k;
+                // Thicker locks, over a chest that may lean, lie further off it.
+                g.drape += if g.drape > 0.0 { (if g.locks > 0 { 0.06 } else { 0.38 }) * k } else { 0.0 };
+                g.hem *= 1.0 - 0.7 * k;
+                g.feather *= if g.locks > 0 { 0.0 } else { 1.0 - 0.75 * k };
+                if !g.joined {
+                    let few = 1.0 - 0.55 * k;
+                    g.n = ((g.n as f32 * few).round() as usize).max(3);
+                    g.thick *= 1.0 + 0.6 * k;
+                    if g.tuft > 0.0 {
+                        g.wide *= 1.0 + 1.1 * k;
+                        g.tuft *= 1.0 + 0.15 * k;
+                        g.spread *= 1.0 - 0.45 * k;
+                        g.raise *= 1.0 + 0.25 * k;
+                    }
+                }
+            }
+        }
         s
     }
 }
@@ -299,7 +366,7 @@ pub(crate) fn covered(s: &Style, p: Vec3) -> f32 {
     // Cut close it is stubble, less and less of it down to where hair grows at all.
     let (first, now) = (on(&LINE, az), grows(s, az));
     let stubble = if now > first + 0.5 { 0.62 * smooth(first - 1.0, now + 4.0, el) } else { 0.0 };
-    smooth(-0.15, 1.1, there(s, p)).max(stubble)
+    smooth(-0.15 + 0.95 * s.crisp, 1.1 - 0.05 * s.crisp, there(s, p)).max(stubble)
 }
 
 fn on_skull(az: f32, el: f32) -> Vec3 {
@@ -460,9 +527,9 @@ fn reaches(p: Vec2, behind: bool) -> f32 {
 /// Where long hair hangs from `from`, beside the head: down it, and before or behind the shoulder.
 fn draped(g: &Group, az: f32, from: Vec3, level: f32, beside: f32, odd: [f32; 3]) -> Vec<Vec3> {
     let (side, a) = (if az < 0.0 { -1.0 } else { 1.0 }, az.abs());
-    let behind = a > BEHIND;
+    let behind = g.goes_behind(az);
     // How far to the side it comes down on the body.
-    let to = if behind { 1.5 * ((180.0 - a) / (180.0 - BEHIND)).powf(0.9) } else { 0.75 + 0.6 * smooth(46.0, BEHIND, a) };
+    let to = if behind { 1.5 * ((180.0 - a) / (180.0 - BEHIND)).min(1.0).powf(0.9) - 0.12 * smooth(BEHIND, BEHIND - 11.0, a) } else { 0.75 + 0.6 * smooth(46.0, BEHIND, a) - 0.1 * smooth(BEHIND, BEHIND + 11.0, a) };
     let long = (from.y - level).max(0.1);
     let skull = Skull::get();
     (1..=(long / 0.05) as usize).map(|i| {
@@ -488,11 +555,21 @@ fn draped(g: &Group, az: f32, from: Vec3, level: f32, beside: f32, odd: [f32; 3]
     }).collect()
 }
 
+/// Which of a sheet's own locks comes down there, and where across it (-1 to 1).
+fn within(g: &Group, az: f32) -> Option<(usize, f32)> {
+    (g.locks > 0).then(|| {
+        let x = (az - g.from) / (g.to - g.from) * g.locks as f32;
+        let i = (x.max(0.0) as usize).min(g.locks - 1);
+        (i, ((x - i as f32) * 2.0 - 1.0).clamp(-1.0, 1.0))
+    })
+}
+
 /// A lock's middle line: from the parting or the crown over the head, then hanging.
 fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
+    let lock = within(g, az);
     let az = (az + 180.0).rem_euclid(360.0) - 180.0;
     let rand = |n: u32| hash(k as u32 * 17 + n, 991);
-    let odd = (rand(1) - 0.5) * 2.0 * g.uneven;
+    let odd = if g.locks > 0 { 0.0 } else { (rand(1) - 0.5) * 2.0 * g.uneven };
     // Those that come down further back begin further back along the parting.
     let along = smooth(40.0, 140.0, az.abs());
     let x = s.part.unwrap_or(0.0);
@@ -533,10 +610,12 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         on(d, off.max(0.012))
     }).collect();
     if g.low.is_none() {
-        let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()) + g.hem * ((az * 0.07 + 1.0).sin() * 0.5 + (az * 0.173 + 2.3).sin() * 0.35 + (az * 0.31).sin() * 0.25));
+        // Each lock ends in a round point, one lower than the next.
+        let ends = lock.map_or(0.0, |(i, x)| { let own = hash(i as u32 * 7 + 3, 377); (0.1 + 1.1 * g.uneven) * x * x + (1.0 - x * x) * own * (0.05 + 2.2 * g.uneven) });
+        let level = MIDDLE.y - g.level * (1.0 + odd + g.vee * smooth(100.0, 180.0, az.abs()) + g.hem * ((az * 0.07 + 1.0).sin() * 0.5 + (az * 0.173 + 2.3).sin() * 0.35 + (az * 0.31).sin() * 0.25) - ends);
         let mut p = at[FINE];
         if g.drape > 0.0 {
-            at.extend(draped(g, az, p, level, beside, [if g.joined { 0.5 } else { (k % 2) as f32 }, rand(8), rand(9)]));
+            at.extend(draped(g, az, p, level, beside, [if g.joined { 0.5 } else { (k % 2) as f32 }, if lock.is_some() { 0.5 } else { rand(8) }, if lock.is_some() { 0.5 } else { rand(9) }]));
             p.y = f32::MIN;
         }
         let first = p;
@@ -584,9 +663,19 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         for i in 1..=n {
             let along = (was[(i + 1).min(n)] - was[i - 1]).normalize_or(Vec3::NEG_Y);
             let o = out(was[i]);
-            let turn = ((MIDDLE.y - was[i].y) / length + 0.16 * (round(was[i]).0.to_radians() * 2.0).sin() + (rand(7) - 0.5) * if own { 0.45 } else { 0.12 }) * std::f32::consts::TAU;
+            let turn = ((MIDDLE.y - was[i].y) / length + 0.16 * (round(was[i]).0.to_radians() * 2.0).sin() + (rand(7) - 0.5) * if own { 0.45 } else if lock.is_some() { 0.0 } else { 0.12 }) * std::f32::consts::TAU;
             let much = g.wave * if g.low.is_some() { smooth(0.15, 0.6, i as f32 / n as f32) } else { smooth(0.6, -0.6, was[i].y - MIDDLE.y) };
             at[i] += along.cross(o).normalize_or_zero() * turn.sin() * much + o * ((turn + 1.3).sin() * 0.45 + 0.45) * much;
+        }
+    }
+    if let Some((_, x)) = lock {
+        // They stand out in their middles, and turn in at their ends.
+        let was = at.clone();
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            // Where two sheets lie over each other, the one behind is outside.
+            let under = if g.drape > 0.0 && !g.goes_behind(az) { 0.07 * smooth(BEHIND - 12.0, BEHIND, az.abs()) } else { 0.0 };
+            at[i] += out(was[i]) * (-under + g.ridge * (1.0 - x * x).max(0.0).powf(0.7) * smooth(0.0, 0.3, t) - 0.16 * smooth(0.88, 1.0, t));
         }
     }
     let mut far = vec![0.0];
@@ -597,6 +686,30 @@ fn line(s: &Style, g: &Group, az: f32, k: usize) -> Vec<Vec3> {
         let k = far.partition_point(|f| *f < x).clamp(1, n);
         at[k - 1].lerp(at[k], (x - far[k - 1]) / (far[k] - far[k - 1]).max(1e-6))
     }).collect()
+}
+
+/// `az` held to before the shoulder, or behind it.
+fn one_way(az: f32, behind: bool) -> f32 {
+    let az = (az + 180.0).rem_euclid(360.0) - 180.0;
+    (if behind { az.abs().max(BEHIND + 0.1) } else { az.abs().min(BEHIND - 0.1) }) * az.signum()
+}
+
+/// How far each place that hangs stands out of its sheet (tenths of a metre), for sheets with
+/// locks in them: what is laid on a body keeps its form there.
+pub(crate) fn stands(s: &Style, first: &[Vec3], comes: &[f32]) -> Option<Vec<f32>> {
+    if !s.is_sheet() {
+        return None;
+    }
+    let (cols, rows) = s.cap;
+    let mut all = vec![0.0; cols * (rows + 1)];
+    for g in &s.groups {
+        for i in 0..g.n {
+            let x = within(g, g.from + i as f32 * (g.to - g.from) / (g.n.max(2) - 1) as f32).map_or(0.0, |w| g.ridge * (1.0 - w.1 * w.1));
+            all.extend(std::iter::repeat_n(x, g.along));
+        }
+    }
+    debug_assert!(all.len() == first.len() && comes.len() == first.len());
+    Some(all)
 }
 
 fn count(s: &Style) -> usize {
@@ -652,7 +765,7 @@ pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
                 for (r, p) in line_at(i as f32, 1000 + i).into_iter().enumerate() {
                     m.verts.push(m.at.len());
                     m.at.push(p);
-                    comes.push(g.from + i as f32 * span);
+                    comes.push(if g.drape > 0.0 && g.locks > 0 { one_way(g.from + i as f32 * span, g.goes_behind(0.0)) } else { g.from + i as f32 * span });
                     let (from, to) = sheets(s);
                     m.uv.push(on_sheet((g.from + i as f32 * span - from) / (to - from), r as f32 / (n - 1) as f32));
                 }
@@ -913,6 +1026,12 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
             let mut l = 0.95 + s.stripes * ((hair - 0.5) * 0.2 + 0.3 * lights(over * (to - from) / 8.0 + 0.1 * (t * 4.0).sin(), t, 3));
             l *= 0.86 + 0.14 * smooth(0.0, 0.2, t);
             l *= 1.0 - 0.1 * smooth(0.75, 1.0, t);
+            if let Some((_, x)) = within(g, az) {
+                // Dark between one lock and the next, and whole to their ends.
+                l *= 1.0 - 0.42 * x.abs().powi(7) * smooth(0.02, 0.2, t);
+                let l = (l * light * lightest).clamp(0.0, 255.0) as u8;
+                return [l, l, l, 255];
+            }
             // Its ends and its two edges go strand by strand.
             let ends = if g.feather > 0.0 { (1.0 - t) / g.feather } else { 1.0 };
             let edge = if to - from < 200.0 { over.min(1.0 - over) / 0.12 + smooth(0.6, 0.2, t) } else { 1.0 };
@@ -1027,6 +1146,24 @@ mod tests {
                 assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < if id == "base_waves" { 7.5 } else { 3.2 }), "{id} {set:?}");
                 let inside = m.at.iter().filter(|p| p.y > MIDDLE.y && Skull::get().off(**p) < -0.03).count();
                 assert!(inside * 25 < m.at.len(), "{id} {set:?}: {inside} of {} in the head", m.at.len());
+            }
+        }
+    }
+
+    /// Drawn big, what hangs is one sheet all round with no gap where it parts at the shoulder,
+    /// and short enough to be kept whole in a file.
+    #[test]
+    fn big_hair_is_closed() {
+        for id in ["base_bob", "base_waves"] {
+            for (locks, long) in [(0.0, 0.0), (1.0, 1.0), (-1.0, -1.0)] {
+                let s = Settings::default().with("toon_hair", 1.0).with("cut_locks", locks).with("cut_length", long);
+                let style = Style::of(id, &Asked::of(&s));
+                assert!(style.groups.iter().all(|g| g.joined && g.locks >= 2), "{id}");
+                let tris = made(&style).0.indices.len() / 3;
+                assert!((900..4400).contains(&tris), "{id}: {tris}");
+                let mut to: Vec<&Group> = style.groups.iter().collect();
+                to.sort_by(|a, b| a.from.total_cmp(&b.from));
+                assert!(to.windows(2).all(|w| w[0].to > w[1].from + 5.0), "{id}: open at the side");
             }
         }
     }

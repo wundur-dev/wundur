@@ -48,6 +48,8 @@ pub struct Look {
     warmth: f32,
     /// Another colour than people have.
     tint: crate::tint::Tint,
+    /// How far it is one flat colour.
+    flat: f32,
     /// How defined the abs are.
     abs: f32,
     /// How dark the line along the lashes is.
@@ -73,7 +75,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
@@ -83,7 +85,7 @@ impl Look {
 
     /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        self.mannequin == other.mannequin && Layer::same_shape(&self.under, &other.under)
+        self.mannequin == other.mannequin && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
     }
 }
 
@@ -263,7 +265,7 @@ impl Skins {
                     for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         let i = part * run * n + i;
                         let more = if inside(&depth[i]) > 20 { 0.0 } else { 0.2 * k };
-                        let left = paint::shaded(form[i], k, true);
+                        let left = paint::shaded(form[i], k * (1.0 - 0.85 * look.flat), true);
                         let c: [f32; 3] = std::array::from_fn(|c| p[c] as f32 * left[c]);
                         let grey = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
                         (0..3).for_each(|j| p[j] = (grey + (c[j] - grey) * (1.0 + more)).clamp(0.0, 255.0) as u8);
@@ -271,6 +273,28 @@ impl Skins {
                 });
             }
         });
+    }
+
+    /// Draw the skin in to the one colour it has where nothing is on it. Freckles are laid on that
+    /// again, and what ails someone is still seen.
+    fn flatten(&self, look: &Look, px: &mut [u8]) {
+        let n = crate::sheet::N;
+        let depth = self.cover[0].2.as_chunks::<4>().0;
+        let (x, y) = (n * 38 / 100, n * 17 / 100);
+        let mut mean = [0f32; 3];
+        for i in (y - 24..y + 24).flat_map(|y| (x - 24..x + 24).map(move |x| (y * n + x) * 4)) {
+            (0..3).for_each(|c| mean[c] += px[i + c] as f32 / (48.0 * 48.0));
+        }
+        let details = self.details[0].2.as_chunks::<4>().0;
+        for ((p, d), at) in px.as_chunks_mut::<4>().0.iter_mut().zip(details).zip(depth) {
+            let k = look.flat * 0.95 * (1.0 - ((inside(at) as f32 - 10.0) / 16.0).clamp(0.0, 1.0));
+            if k <= 0.0 {
+                continue;
+            }
+            let tired = look.tired * d[2] as f32 / 255.0;
+            (0..3).for_each(|c| p[c] = (p[c] as f32 + (mean[c] * (1.0 - tired * [0.28, 0.38, 0.33][c]) - p[c] as f32) * k).clamp(0.0, 255.0) as u8);
+        }
+        spot(px, n as u32, &Look { moles: 0.0, ..*look }, depth);
     }
 
     /// Lay a mannequin's body over the skin: one colour that is nobody's skin, and nothing under it
@@ -375,6 +399,9 @@ impl Skins {
                 spot(&mut out, *w, look, depth.as_chunks::<4>().0);
                 out
         };
+        if look.flat > 0.0 {
+            self.flatten(look, &mut px);
+        }
         if look.painted > 0.0 {
             self.painted(look, &mut px, self.cover[0].0 as usize);
         }
@@ -445,7 +472,7 @@ impl Skins {
                 if let Some(abs) = abs {
                     skin += (1.0 - 0.6 * look.painted) * abs[i] * look.abs * ABS;
                 }
-                skin * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
+                skin * (1.0 - 0.92 * look.flat) * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
             .collect();
         let map = normals(&height, n, 1.0).levels.swap_remove(0).2;
@@ -465,7 +492,8 @@ impl Skins {
             let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
             let k = plain.map_or(0.0, |p| p[(y * 2 * n * 2 + x * 2) as usize]);
             let to = |a: u8, b: f32| (a as f32 + (b - a as f32) * k).round() as u8;
-            image::Rgba([to(self.touch.get_pixel(n + x, y)[0], 255.0), if cloth { rough } else { to(rough, 170.0) }, 0, 255])
+            let flat = |a: u8, b: f32| (a as f32 + (b - a as f32) * look.flat * 0.85).round() as u8;
+            image::Rgba([flat(to(self.touch.get_pixel(n + x, y)[0], 255.0), 255.0), if cloth { rough } else { flat(to(rough, 170.0), 215.0) }, 0, 255])
         });
         picture(crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]))
     }
