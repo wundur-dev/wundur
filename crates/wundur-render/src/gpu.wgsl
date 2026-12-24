@@ -233,7 +233,7 @@ fn lobe(ndh: f32, ndl: f32, ndv: f32, rough: f32) -> f32 {
 // round the edge of a shadow, and hardly sees what is small.
 fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
   let got = reached(p, flat, spin_at(at), 0.0035, 0.012);
-  let far = vec3<f32>(0.2, 0.1, 0.06);
+  let far = vec3<f32>(0.16, 0.09, 0.06);
   let ndv = max(dot(n, v), 1e-3);
   var c = vec3<f32>(0.0);
   for (var i = 0; i < 3; i = i + 1) {
@@ -245,7 +245,7 @@ fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f
     var open = 1.0;
     if (i == 0) {
       open = got.x;
-      lit = lit * vec3<f32>(mix(got.x, got.y, 0.6), mix(got.x, got.y, 0.25), got.x);
+      lit = lit * vec3<f32>(mix(got.x, got.y, 0.4), mix(got.x, got.y, 0.25), got.x);
       // Through what is thin: ears, the wings of the nose.
       let back = clamp(0.35 - dot(flat, ld), 0.0, 1.0);
       lit = lit + back * exp(-got.z * vec3<f32>(170.0, 620.0, 900.0)) * vec3<f32>(0.45, 0.2, 0.13);

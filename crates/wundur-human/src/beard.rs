@@ -63,6 +63,11 @@ impl Beard {
         (if g > 0.03 { g * 0.8 } else { 0.0 }, 0.13 + 0.07 * g, to)
     }
 
+    /// Whether it is long enough to stand off the skin, as tufts.
+    pub(crate) fn stands(&self) -> bool {
+        self.much > 0.35
+    }
+
     /// How light its hairs are to the head's.
     pub(crate) fn lighter(&self) -> f32 {
         1.0 + 0.8 * self.shade
@@ -154,7 +159,7 @@ impl Beard {
                 let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
                 if self.real {
                     // A soft shadow, and the hairs too short to stand.
-                    return (g * (0.1 + 0.4 * self.much) + 0.35 * k * (1.0 - 0.5 * self.much), 1.0);
+                    return (g * (0.07 + 0.42 * self.much) + 0.08 * k, 1.0);
                 }
                 if self.flat <= 0.0 { return (k, shade) }
                 // One shape with an edge, of one shade: the darker the more has grown. It ends in
@@ -165,6 +170,11 @@ impl Beard {
                 (k + (patch - k) * self.flat, shade + (1.0 - shade) * self.flat)
             };
             run(face(), &of).into_iter().for_each(|(i, k, shade)| lay(i as usize, k, shade));
+        }
+        if self.real {
+            for (i, k) in crate::groom::on_picture(self) {
+                lay(i as usize, k * 0.86 * if i as usize % (2 * N) < N { bare(i as usize) } else { 1.0 }, 0.8);
+            }
         }
         if self.chest.max(self.limbs) > 0.0 {
             let of = |at: Vec2, p: Vec3| {

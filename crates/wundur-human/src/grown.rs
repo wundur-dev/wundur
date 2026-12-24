@@ -388,12 +388,12 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, high: to.fade, edge: 6.0, strips: 900, wide: 0.17, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, high: to.fade, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
     let mut c = match id {
-        "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, top: 0.5 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 1500, wide: 0.15, along: 5, ..base },
-        "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 1300, wide: 0.17, along: 9, ..base },
-        "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: 0.17 + 0.15 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 620, wide: 0.26, along: 24, ..base },
-        _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full, body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 620, wide: 0.24, along: 16, ..base },
+        "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, top: 0.5 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 300, wide: 1.1, along: 5, ..base },
+        "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 250, wide: 1.1, along: 9, ..base },
+        "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: 0.17 + 0.15 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 170, wide: 1.0, along: 24, ..base },
+        _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full, body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 170, wide: 1.0, along: 16, ..base },
     };
     c.strips = (c.strips as f32 * strips) as usize;
     c

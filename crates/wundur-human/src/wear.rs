@@ -1318,6 +1318,7 @@ impl Piece {
                 "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL => Alpha::Opaque,
                 _ if self.is_torn() => Alpha::Mask(0.5),
                 _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
+                _ if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) => Alpha::Soft(0.5),
                 _ => Alpha::Soft(0.8),
             },
             double_sided: true,
