@@ -77,9 +77,49 @@ pub(crate) struct Strips {
     /// For those, the three of the body's positions each is by, and how much of each.
     pub on: Vec<([usize; 3], Vec3)>,
     /// What the strips show ([`N`] a side): how light, how much covered, how near the front.
-    drawn: Vec<[f32; 4]>,
-    /// The way hair lies on the cap's picture, [`WAYS`] places a side.
+    drawn: Option<[Arc<Drawn>; 2]>,
+}
+
+/// The head's hair as pictures (the whole picture, without the beard's part of it), or the
+/// beard's part: see [`Sheet`].
+struct Drawn {
+    px: Vec<[f32; 4]>,
+    /// The way hair lies on the cap or the beard, [`WAYS`] places a side.
     ways: Vec<Vec2>,
+}
+
+impl Strips {
+    fn new() -> Strips {
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, on: vec![], drawn: None }
+    }
+
+    /// Something of each place of the whole picture.
+    fn each_px<T: Send>(&self, f: impl Fn(usize, [f32; 4]) -> T + Sync) -> Vec<T> {
+        let [head, beard] = self.drawn.as_ref().expect("strips have a picture");
+        over(&(0..N).collect::<Vec<_>>(), |y| {
+            (0..N).map(|x| f(y * N + x, if *y < TALL && (DENSE * WIDE..COLS * WIDE).contains(&x) { beard.px[y * BEARD + x - DENSE * WIDE] } else { head.px[y * N + x] })).collect::<Vec<_>>()
+        }).into_iter().flatten().collect()
+    }
+}
+
+/// The last few of what is slow to make, by what it is made from.
+struct Kept<K, V>(Mutex<Vec<(K, Arc<V>)>>);
+
+impl<K: PartialEq, V> Kept<K, V> {
+    const fn new() -> Self {
+        Kept(Mutex::new(vec![]))
+    }
+
+    fn get(&self, by: K, make: impl FnOnce() -> V) -> Arc<V> {
+        if let Some(s) = self.0.lock().unwrap().iter().find(|x| x.0 == by) {
+            return s.1.clone();
+        }
+        let new = Arc::new(make());
+        let mut last = self.0.lock().unwrap();
+        last.truncate(2);
+        last.insert(0, (by, new.clone()));
+        new
+    }
 }
 
 /// So many points a hair has as it falls.
@@ -346,15 +386,8 @@ impl Cut {
 
     /// Strips of strands along what grew.
     pub fn strips(&self) -> Arc<Strips> {
-        static LAST: Mutex<Vec<(Cut, Arc<Strips>)>> = Mutex::new(vec![]);
-        if let Some(s) = LAST.lock().unwrap().iter().find(|x| x.0 == *self) {
-            return s.1.clone();
-        }
-        let new = Arc::new(self.lay());
-        let mut last = LAST.lock().unwrap();
-        last.truncate(3);
-        last.insert(0, (*self, new.clone()));
-        new
+        static LAST: Kept<Cut, Strips> = Kept::new();
+        LAST.get(*self, || self.lay())
     }
 
     /// The way hair grows on the side of the parting `root` is on.
@@ -409,7 +442,7 @@ impl Cut {
 
     fn each(&self) -> Strips {
         let hairs = self.between(&self.hairs(1600, 1), self.every);
-        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, on: vec![], drawn: vec![], ways: vec![] };
+        let mut s = Strips::new();
         let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
         for h in &hairs {
             let (p, n) = (&h.at, h.at.len());
@@ -467,7 +500,7 @@ impl Cut {
                 let w = if every { 0.0021 * (0.8 + 0.5 * of(10)) * (1.0 - 0.75 * t) } else { (if b.root.y > 6.6 && b.root.z > 1.1 { 0.017 } else { 0.028 }) * (0.75 + 0.5 * of(10)) * (0.6 + 0.4 * t) };
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
-                    s.made.at.push(q + b.side * x * w);
+                    s.made.at.push(hang(q + b.side * x * w, beard.long * (0.82 + 0.3 * of(13))));
                     s.on.push((b.on, b.shares));
                     s.made.uv.push(if every { Vec2::new(0.5 + x * 0.2, 0.35 + 0.65 * t) } else { at_cell(cell, x * 0.5 + 0.5, t) });
                     s.comes.push(0.0);
@@ -563,7 +596,7 @@ impl Cut {
                 let [a, b, c, d] = of.map(|i| *at[i].get_or_insert_with(|| {
                     let (on, shares, p, out, uv) = found[i].unwrap();
                     s.made.verts.push(s.made.at.len());
-                    s.made.at.push(p + out * high(i));
+                    s.made.at.push(hang(p + out * high(i), beard.long));
                     s.on.push((on, shares));
                     s.made.uv.push(uv / N as f32);
                     s.comes.push(0.0);
@@ -577,7 +610,15 @@ impl Cut {
     }
 
     fn lay(&self) -> Strips {
-        let mut s = if self.every > 0 { self.each() } else { self.laid() };
+        let mut s = if self.every > 0 { self.each() } else {
+            // The head's is the same whatever grows on the face.
+            static HEADS: Kept<Cut, Strips> = Kept::new();
+            let own = Cut { beard: None, ..*self };
+            let h = HEADS.get(own, || own.laid());
+            let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
+            let m = &h.made;
+            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, on: vec![], drawn: Some([head, self.drawn_beard()]) }
+        };
         self.on_skin(&mut s);
         s
     }
@@ -629,12 +670,18 @@ impl Cut {
     /// and over it a few broad ones, as unlike each other as there are, each as wide as the room
     /// it has.
     fn laid(&self) -> Strips {
-        let guides = self.hairs(1600, 1);
-        let hairs = self.between(&guides, 36_000);
-        let mut s = Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, on: vec![], drawn: vec![], ways: vec![] };
+        // Of whatever colours, they grow the same.
+        static HAIRS: Kept<Cut, (Vec<Hair>, Vec<Hair>)> = Kept::new();
+        let grown = HAIRS.get(Cut { tones: 0.0, ..*self }, || {
+            let guides = self.hairs(1600, 1);
+            let hairs = self.between(&guides, 36_000);
+            (guides, hairs)
+        });
+        let (guides, hairs) = &*grown;
+        let mut s = Strips::new();
         let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
         let lit = |p: Vec3| 1.0 / (1.0 + crowd.over(p, grown::out(p)) * 0.3);
-        let (deep, lows) = self.deep(&hairs);
+        let (deep, lows) = self.deep(hairs);
         let high = |az: f32, el: f32| {
             let (x, y) = ((az + 180.0).rem_euclid(360.0) / 360.0 * ROUND as f32 - 0.5, ((el + 60.0) / 150.0 * UP as f32 - 0.5).clamp(0.0, UP as f32 - 1.001));
             let (c, r) = (x.floor(), y as usize);
@@ -755,13 +802,14 @@ impl Cut {
             }
             s.ladder(first, kept.len());
         }
-        (s.drawn, s.ways) = self.drawn(&hairs, &shots, &high);
+        let head = Arc::new(self.drawn(hairs, &shots, &high));
+        s.drawn = Some([head.clone(), head]);
         s
     }
 
-    /// All the pictures: hairs as they lie by some of the strips, those near the cap from above it,
-    /// and tufts of a beard.
-    fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> (Vec<[f32; 4]>, Vec<Vec2>) {
+    /// The head's pictures: hairs as they lie by some of the strips, those near the cap from above
+    /// it, and tufts of a beard.
+    fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Drawn {
         let cells = over(&(0..CELLS).collect::<Vec<_>>(), |cell| {
             let mut on = Sheet::new(WIDE, TALL);
             if *cell >= TUFTS {
@@ -817,8 +865,7 @@ impl Cut {
         });
         let mut cap = Sheet::new(CAP, CAP);
         let mut ways = vec![Vec2::ZERO; WAYS * WAYS];
-        let mut face = ways.clone();
-        for h in hairs {
+        let lines = over(hairs, |h| {
             let of = |s: u32| hash(h.k, 300 + s);
             let (mut at, mut up) = (vec![], 0.0);
             for p in &evenly(&h.at, 24) {
@@ -832,23 +879,49 @@ impl Cut {
             }
             // What lies outside is in front of the rest.
             let front = (up / at.len().max(1) as f32 * 0.6 + 0.3 * of(3)).clamp(0.0, 1.0);
-            for w in at.windows(2).filter(|w| w[0].distance(w[1]) < 200.0) {
+            Line { at, half: 0.55 + 0.4 * of(2), light: 0.72 + 0.4 * of(1) + self.bleached(h.k), front, thin: 0.6, warm: self.warm(h.k, round(h.at[0]).0) }
+        });
+        for l in &lines {
+            for w in l.at.windows(2).filter(|w| w[0].distance(w[1]) < 200.0) {
                 let c = ((w[0] + w[1]) * 0.5 / CAP as f32 * WAYS as f32).clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
-                ways[c.y as usize * WAYS + c.x as usize] += (w[1] - w[0]).normalize_or_zero() * front * front;
+                ways[c.y as usize * WAYS + c.x as usize] += (w[1] - w[0]).normalize_or_zero() * l.front * l.front;
             }
-            cap.stroke(&at, 0.55 + 0.4 * of(2), 0.72 + 0.4 * of(1) + self.bleached(h.k), front, 0.6, self.warm(h.k, round(h.at[0]).0));
         }
+        cap.lines(&lines);
         even(&mut ways);
         let cap = cap.done();
+        let px = (0..N * N).map(|i| {
+            let (x, y) = (i % N, i / N);
+            if y >= TALL && x < CAP {
+                return if y - TALL < CAP { cap[(y - TALL) * CAP + x] } else { [0.75, 0.0, 0.0, 0.0] };
+            }
+            let c = x / WIDE;
+            if c >= COLS { return [0.75, 0.0, 0.0, 0.0] }
+            if y < TALL && c >= DENSE { return [0.75, 0.0, 0.0, 0.0] }
+            let cell = if y < TALL { c } else { DENSE + c - COLS / 2 };
+            cells[cell][y % TALL * WIDE + x % WIDE]
+        }).collect();
+        Drawn { px, ways }
+    }
+
+    /// The beard's picture: it and its tones are all that changes it, and not how long it hangs.
+    fn drawn_beard(&self) -> Arc<Drawn> {
+        static BEARDS: Kept<(Option<crate::beard::Beard>, f32), Drawn> = Kept::new();
+        let beard = self.beard.filter(|b| b.stands()).map(|b| b.on_face());
+        BEARDS.get((beard, self.tones), || self.draw_beard(beard))
+    }
+
+    fn draw_beard(&self, b: Option<crate::beard::Beard>) -> Drawn {
         let mut beard = Sheet::new(BEARD, TALL);
         beard.fine = true;
-        if let Some(b) = self.beard.filter(|b| b.stands()) {
+        let mut face = vec![Vec2::ZERO; WAYS * WAYS];
+        if let Some(b) = b {
             let all = bristles(&b, 5200.0, 0.0);
             // Dark under the rest where it is thick, so that no skin is seen through it.
-            for h in all.iter().filter(|h| h.thick > 0.5 * (0.35 + 0.65 * b.much) && h.root.y < 6.95) {
+            let mut lines: Vec<Line> = all.iter().filter(|h| h.thick > 0.5 * (0.35 + 0.65 * b.much) && h.root.y < 6.95).map(|h| {
                 let from = Vec2::new((DENSE * WIDE) as f32, 0.0);
-                beard.stroke(&[on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], 2.2, 0.62, 0.0, 0.5, 0.0);
-            }
+                Line { at: vec![on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], half: 2.2, light: 0.62, front: 0.0, thin: 0.5, warm: 0.0 }
+            }).collect();
             for h in all {
                 let of = |s: u32| hash(h.k, 330 + s);
                 let long = h.long * 1.25 * trim(h.root) * (0.6 + 0.4 * smooth(0.2, 0.7, h.thick / (0.35 + 0.65 * b.much)));
@@ -860,26 +933,12 @@ impl Cut {
                 let front = 0.05 + 0.95 * of(2);
                 // Single ones at its edge are fine and light.
                 let edge = smooth(0.75, 0.25, h.thick / (0.35 + 0.65 * b.much));
-                beard.stroke(&at, (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, 0.6, 0.6 * self.warm(h.k, h.root.x * 60.0));
+                lines.push(Line { at, half: (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), light: (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, thin: 0.6, warm: 0.6 * self.warm(h.k, h.root.x * 60.0) });
             }
+            beard.lines(&lines);
         }
         even(&mut face);
-        ways.extend(face);
-        let beard = beard.done();
-        let px = (0..N * N).map(|i| {
-            let (x, y) = (i % N, i / N);
-            if y >= TALL && x < CAP {
-                return if y - TALL < CAP { cap[(y - TALL) * CAP + x] } else { [0.75, 0.0, 0.0, 0.0] };
-            }
-            let c = x / WIDE;
-            if c >= COLS { return [0.75, 0.0, 0.0, 0.0] }
-            if y < TALL && c >= DENSE {
-                return beard[y * BEARD + x - DENSE * WIDE];
-            }
-            let cell = if y < TALL { c } else { DENSE + c - COLS / 2 };
-            cells[cell][y % TALL * WIDE + x % WIDE]
-        }).collect();
-        (px, ways)
+        Drawn { px: beard.done(), ways: face }
     }
 }
 
@@ -924,7 +983,6 @@ fn fewest(p: &[Vec3], off: f32) -> Vec<usize> {
 /// A picture hairs are drawn on: how light, how much covered, how near the front, how warm.
 struct Sheet {
     w: usize,
-    h: usize,
     /// Whether hairs begin as finely as they end.
     fine: bool,
     px: Vec<[f32; 4]>,
@@ -932,12 +990,57 @@ struct Sheet {
 
 impl Sheet {
     fn new(w: usize, h: usize) -> Sheet {
-        Sheet { w, h, fine: false, px: vec![[0.0; 4]; w * h] }
+        Sheet { w, fine: false, px: vec![[0.0; 4]; w * h] }
     }
 
-    /// One hair, `half` as thick to each side, thinner by `thin` at its end.
     fn stroke(&mut self, at: &[Vec2], half: f32, light: f32, front: f32, thin: f32, warm: f32) {
-        let n = at.len();
+        let l = Line { at: at.to_vec(), half, light, front, thin, warm };
+        l.draw(&mut self.px, 0, self.w, self.fine);
+    }
+
+    /// Many of them, in their order: each core draws all there is in some rows.
+    fn lines(&mut self, lines: &[Line]) {
+        let (w, fine) = (self.w, self.fine);
+        const ROWS: usize = 16;
+        // From which row to which each goes.
+        let span: Vec<(f32, f32)> = lines.iter().map(|l| l.at.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y - l.half - 2.0), b.max(p.y + l.half + 2.0)))).collect();
+        let bands = Mutex::new(self.px.chunks_mut(ROWS * w).enumerate());
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(8, |n| n.get()) {
+                s.spawn(|| loop {
+                    let Some((i, px)) = bands.lock().unwrap().next() else { break };
+                    let (from, to) = ((i * ROWS) as f32, ((i + 1) * ROWS) as f32);
+                    lines.iter().zip(&span).filter(|l| l.1.1 >= from && l.1.0 <= to).for_each(|l| l.0.draw(px, i * ROWS, w, fine));
+                });
+            }
+        });
+    }
+
+    /// With colour under what is seen through, so that no edge is dark.
+    fn done(mut self) -> Vec<[f32; 4]> {
+        let (sum, n) = self.px.iter().filter(|p| p[1] > 0.5).fold((0.0f64, 0.0f64), |(s, n), p| (s + p[0] as f64, n + 1.0));
+        let mean = if n > 0.0 { (sum / n) as f32 } else { 0.75 };
+        self.px.iter_mut().filter(|p| p[1] < 0.5).for_each(|p| p[0] = mean + (p[0] - mean) * p[1] * 2.0);
+        self.px
+    }
+}
+
+/// One hair as it is drawn: `half` as thick to each side, thinner by `thin` at its end.
+struct Line {
+    at: Vec<Vec2>,
+    half: f32,
+    light: f32,
+    front: f32,
+    thin: f32,
+    warm: f32,
+}
+
+impl Line {
+    /// On the rows of a picture from `top` on.
+    fn draw(&self, px: &mut [[f32; 4]], top: usize, wide: usize, fine: bool) {
+        let Line { at, half, light, front, thin, warm } = self;
+        let (half, light, front, thin, warm) = (*half, *light, *front, *thin, *warm);
+        let (n, end) = (at.len(), top + px.len() / wide);
         for (i, w) in at.windows(2).enumerate() {
             let d = w[1] - w[0];
             let long = d.length_squared().max(1e-6);
@@ -946,19 +1049,19 @@ impl Sheet {
                 continue;
             }
             let (lo, hi) = (w[0].min(w[1]) - half - 1.0, w[0].max(w[1]) + half + 1.0);
-            for y in lo.y.max(0.0) as usize..(hi.y.max(0.0) as usize + 1).min(self.h) {
-                for x in lo.x.max(1.0) as usize..(hi.x.max(0.0) as usize + 1).min(self.w - 1) {
+            for y in (lo.y.max(0.0) as usize).max(top)..(hi.y.max(0.0) as usize + 1).min(end) {
+                for x in lo.x.max(1.0) as usize..(hi.x.max(0.0) as usize + 1).min(wide - 1) {
                     let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                     let t = ((q - w[0]).dot(d) / long).clamp(0.0, 1.0);
                     let far = q.distance(w[0] + d * t);
                     let gone = (i as f32 + t) / (n - 1) as f32;
-                    let half = half * (1.0 - thin * smooth(0.55, 1.0, gone)) * if self.fine { 0.55 + 0.45 * smooth(0.0, 0.3, gone) } else { 1.0 };
-                    let a = smooth(half + 0.7, half - 0.5, far) * if self.fine { 0.62 + 0.38 * smooth(0.0, 0.25, gone) } else { 1.0 };
+                    let half = half * (1.0 - thin * smooth(0.55, 1.0, gone)) * if fine { 0.55 + 0.45 * smooth(0.0, 0.3, gone) } else { 1.0 };
+                    let a = smooth(half + 0.7, half - 0.5, far) * if fine { 0.62 + 0.38 * smooth(0.0, 0.25, gone) } else { 1.0 };
                     if a <= 0.0 {
                         continue;
                     }
                     let l = light * (1.0 - 0.25 * (far / (half + 0.5)).powi(2)) * (0.72 + 0.28 * front);
-                    let p = &mut self.px[y * self.w + x];
+                    let p = &mut px[(y - top) * wide + x];
                     if front >= p[2] {
                         p[0] = if p[1] > 0.0 { p[0] + (l - p[0]) * a } else { l };
                         p[3] += (warm - p[3]) * a;
@@ -970,14 +1073,6 @@ impl Sheet {
                 }
             }
         }
-    }
-
-    /// With colour under what is seen through, so that no edge is dark.
-    fn done(mut self) -> Vec<[f32; 4]> {
-        let (sum, n) = self.px.iter().filter(|p| p[1] > 0.5).fold((0.0f64, 0.0f64), |(s, n), p| (s + p[0] as f64, n + 1.0));
-        let mean = if n > 0.0 { (sum / n) as f32 } else { 0.75 };
-        self.px.iter_mut().filter(|p| p[1] < 0.5).for_each(|p| p[0] = mean + (p[0] - mean) * p[1] * 2.0);
-        self.px
     }
 }
 
@@ -998,6 +1093,14 @@ struct Bristle {
     curl: f32,
     /// How many grow there, of all there could be.
     thick: f32,
+}
+
+/// Where a place of a short beard is in one that long: drawn down from the chin, most in front,
+/// and narrower the lower it is.
+fn hang(p: Vec3, long: f32) -> Vec3 {
+    let low = ((6.3 - p.y) / 0.36).clamp(0.0, 1.6);
+    let down = long * low * smooth(0.45, 1.25, p.z) * smooth(1.0, 0.35, p.x.abs());
+    Vec3::new(p.x * (1.0 - 0.3 * down.min(1.0)), p.y - 1.5 * down, p.z + 0.1 * down)
 }
 
 /// How far a beard stands out there, of what it does elsewhere: less up the sides.
@@ -1057,12 +1160,18 @@ fn bristles(beard: &crate::beard::Beard, face: f32, trunk: f32) -> Vec<Bristle> 
 }
 
 /// The short ones as they lie on the skin's whole picture: how much of each pixel they cover.
-pub(crate) fn on_picture(beard: &crate::beard::Beard) -> Vec<(u32, f32)> {
+pub(crate) fn on_picture(beard: &crate::beard::Beard) -> Arc<Vec<(u32, f32)>> {
+    static LAST: Kept<crate::beard::Beard, Vec<(u32, f32)>> = Kept::new();
+    let beard = beard.uncolored();
+    LAST.get(beard, || draw_on_picture(&beard))
+}
+
+fn draw_on_picture(beard: &crate::beard::Beard) -> Vec<(u32, f32)> {
     use crate::sheet::N;
     let body = crate::data::Body::get();
     let uv = crate::sheet::uv();
-    let mut much = std::collections::HashMap::<u32, f32>::new();
-    for b in bristles(beard, 9000.0, 900.0) {
+    let drawn = over(&bristles(beard, 9000.0, 900.0), |b| {
+        let mut on = vec![];
         let p = b.on.map(|v| body.base[v]);
         let at = b.verts.map(|v| uv[v as usize] * Vec2::new(2.0 * N as f32, N as f32));
         let (e, f) = (p[1] - p[0], p[2] - p[0]);
@@ -1081,7 +1190,7 @@ pub(crate) fn on_picture(beard: &crate::beard::Beard) -> Vec<(u32, f32)> {
         let dark = (fine / half).powf(0.6);
         let line = [end(0.0), end(0.33), end(0.66), end(1.0)];
         if line[0].distance(line[3]) > 60.0 {
-            continue;
+            return on;
         }
         for (i, w) in line.windows(2).enumerate() {
             let d = w[1] - w[0];
@@ -1093,14 +1202,17 @@ pub(crate) fn on_picture(beard: &crate::beard::Beard) -> Vec<(u32, f32)> {
                     let t = ((q - w[0]).dot(d) / long).clamp(0.0, 1.0);
                     let a = smooth(half + 0.7, half - 0.4, q.distance(w[0] + d * t)) * dark * (1.0 - 0.5 * (i as f32 + t) / 3.0);
                     if a > 0.02 {
-                        let m = much.entry((y * 2 * N + x) as u32).or_default();
-                        *m = m.max(a);
+                        on.push(((y * 2 * N + x) as u32, a));
                     }
                 }
             }
         }
-    }
-    much.into_iter().collect()
+        on
+    });
+    // The most of any on each.
+    let mut much = vec![0.0f32; 2 * N * N];
+    drawn.iter().flatten().for_each(|(i, a)| much[*i as usize] = much[*i as usize].max(*a));
+    much.into_iter().enumerate().filter(|m| m.1 > 0.0).map(|(i, m)| (i as u32, m)).collect()
 }
 
 /// `n` places evenly along a line.
@@ -1276,28 +1388,29 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
             image::Rgba([l, l, l, 255])
         });
     }
-    let px = cut.strips().drawn.iter().enumerate().flat_map(|(i, p)| {
+    let px = cut.strips().each_px(|i, p| {
         // The cap's roots are all over it.
         let t = if i / N >= TALL && i % N < CAP || i / N < TALL && i % N >= DENSE * WIDE { 0.16 } else { (i / N % TALL) as f32 / TALL as f32 };
         let l = p[0] * (0.78 + 0.22 * smooth(0.0, 0.3, t)) * 1.32 * lightest;
         // Warm ones are red, cool ones ashen: never green.
         let of = |red: f32, ash: f32| (l * (1.0 + red * p[3].max(0.0) + ash * (-p[3]).max(0.0))).clamp(0.0, 255.0) as u8;
         [of(0.18, -0.08), of(-0.2, 0.02), of(-0.45, 0.3), (p[1] * 255.0) as u8]
-    }).collect();
+    }).into_flattened();
     image::RgbaImage::from_raw(N as u32, N as u32, px).unwrap()
 }
 
 /// How high the strands stand on it.
 pub(crate) fn height(cut: &Cut) -> Vec<f32> {
     // A beard is lit more as one shape.
-    cut.strips().drawn.iter().enumerate().map(|(i, p)| (0.3 + 0.7 * p[2]) * p[1] * if i / N < TALL && i % N >= DENSE * WIDE { 0.4 } else { 1.0 }).collect()
+    cut.strips().each_px(|i, p| (0.3 + 0.7 * p[2]) * p[1] * if i / N < TALL && i % N >= DENSE * WIDE { 0.4 } else { 1.0 })
 }
 
 /// The way they lie on its picture, over the relief `px`: a whole turn in what is seen through
 /// it, which nothing else uses; all of it is down the picture.
 pub(crate) fn lay_ways(cut: &Cut, px: &mut [u8]) {
     let s = cut.strips();
-    for (ways, from, size) in [(&s.ways[..WAYS * WAYS], (0, TALL), (CAP, CAP)), (&s.ways[WAYS * WAYS..], (DENSE * WIDE, 0), (BEARD, TALL))] {
+    let [head, beard] = s.drawn.as_ref().expect("strips have a picture");
+    for (ways, from, size) in [(&head.ways, (0, TALL), (CAP, CAP)), (&beard.ways, (DENSE * WIDE, 0), (BEARD, TALL))] {
         let at = |x: usize, y: usize| ways[y.min(WAYS - 1) * WAYS + x.min(WAYS - 1)];
         for y in 0..size.1 {
             for x in 0..size.0 {

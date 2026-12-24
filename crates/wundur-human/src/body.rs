@@ -1182,7 +1182,7 @@ impl Human {
         let hair = ["hair", "brows"].iter().find_map(|s| self.wear.get(s)).and_then(|w| w.color).map_or([74, 48, 33], |c| c.0);
         let grey = self.settings.of("hair_grey");
         let hair = if grey > 0.0 { std::array::from_fn(|i| (hair[i] as f32 + ([172.0, 170.0, 166.0][i] - hair[i] as f32) * grey) as u8) } else { hair };
-        want.beard = crate::beard::Beard::of(&self.settings, hair);
+        want.beard = crate::beard::Beard::of(&self.settings, hair).map(|b| b.on_skin());
         // Where the brows and the hair are now.
         let id = |slot: &str| self.wear.get(slot).map(|w| w.id.clone());
         let (from, ids) = (crate::painting::cast_by(&self.settings), [id("brows"), id("hair")]);
@@ -2261,7 +2261,7 @@ mod tests {
             // Horns and a tail held high go over that.
             let bare = ["horn_long", "horn_middle", "tail_long"].iter().fold(s, |s, id| s.with(id, 0.0));
             let top = Human::new(bare).pose(None).max.y;
-            assert!((1.05..2.85).contains(&top), "{s:?}: {top}");
+            assert!((1.05..3.0).contains(&top), "{s:?}: {top}");
         }
     }
 

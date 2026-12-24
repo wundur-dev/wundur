@@ -16,6 +16,8 @@ use crate::sheet::{self, N};
 pub struct Beard {
     color: [u8; 3],
     pub(crate) much: f32,
+    /// How far it hangs, from short to down on the chest.
+    pub(crate) long: f32,
     moustache: f32,
     chin: f32,
     sides: f32,
@@ -40,10 +42,10 @@ impl Beard {
             let c = c as f32;
             (if shade < 0.0 { c * (1.0 + 0.8 * shade) } else { c + (215.0 - c).max(0.0) * 0.6 * shade }) as u8
         });
-        let b = Beard { color, much: of("beard"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), flat: of("toon_stubble"), chest: of("chest_hair"), limbs: of("limb_hair"), real: of("cut_real") > 0.0 && of("toon_hair") == 0.0, shade };
+        let b = Beard { color, much: of("beard"), long: of("beard_length"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), flat: of("toon_stubble"), chest: of("chest_hair"), limbs: of("limb_hair"), real: of("cut_real") > 0.0 && of("toon_hair") == 0.0, shade };
         let face = b.much > 0.0 && b.moustache.max(b.chin).max(b.sides) > 0.0;
         // What none of it has makes no difference.
-        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, flat: 0.0, ..b } })
+        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, long: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, flat: 0.0, ..b } })
     }
 
     /// Where its hairs grow out at a place on the packed body: how many of all there could be, how
@@ -66,6 +68,21 @@ impl Beard {
     /// Whether it is long enough to stand off the skin, as tufts.
     pub(crate) fn stands(&self) -> bool {
         self.much > 0.35
+    }
+
+    /// Only what its hairs on the face are drawn by: not their colour, nor how far they hang.
+    pub(crate) fn on_face(self) -> Beard {
+        Beard { color: [0; 3], shade: 0.0, long: 0.0, chest: 0.0, limbs: 0.0, ..self }
+    }
+
+    /// Nor on the skin, the body's with them.
+    pub(crate) fn uncolored(self) -> Beard {
+        Beard { color: [0; 3], shade: 0.0, long: 0.0, ..self }
+    }
+
+    /// What is painted on the skin is the same however long it hangs.
+    pub(crate) fn on_skin(self) -> Beard {
+        Beard { long: 0.0, ..self }
     }
 
     /// How light its hairs are to the head's.
@@ -185,8 +202,9 @@ impl Beard {
             run(face(), &of).into_iter().for_each(|(i, k, shade)| lay(i as usize, k, shade));
         }
         if self.real {
-            for (i, k) in crate::groom::on_picture(self) {
-                lay(i as usize, k * 0.86 * if i as usize % (2 * N) < N { bare(i as usize) } else { 1.0 }, 0.8);
+            for (i, k) in crate::groom::on_picture(self).iter() {
+                let i = *i as usize;
+                lay(i, k * 0.86 * if i % (2 * N) < N { bare(i) } else { 1.0 }, 0.8);
             }
         }
         if self.chest.max(self.limbs) > 0.0 {

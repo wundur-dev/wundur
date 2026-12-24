@@ -172,6 +172,11 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
+    /// Only what grows on the head.
+    pub(crate) fn no_beard(self) -> Asked {
+        Asked { beard: None, ..self }
+    }
+
     pub fn of(s: &crate::Settings) -> Asked {
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
         Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 { 0.0 } else { s.of("cut_real") }, tones: s.of("cut_tones"), beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }

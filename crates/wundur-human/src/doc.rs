@@ -52,7 +52,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 304;
+const COUNT: usize = 305;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -244,6 +244,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     moves("Face proportions", "nose_hump", "Nose hump", &["nose/nose-hump-incr"], &["nose/nose-hump-decr"]),
     // A beard painted on the skin, from a shadow to short hair (`beard`).
     scale("Facial hair", "beard", "Shadow / stubble / short beard", 0.0, 1.0, 0.0),
+    // Only where its hairs are single strands (`cut_real`).
+    scale("Facial hair", "beard_length", "Short / long beard", 0.0, 1.0, 0.0),
     scale("Facial hair", "beard_moustache", "Moustache", 0.0, 1.0, 1.0),
     scale("Facial hair", "beard_chin", "Chin", 0.0, 1.0, 1.0),
     scale("Facial hair", "beard_sides", "Jaw and sideburns", 0.0, 1.0, 1.0),
