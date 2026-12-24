@@ -31,6 +31,7 @@ mod grown;
 mod growths;
 mod hairdo;
 pub mod handles;
+pub mod kinds;
 pub mod likeness;
 mod locks;
 mod paint;

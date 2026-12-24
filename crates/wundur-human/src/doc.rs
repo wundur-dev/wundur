@@ -1398,13 +1398,16 @@ pub struct CharacterDoc {
     /// Those later in it go over those before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tattoos: Vec<Tattoo>,
+    /// The type they were made from, if any.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::kinds::Typed>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], kind: None, other: Map::new() }
     }
 }
 

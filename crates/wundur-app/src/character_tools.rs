@@ -26,6 +26,8 @@ use wundur_render::pose::Scene;
 use wundur_render::view::{FrameSpec, Orbit};
 use wundur_render::{Look, Rig, View};
 
+use wundur_human::kinds::{self, KINDS, Recipe};
+use crate::character_cast::{looks, types};
 use crate::agent_session::{AgentSession, SessionEvent};
 use crate::character_view::{CharacterView, Part, is_character};
 use crate::hooks::Reply;
@@ -515,8 +517,46 @@ fn refinished(f: &mut Finish, usual: &Finish, slot: &str, name: &str, value: &Va
 }
 
 /// `from` with what a call asks for; nothing is changed if any of it can't be.
+/// Someone else like this one, of a type, in a style: what sliders are then set on top of.
+fn typed(mut doc: CharacterDoc, args: &Value, dir: &Path) -> Result<CharacterDoc, String> {
+    match args.get("another") {
+        None | Some(Value::Null | Value::Bool(false)) => {}
+        Some(v) => doc = doc.another(v.as_u64().unwrap_or(1)),
+    }
+    if let Some(given) = args.get("type") {
+        let name = given.as_str().or_else(|| given.get("name").and_then(Value::as_str));
+        let much = match given.get("much") {
+            None => None,
+            Some(v) => Some(number(v).filter(|x| (0.0..=1.0).contains(x)).ok_or("type's much is a number from 0 (none of it) to 1 (all of it).")?),
+        };
+        doc = match name {
+            _ if given.is_null() => doc.typed(&Recipe::of(&KINDS[0]), 1.0),
+            Some(name) => {
+                let own = types(dir).into_iter().map(|t| t.1);
+                let r = own.clone().find(|r| r.name.eq_ignore_ascii_case(name)).or_else(|| kinds::kind(name).map(Recipe::of));
+                doc.typed(&r.ok_or_else(|| format!("There is no type \"{name}\". There are: {}.", KINDS.iter().map(|k| k.name.to_string()).chain(own.map(|r| r.name)).collect::<Vec<_>>().join(", ")))?, much.unwrap_or(1.0))
+            }
+            None => match (much, &doc.kind) {
+                (Some(m), Some(_)) => doc.with_much(m),
+                (Some(_), None) => return Err("They are of no type to have more or less of: give type a name too.".into()),
+                _ => return Err("type is a name, { name, much } or null for none.".into()),
+            },
+        };
+    }
+    if let Some(name) = text(args, "style") {
+        let own = looks(dir);
+        doc = match (kinds::style(name), own.iter().find(|l| crate::character_cast::name(&l.0).eq_ignore_ascii_case(name))) {
+            (_, Some((_, look))) => doc.drawn(look),
+            (Some(s), _) => doc.styled(s),
+            _ => return Err(format!("There is no style \"{name}\". There are: {}.", kinds::STYLES.iter().map(|s| s.name.to_string()).chain(own.iter().map(|l| crate::character_cast::name(&l.0))).collect::<Vec<_>>().join(", "))),
+        };
+    }
+    Ok(doc)
+}
+
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], kind: None, ..from.clone() } } else { from.clone() };
+    doc = typed(doc, args, path.parent().unwrap_or(cwd))?;
     for (name, value) in object(args, "settings")? {
         let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
@@ -934,6 +974,10 @@ fn motion(cwd: &Path, args: &Value, job: Job) -> Result<String, String> {
 /// What differs, in words: `waist -0.20 → -0.35`.
 pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
     let mut out = vec![];
+    let of = |d: &CharacterDoc| d.kind.as_ref().map_or("none".to_string(), |k| format!("{} {}", k.name, value(k.much)));
+    if of(old) != of(new) {
+        out.push(format!("type {} → {}", of(old), of(new)));
+    }
     for s in &SLIDERS {
         let (a, b) = (old.settings.of(s.id), new.settings.of(s.id));
         if a != b {
@@ -1040,6 +1084,9 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
     let mut out = said;
     out.push_str(&format!("{}: {:.2} m tall, {} triangles.\n", shown(cwd, &path), human.height(), human.triangles()));
+    if let Some(k) = &doc.kind {
+        out.push_str(&format!("Made from the type {}, {} of it.\n", k.name, value(k.much)));
+    }
     let moved: Vec<String> = SLIDERS.iter().filter(|s| doc.settings.of(s.id) != s.usual).map(|s| format!("{} {}", s.id, value(doc.settings.of(s.id)))).collect();
     out.push_str(&format!("Sliders away from their usual: {}.\n", if moved.is_empty() { "none".into() } else { moved.join(", ") }));
     let wears: Vec<String> = doc.wear.all().map(|w| format!("{} {}{}", w.slot, worn(&w), if item(w.slot, &w.id).is_none() { " (there is no such item: nothing is drawn)" } else { "" })).collect();
@@ -1248,6 +1295,11 @@ fn picture(human: &Human, file: Option<&Model>, posed: Option<Scene>, shots: &[S
 fn options(cwd: &Path, args: &Value) -> Result<String, String> {
     let what = text(args, "what").unwrap_or("all");
     let mut out = String::new();
+    if matches!(what, "all" | "sliders" | "types") {
+        out.push_str("Types to start from, in type: each only sets sliders, and any can be changed after (the ones that matter most for it)\n");
+        out.extend(KINDS.iter().map(|k| format!("{}: {}\n", k.name, k.shows.join(", "))));
+        out.push_str(&format!("Any character's folder can have more, as name.type.json: {{ \"format\": \"wundur-type\", \"version\": 1, \"settings\": {{ \"horn_long\": 0.4 }} }}\nStyles to draw anyone in, in style: {}\n", kinds::STYLES.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")));
+    }
     if matches!(what, "all" | "sliders") {
         // By group, in the order each first comes: a slider added later is with its own.
         let mut groups: Vec<&str> = vec![];
@@ -1344,7 +1396,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         }
     }
     if out.is_empty() {
-        return Err(format!("what is all, sliders, wear, tattoos, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
+        return Err(format!("what is all, types, sliders, wear, tattoos, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
     }
     Ok(out.trim().into())
 }
@@ -1678,6 +1730,29 @@ mod tests {
             let e = ask(args).unwrap_err();
             assert!(e.contains(says), "{e}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_agent_starts_from_a_type_and_a_style() {
+        let dir = std::env::temp_dir().join(format!("wundur-character-types-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Troll.type.json"), r#"{"format":"wundur-type","version":1,"settings":{"horn_long":0.4}}"#).unwrap();
+        let path = dir.join("a.character.json");
+        let make = |from: &CharacterDoc, args: Value| changed(from, &args, &dir, &path);
+        let ada = CharacterDoc::default();
+        let orc = make(&ada, json!({ "type": { "name": "orc", "much": 0.5 }, "style": "comic", "settings": { "jaw_width": 0.1 } })).unwrap();
+        assert_eq!((orc.settings.of("brow_ridge"), orc.settings.of("ink"), orc.settings.of("jaw_width")), (0.5, 1.0, 0.1));
+        assert!(differences(&ada, &orc)[0].starts_with("type none → Orc 0.5"));
+        assert_eq!(make(&orc, json!({ "type": { "much": 1 } })).unwrap().settings.of("brow_ridge"), 1.0);
+        let back = make(&orc, json!({ "type": null, "style": "realistic" })).unwrap();
+        assert_eq!((back.settings, back.wear.get("brows")), (ada.settings, ada.wear.get("brows")));
+        assert_eq!(make(&ada, json!({ "type": "troll" })).unwrap().settings.of("horn_long"), 0.4);
+        assert_eq!(make(&orc, json!({ "another": 4 })).unwrap(), orc.another(4));
+        assert!(make(&ada, json!({ "type": "hat" })).unwrap_err().contains("Troll"));
+        assert!(make(&ada, json!({ "style": "hat" })).unwrap_err().contains("Noir"));
+        assert!(make(&ada, json!({ "type": { "much": 1 } })).is_err() && make(&orc, json!({ "type": { "much": 3 } })).is_err());
+        assert!(options(&dir, &json!({ "what": "types" })).unwrap().contains("tusk_long"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

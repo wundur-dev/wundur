@@ -41,6 +41,7 @@ use crate::panels::{LIST_SMALL, section_header};
 mod copies;
 mod inking;
 mod matching;
+mod simple;
 mod world_look;
 use matching::{FaceAt, on_view};
 
@@ -279,6 +280,10 @@ pub struct CharacterView {
     fits: Vec<(&'static str, &'static str, Entity<SliderState>)>,
     /// The other colour of what is in a slot, for those Wundur makes.
     seconds: Vec<(usize, Entity<ColorPickerState>)>,
+    /// The few controls that matter most are shown, not the tabs with all of them.
+    simple: bool,
+    /// How much of their type there is.
+    much: Entity<SliderState>,
     /// The tab of the panel shown.
     tab: Tab,
     /// The garment chosen in the Outfit tab (`COLORS`: every garment's colour).
@@ -547,6 +552,14 @@ impl CharacterView {
             v.time = x.end() * v.clip_len();
             v.request(cx);
         }));
+        let much = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(doc.kind.as_ref().map_or(1.0, |k| k.much)));
+        subs.push(cx.subscribe_in(&much, window, |v, _, ev: &SliderEvent, window, cx| match ev {
+            SliderEvent::Change(x) => v.have_much(x.end(), window, cx),
+            SliderEvent::Release(x) => {
+                v.have_much(x.end(), window, cx);
+                v.let_go(cx);
+            }
+        }));
         let shutting = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.));
         subs.push(cx.subscribe_in(&shutting, window, |v, _, ev: &SliderEvent, _, cx| {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
@@ -584,6 +597,8 @@ impl CharacterView {
             colors,
             fits,
             seconds,
+            simple: !cx.try_global::<crate::AppSettings>().is_some_and(|s| s.0.borrow().character_advanced),
+            much,
             tab: Tab::Body,
             outfit: "top",
             changed_only: false,
@@ -628,7 +643,7 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE]).collect(),
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES]).collect(),
             note: None,
             with_clips: true,
             exporting: false,
@@ -823,6 +838,8 @@ impl CharacterView {
             let value = self.doc.settings.get(s.id).unwrap_or(s.usual);
             state.update(cx, |x, cx| x.set_value(value, window, cx));
         }
+        let much = self.doc.kind.as_ref().map_or(1.0, |k| k.much);
+        self.much.update(cx, |x, cx| x.set_value(much, window, cx));
         self.show_colors(None, window, cx);
         self.show_fits(window, cx);
         self.show_shape(window, cx);
@@ -1330,7 +1347,8 @@ impl CharacterView {
     /// `hold left|right <x> <y>`, `flags`, `view <yaw> <pitch>`, `face`, `body`, `undo`,
     /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
     /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
-    /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`), `look …` (see `look_command`).
+    /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`), `look …` (see `look_command`);
+    /// `simple on|off`, `type …`, `much`, `another`, `draw` (see `simple_command`).
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1396,6 +1414,11 @@ impl CharacterView {
                 }
             }
             "fitting" | "outfit" => self.choose_outfit(SLOTS.iter().find(|s| s.0 == arg && slot_tab(s.0) == Tab::Outfit).map_or(COLORS, |s| s.0), cx),
+            "simple" | "type" | "much" | "another" | "draw" => {
+                if let Err(e) = self.simple_command(cmd, arg, window, cx) {
+                    return e;
+                }
+            }
             "tab" => match Tab::parse(arg) {
                 Some(t) => self.open_tab(t, window, cx),
                 None => return format!("no tab {arg}"),
@@ -1771,7 +1794,7 @@ impl CharacterView {
             self.find.update(cx, |s, cx| s.set_value("", window, cx));
             self.query.clear();
         }
-        (self.tab, self.changed_only) = (tab, false);
+        (self.simple, self.tab, self.changed_only) = (false, tab, false);
         if tab == Tab::Style {
             self.find_looks(cx);
         }
@@ -1783,7 +1806,7 @@ impl CharacterView {
 
     /// Choose a tile of the Outfit tab: a garment, or `COLORS`.
     fn choose_outfit(&mut self, slot: &'static str, cx: &mut Context<Self>) {
-        (self.tab, self.outfit, self.changed_only) = (Tab::Outfit, slot, false);
+        (self.simple, self.tab, self.outfit, self.changed_only) = (false, Tab::Outfit, slot, false);
         cx.notify();
     }
 
@@ -1795,7 +1818,7 @@ impl CharacterView {
 
     /// Whether a garment is shown in its own place in the Outfit tab.
     fn editing(&self, slot: &str) -> bool {
-        self.query.trim().is_empty() && !self.changed_only && self.tab == Tab::Outfit && self.outfit == slot
+        self.at_tab(Tab::Outfit) && self.outfit == slot
     }
 
     /// Sliders not where the last save left them, in the order the tabs show them.
@@ -1840,12 +1863,16 @@ impl CharacterView {
         if self.changed_only {
             return self.changed_sliders().iter().map(|s| s.id).collect();
         }
+        if self.simple {
+            return self.simple_sliders();
+        }
         SECTIONS.iter().filter(|s| s.tab == self.tab && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied()).collect()
     }
 
     fn panel_text(&self) -> String {
         format!(
-            "tab {} · outfit {} · changed only {} ({} sliders, {} slots) · find {:?} · shows {}",
+            "{} · tab {} · outfit {} · changed only {} ({} sliders, {} slots) · find {:?} · shows {}",
+            if self.simple { "simple" } else { "advanced" },
             self.tab.name(),
             self.outfit,
             self.changed_only,
@@ -1902,6 +1929,11 @@ impl CharacterView {
 
     /// A slider's row, with why it is held back when it is.
     fn setting_row(&self, sl: &'static Setting, held: bool, cx: &Context<Self>) -> Div {
+        self.setting_row_as(sl.label, sl, held, cx)
+    }
+
+    /// The same under another name.
+    fn setting_row_as(&self, label: &str, sl: &'static Setting, held: bool, cx: &Context<Self>) -> Div {
         let i = SLIDERS.iter().position(|s| s.id == sl.id).unwrap_or(0);
         let value = self.doc.settings.of(sl.id);
         let changed = (value - self.saved.settings.of(sl.id)).abs() > 1e-4;
@@ -1913,7 +1945,7 @@ impl CharacterView {
             _ => "Held back: it wouldn't fit this body",
         };
         let small = div().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground);
-        self.slider_row(sl.label, &self.sliders[i], self.value_text(sl, value, true), changed, cx).when(held, |d| d.child(small.child(why.to_string())))
+        self.slider_row(label, &self.sliders[i], self.value_text(sl, value, true), changed, cx).when(held, |d| d.child(small.child(why.to_string())))
     }
 
     /// A group of sliders in a tab.
@@ -2350,7 +2382,11 @@ impl CharacterView {
             if self.clip.is_some() && self.group("Animation", 0, &[], &mut rows, cx) {
                 rows.extend(self.motion_rows(cx));
             }
-            self.tab_rows(&mut rows, cx);
+            if self.simple {
+                self.simple_rows(&mut rows, cx);
+            } else {
+                self.tab_rows(&mut rows, cx);
+            }
         }
         let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos);
         let changed = Button::new("cv-changed")
@@ -2368,6 +2404,9 @@ impl CharacterView {
             let tab = *tab;
             Button::new(("cv-tab", i)).ghost().xsmall().label(*name).selected(!searching && !self.changed_only && self.tab == tab).on_click(cx.listener(move |v, _, window, cx| v.open_tab(tab, window, cx)))
         });
+        let views = [(true, "Simple", "What they are and how they are drawn, with the sliders that matter most for it"), (false, "Advanced", "Every slider there is")].map(|(simple, label, what)| {
+            Button::new(label).ghost().small().flex_1().label(label).tooltip(what).selected(self.simple == simple && !searching && !self.changed_only).on_click(cx.listener(move |v, _, window, cx| v.show_simple(simple, window, cx)))
+        });
         let top = div()
             .flex_none()
             .px_2()
@@ -2378,9 +2417,10 @@ impl CharacterView {
             .gap_1()
             .border_b_1()
             .border_color(border)
+            .child(div().flex().gap_1().children(views))
             .child(div().flex().items_center().gap_1().child(div().flex_1().min_w_0().child(Input::new(&self.find).xsmall().cleanable(true))).child(changed))
-            .child(div().flex().flex_wrap().gap_0p5().children(tabs));
-        let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), ..v.doc.clone() }, window, cx));
+            .when(!self.simple, |d| d.child(div().flex().flex_wrap().gap_0p5().children(tabs)));
+        let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), kind: None, ..v.doc.clone() }, window, cx));
         let body = div()
             .id("cv-rows")
             .flex_1()
@@ -3084,6 +3124,85 @@ mod tests {
         ["changed off", "tab outfit", "outfit outer", "find jacket", "find", "tab skin"].iter().for_each(|c| drop(run(c, cx)));
         cx.update(|cx| assert_eq!(v.read(cx).doc, before));
         assert!(run("tab hats", cx).starts_with("no tab") && run("restore ears", cx).starts_with("nothing"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The simple view: a type and a style are steps to undo, what was moved by hand stays, and
+    /// what was changed in the other view is told of.
+    #[gpui::test]
+    async fn the_simple_view_makes_types_and_hides_nothing(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("wundur-character-simple-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.character.json");
+        CharacterDoc { settings: Settings::default().with("nose_width", 0.3), ..CharacterDoc::default() }.write(&path).unwrap();
+        let mut views = vec![];
+        let handle = cx.update(|cx| {
+            let bounds = Bounds { origin: Default::default(), size: size(px(900.), px(600.)) };
+            let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                let v = cx.new(|cx| CharacterView::new(path.clone(), window, cx));
+                views.push(v.clone());
+                v
+            })
+            .unwrap()
+            .0
+        });
+        let v = views[0].clone();
+        let run = |line: &str, cx: &mut TestAppContext| {
+            let said = cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap();
+            cx.run_until_parked();
+            said
+        };
+        let shows = |cx: &mut TestAppContext| run("panel", cx).rsplit_once("shows ").map(|x| x.1.to_string()).unwrap();
+        let of = |id: &str, cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.settings.of(id));
+        let steps = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).undo.len());
+        assert!(run("panel", cx).starts_with("simple") && shows(cx).starts_with("masculine age height"));
+        run("type orc", cx);
+        assert!(shows(cx).contains("tusk_long") && shows(cx).contains("horn_long") && shows(cx).split(' ').count() <= 21);
+        assert_eq!((of("nose_width", cx), steps(cx)), (0.6, 1));
+        // The sliders go along with how much of it there is, but for one moved by hand.
+        run("set jaw_width 0.1", cx);
+        run("much 0.5", cx);
+        assert_eq!((of("jaw_width", cx), of("brow_ridge", cx), steps(cx)), (0.1, 0.5, 3));
+        cx.update(|cx| {
+            let v = v.read(cx);
+            let i = wundur_human::SLIDERS.iter().position(|s| s.id == "brow_ridge").unwrap();
+            assert_eq!((v.sliders[i].read(cx).value().end(), v.much.read(cx).value().end()), (0.5, 0.5));
+        });
+        run("draw comic", cx);
+        assert!(of("ink", cx) == 1.0 && of("brow_ridge", cx) == 0.5);
+        run("undo", cx);
+        run("undo", cx);
+        cx.update(|cx| assert_eq!(v.read(cx).much.read(cx).value().end(), 1.0));
+        run("type elf", cx);
+        assert_eq!((of("tusk_long", cx), of("nose_width", cx)), (0.0, -0.35));
+        run("type human", cx);
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings, Settings::default().with("nose_width", 0.3)));
+        // What is off average elsewhere is told of, and is there to change.
+        run("set tail_long 0.4", cx);
+        assert_eq!(cx.update(|cx| v.read(cx).doc.moved_besides(&["nose_width"])), ["tail_long"]);
+        // One of its own.
+        run(&format!("type save {}", dir.join("Newt").display()), cx);
+        assert!(dir.join("Newt.type.json").is_file());
+        run("type human", cx);
+        run("set tail_long 0", cx);
+        run("type newt", cx);
+        assert_eq!((of("tail_long", cx), cx.update(|cx| v.read(cx).doc.kind.as_ref().map(|k| k.name.clone()))), (0.4, Some("Newt".into())));
+        assert!(run("type hat", cx).starts_with("no type") && run("draw hat", cx).starts_with("no style"));
+        let before = cx.update(|cx| v.read(cx).doc.clone());
+        run("another 7", cx);
+        assert!(cx.update(|cx| v.read(cx).doc != before));
+        run("undo", cx);
+        assert!(cx.update(|cx| v.read(cx).doc == before));
+        // A tab is the Advanced view's.
+        run("tab face", cx);
+        assert!(run("panel", cx).starts_with("advanced"));
+        run("simple", cx);
+        assert!(run("panel", cx).starts_with("simple"));
+        run("save", cx);
+        assert_eq!(CharacterDoc::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -115,7 +115,7 @@ impl CharacterView {
 
     /// The picture is beside the face while its tab is open.
     pub(super) fn beside(&self) -> bool {
-        self.matching.picture.is_some() && self.tab == Tab::Face && !self.changed_only && self.query.trim().is_empty() && !self.folded.contains(&MATCH)
+        self.matching.picture.is_some() && self.at_tab(Tab::Face) && !self.folded.contains(&MATCH)
     }
 
     /// Show the picture the character has, if it isn't shown already.
