@@ -156,8 +156,8 @@ pub(crate) fn push(pos: &mut [Vec3], s: &Settings) {
 
 /// Lower the upper lids over the eyes, or raise them, by the slider for it: a share of how far
 /// the eyes are open, between corners and over pupils that stay where they are.
-pub(crate) fn lids(pos: &mut [Vec3], heavy: f32) {
-    if heavy == 0.0 {
+pub(crate) fn lids(pos: &mut [Vec3], heavy: f32, uneven: f32) {
+    if heavy == 0.0 && uneven == 0.0 {
         return;
     }
     let (top, low) = (find("lid_top").expect("the upper lid"), find("lid_bottom").expect("the lower lid"));
@@ -174,6 +174,8 @@ pub(crate) fn lids(pos: &mut [Vec3], heavy: f32) {
     let balls_at = [ball(true), ball(false)];
     let down: [f32; 2] = std::array::from_fn(|side| {
         let open = pos[places()[top][side]].y - pos[places()[low][side]].y;
+        // The one side lower than it was: the other stays.
+        let heavy = (heavy + if side == 0 { uneven.max(0.0) } else { (-uneven).max(0.0) }).min(1.7);
         -open.max(0.0) * heavy * if heavy > 0.0 { 0.42 } else { 0.3 }
     });
     for (v, by) in follows().iter().filter(|x| !balls.contains(&x.0)) {
@@ -203,7 +205,7 @@ mod tests {
         let base = &Body::get().base;
         for heavy in [1.0, 0.4, -1.0] {
             let mut pos = base.clone();
-            lids(&mut pos, heavy);
+            lids(&mut pos, heavy, 0.0);
             let by = |id: &str| { let [l, r] = places()[find(id).unwrap()]; [pos[l] - base[l], pos[r] - base[r]] };
             assert!(by("lid_top").iter().all(|d| d.y * heavy < -0.008 * heavy.abs()), "{:?}", by("lid_top"));
             for id in ["eye_inner", "eye_outer", "lid_bottom", "brow"] {
@@ -212,7 +214,7 @@ mod tests {
             assert_eq!(crate::likeness::pupils(&pos, 1.0), crate::likeness::pupils(base, 1.0));
         }
         let mut pos = base.clone();
-        lids(&mut pos, 0.0);
+        lids(&mut pos, 0.0, 0.0);
         assert!(pos == *base);
     }
 

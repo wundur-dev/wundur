@@ -80,7 +80,10 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
         let closed = human.settings().of("lock_separation") > 0.0 && human.wears_undercut();
-        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed) {
+        // Grown hair is few triangles as it is, and one closed mass: it stays whole and keeps its
+        // own light, unless there is hardly room for the rest.
+        let grown = human.wears_grown();
+        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed && !grown) {
             one_sided(p);
         }
         // Little is seen of the teeth, but with fewer than this they are fangs.
@@ -97,10 +100,17 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // Hair first: it is loose locks, all of which must stay, so it may not come down as far
         // as its share. The rest share what it leaves.
         for hair in [true, false] {
+            if hair && grown {
+                prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair").for_each(|(p, _)| glb::simplify(p, most * 3 / 10, false, &[]));
+                continue;
+            }
             let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
             let count = |of: bool| prims.iter().zip(&names).filter(|x| cut(x.1.0) == of).map(|x| x.0.indices.len() / 3).sum::<usize>();
             let lids = glb::held(&prims[0], &whole);
-            let k = most.saturating_sub(count(false) + lids) as f32 / count(true).saturating_sub(lids).max(1) as f32;
+            // Hair of many separate locks can take more than the whole budget. The body and clothes
+            // keep a third of it all the same: rather too many triangles than nobody there.
+            let room = most.saturating_sub(count(false) + lids).max(if hair { 0 } else { most / 3 });
+            let k = room as f32 / count(true).saturating_sub(lids).max(1) as f32;
             for (p, (slot, _)) in prims.iter_mut().zip(&names).filter(|x| cut(x.1.0) && (x.1.0 == "hair") == hair) {
                 let held: &[bool] = if *slot == "body" { &whole } else { &[] };
                 let (n, kept) = (p.indices.len() / 3, if held.is_empty() { 0 } else { lids });
@@ -119,6 +129,8 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         m.name = label.to_string();
         // A colour laid on a picture can be lighter than white, which no file can say: it goes
         // into the picture.
+        let (color, left, own) = crate::body::unlit(m);
+        m.base = color;
         if m.base != Vec4::ONE
             && let Some(i) = m.base_tex.as_ref().and_then(|t| t.image)
             && let Some(t) = &mut images[i]
@@ -126,6 +138,9 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
             *t = tinted(t, m.base);
             m.base = Vec4::ONE;
         }
+        // Lit evenly: part of its colour shines by itself.
+        m.emissive = m.base.truncate() * own.min(1.0);
+        m.base = (m.base.truncate() * left).extend(m.base.w);
         // Engines sort blended triangles badly when there are many over each other: hair and
         // lace are cut out, and only what lies flat on the skin blends.
         if matches!(m.alpha, Alpha::Soft(_)) {
@@ -445,6 +460,43 @@ mod tests {
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The undercut's locks can't come down to a small budget, and must not take the body's part.
+    #[test]
+    fn hair_of_many_locks_leaves_the_body_there() {
+        let dir = std::env::temp_dir().join(format!("wundur-human-locks-{}", std::process::id()));
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": { "toon_build": 1, "masculine": 1 }, "wear": { "hair": { "id": "base_undercut" }, "top": { "id": "base_top" }, "bottom": { "id": "base_bottom" }, "shoes": { "id": "base_boots" } } }"##).unwrap();
+        let doc = doc.styled(crate::kinds::style("saturday").unwrap());
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        for most in [6_000, 10_000] {
+            let e = write(&doc, &mut human, &Clips::built_in(), &dir.join("a.glb"), &Options { triangles: Some(most), texture: 64, clips: vec![], fit: true, speech: false }).unwrap();
+            let body = e.meshes.iter().find(|m| m.0 == "Body").unwrap().1;
+            assert!(body > most / 10, "{most}: {:?}", e.meshes);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A flat cartoon's colours shine by themselves in the file as well, and only a cartoon's.
+    #[test]
+    fn the_file_of_a_flat_cartoon_is_lit_evenly() {
+        let dir = std::env::temp_dir().join(format!("wundur-human-flat-{}", std::process::id()));
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": {}, "wear": { "hair": { "id": "base_bob", "color": "#604030" }, "top": { "id": "base_top", "color": "#a03040" } } }"##).unwrap();
+        for (name, flat) in [("realistic", false), ("saturday", true)] {
+            let doc = doc.styled(crate::kinds::style(name).unwrap());
+            let mut human = Human::new(doc.settings);
+            human.dress(&doc.wear);
+            let to = dir.join(format!("{name}.glb"));
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: None, texture: 512, clips: vec![], fit: true, speech: false }).unwrap();
+            let m = wundur_render::gltf::load(&to).unwrap();
+            for of in ["body", "head", "hair", "top"] {
+                let Some(m) = m.materials.iter().find(|m| m.name.to_lowercase().contains(of)) else { continue };
+                assert_eq!(m.emissive.max_element() > 0.3, flat, "{name} {of}");
+            }
+            assert!(m.materials.iter().any(|m| m.emissive.max_element() > 0.3) == flat, "{name}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -163,6 +163,7 @@ pub fn asked(s: &Settings) -> Vec<(String, f32)> {
         masculine: s.of("masculine"),
         heritage: s.heritage(),
     });
+    let likeness = s.of("toon_likeness");
     for sl in &SLIDERS {
         let mut v = s.of(sl.id);
         if sl.id == "adams_apple" {
@@ -171,6 +172,10 @@ pub fn asked(s: &Settings) -> Vec<(String, f32)> {
         if sl.id == "brow_ridge" {
             // All of it would be a shelf.
             v *= 0.35;
+        }
+        if likeness > 0.0 && matches!(sl.group, "Head and face" | "Face proportions") {
+            // As a caricature has it: what is at its end already goes little further.
+            v *= 1.0 + 0.8 * likeness * (1.0 - 0.65 * v.abs().min(1.0));
         }
         if v.abs() > 1e-4 {
             let names = if v > 0.0 { sl.pos } else { sl.neg };
@@ -228,7 +233,9 @@ const SHOULDERS: f32 = 8.0;
 /// curve, from the small of the back to the skull, and the shoulders ride on it. It is the rest
 /// pose that changes, so clothes sit on it and every animation, made by anyone, starts from it.
 pub(crate) fn stand(body: &Body, s: &Settings, pos: &mut [Vec3]) {
-    let (neck, glide, shoulders, back) = (s.of("neck_angle"), s.of("head_forward") * 0.025 / SCALE, s.of("shoulder_roll"), s.of("upper_back"));
+    // A cartoon shows how it stands from far off: a stoop is a hunch.
+    let far = 1.0 + 1.6 * s.of("toon_posture");
+    let (neck, glide, shoulders, back) = (s.of("neck_angle") * far, s.of("head_forward") * far * 0.025 / SCALE, s.of("shoulder_roll"), s.of("upper_back") * far);
     let find = |n: &str| body.joints.iter().position(|j| j.name.trim_start_matches("mixamorig:") == n).expect("the body has a spine");
     let spine = ["Spine", "Spine1", "Spine2", "Neck", "Head"].map(find);
     let at: Vec<Vec3> = body.joints.iter().map(|j| j.head.iter().map(|&i| pos[i]).sum::<Vec3>() / j.head.len().max(1) as f32).collect();
@@ -331,12 +338,36 @@ fn tears(f: &Finish) -> [f32; 5] {
     if f.holes <= 0.0 && f.ragged <= 0.0 { [0.0; 5] } else { [f.ragged, f.holes, f.hole_size, f.hole_place, f.scatter] }
 }
 
+/// Whether hair has grey in it, in its picture.
+fn hair_greys(s: &Settings) -> bool {
+    ["hair_grey", "grey_temples", "grey_streak"].iter().any(|id| s.of(id) > 0.0)
+}
+
+/// With all of `toon_light`: how much of each colour shines by itself, and how much less of it
+/// is lit.
+const OWN_LIGHT: f32 = 1.3;
+const LESS_LIT: f32 = 0.96;
+
+/// A material's colour, apart from how evenly it is lit; and what each of base and emissive has
+/// of that.
+pub(crate) fn unlit(m: &Material) -> (Vec4, f32, f32) {
+    let (all, own) = (m.base.truncate().element_sum(), m.emissive.element_sum());
+    if own <= 0.0 {
+        return (m.base, 1.0, 0.0);
+    }
+    let ratio = own / all.max(1e-6);
+    let much = ratio / (OWN_LIGHT + LESS_LIT * ratio);
+    let left = 1.0 - LESS_LIT * much;
+    ((m.base.truncate() / left).extend(m.base.w), left, OWN_LIGHT * much)
+}
+
 /// What a garment Wundur makes is painted for.
 #[derive(Clone, Copy, PartialEq)]
 struct Finished {
     finish: Finish,
     color: Option<Color>,
     painted: f32,
+    plain: f32,
     ink: f32,
     crease: f32,
     laid: u64,
@@ -389,7 +420,7 @@ pub struct Human {
     /// The shade on it of the brows and the hair, and what they were then.
     cast: Option<(Vec<f32>, [Option<String>; 2], crate::painting::Cast)>,
     /// How far what is worn was made to look drawn: painted, and inked.
-    drawn: Option<[f32; 17]>,
+    drawn: Option<[f32; 20]>,
     /// The clothes as last cut and laid, and what for: a face can change without them.
     laid: Option<(u64, Vec<(usize, Prim)>)>,
     /// What each thing Wundur makes was last painted for.
@@ -696,12 +727,33 @@ impl Human {
     fn soften(&mut self) {
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
+        let plain = self.settings.of("toon_cloth");
         for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| !matches!(x.1.slot(), "eyes" | crate::mouth::SLOT)) {
             (m.base, m.alpha) = p.now();
+            let left = if crate::doc::is_clothes(p.slot()) { left * (1.0 - 0.9 * plain) } else { left };
             m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
             if let Some(t) = &mut m.normal_tex {
                 t.amount = left;
             }
+        }
+        self.even_out();
+    }
+
+    /// Part of each colour is there whatever the light is: the more, the flatter it looks.
+    fn even_out(&mut self) {
+        let much = self.settings.of("toon_light");
+        let things = OWN + self.worn.len();
+        for (i, m) in self.model.materials.iter_mut().take(things).enumerate() {
+            let slot = i.checked_sub(OWN).map(|i| self.worn[i].slot());
+            if slot == Some(crate::mouth::SLOT) {
+                continue;
+            }
+            // What has no colour of its own to go back to.
+            if slot.is_none_or(|s| s == "eyes") {
+                m.base = Vec4::ONE;
+            }
+            (m.emissive, m.emissive_tex) = if much > 0.0 { (m.base.truncate() * OWN_LIGHT * much, m.base_tex.clone()) } else { (Vec3::ZERO, None) };
+            m.base = (m.base.truncate() * (1.0 - LESS_LIT * much)).extend(m.base.w);
         }
     }
 
@@ -716,17 +768,28 @@ impl Human {
         if wide <= 0.0 {
             return;
         }
-        let small = |p: &Piece| matches!(p.slot(), "eyes" | "brows" | "lashes" | crate::mouth::SLOT);
+        // A cartoon's sockets are drawn with their lids alone: the line would come through the
+        // small folds round large eyes.
+        let sockets: Vec<(Vec3, f32)> = if crate::toon::reshaped(&self.settings) {
+            self.worn.iter().zip(&prims[OWN..]).filter(|x| x.0.slot() == "eyes").flat_map(|(_, p)| [1.0f32, -1.0].map(|x| {
+                let of: Vec<Vec3> = p.positions.iter().copied().filter(|p| p.x * x > 0.0).collect();
+                let mid = of.iter().sum::<Vec3>() / of.len().max(1) as f32;
+                (mid, of.iter().map(|p| p.distance(mid)).fold(0.0, f32::max))
+            })).collect()
+        } else {
+            vec![]
+        };
         let ink = crate::paint::INK.map(|c| (c / 255.0).powf(2.2));
         let ink = Material { name: "outline".into(), base: Vec4::new(ink[0], ink[1], ink[2], 1.0), roughness: 1.0, unlit: true, ..Default::default() };
         self.model.materials.push(ink.clone());
-        let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !small(&self.worn[i - OWN]))).collect();
+        let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !unlined(self.worn[i - OWN].slot()))).collect();
         for i in of {
             let mut p = prims[i].clone();
             let normals = p.normals.take().unwrap();
             let way = |at: &[Vec3], t: &[u32; 3]| { let [a, b, c] = t.map(|i| at[i as usize]); (b - a).cross(c - a) };
             let was = p.positions.clone();
-            p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide);
+            let own = |p: Vec3| if i > 0 { 1.0 } else { sockets.iter().map(|(at, r)| crate::hairdo::smooth(1.5, 2.1, p.distance(*at) / r.max(1e-6))).fold(1.0, f32::min) };
+            p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide * own(*p));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
             // In a tight corner some turn over as they grow, and would show as dark flecks.
             let grown = &p.positions;
@@ -741,6 +804,10 @@ impl Human {
             }
             prims.push(p);
         }
+    }
+
+    pub(crate) fn wears_grown(&self) -> bool {
+        self.worn.iter().any(Piece::is_grown)
     }
 
     pub(crate) fn wears_undercut(&self) -> bool {
@@ -759,6 +826,10 @@ impl Human {
         const HIGH: f32 = 7.2;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.bare.iter().zip(&self.body.base).filter(|x| x.1.y < HIGH).for_each(|(p, _)| p.to_array().map(f32::to_bits).hash(&mut h));
+        let plain = self.settings.of("toon_cloth");
+        if plain > 0.0 {
+            plain.to_bits().hash(&mut h);
+        }
         for p in self.worn.iter().filter(|p| is_laid(p.slot())) {
             (p.slot(), p.shown.len(), format!("{:?} {:?} {:?}", p.sits, p.cut, p.finish.map(|f| f.material))).hash(&mut h);
             // What is under a torn jacket is seen.
@@ -771,6 +842,7 @@ impl Human {
 
     fn fit(&mut self) {
         let own = OWN;
+        let plain = self.settings.of("toon_cloth");
         let cut_for = self.cut_for();
         let kept = self.laid.take().filter(|l| l.0 == cut_for);
         // What lies on the skin first, then tops over that.
@@ -839,10 +911,11 @@ impl Human {
             let inner = over.filter(|_| matches!(p.slot(), "top" | "whole"));
             if let Some(cut) = p.cut {
                 let f = figure.as_mut().unwrap();
+                p.cut = Some(Cut { folds: cut.folds - (cut.folds + 1.0) * plain, ..cut });
                 if let Some(Cut { fit, sleeve, .. }) = inner {
                     // Nor does it turn up inside a sleeve.
                     let cuff = cut.cuff && cut.sleeve > sleeve - 0.2;
-                    p.cut = Some(Cut { fit: cut.fit.min(-0.25 + fit * if fit < 0.0 { 0.6 } else { 0.85 }), cuff, ..cut });
+                    p.cut = Some(Cut { folds: cut.folds - (cut.folds + 1.0) * plain, fit: cut.fit.min(-0.25 + fit * if fit < 0.0 { 0.6 } else { 0.85 }), cuff, ..cut });
                 }
                 p.sew(f, &under, tucked, tuck.as_ref().filter(|_| p.slot() == "top"), prim);
                 p.cut = Some(cut);
@@ -916,6 +989,7 @@ impl Human {
         }
         if let Some((_, prims)) = kept {
             prims.iter().for_each(|(i, p)| self.model.meshes[0].prims[own + i].clone_from(p));
+            self.drape_hair();
             self.laid = Some((cut_for, prims));
             return;
         }
@@ -931,7 +1005,30 @@ impl Human {
         }
         self.waist = tuck.map(|t| (t.rim, t.deep));
         self.leave_out();
+        self.drape_hair();
         self.laid = Some((cut_for, self.worn.iter().zip(&self.model.meshes[0].prims[own..]).enumerate().filter(|x| is_laid(x.1.0.slot())).map(|(i, (_, p))| (i, p.clone())).collect()));
+    }
+
+    /// Long hair in one sheet lies over what is worn.
+    fn drape_hair(&mut self) {
+        let Some(i) = self.worn.iter().position(|p| p.slot() == "hair" && p.is_grown()) else { return };
+        let (before, rest) = self.model.meshes[0].prims.split_at_mut(OWN + i);
+        let (hair, after) = rest.split_first_mut().expect("its mesh");
+        // The skin's mesh is laid later: a shirt or a dress there always is over it.
+        let over: Vec<&Prim> = self.worn.iter().enumerate().filter(|x| matches!(x.1.slot(), "top" | "whole" | "outer" | "under_top")).map(|(k, _)| if k < i { &before[OWN + k] } else { &after[k - i - 1] }).collect();
+        if !self.worn[i].is_sheet() {
+            return;
+        }
+        // The jaw, the ears and the neck.
+        // Long ears come through it.
+        let (body, mut bare) = (self.body, self.bare.clone());
+        self.ears.iter().for_each(|(v, by)| bare[*v] -= *by);
+        let part = &body.parts[0];
+        let mut skin = Under::default();
+        skin.add(body.indices[part.start..part.start + part.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| body.base[*v].y > 5.95)).map(|t| (t.map(|v| bare[v]), [Vec3::Y; 3])));
+        let head = &body.joints[body.joint("mixamorig:Head").expect("a head")].head;
+        let middle = head.iter().map(|v| bare[*v].z).sum::<f32>() / head.len().max(1) as f32;
+        self.worn[i].drape_over(&over, (middle, &skin), hair);
     }
 
     /// The outside of something worn: its triangles, the ways out at its corners, and itself.
@@ -1142,8 +1239,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             self.painted = Some(want);
         }
         let drawn = (self.settings.of("painted_clothes"), self.settings.of("ink"));
+        let (plain_cloth, plain_hair) = (0.85 * self.settings.of("toon_cloth"), 0.7 * self.settings.of("toon_hair"));
+        // Lit evenly, hair has no light of its own drawn on it. Grey streaks stay.
+        let plain_grown = if hair_greys(&self.settings) { 0.0 } else { 0.75 * self.settings.of("toon_light") };
         // Lashes run together into the line painted there.
-        let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).min(1.0);
+        let lashes = (self.settings.of("paint_lash") * self.settings.of("paint_all") * 1.4).max(self.settings.of("toon_lashes") * (1.2 + self.settings.of("masculine"))).min(1.0);
         let strands = self.worn.iter().map(|p| p.strands).fold(0.0, f32::max);
         let soft = self.settings.of("brow_soft");
         let variety = self.worn.iter().map(|p| p.styled.hair.variety + 2.0 * p.styled.hair.sides).fold(0.0, f32::max);
@@ -1151,11 +1251,15 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let hair = crate::wear::Styled::of(&self.settings);
         let (g, worn) = (hair.grey, self.wear.get("hair"));
         let grey = if worn.is_some() && g.is_any() { [g.all, g.temples, g.streak, 1.0 + g.side, g.width, 1.0 + worn.as_ref().and_then(|w| w.color).map_or(-0.5, |c| u32::from_be_bytes([0, c.0[0], c.0[1], c.0[2]]) as f32)] } else { [0.0; 6] };
-        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }, if worn.is_some() { hair.ink[0] } else { 0.0 }, if worn.is_some() && hair.ink[0] > 0.0 { hair.ink[1] } else { 0.0 }];
-        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 17]) {
+        let now = [drawn.0, drawn.1, lashes, strands, soft, variety, if worn.is_some() { hair.fine } else { 0.0 }, grey[0], grey[1], grey[2], grey[3], grey[4], grey[5], self.settings.of("brow_hairs"), if soft > 0.0 { self.settings.of("brow_taper") } else { 0.0 }, if worn.is_some() { hair.ink[0] } else { 0.0 }, if worn.is_some() && hair.ink[0] > 0.0 { hair.ink[1] } else { 0.0 }, plain_cloth, plain_hair, plain_grown];
+        if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 20]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || (i, p.finer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes))))).collect();
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || {
+                    // Hair that is grown has fewer strands to begin with, and grey keeps its streaks.
+                    let much = match p.slot() { "hair" if p.is_grown() => plain_grown, "hair" if !g.is_any() => plain_hair, s if crate::doc::is_clothes(s) => plain_cloth, _ => 0.0 };
+                    (i, p.finer(p.plainer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes), much)))
+                })).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
             });
             made.into_iter().for_each(|(i, t)| self.model.images[PICTURES + EACH * i] = Some(t));
@@ -1196,20 +1300,23 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     /// Paint the clothes Wundur makes, those that changed.
     fn finish(&mut self, (painted, ink): (f32, f32)) {
         let crease = self.settings.of("crease_ink");
+        let plain = self.settings.of("toon_cloth");
         let prims = &self.model.meshes[0].prims;
         let made: Vec<_> = std::thread::scope(|s| {
             let finished = &self.finished;
             let all: Vec<_> = (self.worn.iter().enumerate())
                 .filter_map(|(i, p)| {
-                    let f = p.finish?;
-                    let want = Finished { finish: f, color: p.color, painted, ink, crease, laid: p.laid(&f, painted > 0.0 || ink > 0.0 || crease > 0.0), trims: p.trims() };
+                    let mut f = p.finish?;
+                    f.texture *= 1.0 - plain;
+                    let want = Finished { finish: f, color: p.color, painted, plain, ink, crease, laid: p.laid(&f, painted > 0.0 || ink > 0.0 || crease > 0.0), trims: p.trims() };
                     let was = finished[i];
                     (was != Some(want)).then(|| {
                         s.spawn(move || {
                             let new = was.is_none_or(|w| (w.finish.material, w.finish.seams, w.finish.texture, w.trims) != (f.material, f.seams, f.texture, want.trims) || w.laid != want.laid && p.is_drawn_on());
                             let ([mut color, rough], relief) = p.finished(&f, painted, new);
                             if painted > 0.0 || ink > 0.0 {
-                                color = p.drawn(color, &prims[OWN + i], painted, ink, 0.0);
+                                // Flat cloth has no shade in its hollows.
+                                color = p.drawn(color, &prims[OWN + i], painted * (1.0 - plain), ink, 0.0);
                             }
                             color = p.creased(color, crease);
                             (i, want, color, relief, rough)
@@ -1474,8 +1581,16 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let used = limited(&self.settings).settings;
         let mut pos = blend(body, &asked(&used));
         crate::handles::push(&mut pos, &used);
-        crate::handles::lids(&mut pos, used.of("lid_heavy"));
-        crate::toon::shape(&mut pos, &used);
+        // A cartoon's eyes are opened first: lids as heavy as someone's stay so.
+        let heavy = used.of("lid_heavy") * (1.0 + 0.5 * used.of("toon_likeness"));
+        let lids = |pos: &mut [Vec3]| crate::handles::lids(pos, heavy, used.of("lid_uneven"));
+        if crate::toon::reshaped(&used) {
+            crate::toon::shape(&mut pos, &used);
+            lids(&mut pos);
+        } else {
+            lids(&mut pos);
+            crate::toon::shape(&mut pos, &used);
+        }
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];
@@ -1497,6 +1612,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         self.ears = crate::ears::shape(&pos, &used);
         self.ears.iter().for_each(|(v, by)| pos[*v] += *by);
+        crate::growths::lips(&mut pos, &used);
         self.bare.clone_from(&pos);
         self.fit();
         self.bare_skin();
@@ -1738,6 +1854,12 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 let positions = crate::growths::spoken(&growths, &self.bare, by);
                 Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
             }).collect();
+            // Their outline goes with them.
+            let shapes = prims[OWN + i].shapes.clone();
+            let before = self.worn[..i].iter().filter(|p| !unlined(p.slot())).count();
+            if let Some(p) = prims.get_mut(things + OWN + before) {
+                p.shapes = shapes;
+            }
         }
         if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
             // The jaw hardly turns: they keep the way they face.
@@ -1786,6 +1908,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| self.swinging(c.pose(self, i, t), c, i, t, None)).unwrap_or_default();
         self.posed(&set)
     }
+}
+
+/// Whether what is worn there has no outline.
+fn unlined(slot: &str) -> bool {
+    matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT)
 }
 
 /// A dark line where the lashes grow, drawn on the skin.
@@ -2127,7 +2254,7 @@ mod tests {
             // Horns and a tail held high go over that.
             let bare = ["horn_long", "horn_middle", "tail_long"].iter().fold(s, |s, id| s.with(id, 0.0));
             let top = Human::new(bare).pose(None).max.y;
-            assert!((1.15..2.65).contains(&top), "{s:?}: {top}");
+            assert!((1.1..2.85).contains(&top), "{s:?}: {top}");
         }
     }
 
@@ -2211,6 +2338,38 @@ mod tests {
         assert_eq!(h.model.meshes[0].prims.len(), parts);
     }
 
+    /// Each of what makes a cartoon plainer shows in the pictures, the light or the hair, and all
+    /// of it is gone again without it.
+    #[test]
+    fn a_cartoon_is_drawn_plainer_and_comes_off_again() {
+        let d = Settings::default().with("masculine", 1.0).with("beard", 0.5).with("freckles", 0.6);
+        let all = |h: &mut Human| {
+            h.paint();
+            let m = &h.model;
+            (m.images.iter().flatten().map(|t| t.levels[0].2.clone()).collect::<Vec<_>>(), m.materials.iter().map(|m| (m.base, m.emissive)).collect::<Vec<_>>(), m.meshes[0].prims.iter().map(|p| p.positions.clone()).collect::<Vec<_>>())
+        };
+        let mut h = Human::new(d);
+        h.dress(&Wear::default().with("hair", "base_crop").with("top", "base_top").with("bottom", "base_bottom").with("brows", "base_brows"));
+        let was = all(&mut h);
+        for id in ["toon_hair", "toon_flat", "toon_cloth", "toon_stubble", "toon_light", "toon_lashes"] {
+            h.set(d.with(id, 1.0));
+            assert!(all(&mut h) != was, "{id}");
+            h.set(d);
+            assert!(all(&mut h) == was, "{id} stays");
+        }
+        // The skin of someone with freckles and a beard is a few colours at most.
+        let colours = |h: &mut Human| {
+            h.paint();
+            let px = h.model.images[0].as_ref().unwrap().levels[0].2.as_chunks::<4>().0;
+            let n = crate::sheet::N;
+            let (x, y) = (n * 38 / 100, n * 17 / 100);
+            (y - 24..y + 24).flat_map(|y| (x - 24..x + 24).map(move |x| (y, x))).map(|(y, x)| px[y * 2 * n + x]).collect::<std::collections::HashSet<_>>().len()
+        };
+        let before = colours(&mut h);
+        h.set(d.with("toon_flat", 1.0).with("freckles", 0.0));
+        assert!(colours(&mut h) * 4 < before);
+    }
+
     #[test]
     fn every_slider_changes_the_body_or_the_skin() {
         let d = Settings::default();
@@ -2246,7 +2405,12 @@ mod tests {
                     // Tried on the hair it is for, and once there is one: `grown`, `growths`.
                     continue;
                 }
-                if matches!(sl.group, "Brows" | "Eyes" | "Hair position" | "Hair cut and colour" | "Undercut") || sl.id == "iris" {
+                if matches!(sl.id, "toon_posture" | "toon_likeness" | "toon_lines" | "toon_lid" | "toon_hair" | "toon_flat" | "toon_cloth" | "toon_stubble" | "toon_light") {
+                    // What it is drawn like, not how it is (`a_cartoon_is_drawn_plainer_and_comes_off_again`),
+                    // and more of a posture there is none of (`posture_moves...`).
+                    continue;
+                }
+                if matches!(sl.group, "Brows" | "Eyes" | "Hair position" | "Hair cut and colour" | "Undercut") || matches!(sl.id, "iris" | "toon_iris" | "toon_lashes" | "toon_brows") {
                     // These are in what is worn, and what is painted under it.
                     let on = |s: Settings| {
                         let mut h = Human::new(s);
@@ -2490,6 +2654,10 @@ mod tests {
             let d = nose(&of(id, v)) - nose(&usual);
             assert!(d.length() < 0.004, "{id} {v}: {d}");
         }
+        // A cartoon's stoop is more of one, and nothing where there is none.
+        let stoop = |k: f32| Human::new(Settings::default().with("upper_back", -1.0).with("head_forward", 1.0).with("toon_posture", k));
+        assert!(ahead(&stoop(1.0), "Head") > ahead(&stoop(0.0), "Head") + 0.03);
+        assert!(of("toon_posture", 1.0).bare == usual.bare);
         // Only under the jaw.
         let full = of("under_chin", 1.0);
         let most = |h: &Human| h.model.meshes[0].prims[0].positions.iter().zip(&usual.model.meshes[0].prims[0].positions).map(|(a, b)| (a.distance(*b), *b)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();

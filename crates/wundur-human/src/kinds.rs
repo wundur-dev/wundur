@@ -27,6 +27,10 @@ pub struct Kind {
     pub sets: &'static [(&'static str, f32)],
     /// The sliders that matter most for it, in the order they are shown.
     pub shows: &'static [&'static str],
+    /// How much those of it differ ([`CharacterDoc::another`]), where that is more than people do:
+    /// a slider, and places for it. Another one has it somewhere between two that follow each
+    /// other; a hue, near one of them, as what lies between two colours is a third.
+    pub varies: &'static [(&'static str, &'static [f32])],
 }
 
 /// Shown whatever the type.
@@ -39,6 +43,7 @@ pub const KINDS: [Kind; 5] = [
         name: "Human",
         sets: &[],
         shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_tilt", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "wrinkles", "freckles", "beard"],
+        varies: &[],
     },
     Kind {
         id: "elf",
@@ -49,6 +54,7 @@ pub const KINDS: [Kind; 5] = [
             ("wrinkles", -0.8), ("skin_light", 0.15), ("weight", 0.36), ("neck_length", 0.25), ("legs", 0.25),
         ],
         shows: &["ear_point", "ear_long", "ear_back", "ear_side", "eye_size", "eye_tilt", "cheekbones", "jaw_taper", "chin_point", "neck_length", "legs", "skin_light", "skin_color", "skin_hue", "wrinkles"],
+        varies: &[],
     },
     Kind {
         id: "orc",
@@ -62,6 +68,7 @@ pub const KINDS: [Kind; 5] = [
             ("skin_color", 0.9), ("skin_hue", 95.0), ("skin_vivid", 0.45), ("skin_light", -0.4), ("eye_yellow", 0.7),
         ],
         shows: &["tusk_long", "tusk_thick", "horn_long", "ear_point", "ear_large", "jaw_width", "brow_ridge", "nose_width", "shoulders", "arms", "skin_hue", "skin_color", "skin_vivid", "skin_light", "wrinkles"],
+        varies: &[],
     },
     Kind {
         id: "demon",
@@ -74,6 +81,7 @@ pub const KINDS: [Kind; 5] = [
             ("skin_color", 1.0), ("skin_hue", 5.0), ("skin_vivid", 0.8), ("skin_light", -0.6), ("eye_yellow", 0.7),
         ],
         shows: &["horn_long", "horn_curl", "horn_side", "horn_thick", "horn_light", "fang_long", "tail_long", "tail_spade", "ear_point", "cheekbones", "brow_ridge", "skin_hue", "skin_color", "skin_vivid", "skin_light"],
+        varies: &[],
     },
     // Somebody who was a person: nothing here but general sliders far out. Torn clothes and
     // wounds are put on them as on anyone.
@@ -82,11 +90,20 @@ pub const KINDS: [Kind; 5] = [
         name: "Undead",
         sets: &[
             ("drained", 1.0), ("skin_color", 0.5), ("skin_hue", 66.0), ("skin_vivid", 0.28), ("skin_light", -0.3), ("tired", 1.0), ("wrinkles", 0.9), ("moles", 0.7),
-            ("eye_cloudy", 0.85), ("eye_bloodshot", 0.9), ("eye_yellow", 0.7), ("lid_heavy", 0.5), ("eye_size", -0.2), ("iris", -0.5),
-            ("cheek_hollow", -1.0), ("cheeks", -0.8), ("cheekbones", 0.7), ("temple_width", -0.5), ("upper_lip", -0.5), ("lower_lip", -0.4), ("mouth_corners", -0.4), ("nose_width", -0.2), ("brow_ridge", 0.3),
+            ("eye_cloudy", 0.85), ("eye_bloodshot", 0.9), ("eye_yellow", 0.7), ("lid_heavy", 0.7), ("lid_uneven", 0.45), ("eye_size", -0.2), ("iris", -0.5),
+            ("cheek_hollow", -1.0), ("cheeks", -0.8), ("cheekbones", 0.7), ("temple_width", -0.5), ("upper_lip", -0.5), ("lower_lip", -0.4), ("mouth_corners", -0.7), ("mouth_crooked", 0.5), ("brow_lift", -0.7), ("brow_inner", -0.3), ("nose_width", -0.2), ("brow_ridge", 0.3),
             ("weight", 0.14), ("muscle", 0.32), ("neck_width", -0.5), ("adams_apple", 0.4), ("head_forward", 1.0), ("shoulder_roll", -1.0), ("upper_back", -1.0), ("hand_size", 0.3),
         ],
         shows: &["drained", "skin_color", "skin_hue", "skin_light", "tired", "eye_cloudy", "eye_bloodshot", "eye_yellow", "cheek_hollow", "cheeks", "cheekbones", "wrinkles", "head_forward", "shoulder_roll", "neck_width"],
+        // Fresh or long dead, of any colour people had and any that is left of it.
+        varies: &[
+            ("skin_hue", &[28.0, 46.0, 62.0, 78.0, 205.0, 222.0]), ("skin_color", &[0.25, 0.7]), ("skin_vivid", &[0.14, 0.44]), ("skin_light", &[-0.7, -0.08]), ("drained", &[0.55, 1.0]),
+            ("eye_cloudy", &[0.0, 0.5, 1.0]), ("eye_bloodshot", &[0.2, 1.0]), ("eye_yellow", &[0.1, 1.0]), ("iris", &[-0.8, 0.1]), ("lid_heavy", &[0.35, 1.0]), ("lid_uneven", &[-0.8, 0.8]), ("mouth_crooked", &[-0.9, 0.9]), ("brow_lift", &[-1.0, -0.2]), ("brow_inner", &[-0.8, 0.4]), ("tired", &[0.5, 1.0]),
+            ("cheek_hollow", &[-1.0, 0.0]), ("cheeks", &[-1.0, 0.1]), ("cheekbones", &[0.1, 1.0]), ("temple_width", &[-1.0, 0.2]), ("wrinkles", &[0.3, 1.0]), ("moles", &[0.2, 1.0]),
+            ("upper_lip", &[-1.0, 0.2]), ("lower_lip", &[-0.9, 0.3]), ("mouth_corners", &[-1.0, 0.0]), ("nose_width", &[-0.8, 0.8]), ("brow_ridge", &[0.0, 1.0]),
+            ("weight", &[0.04, 0.5]), ("muscle", &[0.15, 0.55]), ("head_forward", &[0.2, 1.0]), ("shoulder_roll", &[-1.0, 0.1]), ("upper_back", &[-1.0, 0.1]),
+            ("nose_length", &[-0.7, 0.8]), ("nose_hump", &[-0.5, 0.9]), ("nose_bridge", &[-0.7, 0.7]), ("jaw_width", &[-0.8, 0.9]), ("chin_length", &[-0.7, 0.9]), ("head_width", &[-0.7, 0.7]), ("mouth_width", &[-0.6, 0.8]), ("eye_tilt", &[-0.8, 0.6]), ("eye_spacing", &[-0.5, 0.6]),
+        ],
     },
 ];
 
@@ -226,7 +243,7 @@ const DRAWN: [(&str, f32); 14] = [
     ("paint_upper_lip", 0.5), ("paint_lip_line", 0.6), ("paint_lip_shadow", 0.6), ("paint_brush", 0.6), ("paint_body", 0.7), ("soft_face", 0.7),
 ];
 
-pub const STYLES: [Style; 5] = [
+pub const STYLES: [Style; 6] = [
     Style { id: "realistic", name: "Realistic", sets: &[] },
     Style {
         id: "painted",
@@ -253,17 +270,34 @@ pub const STYLES: [Style; 5] = [
             ("paint_brow_shade", 1.0), ("paint_cheek_shade", 1.0), ("paint_jaw_shade", 1.0), ("paint_hair_shade", 1.0), ("eye_light", 0.4),
         ],
     },
+    // Soft and round with large eyes, lit as a film is.
     Style {
-        id: "cartoon",
-        name: "Cartoon",
+        id: "film",
+        name: "Animated film",
         sets: &[
-            ("stylized", 0.9), ("painted", 1.0), ("painted_clothes", 1.0), ("outline", 0.35), ("ink", 0.25), ("soft_face", 1.0), ("paint_all", 0.7), ("paint_lids", 0.3), ("paint_lash", 0.6), ("paint_lips", 0.3), ("paint_nose_light", 0.5), ("paint_rosy", 0.7), ("paint_golden", 0.3), ("paint_brush", 0.2),
-            ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.4),
+            ("toon_posture", 0.8), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.6), ("toon_round", 0.35), ("toon_iris", 0.45), ("toon_lashes", 0.7), ("toon_brows", 0.5),
+            ("toon_face", 0.5), ("toon_corner", -0.6), ("toon_plain", 0.45), ("toon_mouth", 0.2), ("toon_nose", 0.2), ("toon_head", 0.9), ("toon_neck", 0.5), ("toon_hands", 0.5), ("toon_figure", 0.6),
+            ("toon_hair", 0.8), ("toon_build", -0.1), ("toon_shoulders", -0.3), ("toon_taper", 0.9), ("toon_flat", 0.8), ("toon_cloth", 0.9), ("toon_stubble", 1.0), ("toon_light", 0.15), ("paint_all", 0.8),
+            ("paint_rosy", 1.0), ("paint_lips", 0.8), ("paint_nose_light", 0.4), ("paint_nose_shade", 0.6), ("paint_lip_shadow", 0.4), ("paint_golden", 0.15), ("paint_body", 0.6), ("eye_light", 1.0), ("eye_light_size", 0.8), ("toon_proportions", 0.55), ("toon_likeness", 0.6), ("toon_lines", 1.0),
+        ],
+    },
+    // Flat colour in bold lines, square and broad, with small irises in white eyes.
+    Style {
+        id: "saturday",
+        name: "Saturday cartoon",
+        sets: &[
+            ("toon_posture", 0.8), ("stylized", 1.0), ("painted", 1.0), ("painted_clothes", 0.7), ("ink", 0.6), ("outline", 1.0), ("soft_face", 1.0), ("toon_eyes", 0.65), ("toon_round", 0.25), ("toon_iris", -0.45),
+            ("toon_lashes", 1.0), ("toon_brows", 1.0), ("toon_face", 0.15), ("toon_corner", 1.0), ("toon_plain", 0.6), ("toon_mouth", -0.15), ("toon_nose", 0.6), ("toon_head", 1.0), ("toon_neck", 0.6),
+            ("toon_hands", 1.0), ("toon_shoulders", 0.4), ("toon_build", 0.15), ("toon_figure", 0.8), ("toon_hair", 1.0), ("toon_taper", 1.0), ("toon_flat", 1.0), ("toon_cloth", 1.0), ("toon_stubble", 1.0),
+            ("toon_light", 1.0), ("paint_all", 1.0), ("paint_crisp", 1.0), ("paint_jaw_shade", 1.0), ("paint_lip_line", 1.0), ("paint_nose_shade", 0.8), ("paint_lips", 0.7), ("paint_lip_shadow", 0.6), ("eye_light", 1.0),
+            ("eye_light_size", 0.2), ("toon_proportions", 1.0), ("toon_likeness", 0.8), ("toon_lines", 1.0), ("paint_upper_lip", 0.5),
         ],
     },
 ];
 
+/// A style by its id or name. "Cartoon" was one before there were two of them.
 pub fn style(name: &str) -> Option<&'static Style> {
+    let name = if name.eq_ignore_ascii_case("cartoon") { "film" } else { name };
     STYLES.iter().find(|k| k.id.eq_ignore_ascii_case(name) || k.name.eq_ignore_ascii_case(name))
 }
 
@@ -420,9 +454,25 @@ impl CharacterDoc {
         }
         out.settings.set("hair_grey", ((age - 42.0) / 30.0).max(0.0) * r.next());
         if let Some(k) = &self.kind {
+            let varies = kind(&k.name).map_or(&[][..], |k| k.varies);
+            let mut own = |id: &str| {
+                let of = varies.iter().find(|v| v.0 == id)?.1;
+                Some(if id.ends_with("_hue") {
+                    (of[r.pick(of.len())] + 8.0 * r.bell()).rem_euclid(360.0)
+                } else {
+                    let i = r.pick(of.len() - 1);
+                    of[i] + (of[i + 1] - of[i]) * r.next()
+                })
+            };
+            let own: BTreeMap<&str, f32> = varies.iter().filter_map(|(id, _)| Some((*id, own(id)?))).collect();
+            // What the type itself doesn't set is this one's face.
+            own.iter().filter(|x| !k.sets.contains_key(*x.0)).for_each(|(id, v)| { out.settings.set(id, *v); });
             // No two of a type have it quite alike.
             let sets = k.sets.iter().filter_map(|(id, v)| {
                 let s = slider(id)?;
+                if let Some(v) = own.get(s.id) {
+                    return Some((s.id, v.clamp(s.min, s.max)));
+                }
                 let to = if id.ends_with("_hue") { (v + 14.0 * r.bell()).rem_euclid(360.0) } else { s.usual + (v - s.usual) * (1.0 + 0.25 * r.bell()) };
                 // One is darker, another paler.
                 let to = if s.id == "skin_light" { to + 0.25 * r.bell() } else { to };
@@ -463,11 +513,16 @@ impl Rolls {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn ada() -> CharacterDoc {
         CharacterDoc { settings: Settings::default().with("age", 61.0).with("muscle", 0.3).with("nose_width", -0.2).with("skin_hue", 200.0), ..Default::default() }
+    }
+
+    /// Whoever it is, drawn in one of the styles.
+    pub(crate) fn cartoon(name: &str, s: Settings) -> Settings {
+        style(name).unwrap().look().on(s)
     }
 
     #[test]
@@ -515,6 +570,16 @@ mod tests {
         let full = ada.typed(&Recipe::of(kind("orc").unwrap()), 1.0);
         let hint = full.with_much(0.2);
         assert!((hint.settings.of("tusk_long") - 0.064).abs() < 1e-5 && (hint.settings.of("muscle") - 0.43).abs() < 1e-5);
+        // A horde is of every colour, and one is always the same.
+        let dead = ada.typed(&Recipe::of(kind("undead").unwrap()), 1.0);
+        let all: Vec<_> = (0..40).map(|i| dead.another(i)).collect();
+        assert_eq!(all[3], dead.another(3));
+        let far = |id: &str| { let of = all.iter().map(|d| d.settings.of(id)); of.clone().fold(f32::MIN, f32::max) - of.fold(f32::MAX, f32::min) };
+        assert!(far("skin_hue") > 150.0 && far("skin_light") > 0.45 && far("eye_cloudy") > 0.7 && far("cheek_hollow") > 0.7 && far("jaw_width") > 1.2);
+        assert!(all.iter().all(|d| d.kind.as_ref().unwrap().has(&d.settings, "skin_hue") && !(95.0..195.0).contains(&d.settings.of("skin_hue"))));
+        for k in &KINDS {
+            assert!(k.varies.iter().all(|(id, of)| of.len() > 1 && slider(id).is_some_and(|s| of.iter().all(|v| (s.min..=s.max).contains(v)))), "{}", k.id);
+        }
         // A little undead is plainly ill, and not yet anything else.
         let ill = ada.typed(&Recipe::of(kind("undead").unwrap()), 0.25).settings;
         assert!((ill.of("drained") - 0.5).abs() < 1e-5 && ill.of("eye_cloudy") < 0.25 && ill.of("skin_color") < 0.15);
@@ -542,10 +607,12 @@ mod tests {
     fn a_style_leaves_who_they_are() {
         let orc = ada().typed(&Recipe::of(kind("orc").unwrap()), 1.0);
         let cartoon = orc.drawn(&style("cartoon").unwrap().look());
-        assert_eq!((cartoon.settings.of("stylized"), cartoon.settings.of("toon_jaw"), cartoon.settings.of("age")), (0.9, -0.7, 61.0));
+        assert_eq!((cartoon.settings.of("stylized"), cartoon.settings.of("toon_jaw"), cartoon.settings.of("age")), (1.0, -0.7, 61.0));
         assert_eq!(cartoon.drawn(&style("Realistic").unwrap().look()), orc);
         // Its brows go with it, unless others were chosen.
         let brows = |d: &CharacterDoc| d.wear.get("brows").map(|w| w.id).unwrap_or_default();
+        // There were one of them once, and its name still works.
+        assert_eq!(["Cartoon", "animated film", "Saturday cartoon"].map(|n| style(n).unwrap().id), ["film", "film", "saturday"]);
         let inked = orc.styled(style("cartoon").unwrap());
         assert_eq!((brows(&inked), brows(&inked.styled(style("painted").unwrap()))), ("base_brows".into(), "eyebrow001".into()));
         assert!(inked.is_styled(style("cartoon").unwrap()) && !inked.is_styled(style("comic").unwrap()));

@@ -119,6 +119,12 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
                 t["strength"] = json!(m.occlusion_tex.as_ref().unwrap().amount);
                 out["occlusionTexture"] = t;
             }
+            if m.emissive.max_element() > 0.0 {
+                out["emissiveFactor"] = json!(m.emissive.min(Vec3::ONE).to_array());
+                if let Some(t) = m.emissive_tex.as_ref().and_then(&mut texture) {
+                    out["emissiveTexture"] = t;
+                }
+            }
             match m.alpha {
                 Alpha::Opaque => {}
                 Alpha::Mask(c) => (out["alphaMode"], out["alphaCutoff"]) = (json!("MASK"), json!(c)),
