@@ -725,6 +725,7 @@ impl Human {
 
     /// Painted things show less of their weave.
     fn soften(&mut self) {
+        self.model.materials[0].lit = if self.settings.of("skin_natural") * (1.0 - self.settings.of("toon_flat")) * (1.0 - self.settings.of("painted")) > 0.0 { wundur_render::gltf::Lit::Skin } else { Default::default() };
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
         let plain = self.settings.of("toon_cloth");

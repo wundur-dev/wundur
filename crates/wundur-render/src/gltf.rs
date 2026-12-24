@@ -105,8 +105,20 @@ pub struct TexRef {
     pub amount: f32,
 }
 
+/// What light does in it: what is there on top of glTF's own materials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lit {
+    #[default]
+    Plain,
+    /// It goes in and comes out again close by, redder.
+    Skin,
+    /// It shines across the strands, which run down the picture.
+    Hair,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Material {
+    pub lit: Lit,
     pub name: String,
     pub base: Vec4,
     pub base_tex: Option<TexRef>,
@@ -125,6 +137,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Material {
+            lit: Lit::Plain,
             name: String::new(),
             base: Vec4::ONE,
             base_tex: None,

@@ -1159,12 +1159,14 @@ impl Piece {
         if self.item.is_grown() {
             held = self.barber.rig.as_ref().map_or_else(|| self.first.iter().map(|p| crate::grown::held(*p)).collect(), |r| r.held.clone());
         }
+        // Less light gets to hair under other hair.
+        let open = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map(|c| c.strips().open.iter().map(|o| wundur_render::glam::Vec4::new(*o, *o, *o, 1.0)).collect());
         Prim {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
             uv0: Some(self.barber.sheet.as_ref().map_or(&self.uv, |s| &s.uv).clone()),
             uv1: None,
-            colors: None,
+            colors: open,
             joints: Some(self.verts.iter().map(|v| held[*v].0).collect()),
             weights: Some(self.verts.iter().map(|v| held[*v].1).collect()),
             indices: self.indices.clone(),
@@ -1280,6 +1282,7 @@ impl Piece {
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
+            lit: if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { wundur_render::gltf::Lit::Hair } else { Default::default() },
             base: (tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)) * if grey { 1.0 } else { self.room().powf(2.2) }).with_w(1.0),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
             mr_tex: (self.finish.is_some() || self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
@@ -1504,6 +1507,12 @@ impl Piece {
             return None;
         }
         if let Some(s) = self.barber.grown.as_ref().filter(|s| s.real > 0.0) {
+            if s.groom.is_some_and(|c| c.every > 0) {
+                return Some(normals(&[0.0; 16], 4, 1.0));
+            }
+            if s.groom.is_some() {
+                return Some(normals(&crate::groom::height(), crate::groom::N, 1.2));
+            }
             let px = crate::grown::picture(s);
             let height: Vec<f32> = px.pixels().map(|p| p[0] as f32 / 255.0 * (p[3] as f32 / 255.0)).collect();
             return Some(normals(&height, px.width() as usize, 1.6));

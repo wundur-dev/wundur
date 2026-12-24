@@ -27,6 +27,7 @@ pub mod export;
 mod eyes;
 pub mod fabric;
 mod drape;
+mod groom;
 mod grown;
 mod growths;
 mod hairdo;

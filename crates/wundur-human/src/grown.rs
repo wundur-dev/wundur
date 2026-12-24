@@ -44,6 +44,8 @@ pub(crate) struct Style {
     pub groups: Vec<Group>,
     /// How far it is strands on many narrow strips, 0 to 1, not a few broad shapes.
     pub real: f32,
+    /// Grown hair by hair instead ([`crate::groom`]).
+    pub groom: Option<crate::groom::Cut>,
 }
 
 /// Locks side by side.
@@ -119,7 +121,7 @@ impl Group {
 
 impl Default for Style {
     fn default() -> Style {
-        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, real: 0.0, groups: vec![] }
+        Style { part: None, across: 1.0, forward: 0.0, back: 0.2, top: 0.15, sides: 0.06, quiff: 0.0, lean: 0.0, fringe: 0.0, high: 0.0, fade: 5.0, taper: 10.0, nape: 14.0, stripes: 1.0, cap: (32, 9), solid: false, crisp: 0.0, real: 0.0, groom: None, groups: vec![] }
     }
 }
 
@@ -341,6 +343,7 @@ impl Style {
         }
         if to.real > 0.0 {
             s.stranded(to.real);
+            s.groom = Some(cut(id, to, &s));
         }
         s
     }
@@ -378,6 +381,22 @@ impl Style {
     }
 }
 
+/// The same as it is grown hair by hair.
+fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
+    let full = between(to.volume, 0.45, 1.0, 1.9);
+    let long = between(to.length, 0.45, 1.0, 1.7);
+    let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, high: to.fade, edge: 6.0, strips: 900, wide: 0.17, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0) };
+    let mut c = match id {
+        "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, top: 0.5 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 1500, wide: 0.15, along: 5, ..base },
+        "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 1300, wide: 0.17, along: 9, ..base },
+        "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, lift: 12.0 * full, body: 0.45 * full, wave: 0.1 + 0.1 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 620, wide: 0.26, along: 24, ..base },
+        _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), lift: 10.0 * full, body: 0.4 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 620, wide: 0.24, along: 16, ..base },
+    };
+    c.strips = (c.strips as f32 * strips) as usize;
+    c
+}
+
 /// How low hair grows, each way round the head, in degrees up from the skull's middle.
 const LINE: [(f32, f32); 12] = [(0.0, 27.0), (22.0, 28.0), (40.0, 25.0), (52.0, 12.0), (60.0, -4.0), (68.0, -28.0), (80.0, -32.0), (90.0, -16.0), (102.0, -10.0), (118.0, -24.0), (140.0, -44.0), (181.0, -47.0)];
 
@@ -389,6 +408,10 @@ fn on(line: &[(f32, f32)], az: f32) -> f32 {
     let i = line.iter().position(|l| l.0 > a).unwrap_or(line.len() - 1).max(1);
     let (p, q) = (line[i - 1], line[i]);
     p.1 + (q.1 - p.1) * smooth(p.0, q.0, a)
+}
+
+pub(crate) fn first(az: f32) -> f32 {
+    on(&LINE, az)
 }
 
 fn grows(s: &Style, az: f32) -> f32 {
@@ -412,7 +435,7 @@ pub(crate) fn covered(s: &Style, p: Vec3) -> f32 {
     smooth(-0.15 + 0.95 * s.crisp, 1.1 - 0.05 * s.crisp, there(s, p)).max(stubble)
 }
 
-fn on_skull(az: f32, el: f32) -> Vec3 {
+pub(crate) fn on_skull(az: f32, el: f32) -> Vec3 {
     let (a, e) = (az.to_radians(), el.to_radians());
     let way = Vec3::new(a.sin() * e.cos(), e.sin(), a.cos() * e.cos());
     let mut p = MIDDLE + way;
@@ -422,7 +445,7 @@ fn on_skull(az: f32, el: f32) -> Vec3 {
     p
 }
 
-fn body() -> &'static Under {
+pub(crate) fn body() -> &'static Under {
     static BODY: OnceLock<Under> = OnceLock::new();
     BODY.get_or_init(|| {
         let b = Body::get();
@@ -439,7 +462,7 @@ fn body() -> &'static Under {
     })
 }
 
-fn out(p: Vec3) -> Vec3 {
+pub(crate) fn out(p: Vec3) -> Vec3 {
     (p - Skull::from(p)).normalize_or(Vec3::Y)
 }
 
@@ -775,6 +798,11 @@ fn sheets(s: &Style) -> (f32, f32) {
 /// All of it, and for each of its places, how far round the head the strands there come down (degrees
 /// to their left).
 pub(crate) fn made(s: &Style) -> (Made, Vec<f32>) {
+    if let Some(cut) = &s.groom {
+        let all = cut.strips();
+        let m = &all.made;
+        return (Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, all.comes.clone());
+    }
     let mut comes = vec![];
     let mut m = Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] };
     // The cap.
@@ -1074,6 +1102,9 @@ fn cap_strands(s: &Style) -> Arc<Vec<f32>> {
 }
 
 pub(crate) fn picture(s: &Style) -> image::RgbaImage {
+    if let Some(cut) = &s.groom {
+        return crate::groom::picture(cut);
+    }
     let open = open(&made(s).0);
     let lightest = 255.0 / crate::wear::LIGHTEST;
     let locks = if s.real > 0.0 { STRIPS } else { count(s) };
@@ -1150,6 +1181,9 @@ pub(crate) fn picture(s: &Style) -> image::RgbaImage {
 /// For each pixel of that picture, where it is across the strands (one is about 1 wide) and along
 /// them: they are drawn already, but turn grey one by one.
 pub(crate) fn strands(s: &Style) -> Vec<(f32, f32)> {
+    if s.groom.is_some() {
+        return crate::groom::strands();
+    }
     let locks = if s.real > 0.0 { STRIPS } else { count(s) };
     let (from, to) = sheets(s);
     (0..N * N).map(|i| {
