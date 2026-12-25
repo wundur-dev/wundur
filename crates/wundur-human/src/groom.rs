@@ -49,6 +49,13 @@ pub(crate) struct Cut {
     pub tones: f32,
     /// How far up the sides and back are cut close.
     pub high: f32,
+    /// How far up from the hairline, in degrees, the sides and the nape are cut shorter and
+    /// shorter, down to nothing.
+    pub taper: f32,
+    /// How far tufts of it go their own ways and end where they like, 0 to 1.
+    pub choppy: f32,
+    /// How far what is over the forehead is brushed up and back, 0 to 1.
+    pub quiff: f32,
     /// The hairline's softness, in degrees.
     pub edge: f32,
     /// How many strips, and how wide each is.
@@ -179,9 +186,12 @@ impl Cut {
         let near = (-(p.distance_squared(whorl) / 0.42)).exp();
         let turn = n.cross(flat(p - whorl, n).normalize_or(Vec3::X));
         let up = smooth(8.0, 50.0, round(p).1);
+        let tuft = if self.choppy > 0.0 { (self.tuft(root) - 0.5) * self.choppy * up } else { Vec3::ZERO };
         let front = smooth(-0.6, 0.2, p.z - MIDDLE.z);
         let to = flat(to, n).normalize_or(Vec3::NEG_Y)
-            + turn * self.swirl * near
+            + turn * (self.swirl * near + tuft.y * 2.2)
+            // Up off the forehead, before it goes over.
+            + flat(Vec3::new(0.0, 0.5, -1.0), n) * (self.quiff * 2.4 * smooth(70.0, 40.0, round(root).0.abs()) * smooth(62.0, 38.0, round(root).1))
             + flat(Vec3::new(over * self.across, 0.0, self.forward), n) * up * front
             // Down at the sides and behind.
             + flat(Vec3::new(0.0, -1.0, -0.25 * smooth(130.0, 70.0, round(p).0.abs())), n) * (1.4 * (1.0 - up) + 0.1);
@@ -198,7 +208,32 @@ impl Cut {
         let side = side * (1.0 - 0.8 * self.high * smooth(20.0, -20.0, el));
         // Finer and shorter where it begins.
         let first = smooth(0.0, 9.0, el - self.starts(az));
-        (side + (top - side) * up) * (0.55 + 0.45 * first) * (1.0 - self.uneven * hash(k, 5))
+        let low = el - self.starts(az);
+        let taper = 1.0 - 0.93 * smooth(self.taper, 0.0, low) * smooth(62.0, 88.0, a) * f32::from(self.taper > 0.0);
+        let tuft = 1.0 + self.choppy * 0.9 * (self.tuft(root).x - 0.55) * up;
+        let long = (side + (top - side) * up) * (0.55 + 0.45 * first) * (1.0 - self.uneven * hash(k, 5)) * taper * tuft;
+        // Nor does what grows higher up hang over that.
+        let most = if self.taper > 0.0 { 0.035 + (low - 0.25 * self.taper).max(0.0) * 0.0135 } else { 9.0 };
+        long + (long.min(most) - long) * smooth(62.0, 88.0, a)
+    }
+
+    /// By lot, the same for all that grow in one tuft: how long it is, which way and how far up it
+    /// goes.
+    fn tuft(&self, root: Vec3) -> Vec3 {
+        let q = (root - MIDDLE) * 4.6;
+        // The nearest of places strewn about: one to each cell.
+        let c = q.floor();
+        let mut best = (f32::MAX, 0u32);
+        for i in 0..27 {
+            let d = c + Vec3::new((i % 3) as f32 - 1.0, (i / 3 % 3) as f32 - 1.0, (i / 9) as f32 - 1.0);
+            let k = ((d.x as i32 + 64) as u32) << 14 | ((d.y as i32 + 64) as u32) << 7 | (d.z as i32 + 64) as u32;
+            let at = d + Vec3::new(hash(k, 151), hash(k, 152), hash(k, 153));
+            let far = at.distance_squared(q);
+            if far < best.0 {
+                best = (far, k);
+            }
+        }
+        Vec3::new(hash(best.1, 154), hash(best.1, 155), hash(best.1, 156))
     }
 
     fn starts(&self, az: f32) -> f32 {
@@ -218,8 +253,9 @@ impl Cut {
             if self.level.is_none() && in_ear(&grown::on_skull(az, el)) {
                 return None;
             }
-            let there = (el - line) / self.edge;
-            (there > 0.0 && hash(k, 3) < 0.25 + there).then(|| (grown::on_skull(az, el), k))
+            let edge = if self.taper > 0.0 { self.edge + 0.45 * self.taper * smooth(100.0, 135.0, az.abs()) } else { self.edge };
+            let there = (el - line) / edge;
+            (there > 0.0 && hash(k, 3) < 0.25 * self.edge / edge + there).then(|| (grown::on_skull(az, el), k))
         }).collect()
     }
 
@@ -294,7 +330,9 @@ impl Cut {
         let long = if self.level.is_some() { 4.2 + 0.9 * (self.level.unwrap_or(1.0) - 1.0).max(0.0) + 1.0 } else { self.long(root, k) };
         let part = long / (POINTS - 1) as f32;
         let n = grown::out(root);
-        let lift = (self.flat + (self.lift - self.flat) * smooth(15.0, 55.0, round(root).1)) * (0.75 + 0.5 * hash(k, 11));
+        let (az, el) = round(root);
+        let own = if self.choppy > 0.0 { 1.0 + self.choppy * 1.3 * (self.tuft(root).z - 0.4) } else { 1.0 };
+        let lift = (self.flat + (self.lift - self.flat) * smooth(15.0, 55.0, el)) * (0.75 + 0.5 * hash(k, 11)) * own + 50.0 * self.quiff * smooth(70.0, 40.0, az.abs()) * smooth(60.0, 36.0, el);
         let (s, c) = lift.to_radians().sin_cos();
         let mut dir = (n * s + self.flows(root, root) * c).normalize();
         let mut p = root + n * 0.004;
@@ -643,7 +681,7 @@ impl Cut {
                 off[(((el + 60.0) / 150.0 * UP as f32).max(0.0) as usize).min(UP - 1) * ROUND + c].push(Skull::get().off(*p));
             }
         }
-        let most = if self.level.is_some() { 60 } else { 78 };
+        let most = if self.level.is_some() { 60 } else if self.choppy > 0.5 { 58 } else { 78 };
         let mut deep: Vec<Option<f32>> = off.into_iter().map(|mut o| {
             o.sort_by(f32::total_cmp);
             (o.len() > 12).then(|| o[o.len() * most / 100].clamp(0.0, 0.6))
@@ -698,7 +736,9 @@ impl Cut {
             0.012 + (row(r) + (row(r + 1) - row(r)) * fy) * if self.level.is_some() { smooth(0.0, 12.0, el - grown::first(az)) } else {
                 // Close to the skin in front of the ears.
                 let burns = smooth(44.0, 54.0, az.abs()) * smooth(100.0, 88.0, az.abs());
-                1.0 - burns * (1.0 - smooth(-26.0, 12.0, el))
+                // And where it is cut to nothing.
+                let down = if self.taper > 0.0 { smooth(100.0, 125.0, az.abs()) * (1.0 - smooth(0.0, 1.6 * self.taper, el - grown::first(az))) } else { 0.0 };
+                (1.0 - burns * (1.0 - smooth(-26.0, 12.0, el))) * (1.0 - 0.95 * down)
             }
         };
         const ACROSS: usize = 36;
@@ -744,6 +784,10 @@ impl Cut {
         }).filter(|h| {
             // None that stands away from the rest by itself, as a loop.
             self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 })
+        }).filter(|h| {
+            // Nor one that ends where the nape is cut close, off the skin.
+            let (az, el) = round(h.0[POINTS - 1]);
+            self.taper == 0.0 || az.abs() < 100.0 || el > grown::first(az) + 1.3 * self.taper
         }).filter(|h| h.0.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.2).collect();
         let far = |a: &[Vec3], b: &[Vec3]| [(3, 0.6), (9, 1.0), (15, 1.0), (POINTS - 1, 0.9)].iter().map(|(i, w)| a[*i].distance_squared(b[*i]) * w).sum::<f32>();
         let mut left = vec![f32::MAX; lines.len()];

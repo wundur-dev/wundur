@@ -397,10 +397,10 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
     let mut c = match id {
-        "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, top: 0.5 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 130, wide: 0.8, along: 5, ..base },
-        "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 110, wide: 0.8, along: 9, ..base },
+        "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, lift: 46.0 * full.sqrt() + 14.0 * to.lift, top: 0.62 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 170, wide: 0.75, taper: 26.0 + 20.0 * to.fade.max(0.0), choppy: 0.75 + 0.25 * to.locks.clamp(-1.0, 1.0), along: 5, ..base },
+        "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 130, wide: 0.8, taper: 24.0 + 20.0 * to.fade.max(0.0), choppy: 0.12, quiff: 0.55 + 0.45 * to.lift.clamp(-1.0, 1.0), along: 9, ..base },
         "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: 0.23 + 0.15 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 64, wide: 1.25, along: 24, ..base },
         _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full, body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 150, wide: 1.1, along: 16, ..base },
     };
@@ -440,9 +440,12 @@ fn there(s: &Style, p: Vec3) -> f32 {
 /// How dark the scalp is there.
 pub(crate) fn covered(s: &Style, p: Vec3) -> f32 {
     let (az, el) = round(p);
-    if s.groom.is_some() {
+    if let Some(cut) = &s.groom {
+        // Cut to nothing it is stubble.
+        let low = el - on(&LINE, az);
+        let close = if cut.taper > 0.0 { 0.62 * smooth(0.0, 0.5 * cut.taper, low) * smooth(80.0, 110.0, az.abs()) } else { 0.0 };
         // The hair has its own roots: only a shade between them, well inside its edge.
-        return 0.45 * smooth(6.0, 16.0, el - on(&LINE, az)) * smooth(1.0, 1.5, ((Vec3::new(p.x.abs(), p.y, p.z) - Vec3::new(0.86, 7.2, 0.36)) / Vec3::new(0.24, 0.4, 0.32)).length());
+        return (0.45 * smooth(6.0, 16.0, el - on(&LINE, az)) * smooth(1.0, 1.5, ((Vec3::new(p.x.abs(), p.y, p.z) - Vec3::new(0.86, 7.2, 0.36)) / Vec3::new(0.24, 0.4, 0.32)).length())).max(close);
     }
     // Cut close it is stubble, less and less of it down to where hair grows at all.
     let (first, now) = (on(&LINE, az), grows(s, az));
