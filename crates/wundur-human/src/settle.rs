@@ -7,11 +7,13 @@ use wundur_render::gltf::Prim;
 use crate::hairdo::{hash, smooth};
 use crate::wear::Under;
 
-/// A lock on a mesh: `rows` pairs of its places, one after the other, from `first`.
+/// A lock on a mesh: `rows` pairs of its places, one after the other, from `first`; or `rows` rings
+/// of `round` places, where it is a solid one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lock {
     pub first: usize,
     pub rows: usize,
+    pub round: usize,
     /// It is part of a sheet: its two edges are other locks' too, and go by themselves.
     pub sheet: bool,
 }
@@ -103,6 +105,20 @@ fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32, kind: 
 pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f32), middle: Vec3, kind: Fibre) {
     let at = &hair.positions;
     let laid = crate::wear::over(locks, |l| -> Vec<Vec3> {
+        if l.round > 2 {
+            let ring = |r: usize| &at[l.first + r * l.round..l.first + (r + 1) * l.round];
+            let mid: Vec<Vec3> = (0..l.rows).map(|r| ring(r)[..l.round - 1].iter().sum::<Vec3>() / (l.round - 1) as f32).collect();
+            let now = if mid.iter().all(|p| p.y > held.0) { mid.clone() } else {
+                let (rest, t) = evenly(&mid, POINTS);
+                let (_, even) = evenly(&rest, POINTS);
+                let now = fall(&rest, on, held, middle.z - 0.03, 0.012 + kind.thick * hash(l.first as u32, 171), kind);
+                t.iter().map(|t| along(&now, &even, *t)).collect()
+            };
+            return (0..l.rows).flat_map(|r| ring(r).iter().map(|p| *p + now[r] - mid[r]).collect::<Vec<_>>()).map(|p| {
+                let free = smooth(held.0, held.1, p.y);
+                if free > 0.0 { clear(on, p, 0.003).map_or(p, |c| p.lerp(c.0, free)) } else { p }
+            }).collect();
+        }
         let side = |s: usize| (0..l.rows).map(|r| at[l.first + r * 2 + s]).collect::<Vec<_>>();
         let (a, b) = (side(0), side(1));
         if a.iter().chain(&b).all(|p| p.y > held.0) || l.rows < 2 {
@@ -145,7 +161,7 @@ pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f3
         let n = (hair.positions[b] - hair.positions[a]).cross(hair.positions[c] - hair.positions[a]);
         [a, b, c].iter().for_each(|v| own[*v] += n);
     }
-    for i in locks.iter().flat_map(|l| l.first..l.first + l.rows * 2) {
+    for i in locks.iter().filter(|l| l.round == 2).flat_map(|l| l.first..l.first + l.rows * 2) {
         let p = hair.positions[i];
         let free = smooth(held.0, held.1, p.y);
         let out = Vec3::new(p.x - middle.x, 0.0, p.z - middle.z).normalize_or(Vec3::Z);

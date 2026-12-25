@@ -1227,9 +1227,9 @@ impl Piece {
 
     /// Which of the places of hair of single strands are of solid things (its cap, spikes and puffs):
     /// the rest is cards, in pairs of places across each.
-    pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 2]> {
+    pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 3]> {
         let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref().filter(|c| c.every == 0)?;
-        Some([0..crate::groom::CAPPED, cut.strips().spikes.clone()])
+        Some([0..crate::groom::CAPPED, cut.strips().spikes.clone(), cut.strips().bodies.clone()])
     }
 
     /// Whether it is hair of single strands.
@@ -1848,7 +1848,7 @@ impl Piece {
             let middle = |of: &[usize]| of.iter().map(|v| pos[*v]).sum::<Vec3>() / of.len() as f32;
             let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
             let groom = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref());
-            let (spikes, coils) = groom.map_or((0..0, 0..0), |c| { let s = c.strips(); (s.spikes.clone(), s.coils.clone()) });
+            let (spikes, coils, bodies) = groom.map_or((0..0, 0..0, 0..0), |c| { let s = c.strips(); (s.spikes.clone(), s.coils.clone(), s.bodies.clone()) });
             for (i, (n, p)) in nrm.iter_mut().zip(&at).enumerate() {
                 let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
                 if coils.contains(&i) {
@@ -1858,8 +1858,9 @@ impl Piece {
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
-                let flat = if spikes.contains(&i) { 0.35 } else if groom.is_some() { 1.0 } else { 0.65 };
-                *n = own * (1.0 - flat * outer) + out * outer * flat.max(if spikes.contains(&i) { 0.0 } else { 1.0 });
+                let solid = spikes.contains(&i) || bodies.contains(&i);
+                let flat = if solid { 0.35 } else if groom.is_some() { 1.0 } else { 0.65 };
+                *n = own * (1.0 - flat * outer) + out * outer * flat.max(if solid { 0.0 } else { 1.0 });
             }
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());

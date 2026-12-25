@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 314;
+const COUNT: usize = 315;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -279,6 +279,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     // Only where its hairs are single strands: cut to stubble up to the crown on one side, and all
     // that is left goes over to the other.
     scale("Hair shape", "cut_shave", "Their right / left side shaved", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_bind", "Loose strands / gathered locks", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_sweep", "Beside / over the face", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_gel", "Dry / slick with gel", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_spikes", "Spiky all over", 0.0, 1.0, 0.0),
