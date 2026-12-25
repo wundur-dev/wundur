@@ -2135,6 +2135,7 @@ impl CharacterView {
                 if self.group("Hair, brows and lashes", hair.len(), &[], rows, cx) {
                     rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
                 }
+                self.comb_rows(rows, cx);
                 let worn = self.doc.wear.get("hair");
                 for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Hair) {
                     // Some hair's own, while it is worn.
@@ -2175,9 +2176,6 @@ impl CharacterView {
             tab => {
                 if tab == Tab::Skin {
                     self.ink_rows(rows, cx);
-                }
-                if tab == Tab::Hair {
-                    self.comb_rows(rows, cx);
                 }
                 if tab == Tab::Face {
                     self.match_rows(rows, cx);

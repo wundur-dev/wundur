@@ -206,7 +206,7 @@ impl CharacterView {
         rows.push(tools.into_any_element());
         if self.combs.tool.is_some() {
             rows.push(self.slider_row("Size", &self.combs.size, format!("{:.0}", self.combs.size.read(cx).value().end()), false, cx).into_any_element());
-            rows.push(small("Drag over the hair. Beside the head, or with the right button, you turn the view."));
+            rows.push(small("Drag over the hair. Drag beside the head to turn the view."));
         }
         if many > 0 {
             let back = Button::new("cv-comb-back").ghost().xsmall().label("Take the last one back").on_click(cx.listener(|v, _, window, cx| {
