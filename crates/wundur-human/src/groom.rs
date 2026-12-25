@@ -79,6 +79,8 @@ pub(crate) struct Cut {
     pub over_face: f32,
     /// How far what hangs gathers into solid locks, 0 to 1.
     pub bind: f32,
+    /// How far those are twisted, as dreads are, 0 to 1.
+    pub twist: f32,
     /// How far its ends turn out (or in, below 0).
     pub ends: f32,
     /// A cartoon's curls: round puffs all over.
@@ -101,6 +103,23 @@ pub(crate) struct Hair {
     pub at: Vec<Vec3>,
     /// Which it is, for what is drawn by lot.
     pub k: u32,
+}
+
+/// A lock that is solid.
+#[derive(Clone)]
+struct Rope {
+    at: Vec<Vec3>,
+    k: u32,
+    /// How thick it is to each side, at its thickest.
+    half: f32,
+    /// How high up it grows: what is higher lies over the rest.
+    over: f32,
+}
+
+impl Rope {
+    fn thick(&self, t: f32) -> f32 {
+        self.half * (0.5 + 0.5 * smooth(0.0, 0.2, t)) * (1.0 - 0.96 * smooth(0.55, 1.02, t).powf(2.2))
+    }
 }
 
 /// All a head of hair is, as strips: its mesh, how far round the head each place comes down, and
@@ -995,7 +1014,10 @@ impl Cut {
         let mut s = Strips::new();
         let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
         let lit = |p: Vec3| 1.0 / (1.0 + crowd.over(p, grown::out(p)) * 0.3);
-        let (deep, lows) = self.deep(hairs);
+        let (mut deep, lows) = self.deep(hairs);
+        // Under solid locks there is only what they grow from.
+        let gathers = f32::from(self.level.is_some() && !self.puffs) * self.bind;
+        deep.iter_mut().for_each(|d| *d += (0.03 - *d).min(0.0) * gathers);
         let high = |az: f32, el: f32| {
             let (x, y) = ((az + 180.0).rem_euclid(360.0) / 360.0 * ROUND as f32 - 0.5, ((el + 60.0) / 150.0 * UP as f32 - 0.5).clamp(0.0, UP as f32 - 1.001));
             let (c, r) = (x.floor(), y as usize);
@@ -1031,7 +1053,7 @@ impl Cut {
                 // Wet hair is darker.
                 // Under what hangs over it there is less light.
                 let under = if self.level.is_some() && !self.puffs { 0.3 * smooth(28.0 + 40.0 * smooth(0.0, 0.2, self.loft[0]), 0.0, el - self.starts(az)) * smooth(70.0, 110.0, az.abs()) } else { 0.0 };
-                s.open.push(0.95 * (1.0 - under) * (1.0 - 0.3 * self.done(p).gel));
+                s.open.push(0.95 * (1.0 - 0.45 * gathers) * (1.0 - under) * (1.0 - 0.3 * self.done(p).gel));
             }
         }
         for r in 0..DOWN as u32 {
@@ -1083,8 +1105,7 @@ impl Cut {
         // As close to each other, where some of it is in spikes.
         // Short curls stand up by themselves.
         let few = (1.0 - smooth(0.25, 0.75, self.curl) * f32::from(self.level.is_none())) * self.strips as f32;
-        let gathers = f32::from(self.level.is_some() && !self.puffs) * self.bind;
-        let few_left = (few * (1.0 - 0.8 * gathers)) as usize;
+        let few_left = (few * (1.0 - gathers)) as usize;
         let few = few_left * if self.level.is_some() { all.len() * 9 / 10 } else { lines.len() } / guides.len().max(1);
         while !lines.is_empty() && picked.len() < self.strips.min(few * 5 / 4).min(lines.len()).max(DENSE) {
             picked.push(next);
@@ -1179,7 +1200,7 @@ impl Cut {
             s.ladder(first, kept.len());
         }
         if gathers > 0.0 {
-            self.bodies(&lines, &mut s, &high);
+            self.bodies(&mut s);
         }
         if self.level.is_some_and(|l| l > 1.8) && !self.puffs {
             self.curtain(all, &mut s);
@@ -1189,113 +1210,153 @@ impl Cut {
         s
     }
 
-    /// The locks it gathers into: solid, each with a bend of its own, thick from soon after its
-    /// roots and pointed at its end.
-    fn bodies(&self, lines: &[(Vec<Vec3>, u32)], s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
+    /// The locks it gathers into, as ropes: each out of its own place on the scalp, as thick as the
+    /// room there, up off it and over, on or beside the others and never in them.
+    fn ropes(&self) -> Vec<Rope> {
+        let skull = Skull::get();
+        let n = ((78.0 - 36.0 * self.bind) * (self.strips as f32 / 150.0).clamp(0.6, 1.5)) as usize;
+        // As far from each other as can be.
+        let all: Vec<(Vec3, u32)> = self.roots(1400, 3).into_iter().filter(|(p, _)| { let (az, el) = round(*p); el > self.starts(az) + 2.5 }).collect();
+        let (mut left, mut roots, mut next) = (vec![f32::MAX; all.len()], vec![], 0);
+        while roots.len() < n.min(all.len()) {
+            roots.push(all[next]);
+            left.iter_mut().zip(&all).for_each(|(l, h)| *l = l.min(h.0.distance_squared(all[next].0)));
+            next = (0..all.len()).max_by(|a, b| left[*a].total_cmp(&left[*b])).unwrap();
+        }
+        let room = left.iter().copied().fold(0.0, f32::max).sqrt();
+        let mut ropes: Vec<Rope> = over(&roots, |(root, k)| {
+            let mut at = self.grow(*root, *k);
+            for _ in 0..6 {
+                let was = at.clone();
+                (1..POINTS - 1).for_each(|i| at[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0);
+            }
+            // Not so far off as loose hair, which lies on more of it.
+            at.iter_mut().skip(1).for_each(|p| { let (off, el) = (skull.off(*p), round(*p).1); *p -= grown::out(*p) * (off - 0.3 - 0.4 * self.loft[1]).max(0.0) * 0.8 * smooth(-25.0, 15.0, el); });
+            Rope { at: evenly(&at, POINTS), k: *k, half: (room * 0.62).clamp(0.09, 0.24) * (0.8 + 0.45 * hash(*k, 741)), over: round(*root).1 }
+        });
+        let rest: Vec<Vec<Vec3>> = ropes.iter().map(|r| r.at.clone()).collect();
+        const STEPS: usize = 40;
+        for step in 0..STEPS {
+            let now = ropes.clone();
+            let firm = step as f32 / STEPS as f32;
+            let next = over(&(0..now.len()).collect::<Vec<_>>(), |&i| {
+                let rope = &now[i];
+                let part = rest[i][0].distance(rest[i][1]);
+                let mut q = rope.at.clone();
+                for n in 1..POINTS {
+                    let t = n as f32 / (POINTS - 1) as f32;
+                    // It keeps the way it grew, the less the further out, and hangs.
+                    let back = (rest[i][n] - q[n]) * (0.10 * (1.0 - 0.7 * t));
+                    q[n] += back + Vec3::NEG_Y * 0.012 * t;
+                    let o = grown::out(q[n]);
+                    let own = rope.thick(t);
+                    for (j, other) in now.iter().enumerate().filter(|x| x.0 != i) {
+                        // The nearest of its places.
+                        if other.at[n].distance_squared(q[n]) > 4.0 { continue }
+                        let Some((m, d)) = (1..POINTS).map(|m| (m, other.at[m].distance_squared(q[n]))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+                        let (d, room) = (d.sqrt(), (own + other.thick(m as f32 / (POINTS - 1) as f32)) * 0.82);
+                        if d >= room { continue }
+                        let away = (q[n] - other.at[m]) / d.max(1e-4);
+                        // What grows higher up goes over the rest.
+                        let above = ((rope.over - other.over) / 14.0 + if i > j { 0.15 } else { -0.15 }).clamp(-1.0, 1.0);
+                        let to = (away + o * above * 0.9).normalize_or(o);
+                        q[n] += to * (room - d) * 0.32 * smooth(0.0, 0.25, t) * if to.dot(o) < 0.0 { 0.5 } else { 1.0 };
+                    }
+                    let (_, el) = round(q[n]);
+                    let least = own * 0.75 * smooth(0.0, 0.12, t);
+                    let off = skull.off(q[n]);
+                    if off < least && el > -40.0 {
+                        q[n] += o * (least - off);
+                    }
+                    // Nor does it stand off in an arch: it lies on what is under it.
+                    let most = own * 1.1 + 0.05 + 0.5 * (self.loft[0] + self.loft[1] * smooth(-0.5, 0.75, q[n].z - MIDDLE.z));
+                    q[n] -= o * (off - most).max(0.0) * 0.8 * smooth(-25.0, 15.0, el);
+                    q[n] = past_ear(q[n]);
+                    let d = (q[n] - q[n - 1]).normalize_or(Vec3::NEG_Y);
+                    q[n] = q[n - 1] + d * part;
+                }
+                // It doesn't bend sharply.
+                let was = q.clone();
+                (2..POINTS - 1).for_each(|n| q[n] = q[n].lerp((was[n - 1] + was[n + 1]) * 0.5, 0.35 + 0.15 * firm));
+                q
+            });
+            ropes.iter_mut().zip(next).for_each(|(r, at)| r.at = at);
+        }
+        for r in &mut ropes {
+            let of = |s: u32| hash(r.k, 750 + s);
+            let part = r.at[0].distance(r.at[1]);
+            let sides = across(&r.at, 0.0);
+            let turn = 0.05 * round(r.at[0]).0 + 2.2 * of(1);
+            let p = r.at.clone();
+            for n in 1..POINTS {
+                let gone = n as f32 * part;
+                let t = n as f32 / (POINTS - 1) as f32;
+                let o = grown::out(p[n]);
+                let a = gone / (self.length * 1.45) * std::f32::consts::TAU + turn;
+                let much = self.wave * 1.15 * smooth(0.5, 2.0, gone);
+                // And its end curls: out to its side, and up.
+                let way = Vec3::new(p[n].x, 0.0, (p[n].z - MIDDLE.z).min(0.0)).normalize_or(Vec3::X);
+                let curl = self.ends * (0.35 + 0.65 * of(2)) * smooth(0.62, 1.0, t).powi(2) * 0.5;
+                r.at[n] = p[n] + sides[n] * a.sin() * much + o * (a.cos() + 0.6) * much * 0.5 + (way + Vec3::Y * 0.8 * f32::from(self.ends > 0.0)) * curl;
+            }
+        }
+        ropes
+    }
+
+    fn bodies(&self, s: &mut Strips) {
         /// Places round one, the last where the first is.
         const RING: usize = 8;
+        /// And how many of those down it.
+        const ROWS: usize = 20;
         let from = s.made.at.len();
-        // Their ways without the waves of the hairs in them.
-        let lines: Vec<(Vec<Vec3>, u32)> = lines.iter().map(|(p, k)| {
-            let mut p = p.clone();
-            for _ in 0..10 {
-                let was = p.clone();
-                (1..POINTS - 1).for_each(|i| p[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0);
-            }
-            (p, *k)
-        }).collect();
-        let n = ((84.0 - 34.0 * self.bind) * (self.strips as f32 / 150.0).clamp(0.6, 1.5)) as usize;
-        let far = |a: &[Vec3], b: &[Vec3]| [(3, 0.7), (9, 1.0), (15, 1.0), (POINTS - 1, 0.7)].iter().map(|(i, w)| a[*i].distance_squared(b[*i]) * w).sum::<f32>();
-        let (mut left, mut picked, mut next) = (vec![f32::MAX; lines.len()], vec![], 0);
-        while picked.len() < n.min(lines.len()) {
-            picked.push(next);
-            left.iter_mut().zip(&lines).for_each(|(l, h)| *l = l.min(far(&h.0, &lines[next].0)));
-            next = (0..lines.len()).max_by(|a, b| left[*a].total_cmp(&left[*b])).unwrap();
-        }
-        for &i in &picked {
-            let (p, k) = &lines[i];
-            let of = |s: u32| hash(*k, 740 + s);
-            let part = p.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / (POINTS - 1) as f32;
-            // As wide as the room it has.
-            let mut near: Vec<f32> = picked.iter().filter(|o| **o != i).map(|o| (4..16).step_by(3).map(|n| lines[*o].0[n].distance(p[n])).sum::<f32>() / 4.0).collect();
-            near.sort_by(f32::total_cmp);
-            let wide = (near.get(2).copied().unwrap_or(0.3) * 0.85).clamp(0.12, 0.23) * (0.8 + 0.4 * of(1));
-            let flat = across(p, (of(2) - 0.5) * 0.5);
-            // One long bend after another, those beside each other alike.
-            let (az, _) = round(p[0]);
-            let turn = 0.05 * az + 2.4 * of(3);
-            let mut line: Vec<Vec3> = (0..POINTS).map(|n| {
-                let gone = n as f32 * part;
-                let a = gone / (self.length * 1.3) * std::f32::consts::TAU + turn;
-                let much = self.wave * 1.25 * smooth(0.6, 1.9, gone);
-                let o = grown::out(p[n]);
-                let q = p[n] + flat[n] * a.sin() * much + o * (a.cos() + 0.7) * much * 0.6 + o * 0.05 * of(4) * smooth(0.0, 0.4, gone);
-                // On the cap, some of it in it.
-                let (az, el) = round(q);
-                let least = if el > self.starts(az) { high(az, el) } else { 0.0 } + 0.012;
-                let off = Skull::get().off(q);
-                let q = if off < least && el > -35.0 { q + o * (least - off) * smooth(0.0, 0.25, gone) } else { q };
-                // Nor standing off it on top.
-                let most = least + 0.1 + 0.05 * of(4);
-                // Its roots are down in the rest.
-                q - o * ((off - most).max(0.0) * 0.8 * smooth(35.0, 55.0, el) + 0.9 * wide * smooth(0.4, 0.0, gone))
-            }).collect();
-            // What hangs goes down: no hooks at its end.
-            for n in 1..POINTS {
-                let d = line[n] - line[n - 1];
-                let most = -0.45 * smooth(12.0, -12.0, round(line[n]).1);
-                let up = d.normalize_or(Vec3::NEG_Y).y - most;
-                if up > 0.0 && round(line[n]).1 < 12.0 {
-                    let by = Vec3::NEG_Y * up * d.length() * 1.2;
-                    line[n..].iter_mut().for_each(|q| *q += by);
-                }
-            }
-            for _ in 0..3 {
-                let was = line.clone();
-                (1..POINTS - 1).for_each(|i| line[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0);
-            }
-            let sides = across(&line, (of(2) - 0.5) * 0.5);
+        let ropes = self.ropes();
+        for (i, rope) in ropes.iter().enumerate() {
+            let (mut line, k) = (evenly(&rope.at, ROWS), rope.k);
+            // It comes out of the scalp.
+            let into = grown::out(line[0]) * 0.12;
+            line[0] -= into;
+            let sides = across(&line, 0.0);
             let (low, _) = round(*line.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&line[0]));
             let first = s.made.at.len();
-            let cell = TUFTS + *k as usize % (if self.curl > 0.25 { CURLED } else { CELLS } - TUFTS);
-            let mut kept = fewest(&line, 0.007);
-            // Its shape needs some of its own.
-            kept.extend([2, 5, 12, 16, 19]);
-            kept.sort_unstable();
-            kept.dedup();
-            // Those further out are in more light.
-            let light = 0.72 + 0.28 * of(4) + 0.14 * of(5);
-            for &n in &kept {
-                let t = n as f32 / (POINTS - 1) as f32;
-                let along = (line[(n + 1).min(POINTS - 1)] - line[n.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
+            let cell = TUFTS + k as usize % (if self.curl > 0.25 { CURLED } else { CELLS } - TUFTS);
+            let light = 0.9 + 0.2 * hash(k, 742);
+            for n in 0..ROWS {
+                let t = n as f32 / (ROWS - 1) as f32;
+                let along = (line[(n + 1).min(ROWS - 1)] - line[n.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
                 let mut ahead = along.cross(sides[n]).normalize_or(grown::out(line[n]));
                 if ahead.dot(grown::out(line[n])) < 0.0 {
                     ahead = -ahead;
                 }
-                let half = wide * (0.45 + 0.55 * smooth(0.0, 0.25, t)) * (1.0 - 0.97 * smooth(0.55, 1.08, t).powf(1.7) / smooth(0.55, 1.08, 1.0).powf(1.7));
+                // A dread is as thick to its end, and lumpy.
+                let half = rope.thick(t).max(rope.half * 0.62 * self.twist * f32::from(n + 1 < ROWS)) * (1.0 + self.twist * 0.24 * (hash(k + n as u32 * 31, 743) - 0.5));
                 for c in 0..RING {
                     let a = c as f32 / (RING - 1) as f32 * std::f32::consts::TAU;
+                    let q = line[n] + (sides[n] * a.cos() + ahead * a.sin() * (0.72 + 0.28 * self.twist)) * half;
+                    // Dark where it lies against others.
+                    let near = ropes.iter().enumerate().filter(|o| o.0 != i).map(|(_, o)| {
+                        let (m, d) = (0..POINTS).map(|m| (m, o.at[m].distance_squared(q))).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                        1.0 - 0.42 * smooth(1.75, 0.9, d.sqrt() / o.thick(m as f32 / (POINTS - 1) as f32).max(0.03))
+                    }).product::<f32>().max(0.3);
                     s.made.verts.push(s.made.at.len());
-                    s.made.at.push(line[n] + (sides[n] * a.cos() + ahead * a.sin() * 0.55) * half);
-                    s.made.uv.push(at_cell(cell, 0.5 - 0.42 * a.cos(), 0.03 + 0.74 * t));
+                    s.made.at.push(q);
+                    s.made.uv.push(at_cell(cell, 0.5 - 0.42 * (a + self.twist * 9.0 * t).cos(), 0.03 + 0.74 * t));
                     s.comes.push(low);
-                    // Dark between them, and light on what is outermost.
-                    s.open.push(light * (0.5 + 0.5 * smooth(-0.35, 0.75, a.sin())) * (1.0 - 0.3 * self.done(line[n]).gel));
+                    s.open.push(light * near * (0.7 + 0.3 * smooth(-0.5, 0.6, a.sin())) * (1.0 - 0.3 * self.done(line[n]).gel));
                 }
             }
-            // Which way round its places go, for its outside to be out.
             let at = |r: usize, c: usize| (first + r * RING + c) as u32;
             let q = |i: u32| s.made.at[i as usize];
-            let r = kept.len() / 2;
+            let r = ROWS / 2;
+            // Which way round its places go, for its outside to be out.
             let (a, b, c) = (q(at(r, 2)), q(at(r, 3)), q(at(r + 1, 2)));
-            let out = (b - a).cross(c - a).dot(a - line[kept[r]]) > 0.0;
-            for r in 0..kept.len() - 1 {
+            let out = (b - a).cross(c - a).dot(a - line[r]) > 0.0;
+            for r in 0..ROWS - 1 {
                 for c in 0..RING - 1 {
                     let [a, b, d, e] = [at(r, c), at(r, c + 1), at(r + 1, c), at(r + 1, c + 1)];
                     s.made.indices.extend(if out { [a, b, d, b, e, d] } else { [b, a, d, e, b, d] });
                 }
             }
-            s.locks.push(crate::settle::Lock { first, rows: kept.len(), round: RING, sheet: false });
+            s.locks.push(crate::settle::Lock { first, rows: ROWS, round: RING, sheet: false });
         }
         s.bodies = from..s.made.at.len();
     }
@@ -1639,7 +1700,7 @@ impl Cut {
             for (j, p) in own.iter().enumerate() {
                 let (az, el) = round(*p);
                 let (off, top) = (Skull::get().off(*p), high(az, el));
-                if el < -58.0 || self.level.is_some() && off > top + 0.12 {
+                if el < -58.0 || self.level.is_some() && off > top + 0.12 + self.bind {
                     break;
                 }
                 up += (off / top).min(1.3);
