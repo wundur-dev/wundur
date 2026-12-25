@@ -97,6 +97,8 @@ pub(crate) struct Strips {
     pub skin: usize,
     /// Those that are of spikes: solid, and lit so.
     pub spikes: std::ops::Range<usize>,
+    /// And of the curls that stand up: lit as the head is there.
+    pub coils: std::ops::Range<usize>,
     /// What hangs long enough to lie on the shoulders.
     pub locks: Vec<crate::settle::Lock>,
     /// For those, the three of the body's positions each is by, and how much of each.
@@ -115,7 +117,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, locks: vec![], on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, coils: 0..0, locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -817,7 +819,7 @@ impl Cut {
             let h = HEADS.get(own, || own.laid());
             let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
             let m = &h.made;
-            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
+            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), coils: h.coils.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
         };
         self.on_skin(&mut s);
         s
@@ -836,10 +838,10 @@ impl Cut {
                 off[(((el + 60.0) / 150.0 * UP as f32).max(0.0) as usize).min(UP - 1) * ROUND + c].push(if spiky { 0.06 } else { Skull::get().off(*p) });
             }
         }
-        let most = if self.level.is_some() { 60 } else if self.choppy > 0.5 { 58 } else { 78 };
+        let most = if self.level.is_some() { 60 } else if self.choppy > 0.5 { 58 + (20.0 * self.curl) as usize } else { 78 };
         let mut deep: Vec<Option<f32>> = off.into_iter().map(|mut o| {
             o.sort_by(f32::total_cmp);
-            (o.len() > 12).then(|| o[o.len() * most / 100].clamp(0.0, 0.6 + 0.6 * self.curl))
+            (o.len() > 12).then(|| o[o.len() * most / 100].clamp(0.0, 0.6 + 0.25 * self.curl))
         }).collect();
         // Where there is none, as next to it.
         while deep.iter().any(Option::is_none) {
@@ -852,11 +854,14 @@ impl Cut {
             }
         }
         let mut deep: Vec<f32> = deep.into_iter().flatten().collect();
-        let was = deep.clone();
-        for r in 0..UP {
-            for c in 0..ROUND {
-                let at = |r: usize, c: usize| was[r.min(UP - 1) * ROUND + c % ROUND];
-                deep[r * ROUND + c] = (at(r, c) * 4.0 + at(r, c + 1) + at(r, c + ROUND - 1) + at(r + 1, c) + at(r.saturating_sub(1), c)) / 8.0;
+        // Curls grow into one round shape.
+        for _ in 0..1 + (4.0 * self.curl) as usize {
+            let was = deep.clone();
+            for r in 0..UP {
+                for c in 0..ROUND {
+                    let at = |r: usize, c: usize| was[r.min(UP - 1) * ROUND + c % ROUND];
+                    deep[r * ROUND + c] = (at(r, c) * 4.0 + at(r, c + 1) + at(r, c + ROUND - 1) + at(r + 1, c) + at(r.saturating_sub(1), c)) / 8.0;
+                }
             }
         }
         // One height at the very top, from all round.
@@ -933,6 +938,7 @@ impl Cut {
             }
         }
         self.spike(&mut s);
+        self.coils(&mut s, &high);
         // The most unlike each other: by where they begin, go and end.
         let lines: Vec<(Vec<Vec3>, u32)> = guides.iter().map(|h| {
             let mut p = evenly(&h.at, POINTS);
@@ -964,8 +970,11 @@ impl Cut {
         let mut picked = vec![];
         let mut next = 0;
         // As close to each other, where some of it is in spikes.
-        let few = self.strips * if self.level.is_some() { all.len() * 9 / 10 } else { lines.len() } / guides.len().max(1);
-        while picked.len() < self.strips.min(few * 5 / 4).min(lines.len()) {
+        // Short curls stand up by themselves.
+        let few = (1.0 - smooth(0.25, 0.75, self.curl) * f32::from(self.level.is_none())) * self.strips as f32;
+        let few_left = few as usize;
+        let few = few_left * if self.level.is_some() { all.len() * 9 / 10 } else { lines.len() } / guides.len().max(1);
+        while !lines.is_empty() && picked.len() < self.strips.min(few * 5 / 4).min(lines.len()).max(DENSE) {
             picked.push(next);
             left.iter_mut().zip(&lines).for_each(|(l, h)| *l = l.min(far(&h.0, &lines[next].0)));
             // Those that lie on top count for more: the cap shows what is under them.
@@ -1001,6 +1010,9 @@ impl Cut {
                 // The picture of one that grows near it.
                 (0..DENSE).min_by(|a, b| { let of = |c: usize| shots[c].0[0].distance(p[0]) + 0.6 * hash(*k, 400 + c as u32); of(*a).total_cmp(&of(*b)) }).unwrap()
             };
+            if few_left == 0 {
+                continue;
+            }
             let turned = hash(*k, 66) > 0.5;
             let (low, _) = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0]));
             let first = s.made.at.len() as u32;
@@ -1094,7 +1106,7 @@ impl Cut {
             let mut put = |p: Vec3, x: f32, t: f32| {
                 s.made.verts.push(s.made.at.len());
                 s.made.at.push(p);
-                s.made.uv.push(at_cell(TUFTS + k as usize % (CELLS - TUFTS), x, t));
+                s.made.uv.push(at_cell(TUFTS + k as usize % (if self.curl > 0.25 { CURLED } else { CELLS } - TUFTS), x, t));
                 s.comes.push(az);
                 // Little light gets down between them.
                 s.open.push((0.62 + 0.4 * smooth(0.0, 0.6, t)) * (0.9 + 0.2 * hash(k, 8)) * (1.0 - 0.2 * done.gel));
@@ -1125,6 +1137,91 @@ impl Cut {
             }
         }
         s.spikes = from..s.made.at.len();
+    }
+
+    /// Curls that stand up out of the cap, all over it: each a small card with a bunch of them on it.
+    fn coils(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
+        let much = smooth(0.25, 0.75, self.curl);
+        let all = (780.0 * much) as usize;
+        let begin = s.made.at.len();
+        for i in 0..all {
+            let k = i as u32 + 9000;
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / all as f32;
+            let loose = 200.0 / (all as f32).sqrt();
+            let (az, el) = ((i as f32 * 137.507_77 + loose * 0.6 * (hash(k, 1) - 0.5)).rem_euclid(360.0) - 180.0, y.asin().to_degrees() + loose * 0.5 * (hash(k, 2) - 0.5));
+            let root = grown::on_skull(az, el);
+            let low = el - self.starts(az);
+            let done = self.done(root);
+            if low < 3.0 + 0.4 * self.taper * smooth(62.0, 100.0, az.abs()) || self.level.is_some() && el < -12.0 || done.spiky > SPIKY || self.level.is_none() && in_ear(&root) {
+                continue;
+            }
+            let n = grown::out(root);
+            // No longer than the hair there is.
+            let long = if self.level.is_some() { 1.0 } else { self.long(root, k) };
+            let tall = (0.3 * smooth(0.0, 0.5, long)).max(0.1) * (0.75 + 0.5 * hash(k, 3)) * (1.0 - 0.6 * done.gel) * (0.65 + 0.35 * smooth(3.0, 14.0, low));
+            let by = Vec3::new(hash(k, 4) - 0.5, hash(k, 5) - 0.5, hash(k, 6) - 0.5);
+            // Raised like shingles, each its own way, and its front to the outside: engines draw the
+            // back of a card as if it were in the shade.
+            let to = flat(by * 2.0 + self.flows(root, root) * (0.5 * smooth(4.0, 25.0, low)), n).normalize_or(self.flows(root, root));
+            let up = (28.0 + 34.0 * hash(k, 10)).to_radians();
+            let dir = n * up.sin() + to * up.cos();
+            let side = to.cross(n).normalize_or(Vec3::X);
+            let wide = tall * 0.42;
+            // From a little under the cap.
+            let from = root + n * high(az, el) - dir * (tall * 0.35);
+            let first = s.made.at.len() as u32;
+            let cell = CURLED + k as usize % (CELLS - CURLED);
+            let part = (hash(k, 7) * TUFT_ROWS as f32) as usize;
+            let turned = hash(k, 8) > 0.5;
+            for r in 0..2 {
+                for x in [-1.0f32, 1.0] {
+                    s.made.verts.push(s.made.at.len());
+                    s.made.at.push(from + dir * (tall * r as f32) + side * x * wide);
+                    let over = if turned { 0.5 - x * 0.5 } else { 0.5 + x * 0.5 };
+                    s.made.uv.push(at_cell(cell, over, (part as f32 + 0.01 + 0.98 * r as f32) / TUFT_ROWS as f32));
+                    s.comes.push(az);
+                    s.open.push(if r == 0 { 0.6 } else { 0.9 + 0.2 * hash(k, 9) } * (1.0 - 0.2 * done.gel));
+                }
+            }
+            s.ladder(first, 2);
+        }
+        s.coils = begin..s.made.at.len();
+    }
+
+    /// The picture of those: bunches of ringlets, one above the other.
+    fn bunches(&self, cell: usize) -> Vec<[f32; 4]> {
+        let mut on = Sheet::new(WIDE, TALL);
+        let (w, h) = (WIDE as f32, TALL as f32 / TUFT_ROWS as f32);
+        for row in 0..TUFT_ROWS {
+            const MANY: u32 = 9;
+            for c in 0..MANY {
+                let k = c + (row + cell * TUFT_ROWS) as u32 * 100;
+                let of = |s: u32| hash(k, 600 + s);
+                // Fanned out from the middle, each round itself.
+                let (to, end) = ((c as f32 + 0.5) / MANY as f32 * 1.3 - 0.65 + 0.15 * (of(1) - 0.5), 0.55 + 0.4 * of(2));
+                let (round, turns, start) = (w * (0.075 + 0.04 * of(3)), 1.5 + 3.0 * self.curl + of(4), of(5));
+                for j in 0..8u32 {
+                    let own = |s: u32| hash(k * 64 + j, 620 + s);
+                    let end = end * (0.86 + 0.14 * own(1));
+                    let (mut at, mut ahead) = (vec![], vec![]);
+                    for i in 0..56 {
+                        let t = i as f32 / 55.0;
+                        let a = (start + turns * t) * std::f32::consts::TAU + 0.35 * (own(2) - 0.5);
+                        let r = round * (0.35 + 0.65 * t) * (0.8 + 0.4 * own(3));
+                        let wild = self.wild * w * 0.1 * t * (9.0 * t + 6.3 * own(4)).sin();
+                        let x = w * (0.5 + to * 0.6 * t.powf(0.8) + 0.05 * (own(5) - 0.5)) + a.sin() * r + wild;
+                        let y = h * (0.02 + end * t) + a.cos() * r * 0.8;
+                        at.push(Vec2::new(x.clamp(2.0, w - 2.0), (row as f32 * h) + y.clamp(1.0, h - 3.0)));
+                        ahead.push(a.cos());
+                    }
+                    let l = Line { at, half: (0.8 + 0.5 * own(6)) * self.width(), light: 0.72 + 0.4 * own(7) + self.bleached(k * 64 + j), front: 0.7 * of(6) + 0.3 * own(8), thin: 0.5, warm: self.warm(k * 64 + j, 0.0) };
+                    let mut turns = vec![];
+                    l.turned(&ahead, self.curl, &mut turns);
+                    turns.iter().for_each(|l| l.draw(&mut on.px, 0, on.w, on.fine));
+                }
+            }
+        }
+        on.done()
     }
 
     /// What hangs below the head, as one sheet under the strips, so that nothing is seen through
@@ -1174,6 +1271,9 @@ impl Cut {
     fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Drawn {
         let cells = over(&(0..CELLS).collect::<Vec<_>>(), |cell| {
             let mut on = Sheet::new(WIDE, TALL);
+            if *cell >= CURLED && self.curl > 0.25 {
+                return self.bunches(*cell);
+            }
             if *cell >= TUFTS {
                 // A spike's: side by side with nothing between them, to where they end.
                 for j in 0..150u32 {
@@ -1254,7 +1354,7 @@ impl Cut {
             // At its edge every hair begins by itself; it goes with a lock or it doesn't, which may be
             // anywhere on the head.
             let (az, el) = round(h.at[0]);
-            let one = one * smooth(3.0, 14.0 + 0.6 * self.taper * smooth(62.0, 88.0, az.abs()), el - grown::first(az));
+            let one = one * smooth(1.5, 7.0 + 0.6 * self.taper * smooth(62.0, 88.0, az.abs()), el - grown::first(az));
             let one = f32::from(hash(h.k, 169) < one);
             let tuft = if curly { Vec3::new(hash(lead.k, 165), hash(lead.k, 166), 0.0) } else { Vec3::ZERO };
             let long = if one > 0.0 { lead } else { h }.at.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
@@ -1762,6 +1862,9 @@ const TUFTS: usize = DENSE + 2;
 /// How wide the beard's picture is, beside the strips.
 const BEARD: usize = (COLS - DENSE) * WIDE;
 const CELLS: usize = TUFTS + 4;
+/// On curly hair the last of them are bunches of curls, so many in each.
+const CURLED: usize = TUFTS + 2;
+const TUFT_ROWS: usize = 3;
 /// How finely what is off the head is known, round it and up it.
 const ROUND: usize = 36;
 const UP: usize = 20;

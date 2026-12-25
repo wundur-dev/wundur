@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use wundur_render::glam::{IVec3, Mat4, Quat, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, Path3, Prim, Skin, Texture};
+use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Lit, Mesh, Model, Node, Path3, Prim, Skin, Texture};
 use wundur_render::glb;
 
 use crate::clips::{BUILT_IN_BY, Clips};
@@ -42,6 +42,9 @@ pub struct Exported {
 }
 
 const FPS: f32 = 30.0;
+
+/// How dark the colour of hair is in a file, to look there as it does here.
+const HAIR: f32 = 0.7;
 
 /// What the skeleton is called in every file. Engines find a clip's bones by their path from
 /// here, so it may not be called after the file: a character written again under another name
@@ -131,6 +134,12 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // into the picture.
         let (color, left, own) = crate::body::unlit(m);
         m.base = color;
+        if m.lit == Lit::Hair {
+            // The live view has a way of its own to light hair. An engine's own material shows it
+            // lighter, and grey where one looks along it.
+            m.base = (m.base.truncate() * HAIR).extend(m.base.w);
+            m.roughness = (m.roughness + 0.2).min(1.0);
+        }
         if m.base != Vec4::ONE
             && let Some(i) = m.base_tex.as_ref().and_then(|t| t.image)
             && let Some(t) = &mut images[i]

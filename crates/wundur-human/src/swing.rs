@@ -16,6 +16,7 @@ use crate::contact::{Fitted, World};
 use crate::data::Body;
 use crate::grown::BEHIND;
 use crate::hairdo::{MIDDLE, smooth};
+use crate::wear::Under;
 
 /// How many bones a chain has.
 const LONG: usize = 3;
@@ -288,6 +289,41 @@ impl Human {
         out
     }
 
+    /// The shoulders, chest and back in each of these moments, in what is worn on them.
+    fn shoulders(&self, worlds: &[World]) -> Vec<Under> {
+        let rest = self.rest();
+        let neck = rest[self.joint("mixamorig:Neck").expect("a joint of the body")].at;
+        let (low, high, wide) = (neck.y - 0.4, neck.y + 0.04, 0.26);
+        // Each corner: where it rests, its way out, and what holds it.
+        type Corner = (Vec3, Vec3, [u16; 4], Vec4);
+        let mut tris: Vec<[Corner; 3]> = vec![];
+        for (i, prim) in self.model.meshes[0].prims.iter().enumerate() {
+            let slot = i.checked_sub(1).and_then(|i| self.slots().nth(i));
+            if slot.is_some_and(|s| s == "hair" || crate::growths::is(s)) {
+                continue;
+            }
+            let (Some(n), Some(j), Some(w)) = (&prim.normals, &prim.joints, &prim.weights) else { continue };
+            let near = |p: Vec3| (low..high).contains(&p.y) && p.x.abs() < wide;
+            tris.extend(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| near(prim.positions[*i]))).map(|t| t.map(|i| (prim.positions[i], n[i], j[i], w[i]))));
+        }
+        crate::contact::all(worlds.len(), |f| {
+            let w = &worlds[f];
+            let turned: Vec<Quat> = rest.iter().zip(w).map(|(r, w)| w.1 * r.turn.inverse()).collect();
+            let posed = |(p, n, j, k): Corner| {
+                let (mut at, mut out) = (Vec3::ZERO, Vec3::ZERO);
+                for (j, k) in j.iter().zip(k.to_array()).filter(|x| x.1 > 0.0 && (*x.0 as usize) < rest.len()) {
+                    let j = *j as usize;
+                    at += (w[j].0 + turned[j] * (p - rest[j].at)) * k;
+                    out += turned[j] * n * k;
+                }
+                (at, out.normalize_or(Vec3::Y))
+            };
+            let mut on = Under::default();
+            on.add(tris.iter().map(|t| { let c = t.map(posed); (c.map(|c| c.0), c.map(|c| c.1)) }));
+            on
+        })
+    }
+
     /// How the hair swings while the body goes through these moments, so long apart.
     fn swing(&self, worlds: &[World], dt: f32) -> Turns {
         let rest = self.rest();
@@ -299,6 +335,17 @@ impl Human {
         // In one sheet it bends at the nape as far as the neck does, and lies along the back: held
         // straighter there, what is lower would stand up again.
         let sheet = self.settings().of("toon_hair") > 0.5;
+        // Single strands bend over the collar as the neck does, where a drawn lock would fold.
+        let strands_real = !sheet && self.settings().of("cut_real") > 0.0;
+        // They lie on the shoulders as these are in each moment, about as far off as at rest.
+        const LIES: [f32; 3] = [0.35, 0.7, 1.0];
+        let on: Vec<Under> = if strands_real { self.shoulders(worlds) } else { vec![] };
+        let off: Vec<[f32; 3]> = if strands_real {
+            let still = self.shoulders(&[rest.iter().map(|r| (r.at, r.turn)).collect()]);
+            strands.iter().map(|b| LIES.map(|k| still[0].nearest(b.at.lerp(b.end, k)).map_or(0.02, |n| n.2).clamp(0.008, 0.025))).collect()
+        } else {
+            vec![]
+        };
         let n = worlds.len();
         let loops = n > 16 && worlds[0].iter().zip(&worlds[n - 1]).all(|(a, b)| a.0.distance(b.0) < 0.03);
         // It has swung for a while when a clip that goes round begins; else it hung still.
@@ -310,7 +357,8 @@ impl Human {
         let mut lay: Vec<Vec3> = vec![];
         let mut out: Turns = vec![];
         for step in 0..before + n {
-            let w = &worlds[match step.checked_sub(before) { Some(i) => i, None if loops => step % (n - 1), None => 0 }];
+            let now_at = match step.checked_sub(before) { Some(i) => i, None if loops => step % (n - 1), None => 0 };
+            let w = &worlds[now_at];
             // How far each has turned from where it rests.
             let turned = |j: usize| w[j].1 * rest[j].turn.inverse();
             let (h, c) = (turned(head), turned(chest));
@@ -342,7 +390,7 @@ impl Human {
                     p = now[i] + speed[i] * dt;
                 }
                 let was = now[i];
-                for _ in 0..2 {
+                for _ in 0..if on.is_empty() { 2 } else { 5 } {
                     p = from + (p - from).normalize_or(aim / long) * long;
                     // Off the neck, no closer than it rests.
                     let line = (w[neck].0, w[head].0 - w[neck].0);
@@ -370,10 +418,17 @@ impl Human {
                     if deep > 0.0 {
                         p += c * Vec3::Z * side * deep;
                     }
+                    if let Some(on) = on.get(now_at) {
+                        for (share, off) in LIES.iter().zip(off[i]) {
+                            if let Some((_, out, there)) = on.nearest(from.lerp(p, *share)).filter(|x| x.2 < off) {
+                                p += out * ((off - there) / share);
+                            }
+                        }
+                    }
                 }
                 // It bends only so far from how it lies on the head, or its locks would turn inside out.
                 let (lies, now_to) = ((h * way) / long, (p - from).normalize_or(aim / long));
-                let (bent, most) = (lies.angle_between(now_to), (if sheet { [1.25, 1.4, 1.5] } else { [0.6, 0.85, 1.05] })[k] * loose.sqrt());
+                let (bent, most) = (lies.angle_between(now_to), (if sheet { [1.25, 1.4, 1.5] } else if strands_real { [1.0, 1.25, 1.4] } else { [0.6, 0.85, 1.05] })[k] * loose.sqrt());
                 let to_way = if bent > most { Quat::from_axis_angle(lies.cross(now_to).normalize_or(Vec3::X), most) * lies } else { now_to };
                 // Nor does it snap over from one moment to the next.
                 let to_way = match lay.get(i) {
@@ -493,6 +548,31 @@ mod tests {
         };
         let [stiff, usual, loose] = [-1.0, 0.0, 1.0].map(much);
         assert!(stiff < usual && usual < loose, "{stiff} {usual} {loose}");
+    }
+
+    /// Running bent forward, hair of single strands goes over the shoulders, not into the shirt.
+    #[test]
+    fn it_stays_out_of_the_shirt_in_a_run() {
+        let clips = Clips::built_in();
+        let mut h = Human::new(Settings::default().with("masculine", 0.0).with("cut_real", 1.0));
+        h.dress(&Wear::default().with("hair", "base_waves").with("top", "base_top"));
+        let slot = |n: &str| 1 + h.slots().position(|s| s == n).unwrap();
+        let prims = &h.model.meshes[0].prims;
+        let of = |i: usize| { let from = prims[..i].iter().map(|p| p.positions.len()).sum::<usize>(); from..from + prims[i].positions.len() };
+        let (hair, top) = (of(slot("hair")), of(slot("top")));
+        for (name, most) in [("Idle", 0.002), ("Jog", 0.015), ("Sprint", 0.015)] {
+            let (clip, long) = named(&clips, name);
+            let (mut inside, mut all) = (0, 0);
+            for f in 0..8 {
+                let s = h.pose(Some((&clips, clip, long * f as f32 / 8.0)));
+                let mut on = Under::default();
+                on.add(s.tris.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| top.contains(i))).map(|t| (t.map(|i| s.pos[i]), t.map(|i| s.nrm[i]))));
+                // A centimetre in or more.
+                inside += hair.clone().filter_map(|i| on.nearest(s.pos[i])).filter(|n| n.2 < -0.01).count();
+                all += hair.len();
+            }
+            assert!((inside as f32) < all as f32 * most, "{name}: {inside} of {all}");
+        }
     }
 
     /// A file for an engine has the bones, and their turns in each animation.

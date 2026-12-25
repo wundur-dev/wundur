@@ -1839,9 +1839,13 @@ impl Piece {
             let middle = |of: &[usize]| of.iter().map(|v| pos[*v]).sum::<Vec3>() / of.len() as f32;
             let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
             let groom = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref());
-            let spikes = groom.map_or(0..0, |c| c.strips().spikes.clone());
+            let (spikes, coils) = groom.map_or((0..0, 0..0), |c| { let s = c.strips(); (s.spikes.clone(), s.coils.clone()) });
             for (i, (n, p)) in nrm.iter_mut().zip(&at).enumerate() {
                 let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
+                if coils.contains(&i) {
+                    *n = out;
+                    continue;
+                }
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
