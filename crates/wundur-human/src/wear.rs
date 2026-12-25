@@ -570,7 +570,7 @@ impl Piece {
                 rig.held.resize(made.at.len(), ([0; 4], wundur_render::glam::Vec4::ZERO));
                 rig
             });
-            let mut piece = Piece { item, places: grown_places(&made.at, scalp, &style.groom.map_or(vec![], |c| c.strips().on.clone()), if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
+            let mut piece = Piece { item, places: grown_places(&made.at, scalp, style.groom.as_ref(), if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
             piece.greying(&to.grey);
             return piece;
         }
@@ -699,7 +699,7 @@ impl Piece {
             // How long it is it was grown.
             let at = crate::hairdo::sit(&self.first, to.hair.sits);
             let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
-            self.places = grown_places(&at, self.on_scalp(), &self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(vec![], |c| c.strips().on.clone()), if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
+            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();
@@ -1225,6 +1225,13 @@ impl Piece {
         cut.map_or((vec![], crate::settle::Fibre { heft: 1.0, stiff: 1.0, thick: 0.022 }), |c| (c.strips().locks.clone(), c.fibre()))
     }
 
+    /// Which of the places of hair of single strands are of solid things (its cap, spikes and puffs):
+    /// the rest is cards, in pairs of places across each.
+    pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 2]> {
+        let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref().filter(|c| c.every == 0)?;
+        Some([0..crate::groom::CAPPED, cut.strips().spikes.clone()])
+    }
+
     /// Whether it is hair of single strands.
     fn is_real(&self) -> bool {
         self.barber.grown.as_ref().is_some_and(|g| g.real > 0.0)
@@ -1365,6 +1372,8 @@ impl Piece {
     /// Any hair's finer strands, the ink along them, and what of it is grey.
     fn dressed(&self, from: Texture) -> Texture {
         let (fine, grey, [ink, bold]) = (self.barber.fine, self.barber.grey, self.barber.ink);
+        // Single strands have theirs drawn with them.
+        let ink = if self.is_real() { 0.0 } else { ink };
         if self.slot() != "hair" || fine <= 0.0 && ink <= 0.0 && !grey.is_any() {
             return from;
         }
@@ -1872,10 +1881,16 @@ enum Low {
 }
 
 /// For hair that is grown: what is on the scalp, and from `scalp` on what is on the skin elsewhere.
-fn grown_places(at: &[Vec3], scalp: usize, on: &[([usize; 3], Vec3)], low: Low) -> Vec<Place> {
+fn grown_places(at: &[Vec3], scalp: usize, groom: Option<&crate::groom::Cut>, low: Low) -> Vec<Place> {
     let mut all = on_skull(&at[..scalp], low);
-    let base = &Body::get().base;
-    all.extend(at[scalp..].iter().zip(on).map(|(m, (on, shares))| Place { on: *on, shares: *shares, off: *m - (0..3).map(|i| base[on[i]] * shares[i]).sum::<Vec3>() }));
+    let Some(groom) = groom else { return all };
+    let (base, strips) = (&Body::get().base, groom.strips());
+    // Each puff goes with one place, whole.
+    let mids: Vec<Vec3> = strips.puffs.iter().map(|r| at[r.clone()].iter().sum::<Vec3>() / r.len() as f32).collect();
+    for ((of, mid), on) in strips.puffs.iter().zip(&mids).zip(on_skull(&mids, Low::No)) {
+        of.clone().for_each(|i| all[i] = Place { on: on.on, shares: on.shares, off: on.off + at[i] - *mid });
+    }
+    all.extend(at[scalp..].iter().zip(&strips.on).map(|(m, (on, shares))| Place { on: *on, shares: *shares, off: *m - (0..3).map(|i| base[on[i]] * shares[i]).sum::<Vec3>() }));
     all
 }
 

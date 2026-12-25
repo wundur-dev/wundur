@@ -165,6 +165,9 @@ pub(crate) struct Asked {
     big: f32,
     /// How far it is drawn strand by strand.
     real: f32,
+    /// How far single strands are drawn as strokes, and the ink round those.
+    drawn: f32,
+    inked: f32,
     /// How far its hairs are of different colours then.
     tones: f32,
     /// How much of long hair comes before the shoulders then.
@@ -181,6 +184,9 @@ pub(crate) struct Asked {
     beard: Option<crate::beard::Beard>,
 }
 
+/// From how tight a curl on a cartoon's hair is in puffs.
+const PUFFS: f32 = 0.4;
+
 impl Asked {
     /// Only what grows on the head.
     pub(crate) fn no_beard(self) -> Asked {
@@ -189,7 +195,10 @@ impl Asked {
 
     pub fn of(s: &crate::Settings) -> Asked {
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
-        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 { 0.0 } else { s.of("cut_real") }, tones: s.of("cut_tones"), before: s.of("cut_before"), gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 {
+            // A cartoon's curls are puffs; its other hair is in big shapes.
+            f32::from(s.of("cut_curl") > PUFFS)
+        } else { s.of("cut_real") }, drawn: (0.9 * s.of("painted")).max(s.of("ink")), inked: s.of("ink").min(s.of("hair_ink") * 1.3), tones: s.of("cut_tones"), before: s.of("cut_before"), gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
     }
 }
 
@@ -405,7 +414,7 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
     let mut c = match id {
         "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, lift: 46.0 * full.sqrt() + 14.0 * to.lift, top: 0.62 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 170, wide: 0.75, taper: 26.0 + 20.0 * to.fade.max(0.0), choppy: 0.75 + 0.25 * to.locks.clamp(-1.0, 1.0), along: 5, ..base },
         "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 130, wide: 0.8, taper: 24.0 + 20.0 * to.fade.max(0.0), choppy: 0.12, quiff: 0.55 + 0.45 * to.lift.clamp(-1.0, 1.0), along: 9, ..base },
@@ -797,7 +806,7 @@ fn one_way(az: f32, behind: bool) -> f32 {
 /// How far each place that hangs stands out of its sheet (tenths of a metre), for sheets with
 /// locks in them: what is laid on a body keeps its form there.
 pub(crate) fn stands(s: &Style, first: &[Vec3], comes: &[f32]) -> Option<Vec<f32>> {
-    if !s.is_sheet() {
+    if !s.is_sheet() || s.groom.is_some() {
         return None;
     }
     let (cols, rows) = s.cap;
@@ -1298,6 +1307,35 @@ mod tests {
                 assert!(inside * 25 < m.at.len(), "{id} {set:?}: {inside} of {} in the head", m.at.len());
             }
         }
+    }
+
+    /// In every style each kind of hair is whole: no line round the cards its strands are on, and a
+    /// cartoon's curls are round.
+    #[test]
+    fn hair_goes_with_every_style() {
+        use wundur_render::gltf::Alpha;
+        std::thread::scope(|t| for style in &crate::kinds::STYLES {
+            t.spawn(move || for id in ["base_crop", "base_bob", "base_waves"] {
+                let own = Settings::default().with("masculine", 0.0).with("cut_real", 1.0);
+                let tris = |s: Settings| {
+                    let mut h = Human::new(style.look().on(s));
+                    h.dress(&Wear::default().with("hair", id));
+                    h.paint();
+                    let at = 1 + h.slots().position(|s| s == "hair").unwrap();
+                    let hair = h.model.meshes[0].prims[at].clone();
+                    assert!(hair.positions.iter().all(|p| p.is_finite()), "{} {id}", style.id);
+                    let bottom = hair.positions.len();
+                    for p in h.model.meshes[0].prims[h.things()..].iter().filter(|p| p.positions.len() == bottom) {
+                        let m = &h.model.materials[p.material.unwrap()];
+                        assert!(h.settings().of("toon_hair") > 0.0 && h.settings().of("cut_curl") < PUFFS || m.base_tex.is_some() && matches!(m.alpha, Alpha::Mask(_)), "{} {id}: a line round its cards", style.id);
+                    }
+                    hair.indices.len() / 3
+                };
+                let (straight, curly) = (tris(own), tris(own.with("cut_curl", 1.0)));
+                assert!(straight != curly, "{} {id}: {curly} either way", style.id);
+                assert!(curly < 5200, "{} {id}: {curly}", style.id);
+            });
+        });
     }
 
     /// Drawn big, what hangs is one sheet all round with no gap where it parts at the shoulder,

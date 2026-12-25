@@ -792,6 +792,26 @@ impl Human {
             let normals = p.normals.take().unwrap();
             let way = |at: &[Vec3], t: &[u32; 3]| { let [a, b, c] = t.map(|i| at[i as usize]); (b - a).cross(c - a) };
             let was = p.positions.clone();
+            let solids = i.checked_sub(OWN).and_then(|i| self.worn[i].solids());
+            if let Some(solids) = &solids {
+                // Hair on cards has its line behind each of them, a little wider: round its strands, not
+                // round the card.
+                let solid = |i: u32| solids.iter().any(|s| s.contains(&(i as usize)));
+                let mut cards = Prim { normals: Some(normals.clone()), material: Some(self.model.materials.len()), ..p.clone() };
+                cards.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().any(|i| solid(*i))).flatten().copied().collect();
+                let mut seen = vec![false; cards.positions.len()];
+                cards.indices.iter().for_each(|i| seen[*i as usize] = true);
+                for a in (0..seen.len().saturating_sub(1)).filter(|a| seen[*a] && seen[*a + 1]).step_by(2).collect::<Vec<_>>() {
+                    let across = (cards.positions[a + 1] - cards.positions[a]).normalize_or_zero() * wide;
+                    cards.positions[a] -= across + normals[a] * wide;
+                    cards.positions[a + 1] += across - normals[a + 1] * wide;
+                }
+                p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| solid(*i))).flatten().copied().collect();
+                p.material = cards.material;
+                let of = self.model.materials[i].base_tex.clone();
+                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), ..ink.clone() });
+                prims.push(cards);
+            }
             let own = |p: Vec3| if i > 0 { 1.0 } else { sockets.iter().map(|(at, r)| crate::hairdo::smooth(1.5, 2.1, p.distance(*at) / r.max(1e-6))).fold(1.0, f32::min) };
             p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide * own(*p));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
@@ -802,7 +822,7 @@ impl Human {
                 // None round what is torn away.
                 p.material = Some(self.model.materials.len());
                 self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), ..ink.clone() });
-            } else {
+            } else if solids.is_none() {
                 p.uv0 = None;
                 p.material = Some(things);
             }

@@ -67,6 +67,12 @@ pub(crate) struct Cut {
     pub curl: f32,
     pub coarse: f32,
     pub wild: f32,
+    /// How far it is drawn rather than photographed: few broad strokes in a few tones, instead of
+    /// every hair; and how much ink there is round them.
+    pub drawn: f32,
+    pub inked: f32,
+    /// A cartoon's curls: round puffs all over.
+    pub puffs: bool,
     /// The hairline's softness, in degrees.
     pub edge: f32,
     /// How many strips, and how wide each is.
@@ -99,6 +105,8 @@ pub(crate) struct Strips {
     pub spikes: std::ops::Range<usize>,
     /// And of the curls that stand up: lit as the head is there.
     pub coils: std::ops::Range<usize>,
+    /// The places of each round puff: it goes with the head as one.
+    pub puffs: Vec<std::ops::Range<usize>>,
     /// What hangs long enough to lie on the shoulders.
     pub locks: Vec<crate::settle::Lock>,
     /// For those, the three of the body's positions each is by, and how much of each.
@@ -117,7 +125,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, coils: 0..0, locks: vec![], on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -148,6 +156,11 @@ impl<K: PartialEq, V> Kept<K, V> {
         new
     }
 }
+
+/// The cap's places, round it and down it, and how many those are.
+const ACROSS: usize = 36;
+const DOWN: usize = 10;
+pub(crate) const CAPPED: usize = ACROSS * (DOWN + 1);
 
 /// From how far pinched on hair is a spike.
 const SPIKY: f32 = 0.3;
@@ -225,6 +238,27 @@ impl Cut {
     /// How thick each hair is drawn (1: as usual).
     fn width(&self) -> f32 {
         1.0 + if self.coarse < 0.0 { 0.35 } else { 0.7 } * self.coarse
+    }
+
+    /// Whether this hair is drawn: of those that are strokes, few are.
+    fn is_drawn(&self, k: u32) -> bool {
+        self.drawn <= 0.0 || hash(k, 701) > 0.86 * self.drawn
+    }
+
+    /// Its lines as they are drawn: broader, in a few tones, with ink round them.
+    fn strokes(&self, lines: Vec<Line>, more: f32, under: bool) -> Vec<Line> {
+        if self.drawn <= 0.0 {
+            return lines;
+        }
+        let tone = |l: f32| if self.puffs { 0.95 } else if l < 0.82 { 0.72 } else if l < 1.02 { 0.94 } else { 1.12 };
+        lines.into_iter().flat_map(|l| {
+            let half = l.half + (3.0 + more + if self.puffs { 6.0 } else { 0.0 }) * self.drawn;
+            let core = Line { half, light: l.light + (tone(l.light) - l.light) * self.drawn, warm: l.warm * (1.0 - self.drawn), ..l };
+            let rim = (self.inked > 0.0 && !self.puffs).then(|| Line { at: core.at.clone(), half: half + 1.3 * self.inked, light: core.light * (1.0 - 0.6 * self.inked), ..core });
+            // Dark under the rest, so that no skin is seen between them.
+            let deep = under.then(|| Line { at: core.at.clone(), half: half * 2.0, light: core.light.min(0.94) * if self.puffs { 1.0 } else { 0.72 }, front: 0.0, ..core });
+            deep.into_iter().chain(rim).chain([core])
+        }).collect()
     }
 
     /// How much it falls by, and how well it keeps its own shape (1: as usual).
@@ -819,7 +853,7 @@ impl Cut {
             let h = HEADS.get(own, || own.laid());
             let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
             let m = &h.made;
-            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), coils: h.coils.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
+            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
         };
         self.on_skin(&mut s);
         s
@@ -908,8 +942,6 @@ impl Cut {
                 (1.0 - burns * (1.0 - smooth(-26.0, 12.0, el))) * (1.0 - 0.95 * down)
             }
         };
-        const ACROSS: usize = 36;
-        const DOWN: usize = 10;
         for r in 0..=DOWN {
             for c in 0..ACROSS {
                 let az = c as f32 / ACROSS as f32 * 360.0 - 180.0;
@@ -921,13 +953,17 @@ impl Cut {
                 let p = grown::on_skull(az, el);
                 // Curls don't end in one smooth line.
                 let lump = self.curl * 0.09 * (hash((r * ACROSS + c) as u32, 167) - 0.4) * smooth(8.0, 30.0, el - grown::first(az)) * f32::from(r < DOWN);
-                let p = p + (p - MIDDLE).normalize() * (high(az, el) + lump);
+                // A cartoon's head is another shape: well off it.
+                let off = if self.puffs { 0.07 } else { 0.0 };
+                let p = p + (p - MIDDLE).normalize() * (high(az, el) + lump + off);
                 s.made.verts.push(s.made.at.len());
                 s.made.at.push(p);
                 s.made.uv.push(on_cap(az, el) / N as f32);
                 s.comes.push(az);
                 // Wet hair is darker.
-                s.open.push(0.95 * (1.0 - 0.3 * self.done(p).gel));
+                // Under what hangs over it there is less light.
+                let under = if self.level.is_some() && !self.puffs { 0.3 * smooth(28.0, 0.0, el - grown::first(az)) * smooth(70.0, 110.0, az.abs()) } else { 0.0 };
+                s.open.push(0.95 * (1.0 - under) * (1.0 - 0.3 * self.done(p).gel));
             }
         }
         for r in 0..DOWN as u32 {
@@ -938,7 +974,7 @@ impl Cut {
             }
         }
         self.spike(&mut s);
-        self.coils(&mut s, &high);
+        if self.puffs { self.puffed(&mut s, &high) } else { self.coils(&mut s, &high) }
         // The most unlike each other: by where they begin, go and end.
         let lines: Vec<(Vec<Vec3>, u32)> = guides.iter().map(|h| {
             let mut p = evenly(&h.at, POINTS);
@@ -984,6 +1020,21 @@ impl Cut {
             }).unwrap();
         }
         let mut shots = vec![];
+        if self.puffs {
+            // What hangs is puffs too, in rows round the head from ear to ear.
+            for row in 0..self.level.map_or(0, |l| ((l + 0.75) / 0.36).ceil() as u32) {
+                for c in 0..11 {
+                    let k = 13000 + row * 100 + c;
+                    let az = 86.0 + (c as f32 + 0.5 * (row % 2) as f32) * 18.0;
+                    let top = grown::on_skull(az, 2.0);
+                    let out = grown::out(top).with_y(0.0).normalize_or(Vec3::Z);
+                    let mid = top + out * (high(az, 2.0) * 0.7 - 0.05 * row as f32) - Vec3::Y * (0.36 * row as f32 + 0.1 * hash(k, 721));
+                    s.puff(mid, out, 0.3 * (0.88 + 0.3 * hash(k, 720)), if az > 180.0 { az - 360.0 } else { az }, true);
+                }
+            }
+            s.spikes.end = s.made.at.len();
+            picked.clear();
+        }
         for (j, &i) in picked.iter().enumerate() {
             let (p, k) = &lines[i];
             // To the next ones on either side, where it is.
@@ -1043,7 +1094,7 @@ impl Cut {
             }
             s.ladder(first, kept.len());
         }
-        if self.level.is_some_and(|l| l > 1.8) {
+        if self.level.is_some_and(|l| l > 1.8) && !self.puffs {
             self.curtain(all, &mut s);
         }
         let head = Arc::new(self.drawn(hairs, &shots, &high));
@@ -1139,6 +1190,23 @@ impl Cut {
         s.spikes = from..s.made.at.len();
     }
 
+    /// A cartoon's: round, all over the cap.
+    fn puffed(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
+        const ALL: usize = 190;
+        for i in 0..ALL {
+            let k = i as u32 + 12000;
+            let (az, el) = ((i as f32 * 137.507_77 + 6.0 * (hash(k, 1) - 0.5)).rem_euclid(360.0) - 180.0, (1.0 - 2.0 * (i as f32 + 0.5) / ALL as f32).asin().to_degrees());
+            let root = grown::on_skull(az, el);
+            if el - self.starts(az) < 4.0 + 0.35 * self.taper * smooth(62.0, 100.0, az.abs()) || self.level.is_some() && el < -12.0 || self.level.is_none() && in_ear(&root) {
+                continue;
+            }
+            let long = if self.level.is_some() { 1.0 } else { self.long(root, k) };
+            let wide = (0.17 + 0.17 * smooth(0.1, 0.8, long)) * (0.85 + 0.35 * hash(k, 3));
+            let n = grown::out(root);
+            s.puff(root + n * (high(az, el) + 0.07 - 0.15 * wide), n, wide, az, false);
+        }
+    }
+
     /// Curls that stand up out of the cap, all over it: each a small card with a bunch of them on it.
     fn coils(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
         let much = smooth(0.25, 0.75, self.curl);
@@ -1200,7 +1268,7 @@ impl Cut {
                 // Fanned out from the middle, each round itself.
                 let (to, end) = ((c as f32 + 0.5) / MANY as f32 * 1.3 - 0.65 + 0.15 * (of(1) - 0.5), 0.55 + 0.4 * of(2));
                 let (round, turns, start) = (w * (0.075 + 0.04 * of(3)), 1.5 + 3.0 * self.curl + of(4), of(5));
-                for j in 0..8u32 {
+                for j in 0..if self.drawn > 0.5 { 2 } else { 8u32 } {
                     let own = |s: u32| hash(k * 64 + j, 620 + s);
                     let end = end * (0.86 + 0.14 * own(1));
                     let (mut at, mut ahead) = (vec![], vec![]);
@@ -1217,7 +1285,7 @@ impl Cut {
                     let l = Line { at, half: (0.8 + 0.5 * own(6)) * self.width(), light: 0.72 + 0.4 * own(7) + self.bleached(k * 64 + j), front: 0.7 * of(6) + 0.3 * own(8), thin: 0.5, warm: self.warm(k * 64 + j, 0.0) };
                     let mut turns = vec![];
                     l.turned(&ahead, self.curl, &mut turns);
-                    turns.iter().for_each(|l| l.draw(&mut on.px, 0, on.w, on.fine));
+                    self.strokes(turns, 2.5, false).iter().for_each(|l| l.draw(&mut on.px, 0, on.w, on.fine));
                 }
             }
         }
@@ -1271,6 +1339,10 @@ impl Cut {
     fn drawn(&self, hairs: &[Hair], shots: &[(Vec<Vec3>, Vec<Vec3>, Vec<f32>)], high: &(dyn Fn(f32, f32) -> f32 + Sync)) -> Drawn {
         let cells = over(&(0..CELLS).collect::<Vec<_>>(), |cell| {
             let mut on = Sheet::new(WIDE, TALL);
+            if self.puffs {
+                on.px.fill([0.95, 1.0, 0.5, 0.0]);
+                return on.px;
+            }
             if *cell >= CURLED && self.curl > 0.25 {
                 return self.bunches(*cell);
             }
@@ -1291,7 +1363,7 @@ impl Cut {
                 d.length() < (half[0] * 2.5).max(0.25) && (d.dot(sides[0]) / half[1]).powi(2) < 1.4 * hash(h.k, 310) + 0.2
             }).collect();
             let keep = if few { 18.0 } else if self.level.is_some() { 160.0 } else { 60.0 } / near.len().max(1) as f32;
-            for h in near.into_iter().filter(|h| hash(h.k, 312) < keep) {
+            for h in near.into_iter().filter(|h| hash(h.k, 312) < keep && self.is_drawn(h.k)) {
                 // Laid beside each other from the root on, however they stand.
                 let away = flat(h.at[0] - line[0], sides[0]);
                 let of = |s: u32| hash(h.k, 300 + s);
@@ -1337,7 +1409,7 @@ impl Cut {
                 }
                 let l = Line { at, half: (0.8 + 0.5 * of(2)) * self.width(), light: 0.7 + 0.45 * of(1) + self.bleached(h.k), front: of(3), thin: 0.7, warm: self.warm(h.k, 0.0) };
                 if curly { l.turned(&front, self.curl, &mut turns) } else { turns.push(l) }
-                turns.iter().for_each(|l| l.draw(&mut on.px, 0, on.w, on.fine));
+                self.strokes(turns, 2.5, false).iter().for_each(|l| l.draw(&mut on.px, 0, on.w, on.fine));
             }
             on.done()
         });
@@ -1346,7 +1418,7 @@ impl Cut {
         // Curled, many of them go as one: each its own way a little about the first of them.
         const LOCK: usize = 30;
         let one = smooth(0.0, 0.3, self.curl);
-        let lines = over(&(0..hairs.len()).collect::<Vec<_>>(), |&i| {
+        let lines = over(&(0..hairs.len()).filter(|i| self.is_drawn(hairs[*i].k)).collect::<Vec<_>>(), |&i| {
             let (h, lead) = (&hairs[i], &hairs[i - i % LOCK]);
             let of = |s: u32| hash(h.k, 300 + s);
             let (mut at, mut up) = (vec![], 0.0);
@@ -1392,7 +1464,7 @@ impl Cut {
             // A lock is over another or under it as a whole.
             let l = if curly { Line { front: l.front + (0.9 * hash(lead.k, 168) + 0.1 * of(3) - l.front) * one, light: l.light * (1.0 + (0.72 + 0.4 * hash(lead.k, 168) - 1.0) * one), ..l } } else { l };
             if curly { l.turned(&ahead, self.curl, &mut turns) } else { turns.push(l) }
-            turns
+            self.strokes(turns, 0.0, true)
         });
         let lines: Vec<Line> = lines.into_iter().flatten().collect();
         for l in &lines {
@@ -1457,6 +1529,41 @@ impl Cut {
 }
 
 impl Strips {
+    /// Something round, `wide` to each side of its middle: all of it, or only what is outside.
+    fn puff(&mut self, mid: Vec3, out: Vec3, wide: f32, comes: f32, whole: bool) {
+        const SIDES: u32 = 7;
+        let side = out.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(out);
+        let first = self.made.at.len() as u32;
+        let rings: &[f32] = if whole { &[-40.0, 25.0] } else { &[-10.0, 45.0] };
+        let mut put = |p: Vec3, light: f32| {
+            self.made.verts.push(self.made.at.len());
+            self.made.at.push(p);
+            self.made.uv.push(at_cell(TUFTS, 0.5, 0.5));
+            self.comes.push(comes);
+            self.open.push(light);
+        };
+        for (r, a) in rings.iter().map(|a| a.to_radians()).enumerate() {
+            for c in 0..SIDES {
+                let t = (c as f32 + 0.5 * r as f32) / SIDES as f32 * std::f32::consts::TAU;
+                put(mid + ((side * t.cos() + up * t.sin()) * a.cos() + out * a.sin()) * wide, 0.8 + 0.1 * r as f32);
+            }
+        }
+        put(mid + out * wide, 1.0);
+        if whole {
+            put(mid - out * wide, 0.6);
+        }
+        self.puffs.push(first as usize..self.made.at.len());
+        let at = |r: u32, c: u32| first + r * SIDES + c % SIDES;
+        for c in 0..SIDES {
+            let top = first + 2 * SIDES;
+            self.made.indices.extend([at(0, c + 1), at(0, c), at(1, c), at(0, c + 1), at(1, c), at(1, c + 1), at(1, c + 1), at(1, c), top]);
+            if whole {
+                self.made.indices.extend([at(0, c), at(0, c + 1), top + 1]);
+            }
+        }
+    }
+
     /// Triangles between pairs of places down a strip.
     fn ladder(&mut self, first: u32, steps: usize) {
         for i in 0..steps as u32 - 1 {
