@@ -15,7 +15,7 @@ pub const HAIR_TYPE: &str = "Hair type";
 /// of that.
 #[rustfmt::skip]
 const TYPES: [(&str, &str, [f32; 4]); 7] = [
-    ("Straight", "As the cut has it", [0.0, 0.0, 0.0, 0.0]),
+    ("As cut", "The hair the cut comes with", [0.0, 0.0, 0.0, 0.0]),
     ("Fine", "Limp: it hangs straight down and lies flat", [0.0, 0.0, -1.0, 0.0]),
     ("Coarse", "Stiff and thick: it stands away and keeps its shape", [0.0, 0.0, 1.0, 0.0]),
     ("Wavy", "Loose waves, a little shorter and fuller", [0.8, 0.15, 0.0, 0.0]),

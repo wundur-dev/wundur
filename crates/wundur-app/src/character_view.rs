@@ -2138,14 +2138,14 @@ impl CharacterView {
                 if self.group("Hair, brows and lashes", hair.len(), &[], rows, cx) {
                     rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
                 }
-                self.comb_rows(rows, cx);
                 let worn = self.doc.wear.get("hair");
-                for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Hair) {
-                    // Some hair's own, while it is worn.
-                    if sections::is_for(sec.title, worn.as_ref().map(|w| w.id.as_ref())) {
-                        self.section_rows(sec, rows, cx);
-                    }
-                }
+                // Some hair's own, while it is worn.
+                let shown = SECTIONS.iter().filter(|s| s.tab == Tab::Hair && sections::is_for(s.title, worn.as_ref().map(|w| w.id.as_ref())));
+                // What kind of hair it is, then what is done to it.
+                let (kind, others): (Vec<_>, Vec<_>) = shown.partition(|s| s.title == combing::HAIR_TYPE);
+                kind.into_iter().for_each(|sec| self.section_rows(sec, rows, cx));
+                self.comb_rows(rows, cx);
+                others.into_iter().for_each(|sec| self.section_rows(sec, rows, cx));
                 self.credit_rows(rows, cx);
             }
             Tab::Outfit => {
