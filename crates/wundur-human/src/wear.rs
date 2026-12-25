@@ -570,7 +570,7 @@ impl Piece {
                 rig.held.resize(made.at.len(), ([0; 4], wundur_render::glam::Vec4::ZERO));
                 rig
             });
-            let mut piece = Piece { item, places: grown_places(&made.at, scalp, style.groom.as_ref(), if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
+            let mut piece = Piece { item, places: grown_places(&made.at, scalp, style.groom.as_ref(), if item.id == crate::grown::SWEPT { Low::No } else if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
             piece.greying(&to.grey);
             return piece;
         }
@@ -697,9 +697,11 @@ impl Piece {
             self.places = if to.hair.apart > 0.0 { on_skull(&at, Low::No) } else { on_head(&at) };
         } else if self.item.is_grown() {
             // How long it is it was grown.
-            let at = crate::hairdo::sit(&self.first, to.hair.sits);
+            // Locks laid by hand were laid where it sits.
+            let by_hand = self.item.id == crate::grown::SWEPT;
+            let at = crate::hairdo::sit(&self.first, if by_hand { Default::default() } else { to.hair.sits });
             let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
-            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if self.barber.grown.as_ref().is_some_and(|s| s.is_long()) { Low::Long } else { Low::Hangs });
+            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if by_hand { Low::No } else if self.barber.grown.as_ref().is_some_and(|s| s.is_long()) { Low::Long } else { Low::Hangs });
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();

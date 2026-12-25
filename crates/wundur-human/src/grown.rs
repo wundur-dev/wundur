@@ -132,7 +132,8 @@ impl Default for Group {
 }
 
 /// What it is worn by, and what it is called.
-pub(crate) const KINDS: [(&str, &str); 4] = [("base_crop", "Crop"), ("base_side_part", "Side part"), ("base_bob", "Bob"), ("base_waves", "Waves")];
+pub(crate) const SWEPT: &str = "base_swept";
+pub(crate) const KINDS: [(&str, &str); 5] = [("base_swept", "Swept locks"), ("base_crop", "Crop"), ("base_side_part", "Side part"), ("base_bob", "Bob"), ("base_waves", "Waves")];
 
 pub(crate) fn is_grown(id: &str) -> bool {
     KINDS.iter().any(|k| k.0 == id)
@@ -174,6 +175,10 @@ pub(crate) struct Asked {
     bind: f32,
     /// And how far those are twisted.
     twist: f32,
+    /// Where locks that are laid by hand lie.
+    swept: crate::hairdo::Shape,
+    /// And what the sliders for every cut do to them.
+    touch: crate::locks::Touch,
     /// How far stubble is dotted, and how dark it is.
     pub dots: [f32; 2],
     /// How far its hairs are of different colours then.
@@ -206,7 +211,7 @@ impl Asked {
         Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 {
             // A cartoon's curls are puffs; its other hair is in big shapes.
             f32::from(s.of("cut_curl") > PUFFS)
-        } else { s.of("cut_real") }, drawn: (0.9 * s.of("painted")).max(s.of("ink")), inked: s.of("ink").min(s.of("hair_ink") * 1.3), tones: s.of("cut_tones"), before: s.of("cut_before"), shave: s.of("cut_shave"), over_face: s.of("cut_sweep"), bind: s.of("cut_bind"), twist: s.of("cut_twist"), dots: if s.of("cut_shave") != 0.0 { [s.of("stubble_dots"), s.of("stubble")] } else { [0.0; 2] }, gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
+        } else { s.of("cut_real") }, drawn: (0.9 * s.of("painted")).max(s.of("ink")), inked: s.of("ink").min(s.of("hair_ink") * 1.3), tones: s.of("cut_tones"), before: s.of("cut_before"), shave: s.of("cut_shave"), over_face: s.of("cut_sweep"), bind: s.of("cut_bind"), twist: s.of("cut_twist"), swept: crate::hairdo::Shape::of(s), touch: crate::locks::Touch::of(s), dots: if s.of("cut_shave") != 0.0 { [s.of("stubble_dots"), s.of("stubble")] } else { [0.0; 2] }, gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
     }
 }
 
@@ -382,8 +387,8 @@ impl Style {
                 }
             }
         }
-        if to.real > 0.0 {
-            s.stranded(to.real);
+        if to.real > 0.0 || id == SWEPT {
+            s.stranded(to.real.max(f32::from(id == SWEPT)));
             s.groom = Some(cut(id, to, &s));
         }
         s
@@ -427,10 +432,11 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, bind: to.bind, twist: to.twist, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, bind: to.bind, twist: to.twist, laid: None, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, every: std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0), beard: to.beard };
     let mut c = match id {
         "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, lift: 46.0 * full.sqrt() + 14.0 * to.lift, top: 0.62 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 170, wide: 0.75, taper: 26.0 + 20.0 * to.fade.max(0.0), choppy: 0.75 + 0.25 * to.locks.clamp(-1.0, 1.0), along: 5, ..base },
         "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 130, wide: 0.8, taper: 24.0 + 20.0 * to.fade.max(0.0), choppy: 0.12, quiff: 0.55 + 0.45 * to.lift.clamp(-1.0, 1.0), along: 9, ..base },
+        SWEPT => crate::groom::Cut { level: Some(1.2), laid: Some((to.swept, to.touch)), puffs: false, shave: -0.6, bind: 1.0, loft: [0.0; 2], across: 0.25, forward: -0.5, lift: 8.0, body: 0.5, strips: 150, wide: 1.1, along: 16, ..base },
         "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: 0.23 + 0.15 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 64, wide: 1.25, along: 24, ..base },
         _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full + 26.0 * to.lift.max(0.0), quiff: 0.5 * to.lift.max(0.0), wave: 0.2 * to.wave.max(0.0), length: 1.05, layers: 0.6 * to.uneven.max(0.0), body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 150, wide: 1.1, along: 16, ..base },
     };
@@ -1313,11 +1319,11 @@ mod tests {
                 let s = set.iter().fold(Settings::default(), |s, (id, v)| s.with(id, *v));
                 let (m, comes) = made(&Style::of(id, &Asked::of(&s)));
                 let many = m.indices.len() / 3;
-                let most = match (id, n) { ("base_waves", 0) => 3000, ("base_waves", _) => 4800, (_, 0) => 2000, _ => 3000 };
+                let most = match (id, n) { ("base_swept", _) => 8500, ("base_waves", 0) => 3000, ("base_waves", _) => 4800, (_, 0) => 2000, _ => 3000 };
                 assert!((900..most).contains(&many), "{id} {set:?}: {many} triangles");
                 assert!(comes.len() == m.at.len() && comes.iter().all(|a| a.abs() <= 180.1) && m.uv.len() == m.verts.len());
                 assert!(m.uv.iter().all(|p| p.min_element() >= 0.0 && p.max_element() <= 1.0), "{id} {set:?}: off its picture");
-                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < if id == "base_waves" { 7.5 } else { 3.2 }), "{id} {set:?}");
+                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < match id { "base_waves" => 7.5, SWEPT => 4.5, _ => 3.2 }), "{id} {set:?}");
                 let inside = m.at.iter().filter(|p| p.y > MIDDLE.y && Skull::get().off(**p) < -0.03).count();
                 assert!(inside * 25 < m.at.len(), "{id} {set:?}: {inside} of {} in the head", m.at.len());
             }
@@ -1388,6 +1394,11 @@ mod tests {
                 let was = look(&mut h);
                 for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz"].contains(&s.id)) {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
+                        // Where its side is shaved, and to which side it goes, are the undercut's own; and
+                        // painted strands are for hair that isn't of strands, as it always is.
+                        if id == SWEPT && ["cut_part", "cut_fade", "cut_strands", "cut_real"].contains(&sl.id) {
+                            continue;
+                        }
                         h.set(Settings::default().with(sl.id, at));
                         assert!(look(&mut h) != was, "{} at {at} on {id}", sl.id);
                     }
@@ -1472,7 +1483,8 @@ mod tests {
         let [short, usual, long] = [-1.0, 0.0, 1.0].map(|l| low("base_bob", &[("cut_length", l)], |_| true));
         assert!(short > usual + 0.03 && usual > long + 0.04, "{short} {usual} {long}");
         for (id, _) in KINDS {
-            let front = |f: f32| low(id, &[("cut_fringe", f)], |p| p.x.abs() < 0.03 && p.z > 0.08);
+            // (Swept, it comes down beside the face.)
+            let front = |f: f32| low(id, &[("cut_fringe", f)], if id == SWEPT { |p| p.z > 0.08 } else { |p| p.x.abs() < 0.03 && p.z > 0.08 });
             assert!(front(1.0) < front(0.0) - 0.012, "{id}: {} {}", front(0.0), front(1.0));
         }
         let side = |f: f32| low("base_crop", &[("cut_fade", f)], |p| p.x.abs() > 0.06);

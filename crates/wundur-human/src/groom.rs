@@ -81,6 +81,8 @@ pub(crate) struct Cut {
     pub bind: f32,
     /// How far those are twisted, as dreads are, 0 to 1.
     pub twist: f32,
+    /// Its locks laid by hand, not grown: as this says.
+    pub laid: Option<(crate::hairdo::Shape, crate::locks::Touch)>,
     /// How far its ends turn out (or in, below 0).
     pub ends: f32,
     /// A cartoon's curls: round puffs all over.
@@ -1200,7 +1202,7 @@ impl Cut {
             s.ladder(first, kept.len());
         }
         if gathers > 0.0 {
-            self.bodies(&mut s);
+            if let Some((shape, touch)) = &self.laid { self.by_hand(shape, touch, &mut s) } else { self.bodies(&mut s) }
         }
         if self.level.is_some_and(|l| l > 1.8) && !self.puffs {
             self.curtain(all, &mut s);
@@ -1301,6 +1303,95 @@ impl Cut {
             }
         }
         ropes
+    }
+
+    /// Locks laid by hand: each as solid as it was made, dark in its middle, with its hairs in
+    /// layers over it that go out past its edges and its end.
+    fn by_hand(&self, shape: &crate::hairdo::Shape, touch: &crate::locks::Touch, s: &mut Strips) {
+        use crate::locks::ROUND as RING;
+        let all = crate::locks::laid(shape, touch);
+        let last = all.first().map_or(0, |l| l.rings.len() - 1);
+        // The middle of each, and how thick it is there.
+        let mids: Vec<Vec<(Vec3, f32)>> = all.iter().map(|l| l.rings.iter().map(|r| {
+            let c = r.iter().sum::<Vec3>() / RING as f32;
+            (c, r.iter().map(|p| p.distance(c)).sum::<f32>() / RING as f32)
+        }).collect()).collect();
+        let shade = |i: usize, p: Vec3| mids.iter().enumerate().filter(|m| m.0 != i).map(|(_, m)| {
+            let (d, half) = m.iter().map(|(c, half)| (c.distance_squared(p), *half)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            1.0 - 0.4 * smooth(1.7, 0.8, d.sqrt() / half.max(0.03))
+        }).product::<f32>().max(0.25);
+        let low = |i: usize| round(mids[i].iter().rev().find(|q| q.0.y > MIDDLE.y - 2.0).unwrap_or(&mids[i][0]).0).0;
+        let shine = |l: &crate::locks::Laid, t: f32| (0.66 + 0.34 * smooth(0.0, 0.16, t)) * (0.85 + 0.75 * (-((t - l.light) / 0.13).powi(2)).exp()) * (1.0 - 0.25 * smooth(0.75, 1.0, t)) * if l.under { 0.6 } else { 1.0 };
+        let from = s.made.at.len();
+        let rows: Vec<usize> = (0..=last).filter(|i| i % 2 == 0 || *i == last).collect();
+        let round_it: Vec<usize> = (0..=RING).step_by(2).collect();
+        for (i, l) in all.iter().enumerate() {
+            let first = s.made.at.len();
+            let cell = TUFTS + i % (CELLS - TUFTS);
+            for &n in &rows {
+                let t = n as f32 / last as f32;
+                for &c in &round_it {
+                    let a = c as f32 / RING as f32 * std::f32::consts::TAU;
+                    let p = l.rings[n][c % RING];
+                    s.made.verts.push(s.made.at.len());
+                    s.made.at.push(p);
+                    s.made.uv.push(at_cell(cell, 0.5 - 0.42 * a.cos(), 0.03 + 0.74 * t));
+                    s.comes.push(low(i));
+                    s.open.push(shine(l, t) * shade(i, p) * (0.42 + 0.58 * smooth(-0.2, 0.8, a.sin())));
+                }
+            }
+            let wide = round_it.len();
+            let at = |r: usize, c: usize| (first + r * wide + c) as u32;
+            for r in 0..rows.len() - 1 {
+                for c in 0..wide - 1 {
+                    let [a, b, d, e] = [at(r, c), at(r, c + 1), at(r + 1, c), at(r + 1, c + 1)];
+                    s.made.indices.extend([a, d, b]);
+                    if r + 2 < rows.len() {
+                        s.made.indices.extend([d, e, b]);
+                    }
+                }
+            }
+        }
+        s.bodies = from..s.made.at.len();
+        // They hang as they were laid: none is left to fall ([`crate::settle`]).
+        // Its hairs: over the outside of it, from one edge to the other.
+        const OVER: usize = 5;
+        // (A cartoon's are smooth.)
+        for (i, l) in all.iter().enumerate().filter(|l| !l.1.under && !touch.smooth) {
+            for j in 0..OVER {
+                let k = (i * 16 + j) as u32 + 21000;
+                let of = |s: u32| hash(k, s);
+                let turn = (j as f32 / (OVER - 1) as f32 * 1.06 - 0.03 + 0.05 * (of(1) - 0.5)) * 0.5;
+                let first = s.made.at.len() as u32;
+                // On the rows of what it lies on, or it stands off it where that bends.
+                let begin = 2 + 2 * (of(2) * 3.0) as usize;
+                let steps: Vec<usize> = (begin..last).step_by(2).chain([last]).collect();
+                let cell = (k as usize * 5 + i) % DENSE;
+                let end = 0.06 + 0.22 * of(3);
+                for &n in &steps {
+                    let t = n as f32 / last as f32;
+                    let (c, half) = mids[i][n];
+                    let ring = |a: f32| { let x = a.rem_euclid(1.0) * RING as f32; let (f, k) = (x.floor(), x.fract()); l.rings[n][f as usize % RING].lerp(l.rings[n][(f as usize + 1) % RING], k) };
+                    let p = ring(turn);
+                    let o = (p - c).normalize_or(grown::out(c));
+                    let along = (mids[i][(n + 1).min(last)].0 - mids[i][n - 1].0).normalize_or(Vec3::NEG_Y);
+                    let side = along.cross(o).normalize_or(Vec3::X);
+                    // Off it a little, and apart towards its end.
+                    let frays = smooth(0.6, 1.0, t);
+                    let q = p + o * (0.012 + 0.012 * of(4) + 0.04 * frays * of(5)) + side * (of(6) - 0.5) * 0.16 * frays + if n == last { along * end } else { Vec3::ZERO };
+                    let w = (half * 0.62).max(0.05) * (0.5 + 0.5 * smooth(begin as f32, begin as f32 + 6.0, n as f32)) * (1.0 - 0.75 * smooth(0.78, 1.0, t));
+                    for x in [-1.0f32, 1.0] {
+                        s.made.verts.push(s.made.at.len());
+                        // Its edges lie down round the lock.
+                        s.made.at.push(q + side * x * w - o * (w * w / (2.0 * half.max(0.08))).min(w * 0.25));
+                        s.made.uv.push(at_cell(cell, x * 0.5 + 0.5, t));
+                        s.comes.push(low(i));
+                        s.open.push((shine(l, t) * shade(i, q) * (0.62 + 0.5 * smooth(0.0, 0.8, (turn * std::f32::consts::TAU).sin()))).min(1.35) * (0.88 + 0.24 * of(7)));
+                    }
+                }
+                s.ladder(first, steps.len());
+            }
+        }
     }
 
     fn bodies(&self, s: &mut Strips) {

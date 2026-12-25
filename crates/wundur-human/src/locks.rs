@@ -11,7 +11,7 @@ use crate::hairdo::{MIDDLE, Made, Shape, smooth};
 
 /// Places along a lock, and round it.
 const ALONG: usize = 34;
-const ROUND: usize = 14;
+pub(crate) const ROUND: usize = 14;
 
 /// A place a lock's middle line goes through.
 #[derive(Clone, Copy)]
@@ -577,6 +577,93 @@ pub(crate) fn made(shape: &Shape) -> Made {
         }
     }
     m
+}
+
+/// A lock as [`crate::groom`] builds on it: the places round it from its root to its point, how
+/// far along the light lies on it, and whether it lies under the others.
+pub(crate) struct Laid {
+    pub rings: Vec<[Vec3; ROUND]>,
+    pub light: f32,
+    pub under: bool,
+}
+
+/// What the sliders for every cut do to locks laid by hand, -1 to 1 each and 0 as they were laid.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Touch {
+    length: f32,
+    volume: f32,
+    fringe: f32,
+    lift: f32,
+    wave: f32,
+    ends: f32,
+    uneven: f32,
+    thick: f32,
+    /// Without single hairs over them, as a cartoon's are.
+    pub smooth: bool,
+}
+
+impl Touch {
+    pub fn of(s: &crate::Settings) -> Touch {
+        Touch { length: s.of("cut_length"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), wave: s.of("cut_wave"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), thick: s.of("cut_locks"), smooth: s.of("toon_hair") > 0.0 }
+    }
+
+    /// Lock `k`, laid as `rings`, with them.
+    fn on(&self, k: usize, rings: &mut [[Vec3; ROUND]]) {
+        if *self == (Touch { smooth: self.smooth, ..Touch::default() }) {
+            return;
+        }
+        let last = rings.len() - 1;
+        let was: Vec<(Vec3, [Vec3; ROUND])> = rings.iter().map(|r| { let c = r.iter().sum::<Vec3>() / ROUND as f32; (c, r.map(|p| p - c)) }).collect();
+        let half = |n: usize| was[n].1.iter().map(|p| p.length()).sum::<f32>() / ROUND as f32;
+        let of = |s: u32| crate::hairdo::hash(k as u32 + 900, s);
+        // How far it is one of those that come down over the face.
+        let end = was[last].0;
+        let face = smooth(0.3, 0.9, was[last * 3 / 5].0.z - MIDDLE.z);
+        let long = (1.0 + 0.4 * self.length + 0.3 * self.fringe * face + 0.35 * self.uneven * (of(1) - 0.5)).max(0.35);
+        let tip = (end - was[last.saturating_sub(3)].0).normalize_or(Vec3::NEG_Y);
+        let way = (tip + Vec3::NEG_Y).normalize_or(Vec3::NEG_Y);
+        let all: f32 = was.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+        for (n, ring) in rings.iter_mut().enumerate() {
+            let t = n as f32 / last as f32;
+            // Where that far along it was; past its end it hangs on down.
+            let to = (t * long * last as f32).min(last as f32);
+            let i = (to as usize).min(last - 1);
+            let f = to - i as f32;
+            let mut c = was[i].0.lerp(was[i + 1].0, f) + way * all * (t * long - 1.0).max(0.0);
+            // As thick as it was at that part of its own length, to its point.
+            let thin = half(n) / (half(i) + (half(i + 1) - half(i)) * f).max(1e-3);
+            let o = crate::grown::out(c);
+            let hangs = smooth(0.0, 0.35, t);
+            let top = smooth(0.5, 1.2, c.y - MIDDLE.y);
+            c += o * hangs * (if self.volume > 0.0 { 0.3 } else { 0.12 }) * self.volume;
+            c += Vec3::Y * hangs * top * self.lift * if self.lift > 0.0 { 0.35 } else { 0.1 };
+            let a = t * long * 11.0 + of(2) * std::f32::consts::TAU;
+            let side = Vec3::Y.cross(o).normalize_or(Vec3::X);
+            c += (side * a.sin() + o * 0.5 * (a.cos() + 0.4)) * self.wave * 0.12 * smooth(0.2, 0.7, t);
+            let flick = smooth(0.65, 1.0, t).powi(2);
+            c += (o + Vec3::Y * 0.7 * f32::from(self.ends > 0.0)) * self.ends * 0.35 * flick;
+            // No further into the head than it was laid.
+            let skull = crate::hairdo::Skull::get();
+            let least = skull.off(was[i].0.lerp(was[i + 1].0, f)).min(half(n));
+            c += o * (least - skull.off(c)).max(0.0);
+            let wide = thin * (1.0 + 0.3 * self.thick) * (1.0 + 0.15 * self.volume);
+            *ring = std::array::from_fn(|j| c + was[i].1[j].lerp(was[i + 1].1[j], f) * wide);
+        }
+    }
+}
+
+/// All of them, where `shape` has them and as `touch` has them there.
+pub(crate) fn laid(shape: &Shape, touch: &Touch) -> Vec<Laid> {
+    let shape = Shape { mirror: false, apart: shape.apart.max(0.05), ..*shape };
+    let at = crate::hairdo::places(shape);
+    let each = (ALONG - 1) * ROUND + 1;
+    at.chunks(each).enumerate().filter(|(_, p)| p[0].distance(p[each - 1]) > 0.1).map(|(k, p)| {
+        let mut rings: Vec<[Vec3; ROUND]> = (0..ALONG).map(|i| std::array::from_fn(|j| p[(i * ROUND + j).min(each - 1)])).collect();
+        touch.on(k, &mut rings);
+        let light = SIDES.iter().find(|d| d.was == k && shape.sides > 0.0).map(|d| d.light).or_else(|| DRAWN.iter().find(|d| d.was == k && shape.variety > 0.0).map(|d| d.light)).unwrap_or(0.42 + 0.2 * (k as f32 * 0.618).fract());
+        let under = if shape.sides > 0.0 { SIDES.iter().any(|d| d.under && d.was == k) || k == 16 || k == 17 } else { (16..LOCKS.len()).contains(&k) };
+        Laid { rings, light, under }
+    }).collect()
 }
 
 /// How many pixels the picture is wide and high, and those about the edge of each lock's part of
