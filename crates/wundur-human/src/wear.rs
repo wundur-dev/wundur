@@ -297,7 +297,7 @@ impl Under {
 }
 
 /// `f` of each of `items`, worked out side by side.
-fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| {
         let parts: Vec<_> = items.chunks(items.len().div_ceil(8).max(1)).map(|c| s.spawn(|| c.iter().map(&f).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
@@ -563,8 +563,14 @@ impl Piece {
                 comes.iter_mut().for_each(|az| *az = -*az);
                 made.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
             }
-            let rig = style.is_long().then(|| crate::swing::Rig::new(&made.at, &comes));
-            let mut piece = Piece { item, places: on_skull(&made.at, if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
+            // What grows on the face isn't what hangs from the head.
+            let scalp = style.groom.map_or(made.at.len(), |c| c.strips().skin);
+            let rig = style.swings().then(|| {
+                let mut rig = crate::swing::Rig::new(&made.at[..scalp], &comes[..scalp], !style.is_long());
+                rig.held.resize(made.at.len(), ([0; 4], wundur_render::glam::Vec4::ZERO));
+                rig
+            });
+            let mut piece = Piece { item, places: grown_places(&made.at, scalp, style.groom.as_ref(), if item.id == crate::grown::SWEPT { Low::No } else if style.is_long() { Low::Long } else { Low::Hangs }), verts: made.verts, uv: made.uv, indices: made.indices, group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: made.at, clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Barbered { grown: Some(style), comes, rig, ..Default::default() } };
             piece.greying(&to.grey);
             return piece;
         }
@@ -691,9 +697,11 @@ impl Piece {
             self.places = if to.hair.apart > 0.0 { on_skull(&at, Low::No) } else { on_head(&at) };
         } else if self.item.is_grown() {
             // How long it is it was grown.
-            let at = crate::hairdo::sit(&self.first, to.hair.sits);
+            // Locks laid by hand were laid where it sits.
+            let by_hand = self.item.id == crate::grown::SWEPT;
+            let at = crate::hairdo::sit(&self.first, if by_hand { Default::default() } else { to.hair.sits });
             let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
-            self.places = on_skull(&at, if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
+            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if by_hand { Low::No } else if self.barber.grown.as_ref().is_some_and(|s| s.is_long()) { Low::Long } else { Low::Hangs });
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();
@@ -854,6 +862,19 @@ impl Piece {
         let (a, b) = (self.stands_off(&both), other.stands_off(&both));
         // Never each over the other.
         a > b || (a == b && self.slot() < other.slot())
+    }
+
+    /// How many of its places are on the scalp, for hair that is grown; the rest are on the skin.
+    fn on_scalp(&self) -> usize {
+        self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(self.places.len(), |c| c.strips().skin)
+    }
+
+    /// Hair on skin nobody sees isn't drawn (`hidden`: the body's positions).
+    pub(crate) fn shave(&self, hidden: &[bool], prim: &mut Prim) {
+        let scalp = self.on_scalp();
+        if self.item.is_grown() && scalp < self.places.len() {
+            prim.indices = prim.indices.as_chunks::<3>().0.iter().filter(|t| { let p = self.verts[t[0] as usize]; p < scalp || !self.places[p].on.iter().any(|v| hidden[*v]) }).flatten().copied().collect();
+        }
     }
 
     /// Whether it is hair that hangs in one sheet.
@@ -1157,14 +1178,20 @@ impl Piece {
     pub(crate) fn prim(&self, material: usize) -> Prim {
         let mut held: Vec<_> = self.places.iter().map(|p| held(p.on.into_iter().zip(p.shares.to_array()))).collect();
         if self.item.is_grown() {
+            let scalp = self.on_scalp();
+            let skin = held.split_off(scalp.min(held.len()));
             held = self.barber.rig.as_ref().map_or_else(|| self.first.iter().map(|p| crate::grown::held(*p)).collect(), |r| r.held.clone());
+            held.truncate(scalp);
+            held.extend(skin);
         }
+        // Less light gets to hair under other hair.
+        let open = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map(|c| c.strips().open.iter().map(|o| wundur_render::glam::Vec4::new(*o, *o, *o, 1.0)).collect());
         Prim {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
             uv0: Some(self.barber.sheet.as_ref().map_or(&self.uv, |s| &s.uv).clone()),
             uv1: None,
-            colors: None,
+            colors: open,
             joints: Some(self.verts.iter().map(|v| held[*v].0).collect()),
             weights: Some(self.verts.iter().map(|v| held[*v].1).collect()),
             indices: self.indices.clone(),
@@ -1194,6 +1221,24 @@ impl Piece {
         self.shown = self.indices.clone();
     }
 
+    /// Its locks, where it is long hair of single strands.
+    pub(crate) fn hanging(&self) -> (Vec<crate::settle::Lock>, crate::settle::Fibre) {
+        let cut = self.barber.grown.as_ref().and_then(|g| g.groom.as_ref());
+        cut.map_or((vec![], crate::settle::Fibre { heft: 1.0, stiff: 1.0, thick: 0.022 }), |c| (c.strips().locks.clone(), c.fibre()))
+    }
+
+    /// Which of the places of hair of single strands are of solid things (its cap, spikes and puffs):
+    /// the rest is cards, in pairs of places across each.
+    pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 3]> {
+        let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref()?;
+        Some([0..crate::groom::CAPPED, cut.strips().spikes.clone(), cut.strips().bodies.clone()])
+    }
+
+    /// Whether it is hair of single strands.
+    fn is_real(&self) -> bool {
+        self.barber.grown.as_ref().is_some_and(|g| g.real > 0.0)
+    }
+
     pub(crate) fn roughness(&self) -> f32 {
         match self.slot() {
             // In its picture.
@@ -1203,6 +1248,7 @@ impl Piece {
             crate::growths::HORNS => 0.42,
             crate::growths::TAIL => 0.7,
             // Solid locks show their shape better less glossy.
+            "hair" if self.is_real() => 0.78 - 0.5 * self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(0.0, |c| c.slick()),
             "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
             _ => 0.94,
@@ -1274,6 +1320,7 @@ impl Piece {
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
+            lit: if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { wundur_render::gltf::Lit::Hair } else { Default::default() },
             base: (tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)) * if grey { 1.0 } else { self.room().powf(2.2) }).with_w(1.0),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
             mr_tex: (self.finish.is_some() || self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
@@ -1286,6 +1333,7 @@ impl Piece {
                 "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL => Alpha::Opaque,
                 _ if self.is_torn() => Alpha::Mask(0.5),
                 _ if self.item.is_made() && !self.item.is_grown() || clothes && self.item.solid == 0 => Alpha::Opaque,
+                _ if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) => Alpha::Soft(0.5),
                 _ => Alpha::Soft(0.8),
             },
             double_sided: true,
@@ -1326,6 +1374,8 @@ impl Piece {
     /// Any hair's finer strands, the ink along them, and what of it is grey.
     fn dressed(&self, from: Texture) -> Texture {
         let (fine, grey, [ink, bold]) = (self.barber.fine, self.barber.grey, self.barber.ink);
+        // Single strands have theirs drawn with them.
+        let ink = if self.is_real() { 0.0 } else { ink };
         if self.slot() != "hair" || fine <= 0.0 && ink <= 0.0 && !grey.is_any() {
             return from;
         }
@@ -1496,6 +1546,16 @@ impl Piece {
         if self.finish.is_some() {
             // Drawn with its picture.
             return None;
+        }
+        if let Some(s) = self.barber.grown.as_ref().filter(|s| s.real > 0.0) {
+            if let Some(cut) = &s.groom {
+                let mut t = normals(&crate::groom::height(cut), crate::groom::N, 1.2);
+                crate::groom::lay_ways(cut, &mut t.levels[0].2);
+                return Some(t);
+            }
+            let px = crate::grown::picture(s);
+            let height: Vec<f32> = px.pixels().map(|p| p[0] as f32 / 255.0 * (p[3] as f32 / 255.0)).collect();
+            return Some(normals(&height, px.width() as usize, 1.6));
         }
         if self.item.is_made() {
             // Its shape is in the locks themselves.
@@ -1779,19 +1839,27 @@ impl Piece {
         for (i, v) in self.verts.iter().enumerate() {
             prim.positions[i] = at[*v];
         }
-        if self.slot() == "hair" && !self.item.is_made() {
+        if self.slot() == "hair" && (!self.item.is_made() || self.is_real()) {
             // Hair takes the light as the head's shape does, not as each flat lock: the sheen
             // runs over all of it, and the edges of the locks don't shine.
             let body = Body::get();
             let head = &body.joints[body.joint("mixamorig:Head").expect("a head")];
             let middle = |of: &[usize]| of.iter().map(|v| pos[*v]).sum::<Vec3>() / of.len() as f32;
             let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
-            for (n, p) in nrm.iter_mut().zip(&at) {
+            let groom = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref());
+            let (spikes, coils, bodies) = groom.map_or((0..0, 0..0, 0..0), |c| { let s = c.strips(); (s.spikes.clone(), s.coils.clone(), s.bodies.clone()) });
+            for (i, (n, p)) in nrm.iter_mut().zip(&at).enumerate() {
                 let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
+                if coils.contains(&i) {
+                    *n = out;
+                    continue;
+                }
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
-                *n = own * (1.0 - 0.65 * outer) + out * outer;
+                let solid = spikes.contains(&i) || bodies.contains(&i);
+                let flat = if solid { 0.35 } else if groom.is_some() { 1.0 } else { 0.65 };
+                *n = own * (1.0 - flat * outer) + out * outer * flat.max(if solid { 0.0 } else { 1.0 });
             }
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());
@@ -1810,6 +1878,20 @@ enum Low {
     No,
     Hangs,
     Long,
+}
+
+/// For hair that is grown: what is on the scalp, and from `scalp` on what is on the skin elsewhere.
+fn grown_places(at: &[Vec3], scalp: usize, groom: Option<&crate::groom::Cut>, low: Low) -> Vec<Place> {
+    let mut all = on_skull(&at[..scalp], low);
+    let Some(groom) = groom else { return all };
+    let (base, strips) = (&Body::get().base, groom.strips());
+    // Each puff goes with one place, whole.
+    let mids: Vec<Vec3> = strips.puffs.iter().map(|r| at[r.clone()].iter().sum::<Vec3>() / r.len() as f32).collect();
+    for ((of, mid), on) in strips.puffs.iter().zip(&mids).zip(on_skull(&mids, Low::No)) {
+        of.clone().for_each(|i| all[i] = Place { on: on.on, shares: on.shares, off: on.off + at[i] - *mid });
+    }
+    all.extend(at[scalp..].iter().zip(&strips.on).map(|(m, (on, shares))| Place { on: *on, shares: *shares, off: *m - (0..3).map(|i| base[on[i]] * shares[i]).sum::<Vec3>() }));
+    all
 }
 
 /// The same for separate locks: each on the skull behind it the same way round, over the ears for

@@ -45,6 +45,8 @@ pub struct Look {
     hand: crate::painting::Hand,
     /// How much of the skin's own pores show, over what a painting or a photograph leaves.
     pores: f32,
+    /// How much of what a photograph has lost is laid on again ([`crate::natural`]).
+    pub natural: f32,
     warmth: f32,
     /// Another colour than people have.
     tint: crate::tint::Tint,
@@ -75,7 +77,7 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
@@ -85,7 +87,7 @@ impl Look {
 
     /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        self.mannequin == other.mannequin && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
+        self.mannequin == other.mannequin && self.natural == other.natural && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
     }
 }
 
@@ -465,7 +467,7 @@ impl Skins {
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
                 let cloth = ((inside(at) as f32 - 10.0) / 20.0).clamp(0.0, 1.0);
-                let mut skin = (1.0 - look.painted + look.pores) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
+                let mut skin = (1.0 - look.painted + look.pores) * (1.0 - 0.55 * look.natural) * (relief[i] as f32 / 255.0 - 0.5) * RELIEF + (1.0 - 0.6 * look.painted) * (lines[i * 4] as f32 - 128.0) / 200.0 * look.lined * LINE;
                 if let Some(plain) = plain {
                     skin *= 1.0 - plain[i];
                 }
@@ -476,7 +478,11 @@ impl Skins {
             })
             .collect();
         let map = normals(&height, n, 1.0).levels.swap_remove(0).2;
-        picture(crate::sheet::lay_out(&map, n, true, [128, 128, 255, 255]))
+        let mut px = crate::sheet::lay_out(&map, n, true, [128, 128, 255, 255]);
+        if look.natural > 0.0 {
+            crate::natural::relief(&mut px, look.natural, |i| self.skin(look, i));
+        }
+        picture(px)
     }
 
     /// Occlusion in red, roughness in green, metal (none) in blue.
@@ -495,7 +501,11 @@ impl Skins {
             let flat = |a: u8, b: f32| (a as f32 + (b - a as f32) * look.flat * 0.85).round() as u8;
             image::Rgba([flat(to(self.touch.get_pixel(n + x, y)[0], 255.0), 255.0), if cloth { rough } else { flat(to(rough, 170.0), 215.0) }, 0, 255])
         });
-        picture(crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]))
+        let mut px = crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]);
+        if look.natural > 0.0 {
+            crate::natural::touch(&mut px, look.natural, |i| self.skin(look, i));
+        }
+        picture(px)
     }
 }
 

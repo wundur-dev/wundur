@@ -44,6 +44,7 @@ struct RasterTri {
 }
 
 static DEFAULT_MATERIAL: Material = Material {
+    lit: crate::gltf::Lit::Plain,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,

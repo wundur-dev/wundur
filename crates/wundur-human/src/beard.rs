@@ -15,7 +15,9 @@ use crate::sheet::{self, N};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beard {
     color: [u8; 3],
-    much: f32,
+    pub(crate) much: f32,
+    /// How far it hangs, from short to down on the chest.
+    pub(crate) long: f32,
     moustache: f32,
     chin: f32,
     sides: f32,
@@ -26,6 +28,9 @@ pub struct Beard {
     flat: f32,
     chest: f32,
     limbs: f32,
+    /// Its hairs grow out of the skin ([`crate::groom`]): only the shadow under them is painted.
+    real: bool,
+    shade: f32,
 }
 
 impl Beard {
@@ -37,10 +42,52 @@ impl Beard {
             let c = c as f32;
             (if shade < 0.0 { c * (1.0 + 0.8 * shade) } else { c + (215.0 - c).max(0.0) * 0.6 * shade }) as u8
         });
-        let b = Beard { color, much: of("beard"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), flat: of("toon_stubble"), chest: of("chest_hair"), limbs: of("limb_hair") };
+        let b = Beard { color, much: of("beard"), long: of("beard_length"), moustache: of("beard_moustache"), chin: of("beard_chin"), sides: of("beard_sides"), neck: of("beard_neck"), line: of("beard_line"), edge: of("beard_edge"), dots: of("beard_dots"), flat: of("toon_stubble"), chest: of("chest_hair"), limbs: of("limb_hair"), real: of("cut_real") > 0.0 && of("toon_hair") == 0.0, shade };
         let face = b.much > 0.0 && b.moustache.max(b.chin).max(b.sides) > 0.0;
         // What none of it has makes no difference.
-        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, flat: 0.0, ..b } })
+        (face || b.chest > 0.0 || b.limbs > 0.0).then_some(if face { b } else { Beard { much: 0.0, long: 0.0, moustache: 0.0, chin: 0.0, sides: 0.0, neck: 0.0, line: 0.0, edge: 0.0, dots: 0.0, flat: 0.0, ..b } })
+    }
+
+    /// Where its hairs grow out at a place on the packed body: how many of all there could be, how
+    /// long they are, and which way they lie.
+    pub(crate) fn hairs(&self, p: Vec3) -> (f32, f32, Vec3) {
+        if p.y > 5.2 {
+            let g = if self.much > 0.0 { self.grows(p) } else { 0.0 };
+            let lip = smooth(6.5, 6.75, p.y) * smooth(0.6, 0.3, p.x.abs()) * smooth(1.0, 1.2, p.z);
+            let to = Vec3::new(p.x * 0.7, -1.0, 0.0).lerp(Vec3::new(0.4 * (p.x / 0.1).clamp(-1.0, 1.0) + 2.0 * p.x, -0.8, 0.0), lip);
+            let patchy = 0.55 + 0.45 * smooth(0.25, 0.6, noise(Vec2::new(p.x.atan2(p.z) * 9.0, p.y * 9.0), 5));
+            return (g * (0.35 + 0.65 * self.much) * patchy, 0.028 + 0.2 * self.much * self.much, to);
+        }
+        let g = (Self::on_chest(p) * self.chest).max(Self::on_limbs(p) * self.limbs);
+        let arm = p.x.abs() > 1.75 && p.y > 0.8;
+        // Along the arm and round it, and down the legs.
+        let to = if arm { Vec3::new(p.x.signum(), -0.7, -0.4) } else if p.y > 0.8 { Vec3::new(-p.x * 0.8, -0.6, 0.0) } else { Vec3::NEG_Y };
+        (if g > 0.03 { g * 0.8 } else { 0.0 }, 0.13 + 0.07 * g, to)
+    }
+
+    /// Whether it is long enough to stand off the skin, as tufts.
+    pub(crate) fn stands(&self) -> bool {
+        self.much > 0.35
+    }
+
+    /// Only what its hairs on the face are drawn by: not their colour, nor how far they hang.
+    pub(crate) fn on_face(self) -> Beard {
+        Beard { color: [0; 3], shade: 0.0, long: 0.0, chest: 0.0, limbs: 0.0, ..self }
+    }
+
+    /// Nor on the skin, the body's with them.
+    pub(crate) fn uncolored(self) -> Beard {
+        Beard { color: [0; 3], shade: 0.0, long: 0.0, ..self }
+    }
+
+    /// What is painted on the skin is the same however long it hangs.
+    pub(crate) fn on_skin(self) -> Beard {
+        Beard { long: 0.0, ..self }
+    }
+
+    /// How light its hairs are to the head's.
+    pub(crate) fn lighter(&self) -> f32 {
+        1.0 + 0.8 * self.shade
     }
 
     /// How much beard grows at a place on the packed body, 0 to 1.
@@ -58,7 +105,9 @@ impl Beard {
         // Not the lips, nor in between them.
         let u = (x / 0.27).min(1.0);
         let (above, under) = (6.735 - 0.115 * u * u, 6.47 + 0.135 * u * u);
-        let lips = if x < 0.32 && p.z > 1.2 { smooth(0.0, 0.03, (p.y - above).max(under - p.y).max(x - 0.268)) } else { 1.0 };
+        // Hairs of their own keep further off them, and off the corners.
+        let (off, side) = if self.real { (0.035, 0.3) } else { (0.0, 0.268) };
+        let lips = if x < 0.36 && p.z > 1.15 { smooth(0.0, 0.03, (p.y - above).max(under - off - p.y).max(x - side)) } else { 1.0 };
         // Over the lip, and down past the corners of the mouth.
         let nose = smooth(6.9, 6.83, p.y + 0.12 * (x / 0.3).powi(2));
         let wing = smooth(0.44, 0.33, x);
@@ -70,16 +119,18 @@ impl Beard {
         let low = over(p.y - (jaw - 0.1 - 0.75 * self.neck)) * if p.y < jaw - 0.1 { 0.72 } else { 1.0 };
         // The chin, with the bare places either side under the lip.
         let bare = 1.0 - 0.4 * (-((x - 0.17) / 0.07).powi(2) - ((p.y - 6.45) / 0.05).powi(2)).exp();
-        let chin = smooth(0.52, 0.36, x) * smooth(6.6, 6.5, p.y) * smooth(0.3, 0.6, p.z) * bare;
+        let chin = smooth(0.52, 0.36, x) * smooth(6.6, 6.5, p.y) * smooth(0.3, 0.6, p.z) * bare * if self.real { smooth(40.0, 27.0, az) } else { 1.0 };
         // The sides under the cheek's line, up to the ears.
         const LINE: [(f32, f32); 6] = [(0.0, 6.5), (13.0, 6.53), (22.0, 6.6), (32.0, 6.7), (39.0, 6.9), (45.0, 7.42)];
         let i = LINE.iter().position(|l| l.0 > az).unwrap_or(LINE.len() - 1).max(1);
         let (a, b) = (LINE[i - 1], LINE[i]);
-        let top = a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) + self.line * 0.22 * smooth(10.0, 24.0, az) * smooth(47.0, 36.0, az);
+        let top = a.1 + (b.1 - a.1) * ((az - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) + self.line * 0.22 * smooth(10.0, 24.0, az) * smooth(47.0, 36.0, az)
+            // Hairs of their own close the notch beside the moustache's end.
+            + if self.real { 0.1 * smooth(9.0, 14.0, az) * smooth(36.0, 22.0, az) * self.moustache } else { 0.0 };
         // Up in front of the ear, and under it no further back than the jaw.
-        let back = 0.62 + 0.25 * smooth(6.4, 5.95, p.y);
+        let back = 0.62 + (if self.real { 0.5 } else { 0.25 }) * smooth(6.4, 5.95, p.y);
         let ear = smooth(back - 0.06, back + 0.05, p.z) * smooth(7.42, 7.3, p.y);
-        let sides = over(top - p.y) * smooth(0.34, 0.5, x) * ear;
+        let sides = over(top - p.y) * if self.real { smooth(0.26, 0.4, x) } else { smooth(0.34, 0.5, x) } * ear;
         (lip * self.moustache).max((chin * self.chin).max(sides * self.sides) * low) * lips
     }
 
@@ -127,6 +178,19 @@ impl Beard {
                 let wide = if at.x < N as f32 { 1.4 } else { 1.0 };
                 let (k, shade) = grown(p, g, self.much, wide);
                 let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
+                if self.real {
+                    // A soft shadow, and the hairs too short to stand.
+                    let soft = g * (0.07 + 0.42 * self.much) + 0.08 * k;
+                    // Under one that stands out, all but the hair's own colour, so that none is seen bare.
+                    // Only well inside it: at its edges the hairs lie away from there, and paint shows.
+                    let mut full = smooth(0.35, 0.6, self.much) * smooth(0.6, 0.9, g);
+                    for d in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+                        if full > 0.0 {
+                            full = full.min(smooth(0.35, 0.65, self.grows(p + d * 0.14)));
+                        }
+                    }
+                    return (soft + (0.85 - soft) * full, 1.0 - 0.3 * full);
+                }
                 if self.flat <= 0.0 { return (k, shade) }
                 // One shape with an edge, of one shade: the darker the more has grown. It ends in
                 // a line under the jaw.
@@ -137,10 +201,16 @@ impl Beard {
             };
             run(face(), &of).into_iter().for_each(|(i, k, shade)| lay(i as usize, k, shade));
         }
+        if self.real {
+            for (i, k) in crate::groom::on_picture(self).iter() {
+                let i = *i as usize;
+                lay(i, k * 0.86 * if i % (2 * N) < N { bare(i) } else { 1.0 }, 0.8);
+            }
+        }
         if self.chest.max(self.limbs) > 0.0 {
             let of = |at: Vec2, p: Vec3| {
                 let g = (Self::on_chest(p) * self.chest).max(Self::on_limbs(p) * self.limbs);
-                (if g <= 0.02 { 0.0 } else { strands(at, g) }, 1.0)
+                (if g <= 0.02 { 0.0 } else if self.real { 0.06 * g } else { strands(at, g) }, 1.0)
             };
             run(body(), &of).into_iter().for_each(|(i, k, shade)| lay(i as usize, k * bare(i as usize), shade));
         }

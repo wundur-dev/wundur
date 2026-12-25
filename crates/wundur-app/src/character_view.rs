@@ -39,6 +39,7 @@ use crate::model_view::{look_of, renderer, saved_look, thousands};
 use crate::panels::{LIST_SMALL, section_header};
 
 mod copies;
+mod combing;
 mod inking;
 mod matching;
 mod simple;
@@ -331,6 +332,9 @@ pub struct CharacterView {
     /// Matching a picture, and shaping by hand.
     matching: matching::State,
     inking: inking::State,
+    combs: combing::State,
+    /// Where the picture begins in the window.
+    stage_at: Point<Pixels>,
     orbit: Option<Orbit>,
     /// Where the body is framed from, while `orbit` is none.
     from: (f32, f32),
@@ -440,7 +444,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             camera.eye = camera.target + (camera.eye - camera.target) * LONG;
         }
         let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera });
-        let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils() }));
+        let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils(), scalp: human.scalp() }));
         let mark = f.inked.and_then(|i| f.tattoos.get(i)?.spot()).map(|spot| {
             let at = spot.posed(&scene);
             let way = (at - camera.eye).normalize_or(Vec3::NEG_Z);
@@ -572,6 +576,7 @@ impl CharacterView {
         }));
         let matching = matching::State::new(&mut subs, window, cx);
         let inking = inking::State::new(&mut subs, window, cx);
+        let combs = combing::State::new(&mut subs, cx);
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
         // Not in tests: gpui's test scheduler refuses to be woken from another thread. `draw`
@@ -630,6 +635,8 @@ impl CharacterView {
             grip: None,
             matching,
             inking,
+            combs,
+            stage_at: Point::default(),
             orbit: None,
             from: HOME,
             part: Part::Body,
@@ -1162,6 +1169,7 @@ impl CharacterView {
             Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face, mark, wrong } => {
                 self.motion = motion;
                 self.matching.face = face;
+                self.combed();
                 (self.inking.mark, self.inking.wrong) = (mark, wrong);
                 if let Some(old) = self.frame.replace(image) {
                     // Its pixels leave the GPU's image atlas: this window's too, which gpui
@@ -1450,6 +1458,11 @@ impl CharacterView {
             }
             "ink" => {
                 if let Err(e) = self.ink_command(arg, window, cx) {
+                    return e;
+                }
+            }
+            "comb" => {
+                if let Err(e) = self.comb_command(arg, window, cx) {
                     return e;
                 }
             }
@@ -1962,6 +1975,9 @@ impl CharacterView {
         if eyes && let Some(i) = SLOTS.iter().position(|s| s.0 == "eyes") {
             rows.push(self.slot_row(i, cx).into_any_element());
         }
+        if sec.title == combing::HAIR_TYPE {
+            self.type_row(rows, cx);
+        }
         for sl in sec.sliders.iter().filter_map(of) {
             rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
         }
@@ -2123,12 +2139,13 @@ impl CharacterView {
                     rows.extend(hair.into_iter().map(|i| self.slot_row(i, cx).into_any_element()));
                 }
                 let worn = self.doc.wear.get("hair");
-                for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Hair) {
-                    // Some hair's own, while it is worn.
-                    if sections::is_for(sec.title, worn.as_ref().map(|w| w.id.as_ref())) {
-                        self.section_rows(sec, rows, cx);
-                    }
-                }
+                // Some hair's own, while it is worn.
+                let shown = SECTIONS.iter().filter(|s| s.tab == Tab::Hair && sections::is_for(s.title, worn.as_ref().map(|w| w.id.as_ref())));
+                // What kind of hair it is, then what is done to it.
+                let (kind, others): (Vec<_>, Vec<_>) = shown.partition(|s| s.title == combing::HAIR_TYPE);
+                kind.into_iter().for_each(|sec| self.section_rows(sec, rows, cx));
+                self.comb_rows(rows, cx);
+                others.into_iter().for_each(|sec| self.section_rows(sec, rows, cx));
                 self.credit_rows(rows, cx);
             }
             Tab::Outfit => {
@@ -2471,6 +2488,7 @@ impl CharacterView {
                             v.narrow = is_narrow(tab);
                             return cx.notify();
                         }
+                        v.stage_at = bounds.origin;
                         v.resized(size, s, cx)
                     });
                 });
@@ -2487,6 +2505,9 @@ impl CharacterView {
         let press = |pan: bool| {
             cx.listener(move |v: &mut Self, e: &MouseDownEvent, window, cx| {
                 window.focus(&v.focus, cx);
+                if !pan && !e.modifiers.shift && !e.modifiers.alt && v.take_comb(e.position, cx) {
+                    return;
+                }
                 if e.click_count >= 2 && !pan {
                     return v.look_from(0.0, 0.0, false, cx);
                 }
@@ -2496,7 +2517,8 @@ impl CharacterView {
         };
         let (left, right) = (press(false), press(true));
         let release = || {
-            cx.listener(|v: &mut Self, _: &MouseUpEvent, _, cx| {
+            cx.listener(|v: &mut Self, _: &MouseUpEvent, window, cx| {
+                v.let_go_comb(window, cx);
                 v.let_go_hand(cx);
                 v.let_go_handle(cx);
                 v.let_go_ink(cx);
@@ -2543,6 +2565,7 @@ impl CharacterView {
             .cursor(if self.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
             .child(canvas)
             .children(self.laid_over())
+            .children(self.comb_lines(cx))
             .children(dots)
             .children(handles)
             .children(ink)
@@ -2557,6 +2580,12 @@ impl CharacterView {
                 }
                 if v.grip.is_some() {
                     return if e.pressed_button.is_some() { v.drag_hand(e.position, cx) } else { v.let_go_hand(cx) };
+                }
+                if v.holds_comb() && e.pressed_button.is_none() {
+                    return v.let_go_comb(window, cx);
+                }
+                if v.combing() && v.drag.is_none() {
+                    return v.move_comb(e.position, cx);
                 }
                 let Some((last, pan)) = v.drag else { return };
                 if e.pressed_button.is_none() {

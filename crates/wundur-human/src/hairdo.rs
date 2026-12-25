@@ -535,9 +535,21 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
 pub(crate) fn paint_roots(px: &mut [u8], r: &Roots) {
     let style = crate::grown::Style::of(r.id, &r.asked);
     let grey = crate::barber::GREY;
-    for (i, at) in head_at(sheet::N) {
-        let from = r.sits.back(*at);
-        let k = 0.92 * crate::grown::covered(&style, if r.mirror { from.with_x(-from.x) } else { from });
+    let all = head_at(sheet::N);
+    // How much of each is covered: that is the slow part.
+    let much: Vec<Vec<f32>> = std::thread::scope(|s| {
+        let parts: Vec<_> = all.chunks(all.len().div_ceil(12).max(1)).map(|part| s.spawn(|| part.iter().map(|(_, at)| {
+            let from = r.sits.back(*at);
+            0.92 * crate::grown::covered(&style, if r.mirror { from.with_x(-from.x) } else { from })
+        }).collect())).collect();
+        parts.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let [dots, dark] = r.asked.dots;
+    for ((i, at), k) in all.iter().zip(much.into_iter().flatten()) {
+        let k = if dots > 0.0 && k > 0.0 {
+            let on = Vec2::new((*i % sheet::N) as f32, (*i / sheet::N) as f32) / sheet::N as f32;
+            k + (dotted(on, k, dark, sheet::N) - k) * dots
+        } else { k };
         if k > 0.0 {
             let old = 1.0 - (1.0 - r.grey.all) * (1.0 - r.grey.temples * Grey::beside(*at));
             let p = sheet::texel(*i) * 4;
@@ -564,7 +576,8 @@ pub(crate) struct Roots {
 impl Roots {
     pub fn of(id: &'static str, color: [u8; 3], s: &crate::Settings) -> Roots {
         let to = crate::wear::Styled::of(s);
-        Roots { id, color, asked: to.grown, sits: to.hair.sits, mirror: to.trim.mirror, grey: to.grey }
+        // What grows on the face is no matter to the scalp.
+        Roots { id, color, asked: to.grown.no_beard(), sits: to.hair.sits, mirror: to.trim.mirror, grey: to.grey }
     }
 }
 

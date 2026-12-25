@@ -10,6 +10,7 @@
 //!
 //! - A setting left out has its usual value; one out of range is brought into it.
 //! - `settings.shape`: how far handles on the face were moved by hand ([`crate::handles`]).
+//! - `settings.combed`: strokes of a comb or gel over the scalp ([`crate::comb`]).
 //! - `wear`: what is worn in each slot; `null` for nothing, left out for the usual.
 //! - `clips`: a GLB whose animations it plays, relative to this file (or absolute).
 //! - `motion`: by clip, only what differs from how it is fitted to the body by itself
@@ -23,6 +24,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::contact::{ClipRules, Motion};
+use crate::comb::{Combed, Stroke};
 use crate::tattoo::Tattoo;
 use crate::handles::HANDLES;
 
@@ -52,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 301;
+const COUNT: usize = 316;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -244,6 +246,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     moves("Face proportions", "nose_hump", "Nose hump", &["nose/nose-hump-incr"], &["nose/nose-hump-decr"]),
     // A beard painted on the skin, from a shadow to short hair (`beard`).
     scale("Facial hair", "beard", "Shadow / stubble / short beard", 0.0, 1.0, 0.0),
+    // Only where its hairs are single strands (`cut_real`).
+    scale("Facial hair", "beard_length", "Short / long beard", 0.0, 1.0, 0.0),
     scale("Facial hair", "beard_moustache", "Moustache", 0.0, 1.0, 1.0),
     scale("Facial hair", "beard_chin", "Chin", 0.0, 1.0, 1.0),
     scale("Facial hair", "beard_sides", "Jaw and sideburns", 0.0, 1.0, 1.0),
@@ -262,10 +266,26 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair shape", "cut_lift", "Front lifted", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_fade", "Sides and back faded", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_wave", "Wavy", 0.0, 1.0, 0.0),
+    // What kind of hair it is: how it falls, whatever the cut (`groom`).
+    scale("Hair shape", "cut_curl", "Straight / tight curls", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_coarse", "Fine / coarse", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_frizz", "Smooth / frizzy", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_ends", "Ends turned in / out", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_uneven", "Ends uneven", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_locks", "Locks fewer / more", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_strands", "Strands plain / light and dark", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_real", "Drawn shapes / single strands", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_before", "Behind / over the shoulders", 0.0, 1.0, 0.0),
+    // Only where its hairs are single strands: cut to stubble up to the crown on one side, and all
+    // that is left goes over to the other.
+    scale("Hair shape", "cut_shave", "Their right / left side shaved", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_bind", "Loose strands / gathered locks", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_twist", "Locks smooth / twisted, as dreads", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_sweep", "Beside / over the face", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_gel", "Dry / slick with gel", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_spikes", "Spiky all over", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_spike_size", "Spikes many and small / few and big", -1.0, 1.0, 0.0),
+    scale("Hair shape", "cut_tones", "One color / many tones", 0.0, 1.0, 0.5),
     // How the painting is done, and what is drawn on it.
     scale("Painted face", "paint_crisp", "Painted shadows soft / crisp", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_patches", "Patches of skin colour", 0.0, 1.0, 0.0),
@@ -274,6 +294,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Painted face", "paint_hatch", "Hatching in the shade", 0.0, 1.0, 0.0),
     scale("Painted face", "paint_pattern", "Which patches and marks", 0.0, 1.0, 0.0),
     scale("Skin details", "pores", "Pores", 0.0, 1.0, 0.0),
+    scale("Skin details", "skin_natural", "Natural skin: pores, blotches, blood", 0.0, 1.0, 0.0),
     scale("Build", "neckline_height", "Neckline shape lower / higher", -1.0, 1.0, 0.0),
     // What is drawn on the eyes (`eyes`), and the brows as strokes.
     scale("Eyes", "eye_ring", "Dark ring round the iris", 0.0, 1.0, 0.0),
@@ -394,12 +415,13 @@ pub fn slider(id: &str) -> Option<&'static Slider> {
 
 /// Every slider's value, in `SLIDERS`' order, and how far each of [`HANDLES`] was moved (out, up
 /// and forward, millimetres). In a file, an object by slider id, and the handles in its `shape`.
+/// Last, how the hair was styled by hand: a list of strokes in its `combed`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Settings([f32; COUNT], [[f32; 3]; crate::handles::COUNT]);
+pub struct Settings([f32; COUNT], [[f32; 3]; crate::handles::COUNT], Combed);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings(std::array::from_fn(|i| SLIDERS[i].usual), [[0.0; 3]; crate::handles::COUNT])
+        Settings(std::array::from_fn(|i| SLIDERS[i].usual), [[0.0; 3]; crate::handles::COUNT], Combed::default())
     }
 }
 
@@ -443,6 +465,16 @@ impl Settings {
         true
     }
 
+    /// How the hair was styled by hand.
+    pub fn combed(&self) -> Combed {
+        self.2
+    }
+
+    pub fn comb(mut self, to: Combed) -> Settings {
+        self.2 = to;
+        self
+    }
+
     /// With no handle moved.
     pub fn unshaped(mut self) -> Settings {
         self.1 = [[0.0; 3]; crate::handles::COUNT];
@@ -478,6 +510,9 @@ impl Serialize for Settings {
         if !shape.is_empty() {
             map.serialize_entry("shape", &shape)?;
         }
+        if !self.2.is_none() {
+            map.serialize_entry("combed", self.2.strokes())?;
+        }
         map.end()
     }
 }
@@ -490,6 +525,7 @@ impl<'de> Deserialize<'de> for Settings {
         enum Set {
             To(f32),
             Shape(BTreeMap<String, [f32; 3]>),
+            Combed(Vec<Stroke>),
         }
         let all = BTreeMap::<String, Set>::deserialize(from)?;
         // One slider was for both once.
@@ -504,6 +540,11 @@ impl<'de> Deserialize<'de> for Settings {
                 Set::Shape(of) => of.iter().filter(|_| id == "shape").for_each(|(id, to)| {
                     out.put(id, *to);
                 }),
+                Set::Combed(of) => {
+                    if id == "combed" {
+                        out.2 = Combed::of(&of);
+                    }
+                }
             }
         }
         Ok(out)

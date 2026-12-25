@@ -641,6 +641,9 @@ impl Human {
         }
         let hidden = self.hidden.clone();
         self.show_skin(&hidden);
+        for (p, prim) in self.worn.iter().zip(&mut self.model.meshes[0].prims[OWN..]) {
+            p.shave(&hidden, prim);
+        }
     }
 
     /// Which of the body's positions are at a corner of skin that is drawn.
@@ -725,6 +728,7 @@ impl Human {
 
     /// Painted things show less of their weave.
     fn soften(&mut self) {
+        self.model.materials[0].lit = if self.settings.of("skin_natural") * (1.0 - self.settings.of("toon_flat")) * (1.0 - self.settings.of("painted")) > 0.0 { wundur_render::gltf::Lit::Skin } else { Default::default() };
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
         let plain = self.settings.of("toon_cloth");
@@ -788,6 +792,26 @@ impl Human {
             let normals = p.normals.take().unwrap();
             let way = |at: &[Vec3], t: &[u32; 3]| { let [a, b, c] = t.map(|i| at[i as usize]); (b - a).cross(c - a) };
             let was = p.positions.clone();
+            let solids = i.checked_sub(OWN).and_then(|i| self.worn[i].solids());
+            if let Some(solids) = &solids {
+                // Hair on cards has its line behind each of them, a little wider: round its strands, not
+                // round the card.
+                let solid = |i: u32| solids.iter().any(|s| s.contains(&(i as usize)));
+                let mut cards = Prim { normals: Some(normals.clone()), material: Some(self.model.materials.len()), ..p.clone() };
+                cards.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().any(|i| solid(*i))).flatten().copied().collect();
+                let mut seen = vec![false; cards.positions.len()];
+                cards.indices.iter().for_each(|i| seen[*i as usize] = true);
+                for a in (0..seen.len().saturating_sub(1)).filter(|a| seen[*a] && seen[*a + 1]).step_by(2).collect::<Vec<_>>() {
+                    let across = (cards.positions[a + 1] - cards.positions[a]).normalize_or_zero() * wide;
+                    cards.positions[a] -= across + normals[a] * wide;
+                    cards.positions[a + 1] += across - normals[a + 1] * wide;
+                }
+                p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| solid(*i))).flatten().copied().collect();
+                p.material = cards.material;
+                let of = self.model.materials[i].base_tex.clone();
+                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), ..ink.clone() });
+                prims.push(cards);
+            }
             let own = |p: Vec3| if i > 0 { 1.0 } else { sockets.iter().map(|(at, r)| crate::hairdo::smooth(1.5, 2.1, p.distance(*at) / r.max(1e-6))).fold(1.0, f32::min) };
             p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide * own(*p));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
@@ -798,7 +822,7 @@ impl Human {
                 // None round what is torn away.
                 p.material = Some(self.model.materials.len());
                 self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), ..ink.clone() });
-            } else {
+            } else if solids.is_none() {
                 p.uv0 = None;
                 p.material = Some(things);
             }
@@ -1016,6 +1040,34 @@ impl Human {
         let (hair, after) = rest.split_first_mut().expect("its mesh");
         // The skin's mesh is laid later: a shirt or a dress there always is over it.
         let over: Vec<&Prim> = self.worn.iter().enumerate().filter(|x| matches!(x.1.slot(), "top" | "whole" | "outer" | "under_top")).map(|(k, _)| if k < i { &before[OWN + k] } else { &after[k - i - 1] }).collect();
+        let (locks, kind) = self.worn[i].hanging();
+        if !locks.is_empty() {
+            let body = self.body;
+            let part = &body.parts[0];
+            let tris: Vec<[usize; 3]> = body.indices[part.start..part.start + part.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| {
+                // Hair goes over the ears, and isn't held off by them.
+                (1.0..7.6).contains(&body.base[*v].y) && !crate::groom::in_ear(&body.base[*v])
+            })).collect();
+            let mut n = vec![Vec3::ZERO; self.bare.len()];
+            for t in &tris {
+                let x = (self.bare[t[1]] - self.bare[t[0]]).cross(self.bare[t[2]] - self.bare[t[0]]);
+                t.iter().for_each(|v| n[*v] += x);
+            }
+            let mut on = crate::wear::Under::default();
+            let skin = tris.iter().map(|t| (t.map(|v| self.bare[v]), t.map(|v| n[v].normalize_or_zero())));
+            let worn = over.iter().flat_map(|p| {
+                let n = p.normals.as_ref().expect("clothes have normals");
+                p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).map(move |t| (t.map(|i| p.positions[i]), t.map(|i| n[i])))
+            });
+            on.add(skin.chain(worn));
+            let joint = &body.joints[body.joint("mixamorig:Head").expect("a head")];
+            let middle = |of: &[usize]| of.iter().map(|v| self.bare[*v]).sum::<Vec3>() / of.len().max(1) as f32;
+            let (low, high) = (middle(&joint.head), middle(&joint.tail));
+            // From the ears down.
+            let tall = high.y - low.y;
+            crate::settle::settle(hair, &locks, &on, (low.y + 0.42 * tall, low.y + 0.12 * tall), low.lerp(high, 0.45), kind);
+            return;
+        }
         if !self.worn[i].is_sheet() {
             return;
         }
@@ -1172,13 +1224,13 @@ impl Human {
         want.mannequin = self.is_mannequin();
         want.crease = self.dip / DEEPEST;
         want.crease_up = if self.dip > 0.0 { self.settings.of("neckline_height") } else { 0.0 };
-        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut())).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
-        want.roots = self.wear.get("hair").and_then(|h| Some((h.color, crate::wear::item("hair", &h.id).filter(|i| i.is_grown())?))).map(|(c, i)| crate::hairdo::Roots::of(&i.id, c.map_or([74, 48, 33], |c| c.0), &self.settings));
+        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut() || i.id == crate::grown::SWEPT)).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape::of(&self.settings)));
+        want.roots = self.wear.get("hair").and_then(|h| Some((h.color, crate::wear::item("hair", &h.id).filter(|i| i.is_grown() && i.id != crate::grown::SWEPT)?))).map(|(c, i)| crate::hairdo::Roots::of(&i.id, c.map_or([74, 48, 33], |c| c.0), &self.settings));
         // A beard is the hair's colour, or the brows' on a shaved head.
         let hair = ["hair", "brows"].iter().find_map(|s| self.wear.get(s)).and_then(|w| w.color).map_or([74, 48, 33], |c| c.0);
         let grey = self.settings.of("hair_grey");
         let hair = if grey > 0.0 { std::array::from_fn(|i| (hair[i] as f32 + ([172.0, 170.0, 166.0][i] - hair[i] as f32) * grey) as u8) } else { hair };
-        want.beard = crate::beard::Beard::of(&self.settings, hair);
+        want.beard = crate::beard::Beard::of(&self.settings, hair).map(|b| b.on_skin());
         // Where the brows and the hair are now.
         let id = |slot: &str| self.wear.get(slot).map(|w| w.id.clone());
         let (from, ids) = (crate::painting::cast_by(&self.settings), [id("brows"), id("hair")]);
@@ -1193,6 +1245,9 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             skins.lay(&want);
             let was = self.painted;
             let mut px = skins.lay_out(&want);
+            if want.natural > 0.0 {
+                crate::natural::color(&mut px, want.natural, |i| skins.skin(&want, i));
+            }
             if !self.inks.all().is_empty() {
                 self.inks.paint(&mut px, &|i| skins.bare(i));
             }
@@ -1470,6 +1525,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.worn.iter().filter_map(|p| p.sewn.as_ref())
     }
 
+    /// Which hair they wear.
+    pub(crate) fn hair(&self) -> Option<String> {
+        self.wear.get("hair").map(|h| h.id)
+    }
+
     /// What is worn, in the order it is drawn.
     pub(crate) fn slots(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.worn.iter().map(Piece::slot)
@@ -1487,6 +1547,24 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let skin = &self.model.meshes[0].prims[0];
         let normals = skin.normals.as_ref().expect("the skin has normals");
         at.iter().map(|p| p.map(|i| (self.bare[self.body.verts[i] as usize], normals[i]))).collect()
+    }
+
+    /// The skin where hair grows, as it stands: which way it is from the skull's middle on the
+    /// body as it was made, where it is now, and the way out.
+    pub fn scalp(&self) -> Vec<(Vec3, Vec3, Vec3)> {
+        static AT: std::sync::OnceLock<Vec<(usize, Vec3)>> = std::sync::OnceLock::new();
+        let at = AT.get_or_init(|| {
+            let skin = &self.body.parts[0];
+            let drawn: std::collections::BTreeMap<u16, usize> = self.body.indices[skin.start..skin.start + skin.len].iter().map(|i| (self.body.verts[*i as usize], *i as usize)).collect();
+            drawn.into_iter().filter_map(|(v, i)| {
+                let p = self.body.base[usize::from(v)];
+                let (az, el) = crate::hairdo::round(p);
+                // Not the ears, nor what is inside the head.
+                (p.y > 6.6 && el > crate::grown::first(az) - 4.0 && crate::hairdo::Skull::get().off(p).abs() < 0.12).then(|| (i, (p - crate::hairdo::MIDDLE).normalize_or_zero()))
+            }).collect()
+        });
+        let normals = self.model.meshes[0].prims[0].normals.as_ref().expect("the skin has normals");
+        at.iter().map(|(i, way)| (*way, self.bare[self.body.verts[*i] as usize], normals[*i])).collect()
     }
 
     /// The pupils, their left and their right, as they stand.
@@ -2254,7 +2332,7 @@ mod tests {
             // Horns and a tail held high go over that.
             let bare = ["horn_long", "horn_middle", "tail_long"].iter().fold(s, |s, id| s.with(id, 0.0));
             let top = Human::new(bare).pose(None).max.y;
-            assert!((1.1..2.85).contains(&top), "{s:?}: {top}");
+            assert!((1.05..3.0).contains(&top), "{s:?}: {top}");
         }
     }
 

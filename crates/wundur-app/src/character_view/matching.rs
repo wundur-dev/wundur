@@ -22,6 +22,8 @@ pub struct FaceAt {
     pub camera: Camera,
     pub handles: Vec<[(Vec3, Vec3); 2]>,
     pub pupils: [Vec3; 2],
+    /// Where hair grows: see [`Human::scalp`].
+    pub scalp: Vec<(Vec3, Vec3, Vec3)>,
 }
 
 /// A handle being dragged.

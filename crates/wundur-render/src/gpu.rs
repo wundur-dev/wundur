@@ -94,6 +94,10 @@ struct FrameU {
     floor: [f32; 4],
     /// x, y: shadow origin; z: cell; w: cells a side.
     shadow: [f32; 4],
+    /// From the world to where the key light sees it.
+    seen: [[f32; 4]; 4],
+    /// What light can't get past: x: on, y: how wide the map is, z: how deep, w: how many texels it has.
+    cast: [f32; 4],
 }
 
 /// One texture slot of a material (WGSL `Slot`).
@@ -124,6 +128,9 @@ struct MatU {
 struct Shared {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// What the key light sees, for the shadows on skin and hair.
+    seen: wgpu::RenderPipeline,
+    seen_layout: wgpu::BindGroupLayout,
     frame_layout: wgpu::BindGroupLayout,
     mat_layout: wgpu::BindGroupLayout,
     /// By (double sided, flat, the soft part of [`Alpha::Soft`]).
@@ -187,8 +194,16 @@ impl Shared {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
+        // Drawing the map itself, it isn't there to be read.
+        let seen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("seen"), entries: &[uniform(0, both)] });
         let mut entries = vec![uniform(0, frag)];
         for i in 0..5u32 {
             entries.push(wgpu::BindGroupLayoutEntry {
@@ -201,6 +216,19 @@ impl Shared {
         }
         let mat_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("material"), entries: &entries });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("model"), bind_group_layouts: &[Some(&frame_layout), Some(&mat_layout)], immediate_size: 0 });
+        let seen_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("seen"), bind_group_layouts: &[Some(&seen_layout), Some(&mat_layout)], immediate_size: 0 });
+        let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4];
+        let seen = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("seen"),
+            layout: Some(&seen_pipeline_layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_seen"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs })] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_seen"), compilation_options: Default::default(), targets: &[] }),
+            multiview_mask: None,
+            cache: None,
+        });
         let backdrop_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("backdrop"), bind_group_layouts: &[Some(&frame_layout)], immediate_size: 0 });
         let backdrop = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("backdrop"),
@@ -237,7 +265,7 @@ impl Shared {
                 }
             }
         }
-        Some(Shared { device, queue, frame_layout, mat_layout, pipelines, backdrop, samplers: Mutex::new(HashMap::new()), white, magenta })
+        Some(Shared { device, queue, seen, seen_layout, frame_layout, mat_layout, pipelines, backdrop, samplers: Mutex::new(HashMap::new()), white, magenta })
     }
 
     fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, double_sided: bool, flat: bool, soft: bool) -> wgpu::RenderPipeline {
@@ -351,7 +379,7 @@ impl Gpu {
                         Alpha::Soft(c) => c,
                         Alpha::Opaque => 0.0,
                     },
-                    0.0,
+                    m.lit as u8 as f32,
                 ],
                 slots: [SlotU::default(); 5],
             };
@@ -446,7 +474,15 @@ impl Gpu {
             Some(s) => (s.v.clone(), s.n as u32),
             None => (vec![0.0], 1),
         };
+        // Only what is lit as skin or hair has shadows on it.
+        let casts = model.materials.iter().any(|m| m.lit != crate::gltf::Lit::Plain);
+        let map: u32 = if casts { 3072 } else { 1 };
+        let (wide, deep) = ((dist * (cam.fov * 0.5).tan() * 1.7 * aspect.max(1.0)).min((scene.max - scene.min).length() * 0.55).max(1e-3), (scene.max - scene.min).length() * 1.2 + 1e-3);
+        let up = if lights.key.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
+        let seen = Mat4::orthographic_rh(-wide, wide, -wide, wide, 0.0, 2.0 * deep) * Mat4::look_at_rh(cam.target + lights.key.normalize() * deep, cam.target, up);
         let frame = FrameU {
+            seen: seen.to_cols_array_2d(),
+            cast: [if casts { 1.0 } else { 0.0 }, 2.0 * wide, 2.0 * deep, map as f32],
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             eye: b.eye.extend(1.0).to_array(),
@@ -480,10 +516,21 @@ impl Gpu {
             wgpu::Extent3d { width: shadow_n, height: shadow_n, depth_or_array_layers: 1 },
         );
         let shadow_view = shadow_tex.create_view(&Default::default());
+        let cast_view = self.s.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: map, height: map, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        }).create_view(&Default::default());
+        let seen_group = self.s.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.s.seen_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }] });
         let frame_group = self.s.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.s.frame_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) }],
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&cast_view) }],
         });
         let vbuf = self.s.buffer(bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let ibuf = self.s.buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
@@ -491,6 +538,30 @@ impl Gpu {
         let t = self.target.as_ref().unwrap();
         let loaded = self.loaded.as_ref().unwrap();
         let mut enc = self.s.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &cast_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if casts {
+                pass.set_pipeline(&self.s.seen);
+                pass.set_bind_group(0, &seen_group, &[]);
+                pass.set_vertex_buffer(0, vbuf.slice(..));
+                pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                for ((m, _), range) in &draws {
+                    pass.set_bind_group(1, &loaded.mats[*m], &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+            }
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -557,6 +628,7 @@ impl Gpu {
 static PLAIN: TexRef = TexRef { image: None, tex_coord: 0, wrap: [33071, 33071], nearest: false, mipmaps: false, transform: None, amount: 1.0 };
 
 static DEFAULT_MATERIAL: Material = Material {
+    lit: crate::gltf::Lit::Plain,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,

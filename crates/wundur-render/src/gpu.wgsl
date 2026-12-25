@@ -13,6 +13,8 @@ struct Frame {
   key_col: vec4<f32>, // w shading: 0 material, 1 toon, 2 unlit, 3 clay
   floor: vec4<f32>,   // x floor y, y floor on, z dark, w viewport height
   shadow: vec4<f32>,  // origin xy, cell, cells a side
+  seen: mat4x4<f32>,  // from the world to where the key light sees it
+  casts: vec4<f32>,    // on, how wide, how deep, texels a side
 };
 
 struct Slot {
@@ -24,12 +26,13 @@ struct Slot {
 struct Mat {
   base: vec4<f32>,
   emissive: vec4<f32>, // w: unlit
-  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff
+  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff, lit as: 0 plain, 1 skin, 2 hair
   slots: array<Slot, 5>,
 };
 
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var shadow_tex: texture_2d<f32>;
+@group(0) @binding(2) var cast_t: texture_depth_2d;
 
 @group(1) @binding(0) var<uniform> M: Mat;
 @group(1) @binding(1) var base_t: texture_2d<f32>;
@@ -156,8 +159,7 @@ struct VOut {
   @location(4) col: vec4<f32>,
 };
 
-@vertex
-fn vs_model(v: VIn) -> VOut {
+fn placed(v: VIn) -> VOut {
   var o: VOut;
   o.clip = F.view_proj * vec4<f32>(v.pos, 1.0);
   o.pos = v.pos;
@@ -166,6 +168,141 @@ fn vs_model(v: VIn) -> VOut {
   o.uv1 = v.uv1;
   o.col = v.col;
   return o;
+}
+
+@vertex
+fn vs_model(v: VIn) -> VOut {
+  return placed(v);
+}
+
+// ---------------------------------------------------------------- what the key light gets to
+
+@vertex
+fn vs_seen(v: VIn) -> VOut {
+  var o = placed(v);
+  o.clip = F.seen * vec4<f32>(v.pos, 1.0);
+  return o;
+}
+
+@fragment
+fn fs_seen(in: VOut) {
+  let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
+  if (M.pbr.z > 0.0 && a < 0.4) {
+    discard;
+  }
+}
+
+// How much light gets to `p` (x, y: seen through a disc so wide, and one wider), and how far in
+// from where it comes that is (z), in the world's lengths.
+fn reached(p: vec3<f32>, n: vec3<f32>, spin: f32, near: f32, far: f32) -> vec3<f32> {
+  if (F.casts.x < 0.5) {
+    return vec3<f32>(1.0, 1.0, 0.0);
+  }
+  let q = F.seen * vec4<f32>(p + n * 0.0015, 1.0);
+  let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  if (any(uv < vec2<f32>(0.01)) || any(uv > vec2<f32>(0.99))) {
+    return vec3<f32>(1.0, 1.0, 0.0);
+  }
+  var sum = vec2<f32>(0.0);
+  var deep = 0.0;
+  for (var i = 0; i < 24; i = i + 1) {
+    let r = sqrt((f32(i) + 0.5) / 24.0);
+    let a = f32(i) * 2.399963 + spin;
+    let d = vec2<f32>(cos(a), sin(a)) * r / F.casts.y;
+    let zn = textureLoad(cast_t, vec2<i32>((uv + d * near) * F.casts.w), 0);
+    let zf = textureLoad(cast_t, vec2<i32>((uv + d * far) * F.casts.w), 0);
+    let less = 0.0012 / F.casts.z;
+    sum = sum + vec2<f32>(select(0.0, 1.0, q.z - less * (1.0 + 2.0 * r) <= zn), select(0.0, 1.0, q.z - less * (1.0 + 4.0 * r) <= zf));
+    deep = deep + max(q.z - zn, 0.0) * F.casts.z;
+  }
+  return vec3<f32>(sum / 24.0, deep / 24.0);
+}
+
+fn spin_at(p: vec4<f32>) -> f32 {
+  return 6.2831853 * fract(52.9829189 * fract(dot(p.xy, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn lobe(ndh: f32, ndl: f32, ndv: f32, rough: f32) -> f32 {
+  let a = rough * rough;
+  let k = pow(rough + 1.0, 2.0) / 8.0;
+  let d = a * a / (PI * pow(ndh * ndh * (a * a - 1.0) + 1.0, 2.0));
+  return d * (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k)) / (4.0 * ndl * ndv + 1e-4);
+}
+
+// Skin: `n` as its picture has it, `flat` as its shape is. Red goes furthest in, so it goes on
+// round the edge of a shadow, and hardly sees what is small.
+fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, flat, spin_at(at), 0.0035, 0.012);
+  let far = vec3<f32>(0.16, 0.09, 0.06);
+  let ndv = max(dot(n, v), 1e-3);
+  var c = vec3<f32>(0.0);
+  for (var i = 0; i < 3; i = i + 1) {
+    let ld = F.light[i].xyz;
+    let li = F.light_col[i].rgb;
+    let nl = vec3<f32>(dot(normalize(mix(n, flat, 0.85)), ld), dot(normalize(mix(n, flat, 0.45)), ld), dot(normalize(mix(n, flat, 0.3)), ld));
+    let wrap = clamp((nl + far) / (1.0 + far), vec3<f32>(0.0), vec3<f32>(1.0));
+    var lit = wrap * wrap * (3.0 - 2.0 * wrap) * 0.35 + wrap * 0.65;
+    var open = 1.0;
+    if (i == 0) {
+      open = got.x;
+      lit = lit * vec3<f32>(mix(got.x, got.y, 0.4), mix(got.x, got.y, 0.25), got.x);
+      // Through what is thin: ears, the wings of the nose.
+      let back = clamp(0.35 - dot(flat, ld), 0.0, 1.0);
+      lit = lit + back * exp(-got.z * vec3<f32>(170.0, 620.0, 900.0)) * vec3<f32>(0.45, 0.2, 0.13);
+    }
+    let ndl = dot(n, ld);
+    c = c + albedo * lit * li * 0.82;
+    if (ndl > 0.0) {
+      let hv = normalize(ld + v);
+      let ndh = max(dot(n, hv), 0.0);
+      let f = 0.028 + 0.972 * pow(1.0 - max(dot(v, hv), 0.0), 5.0);
+      // Oil over a rougher skin.
+      let s = 0.62 * lobe(ndh, ndl, ndv, clamp(rough * 1.15, 0.2, 1.0)) + 0.38 * lobe(ndh, ndl, ndv, clamp(rough * 0.62, 0.2, 1.0));
+      c = c + li * f * s * PI * ndl * open * 1.25;
+    }
+  }
+  // What is in a fold has light that went through the skin round it: red.
+  let deep = pow(vec3<f32>(ao), vec3<f32>(0.85, 1.05, 1.1));
+  let fr = 0.028 + (max(1.0 - rough, 0.028) - 0.028) * pow(1.0 - ndv, 5.0);
+  c = c + albedo * around(normalize(mix(n, flat, 0.5))) * F.sky.w * deep;
+  return c + fr * env(reflect(-v, n), rough) * ao * 0.8;
+}
+
+// Hair: `t` along the strand. It shines white across it, and again further on in its own colour,
+// and light from behind comes through.
+fn hair(picked: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32, open: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, n, spin_at(at), 0.004, 0.012);
+  // As dark as it was chosen: brown any lighter is orange.
+  let albedo = picked * 0.66;
+  // Gel leaves it smoother than hair ever is.
+  let wet = smoothstep(0.7, 0.3, rough);
+  var c = vec3<f32>(0.0);
+  for (var i = 0; i < 3; i = i + 1) {
+    let ld = F.light[i].xyz;
+    let li = F.light_col[i].rgb;
+    let tl = dot(t, ld);
+    let around_it = sqrt(max(1.0 - tl * tl, 0.0));
+    let nl = clamp((dot(n, ld) + 0.35) / 1.35, 0.0, 1.0);
+    let light = select(1.0, got.x * 0.8 + got.y * 0.2, i == 0) ;
+    let through = pow(max(dot(-ld, v), 0.0), 6.0) * exp(-got.z * 90.0);
+    let h = normalize(ld + v);
+    let t1 = normalize(t - n * 0.10);
+    let t2 = normalize(t + n * 0.14);
+    let s1 = pow(sqrt(max(1.0 - pow(dot(t1, h), 2.0), 0.0)), 90.0);
+    let s2 = pow(sqrt(max(1.0 - pow(dot(t2, h), 2.0), 0.0)), 22.0);
+    // Wet, it glints along the locks that face the light, not all over.
+    let glint = pow(max(dot(n, h), 0.0), 14.0);
+    // In its own colour, not a stronger one: what was chosen is what is seen.
+    let tint = vec3<f32>(sqrt(dot(albedo, vec3<f32>(0.3, 0.6, 0.1))));
+    c = c + li * light * nl * (albedo * around_it * 0.5 + (vec3<f32>(0.03) * (1.0 + 5.0 * wet * glint) * s1 + tint * albedo * (0.9 + 0.9 * wet * glint) * s2) * open);
+    if (i == 0) { c = c + li * tint * albedo * through * 1.5; }
+  }
+  // What goes from hair to hair comes out warmer, and there is always some, also under the rest.
+  let warm = pow(albedo, vec3<f32>(1.12)) * 0.75;
+  // As anything does, it mirrors a little of all that is round it, white: without that the tone
+  // curve takes what isn't there away, and dark brown loses all its blue.
+  let sheen = 0.055 * around(n) * open;
+  return c + sheen + (albedo + warm * 0.9) * around(n) * F.sky.w + warm * F.light_col[0].rgb * 0.12;
 }
 
 fn uv_for(s: Slot, in: VOut) -> vec2<f32> {
@@ -264,15 +401,18 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   if (dot(geo, v) < 0.0) {
     geo = -geo;
   }
+  var along = vec3<f32>(0.0, -1.0, 0.0);
   var n: vec3<f32>;
   if (FLAT > 0.5) {
     n = geo;
   } else {
     n = normalize(in.nrm);
-    if (!front) {
+    // A strip of hair is lit as what it lies on, whichever side of it is seen.
+    if (!front && M.pbr.w < 1.5) {
       n = -n;
     }
   }
+  let smooth_n = n;
   if (M.slots[2].info.x > 0.5) {
     // Tangents from the screen-space change of position and texture coordinates.
     let det = dux.x * duy.y - dux.y * duy.x;
@@ -281,6 +421,17 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
       let b0 = (dpy * dux.x - dpx * duy.x) / det;
       let t = normalize(t0 - n * dot(t0, n));
       let b = normalize(b0 - n * dot(b0, n));
+      along = b;
+      if (M.pbr.w > 1.5) {
+        // Which way hair lies on its picture, where that is not down it.
+        let size = vec2<f32>(textureDimensions(nrm_t, 0));
+        let way = textureLoad(nrm_t, vec2<i32>(clamp(fract(uv_for(M.slots[2], in)) * size, vec2<f32>(0.0), size - 1.0)), 0).a;
+        if (way < 0.998) {
+          let a = way * 6.2831853;
+          let to = t0 * cos(a) + b0 * sin(a);
+          along = normalize(to - n * dot(to, n));
+        }
+      }
       let amount = M.slots[2].info.z;
       let ts = vec3<f32>((nt.x * 2.0 - 1.0) * amount, (nt.y * 2.0 - 1.0) * amount, nt.z * 2.0 - 1.0);
       n = normalize(mat3x3<f32>(t, -b, n) * ts);
@@ -306,6 +457,19 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   let ndv = max(dot(n, v), 1e-3);
   if (shading > 0.5 && shading < 1.5) {
     return vec4<f32>(linear_to_srgb(toon(albedo, n, v, ndv, rough, metal, ao) + emissive), 1.0);
+  }
+  if (M.pbr.w > 0.5 && !clay) {
+    var c = vec3<f32>(0.0);
+    if (M.pbr.w < 1.5) {
+      c = skin(albedo, n, smooth_n, v, rough, ao, in.clip, in.pos);
+    } else {
+      c = hair(albedo, n, along, v, rough, in.col.r, in.clip, in.pos);
+    }
+    c = c + emissive;
+    if (F.key.w > 0.5) {
+      return vec4<f32>(linear_to_srgb(neutral(c)), 1.0);
+    }
+    return vec4<f32>(linear_to_srgb(aces(c)), 1.0);
   }
   let f0 = mix(vec3<f32>(0.04), albedo, metal);
   let diffuse = albedo * (1.0 - metal);
