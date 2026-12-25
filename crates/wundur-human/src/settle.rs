@@ -16,6 +16,16 @@ pub(crate) struct Lock {
     pub sheet: bool,
 }
 
+/// What kind of hair it is that falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fibre {
+    /// How much it falls by, and how well it keeps its shape (1: as usual).
+    pub heft: f32,
+    pub stiff: f32,
+    /// How far off what it lies on the outermost of it is, in metres.
+    pub thick: f32,
+}
+
 /// So many points a spine falls by.
 const POINTS: usize = 18;
 const STEPS: usize = 44;
@@ -42,9 +52,15 @@ fn clear(on: &Under, p: Vec3, off: f32) -> Option<(Vec3, Vec3)> {
     on.nearest(p).filter(|n| n.2 < off && n.2 > -0.035).map(|(_, n, there)| (p + n * (off - there), n))
 }
 
+/// How far off what is under it a place is kept: by the head it only is not in it, as it was
+/// combed there; further down it lies as thick as it is.
+fn off_at(held: (f32, f32), y: f32, off: f32) -> f32 {
+    0.003 + (off - 0.003).max(0.0) * smooth(held.1, held.1 - 0.1, y)
+}
+
 /// Where a spine comes to rest. `held`: above the first height it is as it was, below the second
 /// it hangs freely.
-fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32) -> Vec<Vec3> {
+fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32, kind: Fibre) -> Vec<Vec3> {
     let n = rest.len();
     let part = rest[0].distance(rest[1]);
     let keep: Vec<f32> = rest.iter().map(|p| smooth(held.1, held.0, p.y)).collect();
@@ -58,15 +74,15 @@ fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32) -> Vec
         let slow = 0.88 * (1.0 - step as f32 / STEPS as f32).powf(0.3);
         let before = p.clone();
         for i in 1..n {
-            p[i] += (before[i] - was[i]) * slow + Vec3::NEG_Y * FALLS + Vec3::Z * if keep[i] < 1.0 { over(before[i]) } else { 0.0 };
+            p[i] += (before[i] - was[i]) * slow + Vec3::NEG_Y * FALLS * kind.heft + Vec3::Z * if keep[i] < 1.0 { over(before[i]) } else { 0.0 };
             p[i] = p[i].lerp(rest[i], keep[i] * 0.9);
         }
         for i in 1..n - 1 {
             let to = (p[i - 1] + p[i + 1]) * 0.5 + bend(i);
-            p[i] = p[i].lerp(to, 0.22 * (1.0 - keep[i]));
+            p[i] = p[i].lerp(to, (0.22 * kind.stiff).min(0.7) * (1.0 - keep[i]));
         }
         for i in 1..n {
-            if keep[i] < 0.99 && let Some((q, _)) = clear(on, p[i], off) {
+            if keep[i] < 0.99 && let Some((q, _)) = clear(on, p[i], off_at(held, p[i].y, off)) {
                 // It rubs on it.
                 p[i] = q.lerp(before[i], 0.18);
             }
@@ -76,7 +92,7 @@ fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32) -> Vec
         was = before;
     }
     for (q, k) in p.iter_mut().zip(&keep) {
-        if *k < 0.99 && let Some((to, _)) = clear(on, *q, off) {
+        if *k < 0.99 && let Some((to, _)) = clear(on, *q, off_at(held, q.y, off)) {
             *q = to;
         }
     }
@@ -84,7 +100,7 @@ fn fall(rest: &[Vec3], on: &Under, held: (f32, f32), back: f32, off: f32) -> Vec
 }
 
 /// Every lock of `hair` laid on what is `on` it. `held`: see [`fall`]; `middle`: the head's.
-pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f32), middle: Vec3) {
+pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f32), middle: Vec3, kind: Fibre) {
     let at = &hair.positions;
     let laid = crate::wear::over(locks, |l| -> Vec<Vec3> {
         let side = |s: usize| (0..l.rows).map(|r| at[l.first + r * 2 + s]).collect::<Vec<_>>();
@@ -95,7 +111,7 @@ pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f3
         let laid = |p: &[Vec3], off: f32| {
             let (rest, t) = evenly(p, POINTS);
             let (_, even) = evenly(&rest, POINTS);
-            let now = fall(&rest, on, held, middle.z - 0.03, off);
+            let now = fall(&rest, on, held, middle.z - 0.03, off, kind);
             t.iter().map(|t| along(&now, &even, *t)).collect::<Vec<_>>()
         };
         if l.sheet {
@@ -104,12 +120,13 @@ pub(crate) fn settle(hair: &mut Prim, locks: &[Lock], on: &Under, held: (f32, f3
         }
         let mid: Vec<Vec3> = a.iter().zip(&b).map(|(a, b)| (*a + *b) * 0.5).collect();
         // Some lie over others.
-        let off = 0.006 + 0.022 * hash(l.first as u32, 171);
+        let off = 0.006 + kind.thick * hash(l.first as u32, 171);
         let now = laid(&mid, off);
         (0..l.rows).flat_map(|r| {
             let mut half = (b[r] - a[r]) * 0.5;
             // Flat on what it lies on.
             let free = smooth(held.0, held.1, now[r].y);
+            let off = off_at(held, now[r].y, off);
             if let Some((_, n, there)) = on.nearest(now[r]).filter(|n| n.2 < off + 0.015) {
                 let flat = (half - n * half.dot(n)).normalize_or(half.normalize_or_zero()) * half.length();
                 half = half.lerp(flat, free * smooth(off + 0.015, off, there));

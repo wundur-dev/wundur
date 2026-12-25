@@ -1975,6 +1975,9 @@ impl CharacterView {
         if eyes && let Some(i) = SLOTS.iter().position(|s| s.0 == "eyes") {
             rows.push(self.slot_row(i, cx).into_any_element());
         }
+        if sec.title == combing::HAIR_TYPE {
+            self.type_row(rows, cx);
+        }
         for sl in sec.sliders.iter().filter_map(of) {
             rows.push(self.setting_row(sl, limits.held.contains(&sl.id), cx).into_any_element());
         }

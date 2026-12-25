@@ -1020,11 +1020,14 @@ impl Human {
         let (hair, after) = rest.split_first_mut().expect("its mesh");
         // The skin's mesh is laid later: a shirt or a dress there always is over it.
         let over: Vec<&Prim> = self.worn.iter().enumerate().filter(|x| matches!(x.1.slot(), "top" | "whole" | "outer" | "under_top")).map(|(k, _)| if k < i { &before[OWN + k] } else { &after[k - i - 1] }).collect();
-        let locks = self.worn[i].hanging();
+        let (locks, kind) = self.worn[i].hanging();
         if !locks.is_empty() {
             let body = self.body;
             let part = &body.parts[0];
-            let tris: Vec<[usize; 3]> = body.indices[part.start..part.start + part.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| (1.0..7.6).contains(&body.base[*v].y))).collect();
+            let tris: Vec<[usize; 3]> = body.indices[part.start..part.start + part.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().all(|v| {
+                // Hair goes over the ears, and isn't held off by them.
+                (1.0..7.6).contains(&body.base[*v].y) && !crate::groom::in_ear(&body.base[*v])
+            })).collect();
             let mut n = vec![Vec3::ZERO; self.bare.len()];
             for t in &tris {
                 let x = (self.bare[t[1]] - self.bare[t[0]]).cross(self.bare[t[2]] - self.bare[t[0]]);
@@ -1042,7 +1045,7 @@ impl Human {
             let (low, high) = (middle(&joint.head), middle(&joint.tail));
             // From the ears down.
             let tall = high.y - low.y;
-            crate::settle::settle(hair, &locks, &on, (low.y + 0.42 * tall, low.y + 0.12 * tall), low.lerp(high, 0.45));
+            crate::settle::settle(hair, &locks, &on, (low.y + 0.42 * tall, low.y + 0.12 * tall), low.lerp(high, 0.45), kind);
             return;
         }
         if !self.worn[i].is_sheet() {

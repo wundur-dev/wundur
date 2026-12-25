@@ -1220,8 +1220,9 @@ impl Piece {
     }
 
     /// Its locks, where it is long hair of single strands.
-    pub(crate) fn hanging(&self) -> Vec<crate::settle::Lock> {
-        self.barber.grown.as_ref().and_then(|g| g.groom.as_ref()).map_or(vec![], |c| c.strips().locks.clone())
+    pub(crate) fn hanging(&self) -> (Vec<crate::settle::Lock>, crate::settle::Fibre) {
+        let cut = self.barber.grown.as_ref().and_then(|g| g.groom.as_ref());
+        cut.map_or((vec![], crate::settle::Fibre { heft: 1.0, stiff: 1.0, thick: 0.022 }), |c| (c.strips().locks.clone(), c.fibre()))
     }
 
     /// Whether it is hair of single strands.

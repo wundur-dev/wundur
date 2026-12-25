@@ -299,7 +299,10 @@ fn hair(picked: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32,
   }
   // What goes from hair to hair comes out warmer, and there is always some, also under the rest.
   let warm = pow(albedo, vec3<f32>(1.12)) * 0.75;
-  return c + (albedo + warm * 0.9) * around(n) * F.sky.w + warm * F.light_col[0].rgb * 0.12;
+  // As anything does, it mirrors a little of all that is round it, white: without that the tone
+  // curve takes what isn't there away, and dark brown loses all its blue.
+  let sheen = 0.055 * around(n) * open;
+  return c + sheen + (albedo + warm * 0.9) * around(n) * F.sky.w + warm * F.light_col[0].rgb * 0.12;
 }
 
 fn uv_for(s: Slot, in: VOut) -> vec2<f32> {

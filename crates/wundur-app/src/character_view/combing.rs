@@ -8,6 +8,23 @@ use wundur_render::glam::Vec2;
 /// The group of these controls in the Hair tab.
 pub const COMBING: &str = "Comb and gel";
 
+/// The group of what kind of hair it is, whatever its cut.
+pub const HAIR_TYPE: &str = "Hair type";
+
+/// Each kind, what is said of it, and how wavy, curled, coarse and frizzy it is: how it falls comes
+/// of that.
+#[rustfmt::skip]
+const TYPES: [(&str, &str, [f32; 4]); 7] = [
+    ("Straight", "As the cut has it", [0.0, 0.0, 0.0, 0.0]),
+    ("Fine", "Limp: it hangs straight down and lies flat", [0.0, 0.0, -1.0, 0.0]),
+    ("Coarse", "Stiff and thick: it stands away and keeps its shape", [0.0, 0.0, 1.0, 0.0]),
+    ("Wavy", "Loose waves, a little shorter and fuller", [0.8, 0.15, 0.0, 0.0]),
+    ("Curly", "Ringlets: they hang shorter and weigh less", [0.0, 0.55, 0.0, 0.15]),
+    ("Coily", "Tight coils: they spring up and stand out", [0.0, 1.0, 0.2, 0.3]),
+    ("Frizzy", "Many hairs go their own way, and take up room", [0.4, 0.2, 0.3, 1.0]),
+];
+const OF_TYPE: [&str; 4] = ["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"];
+
 pub struct State {
     tool: Option<Tool>,
     /// How far to each side it reaches, in degrees round the head.
@@ -172,6 +189,35 @@ impl CharacterView {
         Some(div().absolute().size_full().top_0().left_0().child(picture.size_full()))
     }
 
+    fn set_type(&mut self, to: [f32; 4], window: &mut Window, cx: &mut Context<Self>) {
+        let settings = OF_TYPE.iter().zip(to).fold(self.doc.settings, |s, (id, v)| s.with(id, v));
+        self.change(CharacterDoc { settings, ..self.doc.clone() }, window, cx);
+    }
+
+    /// Hair drawn as shapes doesn't fall as hair does.
+    fn strands_row(&self, id: &'static str, why: &'static str, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        rows.push(div().flex_none().px(px(6.)).text_xs().text_color(cx.theme().muted_foreground).child(why).into_any_element());
+        let to = Button::new(id).ghost().xsmall().label("Make it single strands").on_click(cx.listener(|v, _, window, cx| {
+            let settings = v.doc.settings.with("cut_real", 1.0).with("toon_hair", 0.0);
+            v.change(CharacterDoc { settings, ..v.doc.clone() }, window, cx);
+        }));
+        rows.push(div().flex_none().flex().child(to).into_any_element());
+    }
+
+    /// The kinds of hair, each a click.
+    pub(super) fn type_row(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        if !self.combable() {
+            self.strands_row("cv-type-real", "Only hair of single strands falls as its type does.", rows, cx);
+            return;
+        }
+        let now = OF_TYPE.map(|id| self.doc.settings.of(id));
+        let buttons = TYPES.iter().enumerate().map(|(i, (name, tip, to))| {
+            let on = now.iter().zip(to).all(|(a, b)| (a - b).abs() < 0.005);
+            Button::new(("cv-hair-type", i)).ghost().xsmall().label(*name).selected(on).tooltip(*tip).on_click(cx.listener(move |v, _, window, cx| v.set_type(*to, window, cx)))
+        });
+        rows.push(div().flex_none().flex().flex_wrap().gap_1().children(buttons).into_any_element());
+    }
+
     pub(super) fn comb_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let strokes = self.doc.settings.combed();
         let many = strokes.strokes().len();
@@ -181,12 +227,7 @@ impl CharacterView {
         let muted = cx.theme().muted_foreground;
         let small = |t: &str| div().flex_none().px(px(6.)).text_xs().text_color(muted).child(t.to_string()).into_any_element();
         if !self.combable() {
-            rows.push(small("Only hair of single strands can be combed."));
-            let to = Button::new("cv-comb-real").ghost().xsmall().label("Make it single strands").on_click(cx.listener(|v, _, window, cx| {
-                let settings = v.doc.settings.with("cut_real", 1.0).with("toon_hair", 0.0);
-                v.change(CharacterDoc { settings, ..v.doc.clone() }, window, cx);
-            }));
-            rows.push(div().flex_none().flex().child(to).into_any_element());
+            self.strands_row("cv-comb-real", "Only hair of single strands can be combed.", rows, cx);
             return;
         }
         let tool = |id: &'static str, label: &'static str, tip: &'static str, t: Tool| {
@@ -222,7 +263,7 @@ impl CharacterView {
     }
 
     /// Tests and scripting: `comb on|lift|spike|gel|off`, `comb both on|off`, `comb size <degrees>`, `comb clear`,
-    /// `comb stroke <az> <el> <az> <el> …` (on the scalp), `comb drag <x> <y> <x> <y> …` (shares of the view).
+    /// `comb type <name>`, `comb stroke <az> <el> <az> <el> …` (on the scalp), `comb drag <x> <y> <x> <y> …` (shares of the view).
     pub(super) fn comb_command(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (what, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let numbers: Vec<f32> = rest.split_whitespace().filter_map(|w| w.parse().ok()).collect();
@@ -232,6 +273,7 @@ impl CharacterView {
             "lift" => self.set_tool(Some(Tool::Lift), window, cx),
             "spike" => self.set_tool(Some(Tool::Spike), window, cx),
             "off" => self.set_tool(None, window, cx),
+            "type" => self.set_type(TYPES.iter().find(|t| t.0.eq_ignore_ascii_case(rest)).ok_or("no such type")?.2, window, cx),
             "both" => self.combs.both = rest != "off",
             "size" => {
                 let to = *numbers.first().ok_or("no size")?;

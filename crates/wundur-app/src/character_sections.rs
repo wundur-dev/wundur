@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 32] = [
+pub const SECTIONS: [Section; 33] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -61,7 +61,8 @@ pub const SECTIONS: [Section; 32] = [
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_before", "cut_gel", "cut_spikes", "cut_spike_size", "cut_tones", "cut_swing"], false),
+    section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_before", "cut_gel", "cut_spikes", "cut_spike_size", "cut_tones", "cut_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -80,7 +81,7 @@ pub const SECTIONS: [Section; 32] = [
 pub fn is_for(title: &str, hair: Option<&str>) -> bool {
     match title {
         "Undercut" => hair == Some("base_undercut"),
-        "Hair shape" => hair.and_then(|id| wundur_human::wear::item("hair", id)).is_some_and(|i| i.is_grown()),
+        "Hair shape" | "Hair type" => hair.and_then(|id| wundur_human::wear::item("hair", id)).is_some_and(|i| i.is_grown()),
         _ => true,
     }
 }
@@ -101,7 +102,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 235] = [
+const ALIASES: [(&str, &str); 238] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -137,7 +138,10 @@ const ALIASES: [(&str, &str); 235] = [
     ("cut_fringe", "bangs forehead"),
     ("cut_lift", "quiff pompadour height up"),
     ("cut_fade", "undercut taper shaved sides skin buzz"),
-    ("cut_wave", "curly curls waves texture"),
+    ("cut_wave", "curly curls waves texture type"),
+    ("cut_curl", "curly coily kinky afro ringlets springs type texture straight"),
+    ("cut_coarse", "thick thin fine limp stiff wiry heavy type texture"),
+    ("cut_frizz", "frizzy flyaway messy wild smooth type texture"),
     ("cut_ends", "flick tips curl under"),
     ("cut_uneven", "messy choppy layered hem"),
     ("cut_before", "long front back shoulders chest"),
