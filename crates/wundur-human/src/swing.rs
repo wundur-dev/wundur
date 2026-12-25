@@ -25,6 +25,8 @@ const LONG: usize = 3;
 const CHAINS: [(&str, f32); 6] = [("Hair_Front_L", 70.0), ("Hair_Side_L", 118.0), ("Hair_Back_L", 160.0), ("Hair_Back_R", -160.0), ("Hair_Side_R", -118.0), ("Hair_Front_R", -70.0)];
 /// How far below the skull's middle they begin, in the packed body's lengths.
 const TOP: f32 = 0.5;
+/// The same for hair to the jaw: by the eyes, or little of it would move.
+const TOP_SHORT: f32 = -0.05;
 
 /// What holds long hair, worked out where it was grown.
 #[derive(Default)]
@@ -53,19 +55,20 @@ fn shared(az: f32) -> [(usize, f32); 2] {
 
 impl Rig {
     /// For hair grown at these places, each coming down so far round the head.
-    pub fn new(at: &[Vec3], comes: &[f32]) -> Rig {
+    pub fn new(at: &[Vec3], comes: &[f32], short: bool) -> Rig {
+        let top = if short { TOP_SHORT } else { TOP };
         let body = Body::get();
         let (head, first) = (body.joint("mixamorig:Head").expect("a head") as u16, body.joints.len());
         let low: Vec<f32> = (0..CHAINS.len()).map(|c| {
-            let mut down: Vec<f32> = at.iter().zip(comes).filter(|x| shared(*x.1).iter().any(|s| s.0 == c && s.1 > 0.5)).map(|x| MIDDLE.y - x.0.y).filter(|d| *d > TOP).collect();
+            let mut down: Vec<f32> = at.iter().zip(comes).filter(|x| shared(*x.1).iter().any(|s| s.0 == c && s.1 > 0.5)).map(|x| MIDDLE.y - x.0.y).filter(|d| *d > top).collect();
             down.sort_by(f32::total_cmp);
-            down.get(down.len() * 9 / 10).copied().unwrap_or(TOP).max(TOP + 0.6)
+            down.get(down.len() * 9 / 10).copied().unwrap_or(top).max(top + 0.6)
         }).collect();
         let held = at.iter().zip(comes).map(|(p, az)| {
             let mut all: Vec<(u16, f32)> = vec![(head, 0.0)];
             for (c, much) in shared(*az) {
                 // By the middles of the bones: over the first one's it is the head's.
-                let u = ((MIDDLE.y - p.y - TOP) / (low[c] - TOP) * LONG as f32 + 0.5).clamp(0.0, LONG as f32);
+                let u = ((MIDDLE.y - p.y - top) / (low[c] - top) * LONG as f32 + 0.5).clamp(0.0, LONG as f32);
                 let (i, k) = ((u as usize).min(LONG - 1), smooth(0.0, 1.0, u - (u as usize).min(LONG - 1) as f32));
                 for (b, w) in [(i, 1.0 - k), (i + 1, k)] {
                     if b == 0 {
@@ -80,12 +83,17 @@ impl Rig {
             (std::array::from_fn(|i| all[i].0), Vec4::from_array(std::array::from_fn(|i| all[i].1)))
         }).collect();
         let ends = (0..CHAINS.len()).map(|c| std::array::from_fn(|k| {
-            let down = TOP + (low[c] - TOP) * k as f32 / LONG as f32;
+            let down = top + (low[c] - top) * k as f32 / LONG as f32;
             let mut of: Vec<(usize, f32)> = at.iter().zip(comes).enumerate().filter_map(|(i, (p, az))| {
                 let much = shared(*az).iter().filter(|s| s.0 == c).map(|s| s.1).sum::<f32>();
                 let w = much * (-((MIDDLE.y - p.y - down) / 0.18).powi(2)).exp();
                 (w > 1e-3).then_some((i, w))
             }).collect();
+            if of.is_empty() {
+                // None there, where it is shaved: beside the head, for nothing to hold.
+                let near = MIDDLE + Vec3::new(CHAINS[c].1.to_radians().sin(), -down, CHAINS[c].1.to_radians().cos());
+                of = (0..at.len()).min_by(|a, b| at[*a].distance_squared(near).total_cmp(&at[*b].distance_squared(near))).map(|i| (i, 1.0)).into_iter().collect();
+            }
             let all: f32 = of.iter().map(|x| x.1).sum();
             of.iter_mut().for_each(|x| x.1 /= all);
             of
@@ -548,6 +556,30 @@ mod tests {
         };
         let [stiff, usual, loose] = [-1.0, 0.0, 1.0].map(much);
         assert!(stiff < usual && usual < loose, "{stiff} {usual} {loose}");
+    }
+
+    /// Hair to the jaw swings too, shaved on one side or not, and none grows on the shaved side.
+    #[test]
+    fn a_side_cut_swings() {
+        let clips = Clips::built_in();
+        let mut h = Human::new(Settings::default().with("masculine", 0.0).with("cut_real", 1.0).with("cut_shave", -1.0).with("cut_sweep", 0.8));
+        h.dress(&Wear::default().with("hair", "base_bob").with("top", "base_top"));
+        let at = 1 + h.slots().position(|s| s == "hair").unwrap();
+        let from: usize = h.model.meshes[0].prims[..at].iter().map(|p| p.positions.len()).sum();
+        let hair = from..from + h.model.meshes[0].prims[at].positions.len();
+        let rest = h.pose(None);
+        // Above the ear on their right, the head is bare; on their left it isn't.
+        let mid = h.rest()[h.joint("mixamorig:Head").unwrap()].at;
+        let beside = |x: f32| hair.clone().filter(|i| { let p = rest.pos[*i]; p.x * x > 0.06 && p.y < mid.y + 0.09 && p.z.abs() < mid.z.abs() + 0.05 }).count();
+        assert!(beside(1.0) > 100 && beside(-1.0) < 40, "{} {}", beside(1.0), beside(-1.0));
+        let (clip, long) = named(&clips, "Sprint");
+        let turns = h.turns(&clips, clip, long, None);
+        assert!(turns.iter().flatten().all(|q| q.is_finite() && q.is_normalized()));
+        assert!((1..turns.len()).any(|i| turns[0].iter().zip(&turns[i]).any(|(a, b)| a.angle_between(*b) > 0.15)));
+        for f in 0..6 {
+            let s = h.pose(Some((&clips, clip, long * f as f32 / 6.0)));
+            assert!(hair.clone().all(|i| s.pos[i].is_finite()));
+        }
     }
 
     /// Running bent forward, hair of single strands goes over the shoulders, not into the shirt.

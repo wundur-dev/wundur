@@ -565,8 +565,8 @@ impl Piece {
             }
             // What grows on the face isn't what hangs from the head.
             let scalp = style.groom.map_or(made.at.len(), |c| c.strips().skin);
-            let rig = style.is_long().then(|| {
-                let mut rig = crate::swing::Rig::new(&made.at[..scalp], &comes[..scalp]);
+            let rig = style.swings().then(|| {
+                let mut rig = crate::swing::Rig::new(&made.at[..scalp], &comes[..scalp], !style.is_long());
                 rig.held.resize(made.at.len(), ([0; 4], wundur_render::glam::Vec4::ZERO));
                 rig
             });
@@ -699,7 +699,7 @@ impl Piece {
             // How long it is it was grown.
             let at = crate::hairdo::sit(&self.first, to.hair.sits);
             let (at, ..) = self.locks().trim(&at, Trim { length: 0.0, ..to.trim });
-            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if self.barber.rig.is_some() { Low::Long } else { Low::Hangs });
+            self.places = grown_places(&at, self.on_scalp(), self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()), if self.barber.grown.as_ref().is_some_and(|s| s.is_long()) { Low::Long } else { Low::Hangs });
         } else if self.slot() == "brows" {
             // On the skin it is over now, so that it moves as that does.
             let plain = to.brows == Default::default();
