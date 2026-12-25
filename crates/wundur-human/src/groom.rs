@@ -92,6 +92,8 @@ pub(crate) struct Strips {
     pub skin: usize,
     /// Those that are of spikes: solid, and lit so.
     pub spikes: std::ops::Range<usize>,
+    /// What hangs long enough to lie on the shoulders.
+    pub locks: Vec<crate::settle::Lock>,
     /// For those, the three of the body's positions each is by, and how much of each.
     pub on: Vec<([usize; 3], Vec3)>,
     /// What the strips show ([`N`] a side): how light, how much covered, how near the front.
@@ -108,7 +110,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -266,6 +268,11 @@ impl Cut {
         Vec3::new(hash(best.1, 154), hash(best.1, 155), hash(best.1, 156))
     }
 
+    /// Whether a hair with its root there comes before the shoulder.
+    fn before(&self, root: Vec3, k: u32) -> bool {
+        self.before > 0.0 && round(root).0.abs() < 20.0 + 70.0 * self.before + 8.0 * hash(k, 12)
+    }
+
     fn starts(&self, az: f32) -> f32 {
         grown::first(az)
     }
@@ -312,15 +319,38 @@ impl Cut {
                 for i in 2..POINTS {
                     let t = i as f32 / (POINTS - 1) as f32;
                     let slow = 0.6;
-                    q[i] += (p[i] - before[i]) * slow + Vec3::NEG_Y * 0.0028 * heavy;
+                    q[i] += (p[i] - before[i]) * slow + Vec3::NEG_Y * if self.level.is_some() { 0.026 } else { 0.0028 * heavy };
                     // As combed, the less the further out.
                     let keep = (0.05 + 0.3 * (1.0 - heavy)) + 0.4 * (self.hold + (1.0 - self.hold) * styled) * (1.0 - t).powi(2) + 0.45 * styled;
+                    // What hangs is held by its roots, and further on only by what it lies on.
+                    let keep = if self.level.is_some() { (0.12 + 0.5 * styled) * smooth(1.3, 0.3, i as f32 * part) } else { keep };
                     q[i] += (own[i] - p[i]) * keep.min(0.9);
                     // Out of where it is crowded.
                     let o = grown::out(p[i]);
                     let push = crowd.push(p[i]);
                     let out = push.dot(o).max(0.0);
                     q[i] += (o * out + flat(push, o) * 0.35) * 0.004 * self.body * (1.0 - 0.85 * done[*h].gel.max(done[*h].up)) * (1.0 - 0.75 * smooth(0.8, 2.0, whole));
+                }
+                if self.level.is_some() {
+                    // Beside the face, not over it.
+                    let side = if self.part.is_some() { if self.side(root) { 1.0 } else { -1.0 } } else { root.x.signum() };
+                    for x in q.iter_mut().skip(2) {
+                        let (az, el) = round(*x);
+                        let over = smooth(62.0, 46.0, az.abs()) * smooth(34.0, 20.0, el) * smooth(-70.0, -55.0, el);
+                        *x += Vec3::new(side, 0.0, -0.6) * 0.07 * over;
+                    }
+                }
+                if let Some(l) = self.level && l > 1.3 {
+                    // Off the shoulders it goes down before them or behind, with the rest of it, not
+                    // out over the arms.
+                    let front = self.before(root, k);
+                    for x in q.iter_mut().skip(2).filter(|x| x.y < MIDDLE.y - 0.35) {
+                        let wide = x.x.abs() - if front { 0.85 } else { 0.8 } * (0.6 + 0.4 * hash(k, 15));
+                        // More and more, down to the shoulders.
+                        let much = if front { smooth(MIDDLE.y - 1.0, MIDDLE.y - 2.1, x.y) } else { smooth(MIDDLE.y - 0.35, MIDDLE.y - 1.3, x.y) };
+                        x.x -= x.x.signum() * wide.max(0.0) * 0.14 * much;
+                        x.z += if front { (0.75 - x.z).clamp(0.0, 0.5) } else { (-0.75 - x.z).clamp(-0.5, 0.0) } * 0.12 * much;
+                    }
                 }
                 for i in 1..POINTS {
                     // Not into the head, over what has its roots there already.
@@ -334,6 +364,8 @@ impl Cut {
                     }
                     if q[i].y < MIDDLE.y - 0.3 && let Some(d) = grown::body().push_close(q[i] * 0.1, 0.004 + 0.006 * hash(k, 9), 0.03) {
                         q[i] += d * 10.0;
+                        // It doesn't slide far.
+                        q[i] = q[i].lerp(p[i], 0.15);
                     }
                     // As long as it is.
                     let d = (q[i] - q[i - 1]).normalize_or(Vec3::NEG_Y);
@@ -385,7 +417,7 @@ impl Cut {
             if self.level.is_some_and(|l| l > 1.8) {
                 // Down the back, but for what grows beside the face, which comes before the
                 // shoulders; all of it in by the neck, not out over the arms.
-                let front = self.before > 0.0 && round(root).0.abs() < 20.0 + 70.0 * self.before + 8.0 * hash(k, 12);
+                let front = self.before(root, k);
                 let low = smooth(MIDDLE.y + 0.1, MIDDLE.y - if front { 1.1 } else { 0.8 }, p.y);
                 let (x, z) = if front { (0.78, 0.8) } else { (0.7, -0.75) };
                 let x = x * (0.55 + 0.45 * hash(k, 15));
@@ -702,7 +734,7 @@ impl Cut {
             let h = HEADS.get(own, || own.laid());
             let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
             let m = &h.made;
-            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
+            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
         };
         self.on_skin(&mut s);
         s
@@ -881,7 +913,7 @@ impl Cut {
             let kept: Vec<usize> = fewest(&p[from..], if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
             for &n in &kept {
                 let o = grown::out(p[n]);
-                let much = if self.level.is_some() { lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)) } else { 0.95 } * (0.9 + 0.15 * hash(*k, 65)) * (1.0 - 0.3 * self.done(p[n]).gel);
+                let much = if self.level.is_some() { lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72) } else { 0.95 } * (0.9 + 0.15 * hash(*k, 65)) * (1.0 - 0.3 * self.done(p[n]).gel);
                 for x in [-1.0f32, 1.0] {
                     let mut q = p[n] + sides[n] * x * wide[n];
                     let (az, el) = round(q);
@@ -897,6 +929,9 @@ impl Cut {
                     s.comes.push(low);
                     s.open.push(much);
                 }
+            }
+            if self.level.is_some() {
+                s.locks.push(crate::settle::Lock { first: first as usize, rows: kept.len(), sheet: false });
             }
             s.ladder(first, kept.len());
         }
@@ -1011,6 +1046,7 @@ impl Cut {
                     s.open.push(0.7);
                 }
             }
+            s.locks.push(crate::settle::Lock { first: first as usize, rows: ROWS, sheet: true });
             s.ladder(first, ROWS);
         }
     }

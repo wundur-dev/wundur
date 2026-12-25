@@ -297,7 +297,7 @@ impl Under {
 }
 
 /// `f` of each of `items`, worked out side by side.
-fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn over<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| {
         let parts: Vec<_> = items.chunks(items.len().div_ceil(8).max(1)).map(|c| s.spawn(|| c.iter().map(&f).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
@@ -1217,6 +1217,11 @@ impl Piece {
     /// Have all of it drawn, whatever else is worn.
     pub(crate) fn show_all(&mut self) {
         self.shown = self.indices.clone();
+    }
+
+    /// Its locks, where it is long hair of single strands.
+    pub(crate) fn hanging(&self) -> Vec<crate::settle::Lock> {
+        self.barber.grown.as_ref().and_then(|g| g.groom.as_ref()).map_or(vec![], |c| c.strips().locks.clone())
     }
 
     /// Whether it is hair of single strands.

@@ -39,6 +39,7 @@ mod locks;
 mod paint;
 mod painting;
 mod natural;
+mod settle;
 mod sheet;
 mod skin;
 mod stitch;
