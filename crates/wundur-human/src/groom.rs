@@ -93,8 +93,6 @@ pub(crate) struct Cut {
     pub strips: usize,
     pub wide: f32,
     pub along: usize,
-    /// Every hair drawn as itself, so many of them, instead of strips (0: strips).
-    pub every: usize,
     /// The beard and the hair on the body, which grow the same way.
     pub beard: Option<crate::beard::Beard>,
 }
@@ -764,71 +762,39 @@ impl Cut {
         })
     }
 
-    fn each(&self) -> Strips {
-        let hairs = self.between(&self.hairs(1600, 1), self.every);
-        let mut s = Strips::new();
-        let crowd = Crowd::of(&hairs.iter().map(|h| h.at.clone()).collect::<Vec<_>>());
-        for h in &hairs {
-            let (p, n) = (&h.at, h.at.len());
-            let first = s.made.at.len() as u32;
-            let (low, _) = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0]));
-            let thick = 0.0034 * (0.7 + 0.6 * hash(h.k, 63));
-            for i in 0..n {
-                let t = i as f32 / (n - 1) as f32;
-                let along = (p[(i + 1).min(n - 1)] - p[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
-                let o = grown::out(p[i]);
-                let side = along.cross((o + Vec3::new(hash(h.k, 64) - 0.5, hash(h.k, 65) - 0.5, hash(h.k, 66) - 0.5) * 1.4).normalize()).normalize_or(Vec3::X);
-                let lit = 1.0 / (1.0 + crowd.over(p[i], o) * 0.3);
-                for x in [-1.0f32, 1.0] {
-                    s.made.verts.push(s.made.at.len());
-                    s.made.at.push(p[i] + side * x * thick * (1.0 - 0.75 * t * t));
-                    s.made.uv.push(Vec2::new(0.5 + x * 0.2, t));
-                    s.comes.push(low);
-                    s.open.push(lit * (0.75 + 0.45 * hash(h.k, 68)));
-                }
-            }
-            for i in 0..n as u32 - 1 {
-                let [a, b, c, d] = [first + i * 2, first + i * 2 + 1, first + i * 2 + 3, first + i * 2 + 2];
-                s.made.indices.extend([a, b, c, a, c, d]);
-            }
-        }
-        s
-    }
-
     /// The beard's and the body's hairs: short, stiff and curved, out of the skin they are on. As
     /// strips, a beard is tufts; stubble and the body's hair are in the skin's picture.
     fn on_skin(&self, s: &mut Strips) {
         s.skin = s.made.at.len();
         let Some(beard) = self.beard else { return };
-        let every = self.every > 0;
-        if !every && beard.stands() {
+        if beard.stands() {
             self.on_jaw(&beard, s);
         }
-        let all = if every { bristles(&beard, 9000.0, 700.0) } else if beard.stands() { bristles(&beard, 560.0, 0.0) } else { vec![] };
+        let all = if beard.stands() { bristles(&beard, 560.0, 0.0) } else { vec![] };
         for b in &all {
             // Its edge is in the skin's picture.
-            if !every && b.thick < 0.62 * (0.35 + 0.65 * beard.much) {
+            if b.thick < 0.62 * (0.35 + 0.65 * beard.much) {
                 continue;
             }
             let of = |s: u32| hash(b.k, 210 + s);
-            let (long, steps) = if every { (b.long, 4) } else { (b.long.max(0.05) * 1.35 * trim(b.root), 2) };
+            let (long, steps) = (b.long.max(0.05) * 1.35 * trim(b.root), 2);
             let first = s.made.at.len() as u32;
-            let mut q = b.root + b.out * if every { -0.004 } else { 0.25 * thick(b.thick, b.long, beard.much) * near_ear(b.root) };
+            let mut q = b.root + b.out * 0.25 * thick(b.thick, b.long, beard.much) * near_ear(b.root);
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
             for i in 0..steps {
                 let t = i as f32 / (steps - 1) as f32;
-                let up = b.lift * if every { 1.0 - 0.8 * t } else if b.root.y > 6.6 && b.root.z > 1.1 { 0.2 } else { 0.55 - 0.4 * smooth(5.95, 6.25, b.root.y) * smooth(1.25, 1.0, b.root.z) };
+                let up = b.lift * if b.root.y > 6.6 && b.root.z > 1.1 { 0.2 } else { 0.55 - 0.4 * smooth(5.95, 6.25, b.root.y) * smooth(1.25, 1.0, b.root.z) };
                 if i > 0 {
-                    q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * if every { 1.0 } else { 0.3 }) * long / (steps - 1) as f32;
+                    q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * 0.3) * long / (steps - 1) as f32;
                 }
-                let w = if every { 0.0021 * (0.8 + 0.5 * of(10)) * (1.0 - 0.75 * t) } else { (if b.root.y > 6.6 && b.root.z > 1.1 { 0.017 } else { 0.028 }) * (0.75 + 0.5 * of(10)) * (0.6 + 0.4 * t) };
+                let w = (if b.root.y > 6.6 && b.root.z > 1.1 { 0.017 } else { 0.028 }) * (0.75 + 0.5 * of(10)) * (0.6 + 0.4 * t);
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
                     s.made.at.push(hang(q + b.side * x * w, beard.long * (0.82 + 0.3 * of(13))));
                     s.on.push((b.on, b.shares));
-                    s.made.uv.push(if every { Vec2::new(0.5 + x * 0.2, 0.35 + 0.65 * t) } else { at_cell(cell, x * 0.5 + 0.5, t) });
+                    s.made.uv.push(at_cell(cell, x * 0.5 + 0.5, t));
                     s.comes.push(0.0);
-                    s.open.push(if every { 0.55 + 0.45 * t } else { 0.82 + 0.18 * t } * if every { 0.75 + 0.5 * of(11) } else { 0.72 + 0.2 * of(11) } * beard.lighter());
+                    s.open.push((0.82 + 0.18 * t) * (0.72 + 0.2 * of(11)) * beard.lighter());
                 }
             }
             s.ladder(first, steps);
@@ -934,15 +900,13 @@ impl Cut {
     }
 
     fn lay(&self) -> Strips {
-        let mut s = if self.every > 0 { self.each() } else {
-            // The head's is the same whatever grows on the face.
-            static HEADS: Kept<Cut, Strips> = Kept::new();
-            let own = Cut { beard: None, ..*self };
-            let h = HEADS.get(own, || own.laid());
-            let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
-            let m = &h.made;
-            Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) }
-        };
+        // The head's is the same whatever grows on the face.
+        static HEADS: Kept<Cut, Strips> = Kept::new();
+        let own = Cut { beard: None, ..*self };
+        let h = HEADS.get(own, || own.laid());
+        let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
+        let m = &h.made;
+        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
         self.on_skin(&mut s);
         s
     }
@@ -2381,13 +2345,6 @@ fn normals() -> &'static [Vec3] {
 
 pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
     let lightest = 255.0 / crate::wear::LIGHTEST;
-    if cut.every > 0 {
-        // Each hair has its own shade; only its root is darker.
-        return image::RgbaImage::from_fn(64, 64, |_, y| {
-            let l = ((0.72 + 0.28 * smooth(0.0, 0.3, y as f32 / 63.0)) * lightest) as u8;
-            image::Rgba([l, l, l, 255])
-        });
-    }
     let px = cut.strips().each_px(|i, p| {
         // The cap's roots are all over it.
         let t = if i / N >= TALL && i % N < CAP || i / N < TALL && i % N >= DENSE * WIDE { 0.16 } else { (i / N % TALL) as f32 / TALL as f32 };

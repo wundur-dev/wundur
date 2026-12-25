@@ -1230,7 +1230,7 @@ impl Piece {
     /// Which of the places of hair of single strands are of solid things (its cap, spikes and puffs):
     /// the rest is cards, in pairs of places across each.
     pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 3]> {
-        let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref().filter(|c| c.every == 0)?;
+        let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref()?;
         Some([0..crate::groom::CAPPED, cut.strips().spikes.clone(), cut.strips().bodies.clone()])
     }
 
@@ -1548,9 +1548,6 @@ impl Piece {
             return None;
         }
         if let Some(s) = self.barber.grown.as_ref().filter(|s| s.real > 0.0) {
-            if s.groom.is_some_and(|c| c.every > 0) {
-                return Some(normals(&[0.0; 16], 4, 1.0));
-            }
             if let Some(cut) = &s.groom {
                 let mut t = normals(&crate::groom::height(cut), crate::groom::N, 1.2);
                 crate::groom::lay_ways(cut, &mut t.levels[0].2);
