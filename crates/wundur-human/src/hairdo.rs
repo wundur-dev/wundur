@@ -547,7 +547,7 @@ pub(crate) fn paint_roots(px: &mut [u8], r: &Roots) {
     let [dots, dark] = r.asked.dots;
     for ((i, at), k) in all.iter().zip(much.into_iter().flatten()) {
         let k = if dots > 0.0 && k > 0.0 {
-            let on = Vec2::new((*i as usize % sheet::N) as f32, (*i as usize / sheet::N) as f32) / sheet::N as f32;
+            let on = Vec2::new((*i % sheet::N) as f32, (*i / sheet::N) as f32) / sheet::N as f32;
             k + (dotted(on, k, dark, sheet::N) - k) * dots
         } else { k };
         if k > 0.0 {
