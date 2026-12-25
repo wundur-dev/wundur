@@ -106,7 +106,14 @@ impl Rig {
         let head = Body::get().joint("mixamorig:Head").expect("a head");
         let first = Body::get().joints.len();
         self.ends.iter().zip(CHAINS).enumerate().flat_map(|(c, (ends, (name, _)))| {
-            let p: [Vec3; LONG + 1] = std::array::from_fn(|k| ends[k].iter().map(|(i, w)| at[*i] * *w).sum());
+            let mut p: [Vec3; LONG + 1] = std::array::from_fn(|k| ends[k].iter().map(|(i, w)| at[*i] * *w).sum());
+            // Where there is next to no hair they'd lie in one place, and a bone without a length
+            // has no way to point.
+            for k in 0..LONG {
+                if p[k].distance(p[k + 1]) < 0.005 {
+                    p[k + 1] = p[k] - Vec3::Y * 0.02;
+                }
+            }
             (0..LONG).map(move |k| {
                 let dir = (p[k + 1] - p[k]).normalize_or(Vec3::NEG_Y);
                 let x = dir.cross(Vec3::Z).normalize_or(Vec3::X);
@@ -332,6 +339,21 @@ impl Human {
         })
     }
 
+    /// The air that meets them, metres a second: a clip goes on the spot, so how fast they'd go is
+    /// how fast the foot on the ground slides the other way.
+    fn air(&self, worlds: &[World], dt: f32) -> Vec3 {
+        let feet = ["LeftToeBase", "RightToeBase"].map(|n| self.joint(&format!("mixamorig:{n}")).expect("a joint of the body"));
+        let floor = self.rest()[feet[0]].at.y + 0.03;
+        let slid: Vec<Vec3> = worlds.windows(2).filter_map(|w| {
+            let on = if w[0][feet[0]].0.y < w[0][feet[1]].0.y { feet[0] } else { feet[1] };
+            (w[0][on].0.y < floor && w[1][on].0.y < floor).then(|| ((w[1][on].0 - w[0][on].0) / dt).with_y(0.0))
+        }).collect();
+        if slid.len() * 8 < worlds.len() {
+            return Vec3::ZERO;
+        }
+        (slid.iter().sum::<Vec3>() / slid.len() as f32).clamp_length_max(6.0)
+    }
+
     /// How the hair swings while the body goes through these moments, so long apart.
     fn swing(&self, worlds: &[World], dt: f32) -> Turns {
         let rest = self.rest();
@@ -345,6 +367,11 @@ impl Human {
         let sheet = self.settings().of("toon_hair") > 0.5;
         // Single strands bend over the collar as the neck does, where a drawn lock would fold.
         let strands_real = !sheet && self.settings().of("cut_real") > 0.0;
+        // How far it keeps its shape: locks to the jaw bounce and trail, they don't drape. Bent as
+        // far as long hair they would curl up under themselves.
+        let keeps = if !strands_real { 0.0 } else { match self.hair().as_deref() { Some(crate::grown::SWEPT) => 1.0, Some("base_waves") | None => 0.0, _ => 0.7 } };
+        let air = self.air(worlds, dt);
+        let kept = |loose: f32, held: f32| loose + (held - loose) * keeps;
         // They lie on the shoulders as these are in each moment, about as far off as at rest.
         const LIES: [f32; 3] = [0.35, 0.7, 1.0];
         let on: Vec<Under> = if strands_real { self.shoulders(worlds) } else { vec![] };
@@ -385,15 +412,20 @@ impl Human {
                 let way = b.end - b.at;
                 let long = way.length();
                 // It hangs down however the head tips, the more the lower.
-                let hangs = 0.45 + 0.2 * k as f32;
-                let aim = (h * way).lerp(round * way, hangs).normalize_or(Vec3::NEG_Y) * long;
+                let hangs = kept(0.45 + 0.2 * k as f32, 0.12 + 0.08 * k as f32);
+                let mut aim = (h * way).lerp(round * way, hangs).normalize_or(Vec3::NEG_Y) * long;
+                if keeps > 0.0 {
+                    // The air they go through takes it back; what is before the face it would press into it.
+                    let open = [0.0, 1.0, 1.0, 1.0, 1.0, 0.0][i / LONG];
+                    aim = (aim / long + air * (0.05 * keeps * open * (0.5 + 0.5 * k as f32))).normalize_or(Vec3::NEG_Y) * long;
+                }
                 to[i] = from + aim;
                 let mut p = to[i];
                 if !aimed.is_empty() {
                     // Drawn to there as by a spring, held back as it passes.
-                    let fast = [18.0, 14.0, 11.0][k] / loose;
+                    let fast = kept([18.0, 14.0, 11.0][k], [21.0, 18.0, 15.0][k]) / loose;
                     let along = (to[i] - aimed[i]) / dt;
-                    let pull = (to[i] - now[i]) * fast * fast - (speed[i] - along) * 2.0 * 0.55 * fast;
+                    let pull = (to[i] - now[i]) * fast * fast - (speed[i] - along) * 2.0 * kept(0.55, 0.5) * fast;
                     speed[i] += pull * dt;
                     p = now[i] + speed[i] * dt;
                 }
@@ -437,7 +469,10 @@ impl Human {
                 // It bends only so far from how it lies on the head, or its locks would turn inside out.
                 let (lies, now_to) = ((h * way) / long, (p - from).normalize_or(aim / long));
                 let (bent, most) = (lies.angle_between(now_to), (if sheet { [1.25, 1.4, 1.5] } else if strands_real { [1.0, 1.25, 1.4] } else { [0.6, 0.85, 1.05] })[k] * loose.sqrt());
-                let to_way = if bent > most { Quat::from_axis_angle(lies.cross(now_to).normalize_or(Vec3::X), most) * lies } else { now_to };
+                let most = kept(most, [0.16, 0.26, 0.36][k] * loose);
+                // The further, the harder, not all at once.
+                let far = if keeps > 0.0 { most * (bent / most).tanh() } else { bent.min(most) };
+                let to_way = if far < bent - 1e-5 { Quat::from_axis_angle(lies.cross(now_to).normalize_or(Vec3::X), far) * lies } else { now_to };
                 // Nor does it snap over from one moment to the next.
                 let to_way = match lay.get(i) {
                     Some(l) if (h * *l).angle_between(to_way) > 0.2 => { let l = h * *l; Quat::from_axis_angle(l.cross(to_way).normalize_or(Vec3::X), 0.2) * l }
@@ -512,6 +547,33 @@ mod tests {
         h.dress(&Wear::default().with("hair", "base_bob"));
         assert_eq!((h.strands.len(), h.model.nodes.len(), h.model.skins[0].joints.len()), (0, node_of(own), own));
         assert!(h.model.nodes.iter().all(|n| n.children.iter().all(|c| *c < node_of(own))));
+    }
+
+    /// Locks to the jaw trail and bounce, and never curl up: no part of one turns
+    /// far from how it lies on the head. What meets them is as fast as they go.
+    #[test]
+    fn short_locks_keep_their_shape() {
+        let mut h = Human::new(Settings::default().with("cut_real", 1.0).with("front_variety", 1.0).with("full_sides", 1.0));
+        h.dress(&Wear::default().with("hair", crate::grown::SWEPT));
+        let clips = Clips::built_in();
+        assert_eq!(h.strands.len(), CHAINS.len() * LONG);
+        for name in ["Walk", "Sprint", "Dance", "Shake the head", "Jump"] {
+            let (clip, long) = named(&clips, name);
+            for turns in h.turns(&clips, clip, long, None).iter() {
+                for (c, chain) in h.strands.chunks(LONG).enumerate() {
+                    let mut q = h.rest()[chain[0].parent].turn;
+                    let head = q * h.rest()[chain[0].parent].turn.inverse();
+                    for (k, b) in chain.iter().enumerate() {
+                        q *= turns[c * LONG + k];
+                        let bent = (q * Vec3::Y).angle_between(head * (b.end - b.at));
+                        assert!(turns[c * LONG + k].is_finite() && bent < [0.2, 0.3, 0.4][k], "{name}: {} bends {bent}", b.name);
+                    }
+                }
+            }
+        }
+        let worlds = |name: &str| { let (clip, long) = named(&clips, name); let n = (long * FPS) as usize; (0..=n).map(|i| h.world(&clips.pose(&h, clip, long * i as f32 / n as f32))).collect::<Vec<_>>() };
+        let [still, walk, run] = ["Idle", "Walk", "Sprint"].map(|n| -h.air(&worlds(n), 1.0 / FPS).z);
+        assert!(still.abs() < 0.2 && walk > 0.5 && run > walk + 2.0, "{still} {walk} {run}");
     }
 
     /// In every clip there is it swings without turning inside out, comes round where the clip

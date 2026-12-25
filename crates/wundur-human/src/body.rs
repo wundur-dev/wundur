@@ -1525,6 +1525,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.worn.iter().filter_map(|p| p.sewn.as_ref())
     }
 
+    /// Which hair they wear.
+    pub(crate) fn hair(&self) -> Option<String> {
+        self.wear.get("hair").map(|h| h.id)
+    }
+
     /// What is worn, in the order it is drawn.
     pub(crate) fn slots(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.worn.iter().map(Piece::slot)
