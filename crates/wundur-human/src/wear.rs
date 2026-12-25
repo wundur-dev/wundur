@@ -1233,7 +1233,7 @@ impl Piece {
             crate::growths::HORNS => 0.42,
             crate::growths::TAIL => 0.7,
             // Solid locks show their shape better less glossy.
-            "hair" if self.is_real() => 0.78,
+            "hair" if self.is_real() => 0.78 - 0.5 * self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(0.0, |c| c.slick()),
             "hair" if self.item.is_made() => 0.86,
             "hair" | "shoes" => 0.62,
             _ => 0.94,
@@ -1832,13 +1832,15 @@ impl Piece {
             let head = &body.joints[body.joint("mixamorig:Head").expect("a head")];
             let middle = |of: &[usize]| of.iter().map(|v| pos[*v]).sum::<Vec3>() / of.len() as f32;
             let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
-            for (n, p) in nrm.iter_mut().zip(&at) {
+            let groom = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref());
+            let spikes = groom.map_or(0..0, |c| c.strips().spikes.clone());
+            for (i, (n, p)) in nrm.iter_mut().zip(&at).enumerate() {
                 let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
                 let own = n.normalize_or(out);
                 // Not the side of it that faces the head.
                 let outer = (own.dot(out) * 1.5 + 0.7).clamp(0.0, 1.0);
-                let flat = if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { 1.0 } else { 0.65 };
-                *n = own * (1.0 - flat * outer) + out * outer;
+                let flat = if spikes.contains(&i) { 0.35 } else if groom.is_some() { 1.0 } else { 0.65 };
+                *n = own * (1.0 - flat * outer) + out * outer * flat.max(if spikes.contains(&i) { 0.0 } else { 1.0 });
             }
         }
         prim.normals = Some(self.verts.iter().map(|v| nrm[*v].normalize_or(Vec3::Y)).collect());

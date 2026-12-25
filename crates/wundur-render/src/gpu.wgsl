@@ -274,6 +274,8 @@ fn hair(picked: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32,
   let got = reached(p, n, spin_at(at), 0.004, 0.012);
   // As dark as it was chosen: brown any lighter is orange.
   let albedo = picked * 0.66;
+  // Gel leaves it smoother than hair ever is.
+  let wet = smoothstep(0.7, 0.3, rough);
   var c = vec3<f32>(0.0);
   for (var i = 0; i < 3; i = i + 1) {
     let ld = F.light[i].xyz;
@@ -288,9 +290,11 @@ fn hair(picked: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32,
     let t2 = normalize(t + n * 0.14);
     let s1 = pow(sqrt(max(1.0 - pow(dot(t1, h), 2.0), 0.0)), 90.0);
     let s2 = pow(sqrt(max(1.0 - pow(dot(t2, h), 2.0), 0.0)), 22.0);
+    // Wet, it glints along the locks that face the light, not all over.
+    let glint = pow(max(dot(n, h), 0.0), 14.0);
     // In its own colour, not a stronger one: what was chosen is what is seen.
     let tint = vec3<f32>(sqrt(dot(albedo, vec3<f32>(0.3, 0.6, 0.1))));
-    c = c + li * light * nl * (albedo * around_it * 0.5 + (vec3<f32>(0.03) * s1 + tint * albedo * 0.9 * s2) * open);
+    c = c + li * light * nl * (albedo * around_it * 0.5 + (vec3<f32>(0.03) * (1.0 + 5.0 * wet * glint) * s1 + tint * albedo * (0.9 + 0.9 * wet * glint) * s2) * open);
     if (i == 0) { c = c + li * tint * albedo * through * 1.5; }
   }
   // What goes from hair to hair comes out warmer, and there is always some, also under the rest.

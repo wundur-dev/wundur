@@ -1496,6 +1496,24 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         at.iter().map(|p| p.map(|i| (self.bare[self.body.verts[i] as usize], normals[i]))).collect()
     }
 
+    /// The skin where hair grows, as it stands: which way it is from the skull's middle on the
+    /// body as it was made, where it is now, and the way out.
+    pub fn scalp(&self) -> Vec<(Vec3, Vec3, Vec3)> {
+        static AT: std::sync::OnceLock<Vec<(usize, Vec3)>> = std::sync::OnceLock::new();
+        let at = AT.get_or_init(|| {
+            let skin = &self.body.parts[0];
+            let drawn: std::collections::BTreeMap<u16, usize> = self.body.indices[skin.start..skin.start + skin.len].iter().map(|i| (self.body.verts[*i as usize], *i as usize)).collect();
+            drawn.into_iter().filter_map(|(v, i)| {
+                let p = self.body.base[usize::from(v)];
+                let (az, el) = crate::hairdo::round(p);
+                // Not the ears, nor what is inside the head.
+                (p.y > 6.6 && el > crate::grown::first(az) - 4.0 && crate::hairdo::Skull::get().off(p).abs() < 0.12).then(|| (i, (p - crate::hairdo::MIDDLE).normalize_or_zero()))
+            }).collect()
+        });
+        let normals = self.model.meshes[0].prims[0].normals.as_ref().expect("the skin has normals");
+        at.iter().map(|(i, way)| (*way, self.bare[self.body.verts[*i] as usize], normals[*i])).collect()
+    }
+
     /// The pupils, their left and their right, as they stand.
     pub fn pupils(&self) -> [Vec3; 2] {
         crate::likeness::pupils(&self.bare, SCALE)

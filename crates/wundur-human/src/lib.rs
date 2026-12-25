@@ -20,6 +20,7 @@ pub mod mouth;
 pub mod body;
 mod brows;
 pub mod clips;
+pub mod comb;
 pub mod contact;
 pub mod data;
 pub mod doc;
