@@ -39,6 +39,8 @@ pub(crate) struct Cut {
     pub lift: f32,
     pub flat: f32,
     pub body: f32,
+    /// How thick hair that hangs lies on the head, on what grows under it, and how much more in front.
+    pub loft: [f32; 2],
     /// How well it holds the way it was combed as it falls, 0 to 1.
     pub hold: f32,
     pub wave: f32,
@@ -490,7 +492,7 @@ impl Cut {
                     // Not into the head, over what has its roots there already.
                     let (_, el) = round(q[i]);
                     let gone = root.distance(q[i]);
-                    let least = 0.015 + 0.05 * smooth(0.0, 0.5, gone) * hash(k, 9);
+                    let least = 0.015 + 0.05 * smooth(0.0, 0.5, gone) * hash(k, 9) + self.held(root, k, q[i], gone);
                     let off = skull.off(q[i]);
                     if off < least {
                         let o = grown::out(q[i]);
@@ -523,6 +525,20 @@ impl Cut {
         }
         let cut = over(&(0..all.len()).collect::<Vec<_>>(), |h| Hair { at: self.finish(&all[*h], roots[*h].1), k: roots[*h].1 });
         cut.into_iter().filter(|h| h.at.len() > 2).collect()
+    }
+
+    /// How far off the head what hangs is held there, by the hair under it: that from higher up lies
+    /// over the rest, and each lock is its own much.
+    fn held(&self, root: Vec3, k: u32, p: Vec3, gone: f32) -> f32 {
+        if self.level.is_none() || self.loft == [0.0; 2] {
+            return 0.0;
+        }
+        let ((az, el), (to, low)) = (round(root), round(p));
+        let lock = self.tuft(MIDDLE + (root - MIDDLE) * 0.5).x;
+        let over = 0.62 * smooth(self.starts(az) - 10.0 - 18.0 * self.over_face * smooth(75.0, 50.0, az.abs()), 70.0, el) + 0.2 * lock + 0.18 * hash(k, 17);
+        let front = smooth(-0.5, 0.75, root.z - MIDDLE.z);
+        let done = self.done(root);
+        (self.loft[0] + self.loft[1] * front) * (0.3 + 0.7 * over) * smooth(0.0, 0.55, gone) * (smooth(-55.0, -5.0, low) + (smooth(18.0, 52.0, low) - smooth(-55.0, -5.0, low)) * smooth(75.0, 50.0, to.abs())) * (1.0 - 0.8 * done.gel.max(done.laid))
     }
 
     /// One hair as it is combed, before it falls.
@@ -583,7 +599,7 @@ impl Cut {
             // What has come further lies over what grows there.
             let over = 0.012 + self.body * (1.0 - 0.7 * self.gel) * 0.24 * (1.0 - (-gone / 0.7).exp()) * (0.55 + 0.45 * hash(k, 13)) * smooth(-30.0, 25.0, el).max(0.45);
             let off = skull.off(p);
-            let least = if long < 0.7 { 0.012 } else { over };
+            let least = if long < 0.7 { 0.012 } else { over.max(self.held(root, k, p, gone)) };
             if off < least {
                 p += o * (least - off);
             } else if off > least && gone > 0.25 {
@@ -919,10 +935,11 @@ impl Cut {
                 off[(((el + 60.0) / 150.0 * UP as f32).max(0.0) as usize).min(UP - 1) * ROUND + c].push(if spiky { 0.06 } else { Skull::get().off(*p) });
             }
         }
-        let most = if self.level.is_some() { 60 } else if self.choppy > 0.5 { 58 + (20.0 * self.curl) as usize } else { 78 };
+        // What lies on others is locks of its own, over it.
+        let most = if self.level.is_some() { 60 - (8.0 * smooth(0.0, 0.2, self.loft[0])) as usize } else if self.choppy > 0.5 { 58 + (20.0 * self.curl) as usize } else { 78 };
         let mut deep: Vec<Option<f32>> = off.into_iter().map(|mut o| {
             o.sort_by(f32::total_cmp);
-            (o.len() > 12).then(|| o[o.len() * most / 100].clamp(0.0, 0.6 + 0.25 * self.curl))
+            (o.len() > 12).then(|| o[o.len() * most / 100].clamp(0.0, 0.6 + 0.25 * self.curl + 0.4 * (self.loft[0] + self.loft[1])))
         }).collect();
         // Where there is none, as next to it.
         while deep.iter().any(Option::is_none) {
@@ -1009,7 +1026,7 @@ impl Cut {
                 s.comes.push(az);
                 // Wet hair is darker.
                 // Under what hangs over it there is less light.
-                let under = if self.level.is_some() && !self.puffs { 0.3 * smooth(28.0, 0.0, el - self.starts(az)) * smooth(70.0, 110.0, az.abs()) } else { 0.0 };
+                let under = if self.level.is_some() && !self.puffs { 0.3 * smooth(28.0 + 40.0 * smooth(0.0, 0.2, self.loft[0]), 0.0, el - self.starts(az)) * smooth(70.0, 110.0, az.abs()) } else { 0.0 };
                 s.open.push(0.95 * (1.0 - under) * (1.0 - 0.3 * self.done(p).gel));
             }
         }
@@ -1041,7 +1058,11 @@ impl Cut {
             self.over_face == 0.0 || self.level.is_none() || !self.side_known() || h.0.iter().all(|p| p.z < 0.6 || round(*p).1 > 8.0 || p.x * if self.side(h.0[0]) { 1.0 } else { -1.0 } > 0.12)
         }).filter(|h| self.done(h.0[0]).spiky <= SPIKY).filter(|h| {
             // None that stands away from the rest by itself, as a loop.
-            self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 + 0.3 * self.over_face * smooth(90.0, 50.0, az.abs()) })
+            self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 + 0.22 * (self.loft[0] + self.loft[1]) + 0.3 * self.over_face * smooth(90.0, 50.0, az.abs()) })
+        }).filter(|h| {
+            // Nor one whose end comes up again.
+            let low = h.0.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            self.level.is_none() || self.loft == [0.0; 2] || h.0[POINTS - 1].y < low + 0.07
         }).filter(|h| {
             // Nor one that ends where the nape is cut close, off the skin.
             let (az, el) = round(h.0[POINTS - 1]);
