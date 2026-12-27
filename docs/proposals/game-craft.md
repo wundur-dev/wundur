@@ -1,115 +1,62 @@
-# Design: the `game-craft` skill
+# The `game-craft` skill
 
-Status: waiting for the owner's approval, nothing built. Written 2026-12-27.
+Status: built 2026-12-27 (`crates/wundur-core/skills/game-craft/`). The first design had four
+parts; testing cut it to the one agents needed. This says what it does, what was left out and why.
 
 ## Why
 
-Agents build the most literal version of what they are asked for. Game makers know dozens of
-small techniques that make a game feel fair, clear and alive, and today a person gets them only
-by knowing their names. The person should be able to tell their story and say what they want in
-their own words. Knowing what to ask for is the skill's job.
+The person should be able to tell their story, say what they want in their own words, and get a
+good game without knowing what to ask for. It is for someone making a game from their own story
+first, and for quick test games second.
 
-It is for someone making a game from their own story first, and for quick test games second.
+## What testing found
 
-## What the person notices
+Fresh agents (Claude Opus) got plain requests on copies of real projects, without a skill first.
 
-- They say "make the first scene" or "the fight feels weak", never "add hitstop".
-- The agent says in a line or two what it chose and why, in plain words.
-- The story stays theirs. The agent doesn't quietly make up characters, history or world rules.
-- Every new session already knows the game.
+| Request | Without the skill |
+|---|---|
+| "The shooting feels weak" | Good. Added input buffering, recoil and stronger hits unasked, and measured them |
+| "What's keeping this from being a really good game?" | Good. Found that nothing was at stake; added a goal, choices and an ending |
+| "Make me the first scene" of a two-sentence story (2 runs) | Good scenes. What the agent invented was listed only in chat |
+| The next session on that story (2 runs) | **Failed.** Gave the first agent's inventions back as the person's story, and built on them |
+| "Plan the next scene" in a large story game (2 runs) | Good scenes, the plan's own inventions marked. Neither noticed what was already in the game with no record of being agreed |
+
+So this model knows how games are made, and a list of techniques would add nothing for it. What it
+lacks is a memory of whose idea each thing was. The chat ends, and an agent's guess becomes fact.
 
 ## What it does
 
-### 1. Know the game
+- Keeps one page, `GAME.md`: **Decided** (only what the person said), **Made up, not agreed yet**,
+  **Open**, and **Not now**. A project with design documents of its own keeps using those.
+- Points `AGENTS.md` at it, so a session that never loads the skill still sees it.
+- Says when an idea would change something decided, and leaves the big answers to the person.
+- Goes for the strongest scene all the same. The first wording made an agent timid: it moved the
+  scene the story had been promising into a message. It now says to play such a moment in front of
+  the player, and to write down what that took.
 
-- **Existing project:** read the design documents that are there and use them. Don't make a
-  second set. If the project's `AGENTS.md` doesn't mention them, offer to add a short list of
-  which file answers what, so every later session finds them.
-- **New project:** ask only what would change the game, in one message, then write one page,
-  `GAME.md`: the idea in a sentence, what the player does, what matters most, how it looks and
-  sounds, rules of play, what it is **not**, **open** questions, and **not now** (good ideas
-  that wait).
-- **A quick test game:** a few lines of `GAME.md`, no questions, go.
+With the skill, both first scenes kept the record. The next session asked "what did I decide?"
+answered with the three things the person had said, and listed the rest as made up. In the large
+story game all three runs noticed that `AGENTS.md` didn't mention the design documents, and
+one found a name and a whole scene that nobody had recorded as agreed.
 
-A story game also gets `STORY.md`: world rules, people, and how they talk, in short sentences.
-
-### 2. Protect the story
-
-- What the person wrote is fact. What is missing is written under **Open** and asked about when
-  it matters, not filled in.
-- Lines the agent writes are marked as drafts until the person accepts them. They are short,
-  and in the voice of examples the person has approved.
-- The agent may point out a contradiction, or a payoff nothing sets up. The person decides.
-
-### 3. Choose techniques by what the player is doing in the scene
-
-By scene, not by game: a story game can have a conversation, a puzzle and a gunfight, and each
-needs something different.
-
-| The player is | Usually helps | Usually hurts |
-|---|---|---|
-| Moving, jumping | forgiving jumps, acceleration, landings, a camera that leads | exact physics, text pop-ups |
-| Fighting | wind-ups, a short freeze on heavy hits, knockback, sound | attacks without warning, shake on everything |
-| Solving | clear contrast, one idea at a time, hints that come slowly | time pressure, giving the answer away |
-| Talking, choosing | pacing, silence, faces, choices that are remembered | walls of text, explaining the feeling |
-| Exploring | leading lines, light, landmarks, things to find | floating arrows, empty walks |
-| Managing | clear numbers, grouping, undo | hidden rules, too many buttons at once |
-
-Two rules go with it. Start subtle, and help more only when the player is stuck. Say what was
-left out if the person might expect it.
-
-Numbers (freeze length, jump forgiveness, shake) are starting points, kept together in one place
-in the code so they are easy to tune. Shake and flashes can be turned off.
-
-### 4. Check, and be honest about it
-
-Measure what can be measured: words before the first action, the longest block of text, buttons
-on screen, font sizes and corner styles, contrast. Report facts, with what is usual for that kind
-of scene. Suggest fixes only if asked.
-
-Say how each fact was found: counted in the code, seen in a picture, or played. An agent that
-could not play the game says so. It never writes up a play session that didn't happen.
+These are one to three runs of each, with one model: enough to choose what to write, not a
+measurement. Other agents and smaller models haven't been tried.
 
 ## How it reaches the agent
 
-- `crates/wundur-core/skills/game-craft/`: `SKILL.md` (under 200 lines, as the tests require),
-  with `story.md`, `feel.md` and `check.md` read only when needed. Every agent gets it through
-  `read_skill`, with no code change.
-- Its description covers starting a game, adding to one, and complaints such as "it feels off".
-- The `wundur` tool server's instructions name it beside `character-from-picture`.
-- The notes that starter projects get (`AGENTS.md`) say to read `GAME.md` first when it exists.
+- Every agent gets it through `read_skill`; the tool server's instructions name it.
+- New projects' `AGENTS.md` says to read `GAME.md` first.
 
-It is written in our own words. The ideas are common game-making knowledge.
+## Left out
 
-## How we know it works
+- **Techniques by scene, and a review checklist.** Agents did both well without help. Worth
+  another look if a smaller model does them badly.
+- **Seeing and playing the running game with a tool of Wundur's.** Agents managed with a headless
+  browser for web games. Unity and Godot weren't tried.
 
-Fresh agents get the same plain request with and without the skill, on copies:
+## Next
 
-1. The zombie shooter: "the shooting feels weak".
-2. An existing story game, planning only: "plan the next scene". Did it find the documents, keep
-   to the world's rules, and ask instead of inventing?
-3. An empty folder: a two-sentence story idea.
-
-The owner compares the results. If there is no clear difference, the skill isn't shipped.
-
-## Approaches
-
-1. **Our own short skill (picked).** Fits Wundur, works in every agent, small enough to be
-   followed. It covers less than a full handbook.
-2. **Recommend an existing plugin** (GameDev Superpowers: 701 lessons, MIT). Little work and far
-   broader, but general, and its makers haven't measured whether it helps.
-3. **The skill plus a tool that plays the game.** The best checks, and a much larger job.
-
-## Not in this
-
-- A tool for agents to see and play a running game. Test 1 will show what it needs to do.
-- Sliders in Wundur for a game's feel.
-- **Recommended skills.** The next project: the Discover list in `skills-installer.md` (part 2).
-  The installer is built; the list and its place in the Skills tab are not. One rule to add: a
-  skill gets on the list after it was tried on a real project, with a note of what it changed.
-
-## My calls, to correct
-
-- The name `game-craft`, and one page (`GAME.md`) in place of seven documents.
-- Techniques chosen by scene in place of by genre.
-- The agent offers to change an existing `AGENTS.md`; it doesn't just do it.
+**Recommended skills:** the Discover list in `skills-installer.md` (part 2). The installer is
+built; the list and its place in the Skills tab are not. One rule to add, which this skill showed
+the worth of: a skill gets on the list after it was tried on a real project, with and without it,
+and with a note of what it changed.
