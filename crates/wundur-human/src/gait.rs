@@ -36,7 +36,7 @@ pub(crate) const STEPS: [Steps; 9] = [
     Steps { clip: "Walk", before: Some("Walk, high knees"), takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 0.9, upright: 0.0, head: 12.0, elbows: 0.0 },
     Steps { clip: "Walk, formal", before: None, takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 1.0, upright: 0.0, head: 10.0, elbows: 0.0 },
     Steps { clip: "Jog", before: Some("Jog, high knees"), takes: 0.72, far: 0.57, high: 0.6, bob: 0.36, tip: 0.75, behind: 0.12, sway: 0.75, upright: 7.0, head: 8.0, elbows: 16.0 },
-    Steps { clip: "Sprint", before: Some("Sprint, bounding"), takes: 0.55, far: 0.95, high: 0.9, bob: 0.38, tip: 0.9, behind: 0.06, sway: 0.85, upright: 14.0, head: 6.0, elbows: 6.0 },
+    Steps { clip: "Sprint", before: Some("Sprint, bounding"), takes: 0.55, far: 0.95, high: 0.9, bob: 0.38, tip: 0.9, behind: 0.04, sway: 0.85, upright: 14.0, head: 6.0, elbows: 6.0 },
     Steps { clip: "Walk, carrying", before: Some("Walk, carrying a lot"), takes: 1.6, far: 1.0, high: 0.6, bob: 0.45, tip: 1.0, behind: 0.0, sway: 1.0, upright: -9.0, head: -9.0, elbows: 0.0 },
     // These only look where they go.
     Steps { clip: "Crouch walk", before: None, takes: 2.0, far: 1.0, high: 1.0, bob: 1.0, tip: 1.0, behind: 0.0, sway: 1.0, upright: 6.0, head: 24.0, elbows: 0.0 },

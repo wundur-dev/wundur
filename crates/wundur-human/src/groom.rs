@@ -82,6 +82,9 @@ pub(crate) struct Cut {
     pub over_face: f32,
     /// How far what grows in front goes across the forehead and then back beside the cheek, 0 to 1.
     pub fall: f32,
+    /// How much of what hangs is a fringe, cut straight over the brows (0 to 1), and how much
+    /// lower than that it ends.
+    pub bangs: [f32; 2],
     /// How far what hangs gathers into solid locks, 0 to 1.
     pub bind: f32,
     /// How far those are twisted, as dreads are, 0 to 1.
@@ -222,6 +225,9 @@ pub(crate) const CAPPED: usize = ACROSS * (DOWN + 1);
 
 /// From how far pinched on hair is a spike.
 const SPIKY: f32 = 0.3;
+
+/// How high the brows are.
+const BROWS: f32 = 7.44;
 
 /// So many points a hair has as it falls.
 const POINTS: usize = 22;
@@ -404,6 +410,17 @@ impl Cut {
         smooth(88.0, 50.0, az.abs()) * smooth(86.0, 66.0, el) * smooth(0.0, 0.25, self.fall)
     }
 
+    /// Whether a hair with its root there is one of the fringe that is cut over the brows: they
+    /// grow in a triangle from a point on top to above the ends of the brows.
+    fn bang(&self, root: Vec3, k: u32) -> bool {
+        let much = self.bangs[0];
+        if much <= 0.0 || self.level.is_none() {
+            return false;
+        }
+        let z = root.z - MIDDLE.z + 0.35 * much - 0.12;
+        root.x.abs() + 0.05 * (hash(k, 19) - 0.5) < z * (0.55 + 0.25 * much) && round(root).1 > 15.0 && hash(k, 20) < 0.25 + 1.5 * much
+    }
+
     /// How far to the side what falls so begins, at a height: from the parting over one brow to the
     /// outside of the eye, and down beside the cheek.
     fn brink(&self, y: f32) -> f32 {
@@ -542,7 +559,7 @@ impl Cut {
                     // As combed, the less the further out.
                     let keep = (0.05 + 0.3 * (1.0 - heavy)) + 0.4 * (self.hold + (1.0 - self.hold) * styled) * (1.0 - t).powi(2) + 0.45 * styled;
                     // What hangs is held by its roots, and further on only by what it lies on.
-                    let keep = if self.level.is_some() { ((0.12 * kind.stiff + 0.5 * styled) * smooth(1.3, 0.3, i as f32 * part)).max(0.5 * self.falls(root) * smooth(6.8, 7.5, p[i].y)) } else { keep };
+                    let keep = if self.level.is_some() { ((0.12 * kind.stiff + 0.5 * styled) * smooth(1.3, 0.3, i as f32 * part)).max(if self.bang(root, k) { 0.12 } else { 0.5 * self.falls(root) } * smooth(6.8, 7.5, p[i].y)) } else { keep };
                     q[i] += (own[i] - p[i]) * keep.min(0.9);
                     // Out of where it is crowded.
                     let o = grown::out(p[i]);
@@ -550,7 +567,7 @@ impl Cut {
                     let out = push.dot(o).max(0.0);
                     q[i] += (o * out + flat(push, o) * 0.35) * 0.004 * self.body * (1.0 - 0.85 * done[*h].gel.max(done[*h].up)) * (1.0 - 0.75 * smooth(0.8, 2.0, whole));
                 }
-                let falls = self.falls(root);
+                let falls = self.falls(root).max(f32::from(self.bang(root, k)));
                 if self.level.is_some() {
                     // Beside the face, not over it.
                     let side = if self.part.is_some() || self.shave != 0.0 { if self.side(root) { 1.0 } else { -1.0 } } else { root.x.signum() };
@@ -558,7 +575,7 @@ impl Cut {
                         let (az, el) = round(*x);
                         let over = smooth(62.0, 46.0, az.abs()) * smooth(34.0, 20.0, el) * smooth(-70.0, -55.0, el);
                         *x += Vec3::new(side, 0.0, -0.6) * 0.07 * over * kind.heft * (1.0 - smooth(0.0, 0.8, self.over_face)) * (1.0 - falls);
-                        if falls > 0.0 && x.z > 0.2 {
+                        if falls > 0.0 && x.z > 0.2 && !self.bang(root, k) {
                             x.x += side * (self.brink(x.y) - x.x * side).max(0.0) * 0.4 * falls;
                         }
                     }
@@ -622,10 +639,10 @@ impl Cut {
         }
         let ((az, el), (to, low)) = (round(root), round(p));
         let lock = self.tuft(MIDDLE + (root - MIDDLE) * 0.5).x;
-        let over = 0.62 * smooth(self.starts(az) - 10.0 - 18.0 * self.over_face.max(self.fall) * smooth(75.0, 50.0, az.abs()), 70.0, el) + 0.2 * lock + 0.18 * hash(k, 17);
+        let over = 0.62 * smooth(self.starts(az) - 10.0 - 18.0 * self.over_face.max(self.fall).max(self.bangs[0].min(0.6)) * smooth(75.0, 50.0, az.abs()), 70.0, el) + 0.2 * lock + 0.18 * hash(k, 17);
         let front = smooth(-0.5, 0.75, root.z - MIDDLE.z);
         let done = self.done(root);
-        (self.loft[0] + self.loft[1] * front) * (0.3 + 0.7 * over) * smooth(0.0, 0.55, gone) * (smooth(-55.0, -5.0, low) + (smooth(18.0, 52.0, low) - smooth(-55.0, -5.0, low)) * smooth(75.0, 50.0, to.abs())) * (1.0 - 0.8 * done.gel.max(done.laid)) * (1.0 - 0.45 * self.falls(root))
+        (self.loft[0] + self.loft[1] * front) * (0.3 + 0.7 * over) * smooth(0.0, 0.55, gone) * (smooth(-55.0, -5.0, low) + (smooth(18.0, 52.0, low) - smooth(-55.0, -5.0, low)) * smooth(75.0, 50.0, to.abs())) * (1.0 - 0.8 * done.gel.max(done.laid)) * (1.0 - 0.45 * self.falls(root).max(f32::from(self.bang(root, k))))
     }
 
     /// One hair as it is combed, before it falls.
@@ -641,8 +658,12 @@ impl Cut {
         let done = self.done(root);
         let lift = lift * (1.0 - 0.45 * done.laid) * (1.0 - 0.65 * self.gel);
         let lift = lift + (64.0 + 14.0 * (hash(k, 11) - 0.5) - lift) * done.up;
+        let bang = self.bang(root, k);
+        let lift = if bang { lift.min(12.0) } else { lift };
         let (s, c) = lift.to_radians().sin_cos();
-        let mut dir = (n * s + self.flows(root, root) * c).normalize();
+        // Straight forward, a little fanned out.
+        let ahead = |p: Vec3| flat(Vec3::new(root.x * 0.8 + 0.12 * (hash(k, 22) - 0.5), 0.0, 1.0), grown::out(p)).normalize_or(Vec3::Z);
+        let mut dir = (n * s + if bang { ahead(root) } else { self.flows(root, root) } * c).normalize();
         let mut p = root + n * 0.004;
         let mut at = vec![p];
         for i in 1..POINTS {
@@ -651,7 +672,7 @@ impl Cut {
             let el = round(p).1;
             // Along the head on top, and straight down once that turns in under it.
             let hangs = smooth(42.0, 6.0, el) * smooth(0.25, 0.9, long) * (1.0 - 0.95 * self.combed.at(p).combed.max(done.up)) * if self.level.is_some() { 1.0 } else { 1.0 - 0.85 * self.curl };
-            let mut to = self.flows(root, p) * (1.0 - hangs) + Vec3::NEG_Y * hangs;
+            let mut to = if bang { ahead(p) } else { self.flows(root, p) } * (1.0 - hangs) + Vec3::NEG_Y * hangs;
             // Lifted, it stands before it goes over.
             to += o * (done.up * 1.7 * (1.0 - smooth(0.1, 0.6, i as f32 / (POINTS - 1) as f32)));
             if self.level.is_some_and(|l| l > 1.8) {
@@ -674,8 +695,8 @@ impl Cut {
                 // Up off the skin first, and over in a wave.
                 to += o * (1.1 * self.quiff * front * smooth(0.5, 0.0, gone));
             }
-            let falls = self.falls(root);
-            if falls > 0.0 {
+            let falls = if bang { 1.0 } else { self.falls(root) };
+            if falls > 0.0 && !bang {
                 // Over the forehead, those further along in their order, and round the cheek.
                 let side = if self.side(root) { 1.0 } else { -1.0 };
                 let over = smooth(-0.35, 0.8, root.x * side);
@@ -723,6 +744,12 @@ impl Cut {
         let (az, el) = round(at[0]);
         let behind = smooth(70.0, 180.0, az.abs());
         let y = MIDDLE.y - level - self.vee * behind + self.layers * smooth(20.0, 75.0, el) * hash(k, 23) + self.uneven * (hash(k, 24) - 0.5);
+        let y = if self.bang(at[0], k) {
+            // Over the brows, a little lower towards the temples, and never as with a ruler.
+            BROWS - self.bangs[1] - 0.1 * (at[0].x / 0.5).powi(2).min(1.0) + (0.05 + 0.5 * self.uneven) * (hash(k, 24) - 0.5) + 0.07 * (self.tuft(at[0]).x - 0.5)
+        } else {
+            y
+        };
         let Some(i) = (1..at.len()).find(|i| at[*i].y < y) else { return at };
         let t = ((at[i - 1].y - y) / (at[i - 1].y - at[i].y).max(1e-6)).clamp(0.05, 1.0);
         let end = at[i - 1].lerp(at[i], t);
@@ -791,13 +818,14 @@ impl Cut {
 
     /// All of them, about `n`: between the few that were left to fall, each a little its own way.
     fn between(&self, guides: &[Hair], n: usize) -> Vec<Hair> {
-        let guides: Vec<(Vec<Vec3>, bool)> = guides.iter().map(|h| (evenly(&h.at, POINTS), self.side(h.at[0]))).collect();
+        let guides: Vec<(Vec<Vec3>, bool, bool)> = guides.iter().map(|h| (evenly(&h.at, POINTS), self.side(h.at[0]), self.bang(h.at[0], h.k))).collect();
         over(&self.roots(n, 7), |(root, k)| {
             let side = self.side(*root);
             // Combed over the parting, it is one.
             let done = self.done(*root);
             let mut near = [(f32::MAX, 0usize); 3];
-            for (i, g) in guides.iter().enumerate().filter(|g| g.1.1 == side || self.part.is_none() || done.combed > 0.5) {
+            let bang = self.bang(*root, *k);
+            for (i, g) in guides.iter().enumerate().filter(|g| g.1.2 == bang).filter(|g| bang || g.1.1 == side || self.part.is_none() || done.combed > 0.5) {
                 let d = g.0[0].distance_squared(*root);
                 if d < near[2].0 {
                     near[2] = (d, i);
@@ -843,14 +871,16 @@ impl Cut {
         if beard.stands() {
             self.on_jaw(&beard, s);
         }
-        let all = if beard.stands() { bristles(&beard, 560.0, 0.0) } else { vec![] };
+        // Made finely, single hairs and a few together, many more of them.
+        let fine = self.fine > 0.0 && self.toned == 0.0;
+        let all = if beard.stands() { bristles(&beard, if fine { 900.0 + 1300.0 * self.fine } else { 560.0 }, 0.0) } else { vec![] };
         for b in &all {
             // Its edge is in the skin's picture.
-            if b.thick < 0.62 * (0.35 + 0.65 * beard.much) {
+            if b.thick < if fine { 0.3 } else { 0.62 } * (0.35 + 0.65 * beard.much) {
                 continue;
             }
             let of = |s: u32| hash(b.k, 210 + s);
-            let (long, steps) = (b.long.max(0.05) * 1.35 * trim(b.root), 2);
+            let (long, steps) = (b.long.max(0.05) * if fine { 0.95 + 0.7 * of(12) } else { 1.35 } * trim(b.root), if fine && b.long > 0.2 { 3 } else { 2 });
             let first = s.made.at.len() as u32;
             let mut q = b.root + b.out * 0.25 * thick(b.thick, b.long, beard.much) * near_ear(b.root);
             let cell = TUFTS + (of(9) * 4.0) as usize % 4;
@@ -861,11 +891,14 @@ impl Cut {
                     q += (b.to * up.cos() + b.out * up.sin() + b.side * b.curl * t * 0.3) * long / (steps - 1) as f32;
                 }
                 let w = (if b.root.y > 6.6 && b.root.z > 1.1 { 0.017 } else { 0.028 }) * (0.75 + 0.5 * of(10)) * (0.6 + 0.4 * t);
+                // Short ones are each by themselves: together they'd be leaves.
+                let one = fine && of(14) < 0.6 + 0.4 * smooth(0.16, 0.08, b.long);
+                let w = if one { fine::THIN * (0.8 + 0.5 * of(10)) * self.width() } else if fine { w * 0.6 } else { w };
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
                     s.made.at.push(hang(q + b.side * x * w, beard.long * (0.82 + 0.3 * of(13))));
                     s.on.push((b.on, b.shares));
-                    s.made.uv.push(at_cell(cell, x * 0.5 + 0.5, t));
+                    s.made.uv.push(if one { fine::at_one((of(9) * 32.0) as usize, x * 0.5 + 0.5, t) } else if fine { fine::at_wisp((of(9) * 12.0) as usize, x * 0.5 + 0.5, 0.72 + 0.28 * t) } else { at_cell(cell, x * 0.5 + 0.5, t) });
                     s.comes.push(0.0);
                     s.open.push((0.82 + 0.18 * t) * (0.72 + 0.2 * of(11)) * beard.lighter());
                 }
@@ -1105,6 +1138,24 @@ impl Cut {
                 s.made.indices.extend([a, b, c, a, c, d]);
             }
         }
+        if self.fine > 0.0 {
+            // Its flat pieces go straight from place to place, and the head is round: none of it
+            // comes out between them.
+            for _ in 0..3 {
+                let mut up = vec![0.0f32; CAPPED];
+                for t in s.made.indices.as_chunks::<3>().0 {
+                    let t = t.map(|i| i as usize);
+                    let [a, b, c] = t.map(|i| s.made.at[i]);
+                    for (p, on) in [((a + b) * 0.5, [t[0], t[1]]), ((b + c) * 0.5, [t[1], t[2]]), ((a + c) * 0.5, [t[0], t[2]]), ((a + b + c) / 3.0, [t[0], t[2]])] {
+                        let less = 0.02 - Skull::get().off(p);
+                        if less > 0.0 && round(p).1 > -30.0 {
+                            on.iter().for_each(|i| up[*i] = up[*i].max(less));
+                        }
+                    }
+                }
+                s.made.at.iter_mut().zip(up).for_each(|(p, up)| *p += grown::out(*p) * up.min(0.06));
+            }
+        }
         self.spike(&mut s);
         if self.puffs { self.puffed(&mut s, &high) } else { self.coils(&mut s, &high) }
         // The most unlike each other: by where they begin, go and end.
@@ -1120,13 +1171,13 @@ impl Cut {
             // The hairline is on the cap's picture.
             let (az, el) = round(h.0[0]);
             let burns = |p: &Vec3| { let (az, el) = round(*p); (48.0..112.0).contains(&az.abs()) && el < 8.0 };
-            el > self.starts(az) + if self.level.is_some() { 5.0 - 4.5 * self.over_face.max(self.fall) * smooth(75.0, 55.0, az.abs()) } else { 8.0 } && !(self.level.is_none() && h.0.iter().any(burns))
+            el > self.starts(az) + if self.level.is_some() { 5.0 - 4.5 * self.over_face.max(self.fall).max(self.bangs[0].min(0.6)) * smooth(75.0, 55.0, az.abs()) } else { 8.0 } && !(self.level.is_none() && h.0.iter().any(burns))
         }).filter(|h| {
             // Nor any that ends up on the other side of the face than the rest.
             self.over_face == 0.0 || self.level.is_none() || !self.side_known() || h.0.iter().all(|p| p.z < 0.6 || round(*p).1 > 8.0 || p.x * if self.side(h.0[0]) { 1.0 } else { -1.0 } > 0.12)
         }).filter(|h| self.done(h.0[0]).spiky <= SPIKY).filter(|h| {
             // None that stands away from the rest by itself, as a loop.
-            self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 + 0.22 * (self.loft[0] + self.loft[1]) + 0.3 * self.over_face.max(self.fall) * smooth(90.0, 50.0, az.abs()) })
+            self.level.is_none() || h.0.iter().all(|p| { let (az, el) = round(*p); el < 5.0 || Skull::get().off(*p) < high(az, el) + 0.06 + 0.22 * (self.loft[0] + self.loft[1]) + 0.3 * self.over_face.max(self.fall).max(self.bangs[0].min(0.6)) * smooth(90.0, 50.0, az.abs()) })
         }).filter(|h| {
             // Nor one whose end comes up again.
             let low = h.0.iter().map(|p| p.y).fold(f32::MAX, f32::min);
@@ -1197,7 +1248,7 @@ impl Cut {
             }
             let few = self.level.is_some() && j % 8 == 7;
             // Narrow where it comes out of the rest.
-            let swept = self.over_face.max(self.fall) > 0.5 && self.level.is_some() && round(p[0]).0.abs() < 70.0;
+            let swept = self.over_face.max(self.fall).max(self.bangs[0].min(0.6)) > 0.5 && self.level.is_some() && round(p[0]).0.abs() < 70.0;
             wide.iter_mut().enumerate().for_each(|(n, w)| *w *= 0.3 + 0.7 * smooth(0.0, if swept { 0.12 } else { 0.35 }, n as f32 / (POINTS - 1) as f32));
             if self.level.is_some() {
                 // Drawn, a lock comes to a point.
@@ -1216,7 +1267,7 @@ impl Cut {
             let first = s.made.at.len() as u32;
             // Short ones are only their ends: the rest is on the cap.
             let from = if self.level.is_some() { 0 } else { 7 };
-            let kept: Vec<usize> = fewest(&p[from..], if self.fall > 0.0 { 0.012 } else if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
+            let kept: Vec<usize> = fewest(&p[from..], if self.fall.max(self.bangs[0]) > 0.0 { 0.012 } else if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
             for &n in &kept {
                 let o = grown::out(p[n]);
                 let much = if self.level.is_some() { lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72) } else { 0.95 } * (0.9 + 0.15 * hash(*k, 65)) * (1.0 - 0.3 * self.done(p[n]).gel);
@@ -1259,8 +1310,10 @@ impl Cut {
             let (from, of) = &s.laid;
             s.deep[*from..].iter_mut().zip(of).for_each(|(d, l)| *d = Vec2::new(l.y, l.z));
         } else if self.fine > 0.0 {
+            self.hairline(hairs, &mut s);
+            let line = under..s.made.at.len();
             self.layer(hairs, &crowd, &high, &lit, &mut s);
-            self.deepen(&crowd, under, &mut s);
+            self.deepen(&crowd, under, line, &mut s);
         }
         let head = Arc::new(self.drawn(hairs, &shots, &high));
         s.drawn = Some([head.clone(), head]);
@@ -1692,7 +1745,8 @@ impl Cut {
     /// Curls that stand up out of the cap, all over it: each a small card with a bunch of them on it.
     fn coils(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
         let much = smooth(0.25, 0.75, self.curl);
-        let all = (780.0 * much) as usize;
+        // Made finely there are more of them, and smaller.
+        let all = (780.0 * much * (1.0 + 3.5 * self.fine)) as usize;
         let begin = s.made.at.len();
         for i in 0..all {
             let k = i as u32 + 9000;
@@ -1716,6 +1770,7 @@ impl Cut {
             let up = (28.0 + 34.0 * hash(k, 10)).to_radians();
             let dir = n * up.sin() + to * up.cos();
             let side = to.cross(n).normalize_or(Vec3::X);
+            let tall = tall * (1.0 - 0.3 * self.fine);
             let wide = tall * 0.42;
             // From a little under the cap.
             let from = root + n * high(az, el) - dir * (tall * 0.35);
@@ -1883,6 +1938,10 @@ impl Cut {
                     if (j as f32) / last < begin {
                         continue;
                     }
+                    // Nor any past the strip's end, where it would be cut off straight.
+                    if self.fine > 0.0 && (i as f32 + t) / (POINTS - 1) as f32 > 0.97 - 0.3 * of(14).powi(2) {
+                        break;
+                    }
                     let x = if curly {
                         let wide = half[i] + (half[i + 1] - half[i]) * k;
                         let (side, ahead, much) = self.curls(tuft, h.k, long * (i as f32 + t) / (POINTS - 1) as f32);
@@ -1929,7 +1988,7 @@ impl Cut {
             for (j, p) in own.iter().enumerate() {
                 let (az, el) = round(*p);
                 let (off, top) = (Skull::get().off(*p), high(az, el));
-                if el < -58.0 || self.level.is_some() && off > top + 0.12 + self.bind + 0.5 * self.falls(h.at[0]) {
+                if el < -58.0 || self.level.is_some() && off > top + 0.12 + self.bind + 0.5 * self.falls(h.at[0]).max(f32::from(self.bang(h.at[0], h.k))) {
                     break;
                 }
                 up += (off / top).min(1.3);
@@ -1940,7 +1999,13 @@ impl Cut {
                     way = way.lerp(to, if way == Vec2::ZERO { 1.0 } else { 0.25 });
                     was = Some(q);
                     ahead.push(front);
-                    at.push(q + way.perp() * side * much * CURL_PX * 1.3);
+                    let to = q + way.perp() * side * much * CURL_PX * 1.3;
+                    // Before the forehead none reaches the cap's edge, where all would end in one line.
+                    let (az, el) = from_cap(to);
+                    if self.fine > 0.0 && az.abs() < 75.0 && el < self.starts(az) - 0.5 - 4.5 * of(15) {
+                        break;
+                    }
+                    at.push(to);
                 } else {
                     at.push(q);
                 }
@@ -1993,11 +2058,14 @@ impl Cut {
         beard.fine = true;
         let mut face = vec![Vec2::ZERO; WAYS * WAYS];
         if let Some(b) = b {
-            let all = bristles(&b, 5200.0, 0.0);
+            // Made finely: more of them, thinner, and dark under them only well in from the edge.
+            let fine = self.fine > 0.0 && self.toned == 0.0;
+            let (n, deep, under, thin) = if fine { (11_000.0, 0.72, 1.3, 0.62) } else { (5200.0, 0.5, 2.2, 1.0) };
+            let all = bristles(&b, n, 0.0);
             // Dark under the rest where it is thick, so that no skin is seen through it.
-            let mut lines: Vec<Line> = all.iter().filter(|h| h.thick > 0.5 * (0.35 + 0.65 * b.much) && h.root.y < 6.95).map(|h| {
+            let mut lines: Vec<Line> = all.iter().filter(|h| h.thick > deep * (0.35 + 0.65 * b.much) && h.root.y < 6.95).map(|h| {
                 let from = Vec2::new((DENSE * WIDE) as f32, 0.0);
-                Line { at: vec![on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], half: 2.2, light: 0.62, front: 0.0, thin: 0.5, warm: 0.0 }
+                Line { at: vec![on_face(h.root) - from, on_face(h.root + h.to * h.long * trim(h.root)) - from], half: under, light: 0.62, front: 0.0, thin: 0.5, warm: 0.0 }
             }).collect();
             for h in all {
                 let of = |s: u32| hash(h.k, 330 + s);
@@ -2010,7 +2078,7 @@ impl Cut {
                 let front = 0.05 + 0.95 * of(2);
                 // Single ones at its edge are fine and light.
                 let edge = smooth(0.75, 0.25, h.thick / (0.35 + 0.65 * b.much));
-                lines.push(Line { at, half: (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge), light: (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, thin: 0.6, warm: 0.6 * self.warm(h.k, h.root.x * 60.0) });
+                lines.push(Line { at, half: (0.6 + 0.35 * of(0)) * (1.0 - 0.35 * edge) * thin, light: (1.0 + 0.6 * edge) * (0.72 + 0.3 * of(1) + self.bleached(h.k) * 0.6) * (0.6 + 0.4 * front), front, thin: 0.6, warm: 0.6 * self.warm(h.k, h.root.x * 60.0) });
             }
             beard.lines(&lines);
         }
@@ -2505,6 +2573,12 @@ fn on_face(p: Vec3) -> Vec2 {
 fn on_cap(az: f32, el: f32) -> Vec2 {
     let a = az.to_radians();
     Vec2::new(CAP as f32 * 0.5, TALL as f32 + CAP as f32 * 0.5) + Vec2::new(a.sin(), a.cos()) * ((90.0 - el) / 151.0).max(0.0).powf(0.75) * (CAP as f32 * 0.5 - 2.0)
+}
+
+/// And back, from its own part of the picture.
+fn from_cap(q: Vec2) -> (f32, f32) {
+    let q = q - CAP as f32 * 0.5;
+    (q.x.atan2(q.y).to_degrees(), 90.0 - 151.0 * (q.length() / (CAP as f32 * 0.5 - 2.0)).powf(1.0 / 0.75))
 }
 
 /// The skin's ways out at each of the body's positions.

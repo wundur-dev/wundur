@@ -19,7 +19,7 @@ use wundur_human::doc::Picture;
 use wundur_human::{HANDLES, handles, likeness};
 use wundur_human::tattoo::{self, Art, Lettering, Tattoo};
 use wundur_human::wound;
-use wundur_human::{CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_under};
+use wundur_human::{bodies, people, CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_under};
 use wundur_render::glam::Vec3;
 use wundur_render::gltf::{Alpha, Model};
 use wundur_render::pose::Scene;
@@ -558,8 +558,25 @@ fn typed(mut doc: CharacterDoc, args: &Value, dir: &Path) -> Result<CharacterDoc
 }
 
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: Default::default(), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], kind: None, ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: bodies::fresh(), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], kind: None, ..from.clone() } } else { from.clone() };
+    if let Some(name) = text(args, "person") {
+        let p = people::person(name).ok_or_else(|| format!("There is no person \"{name}\". There are: {}.", people::PEOPLE.map(|p| p.name).join(", ")))?;
+        doc = p.instead_of(&doc);
+    }
     doc = typed(doc, args, path.parent().unwrap_or(cwd))?;
+    let given = object(args, "settings")?;
+    // A ready-made body is a man's or a woman's, so that comes first.
+    if let Some(man) = given.iter().find(|x| x.0 == "masculine").and_then(|x| number(x.1)) {
+        doc.settings = bodies::follow(&doc.settings, doc.settings.with("masculine", man));
+    }
+    if let Some(name) = text(args, "body") {
+        let f = bodies::figure(name).ok_or_else(|| format!("There is no body \"{name}\". There are: {}.", bodies::FIGURES.map(|f| f.name).join(", ")))?;
+        doc.settings = f.on(doc.settings);
+    }
+    if let Some(name) = text(args, "haircut") {
+        let c = people::haircut(name).ok_or_else(|| format!("There is no haircut \"{name}\". There are: {}.", people::HAIRCUTS.map(|c| c.name).join(", ")))?;
+        doc = c.on(&doc);
+    }
     for (name, value) in object(args, "settings")? {
         let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
@@ -629,7 +646,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
                     continue;
                 }
                 if !has.iter().any(|c| c.0 == name) {
-                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if Cut::has_neck(&id) { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, worn, stain, stain_color, stain_size, stain_place, stain_wet, ragged, holes, hole_size, hole_place, scatter" } else { "" }));
+                    return Err(format!("{id} has no \"{name}\". It has: {}{}{}{}, color.", has.iter().chain(Cut::switches(&id)).map(|c| c.0).collect::<Vec<_>>().join(", "), if Cut::has_neck(&id) { ", neck" } else { "" }, if Cut::has_front(&id) { ", front" } else { "" }, if finish.is_some() { ", material, pattern, pattern_color, pattern_scale, seams, texture, shine, worn, stain, stain_color, stain_size, stain_place, stain_wet, ragged, holes, hole_size, hole_place, scatter" } else { "" }));
                 }
                 let value = if value.is_null() { usual.get(name) } else { number(value).filter(|x| (-1.0..=1.0).contains(x)) };
                 cut.set(name, value.ok_or_else(|| format!("{slot}'s {name} is a number from -1 to 1 (null: its usual {})", self::value(usual.get(name).unwrap_or_default())))?);
@@ -638,7 +655,7 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             if let Some(f) = finish {
                 doc.wear.refinish(slot, f);
             }
-        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "drape" | "pockets" | "cargo" | "seams" | "texture" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn" | "stain" | "stain_color" | "stain_size" | "stain_place" | "stain_wet" | "ragged" | "holes" | "hole_size" | "hole_place" | "scatter"))) {
+        } else if let Some(name) = v.as_object().and_then(|o| o.keys().find(|k| matches!(k.as_str(), "sleeve" | "neck" | "rise" | "leg" | "waist" | "pleats" | "dip" | "slit" | "length" | "size" | "sole" | "toe" | "collar" | "cuff" | "tucked" | "boots" | "open" | "hood" | "folds" | "flow" | "drape" | "pockets" | "cargo" | "laces" | "seams" | "texture" | "shine" | "front" | "material" | "pattern" | "pattern_color" | "pattern_scale" | "worn" | "stain" | "stain_color" | "stain_size" | "stain_place" | "stain_wet" | "ragged" | "holes" | "hole_size" | "hole_place" | "scatter"))) {
             return Err(format!("{name} can be set only on what Wundur cuts ({}); others have fit: {{ {} }}.", items().iter().filter(|i| i.is_cut() && i.slot == *slot).map(|i| i.id.as_str()).collect::<Vec<_>>().join(", "), Fit::NAMES.join(", ")));
         } else if let Some(given) = v.get("fit") {
             let Some(worn) = doc.wear.get(slot) else { return Err(format!("Nothing is worn as {slot} to fit.")) };
@@ -1299,9 +1316,12 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
     let what = text(args, "what").unwrap_or("all");
     let mut out = String::new();
     if matches!(what, "all" | "sliders" | "types") {
+        out.push_str(&format!("People to start from, whole, in person (face, body, skin, hair and clothes, all of which can be changed after): {}\n", people::PEOPLE.iter().map(|p| format!("{} ({})", p.name, p.says)).collect::<Vec<_>>().join("; ")));
+        out.push_str(&format!("Haircuts, in haircut (they keep the hair's colour; the sliders of Hair shape change them further): {}\n", people::HAIRCUTS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")));
         out.push_str("Types to start from, in type: each only sets sliders, and any can be changed after (the ones that matter most for it)\n");
         out.extend(KINDS.iter().map(|k| format!("{}: {}\n", k.name, k.shows.join(", "))));
-        out.push_str(&format!("Any character's folder can have more, as name.type.json: {{ \"format\": \"wundur-type\", \"version\": 1, \"settings\": {{ \"horn_long\": 0.4 }} }}\nStyles to draw anyone in, in style: {}\n", kinds::STYLES.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")));
+        out.push_str(&format!("Bodies to start from, in body, a woman's or a man's by masculine (a new character has the average one): {}. Each sets only {}\n", bodies::FIGURES.iter().map(|f| format!("{} ({})", f.name, f.says)).collect::<Vec<_>>().join(", "), bodies::PLACES.join(", ")));
+        out.push_str(&format!("Any character's folder can have more types, as name.type.json: {{ \"format\": \"wundur-type\", \"version\": 1, \"settings\": {{ \"horn_long\": 0.4 }} }}\nStyles to draw anyone in, in style: {}\n", kinds::STYLES.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")));
     }
     if matches!(what, "all" | "sliders") {
         // By group, in the order each first comes: a slider added later is with its own.
@@ -1368,7 +1388,17 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.push_str(&format!("\n{label}: wear.{slot} ({note})\n"));
         for i in items().iter().filter(|i| i.slot == *slot && i.is_cut()) {
             let usual = Cut::usual(&i.id).unwrap_or_default();
-            let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| format!("{n} ({label}; {})", if *n == "folds" { "about 0 when put on, -1 none: loose cloth hangs and gathers where it would".into() } else if *n == "drape" { "0.5 when put on, 0 a jacket; -1 a straight tube round the body, 1 falls in at the waist and the back".into() } else { format!("usual {}", value(usual.get(n).unwrap_or(0.0))) })).collect();
+            // As it is when it is put on, which is how people wear it.
+            let on = wundur_human::Wear::default().with(slot, &i.id).get(slot).and_then(|w| w.cut).unwrap_or(usual);
+            let controls: Vec<String> = Cut::controls(&i.id).iter().map(|(n, label)| {
+                let more = match *n {
+                    "folds" => "; -1 none: loose cloth hangs and gathers where it would",
+                    "drape" => "; -1 a straight tube round the body, 1 falls in at the waist and the back",
+                    "flow" => "; -1 folds pile up at the joints and over a waistband, 1 they run from the armpits, the chest and the knees as on clothes that are worn",
+                    _ => "",
+                };
+                format!("{n} ({label}; {} when put on{more})", value(on.get(n).unwrap_or(0.0)))
+            }).collect();
             let neck = if Cut::has_neck(&i.id) { format!(", neck: {}", Neck::ALL.map(|n| n.0).join(", ")) } else { String::new() };
             out.push_str(&format!("{}: {}. {} Beside its id and color, each -1 to 1: {}{neck}\n", i.id, i.name, if is_under(slot) { "From small to full." } else { "START HERE: Wundur cuts it to the body, so it fits any shape and moves cleanly." }, controls.join(", ")));
             match *slot {
@@ -1380,13 +1410,13 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                 "bottom" if Cut::is_skirt(&i.id) => out.push_str("  One skirt from a mini to the ankle, from a pencil's to a full one (leg). It goes with any top, tucked in or over it. The slit is on the character's left. true or false: pockets (usually true)\n"),
                 "whole" => out.push_str("  A dress in one piece, with a bodice as a T-shirt's and a skirt like base_skirt's, sewn on where rise puts the waist (1: under the bust). A jacket goes over it. The slit is on the character's left. sleeve -1: none. true or false (usual false): collar, cuff (sleeves end in one)\n  front: plain (usual), zip, buttons: a strip from the neck to the waist\n"),
                 "bottom" => out.push_str("  true or false (usual false): cuff (the legs' ends are turned up; denim shows its pale side), boots (the legs go into the shoes, out of sight; else they go over them), cargo (a pocket with a flap on each thigh); pockets (at the hips and behind) is usually true\n"),
-                "shoes" => out.push_str("  Flat ankle boots with a thick rubber sole, which lifts the character by its thickness. length runs from just over the ankle to mid-calf. pattern_color is the sole's colour (nearly black unless given). Trousers go over them unless the bottom has boots: true\n"),
+                "shoes" => out.push_str("  Flat ankle boots on a rubber sole, which lifts the character by its thickness. laces: true or false (true when put on): laces, eyelets, a toe cap and stitching; false is a plain boot. length runs from just over the ankle to mid-calf. pattern_color is the sole's colour (nearly black unless given). Trousers go over them unless the bottom has boots: true\n"),
                 _ => {}
             }
             if !is_under(slot) {
                 let of = |all: &[&str]| all.join(", ");
                 out.push_str(&format!(
-                    "  What it is made of: material: {} (usual {}; each has a colour of its own unless color is given); pattern: {} (usual solid; two-tone is {}); pattern_color (one that stands out unless given); pattern_scale -1 small to 1 large; seams 0 to 1: how much its seams, stitches and hems show (1 when put on; none on boots); texture 0 even to 1: a deeper weave and uneven dye (0.4 when put on); worn 0 new to 1 worn out: faded where it rubs, grimy at the hems\n  Stains and tears, all 0 when put on: stain 0 to 1: how much of it is stained, with stain_color (mud; any colour does: blood #4a120e, soot #1e1c1b, dust #a89270, paint); stain_size -1 drops and splashes to 1 soaked; stain_place -1 only low to 1 only high, 0 all over; stain_wet 0 dried in to 1 wet and shining; ragged 0 to 1: hems and sleeve ends torn, a few millimetres to a hand's width; holes 0 to 1 with hole_size and hole_place, both -1 to 1 (what is under it shows: skin, a shirt, plain underwear); scatter 0 to 1: any other number puts them elsewhere, so that two people don't match. Boots: only stains\n",
+                    "  What it is made of: material: {} (usual {}; each has a colour of its own unless color is given); pattern: {} (usual solid; two-tone is {}); pattern_color (one that stands out unless given); pattern_scale -1 small to 1 large; seams 0 to 1: how much its seams, stitches and hems show (1 when put on; none on boots); texture 0 even to 1: a deeper weave and uneven dye (0.4 when put on); shine -1 dull to 1 shining, beside what the material is (0; boots -0.4 when put on); worn 0 new to 1 worn out: faded where it rubs, grimy at the hems\n  Stains and tears, all 0 when put on: stain 0 to 1: how much of it is stained, with stain_color (mud; any colour does: blood #4a120e, soot #1e1c1b, dust #a89270, paint); stain_size -1 drops and splashes to 1 soaked; stain_place -1 only low to 1 only high, 0 all over; stain_wet 0 dried in to 1 wet and shining; ragged 0 to 1: hems and sleeve ends torn, a few millimetres to a hand's width; holes 0 to 1 with hole_size and hole_place, both -1 to 1 (what is under it shows: skin, a shirt, plain underwear); scatter 0 to 1: any other number puts them elsewhere, so that two people don't match. Boots: only stains\n",
                     of(&Fabric::ALL.map(|n| n.0)),
                     Finish::usual(&i.id).material.name(),
                     of(&Pattern::ALL.map(|n| n.0)),
@@ -1512,8 +1542,13 @@ mod tests {
             let e = try_change(&i, json!({ "tattoos": bad })).unwrap_err();
             assert!(e.contains(says), "{e}");
         }
+        // Somebody ready-made, with another cut and older: what is said goes on top of who it is.
+        let k = try_change(&d, json!({ "person": "kofi", "haircut": "Buzz cut", "settings": { "age": 50 }, "wear": { "top": { "color": "#203040" } } })).unwrap();
+        assert_eq!((k.settings.of("masculine"), k.settings.of("african"), k.settings.of("age"), people::cut_of(&k).map(|c| c.id)), (1.0, 1.0, 50.0, Some("buzz")));
+        assert_eq!(k.wear.get("top").and_then(|t| t.color).unwrap().to_string(), "#203040");
+        assert!(try_change(&d, json!({ "person": "Bob" })).unwrap_err().contains("Nora") && try_change(&d, json!({ "haircut": "Mullet" })).unwrap_err().contains("Afro"));
         assert!(matches!(shot_of("tattoo 2"), Ok(Shot::Tattoo(1))) && shot_of("tattoo x").is_err());
-        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0, sleeve -1, drape 0.5, folds -0.2, neck scoop, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0.4, length 0.2, sleeve -1, drape 0.6, folds 0, flow 1, neck scoop, seams 1, texture 0.4)"]);
         let made = try_change(&t, json!({ "wear": { "top": { "material": "denim", "pattern": "plaid", "pattern_color": "#102030", "pattern_scale": -0.5, "worn": 0.4 } } })).unwrap();
         assert!(differences(&t, &made)[0].ends_with("neck scoop, material denim, pattern plaid, pattern_color #102030, seams 1, texture 0.4, pattern_scale -0.5, worn 0.4)"));
         assert_eq!(try_change(&made, json!({ "wear": { "top": { "material": null, "pattern": "solid", "pattern_color": null, "pattern_scale": 0, "worn": null } } })).unwrap(), t);
@@ -1521,15 +1556,15 @@ mod tests {
         assert!(differences(&t, &torn)[0].ends_with("stain_color #4a120e, seams 1, texture 0.4, stain 0.5, stain_place 0.6, ragged 1, holes 0.3)"), "{:?}", differences(&t, &torn));
         assert!(try_change(&t, json!({ "wear": { "shoes": { "id": "base_boots", "holes": 1 } } })).unwrap_err().contains("stained"));
         let t = try_change(&t, json!({ "wear": { "top": { "fit": null, "neck": null } } })).unwrap();
-        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&d, &t), ["top nothing → base_top #55585c (fit 0, length 0.2, sleeve -1, drape 0.6, folds 0, flow 1, neck crew, seams 1, texture 0.4)"]);
         let k = try_change(&t, json!({ "wear": { "top": { "collar": true, "tucked": "true" }, "bottom": { "id": "base_bottom", "cuff": true } } })).unwrap();
-        assert_eq!(differences(&t, &k), ["top base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, seams 1, texture 0.4) → base_top #55585c (fit 0, length 0, sleeve -1, drape 0.5, folds -0.2, neck crew, collar, tucked, seams 1, texture 0.4)", "bottom nothing → base_bottom (fit 0, length 1, rise 0, leg 0, drape 0.5, folds -0.2, cuff, pockets, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &k), ["top base_top #55585c (fit 0, length 0.2, sleeve -1, drape 0.6, folds 0, flow 1, neck crew, seams 1, texture 0.4) → base_top #55585c (fit 0, length 0.2, sleeve -1, drape 0.6, folds 0, flow 1, neck crew, collar, tucked, seams 1, texture 0.4)", "bottom nothing → base_bottom (fit -0.4, length 1, rise 0, leg -0.35, drape 0.6, folds 0, flow 1, cuff, pockets, seams 1, texture 0.4)"]);
         assert_eq!(try_change(&k, json!({ "wear": { "top": { "collar": null, "tucked": false }, "bottom": null } })).unwrap(), t);
         let j = try_change(&t, json!({ "wear": { "outer": { "id": "base_jacket", "open": false, "front": "buttons", "material": "leather", "color": "#2a2624" } } })).unwrap();
-        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, drape 0, folds 0, front buttons, collar, cuff, pockets, material leather, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit -0.2, length 0, sleeve 1, drape 0.3, folds 0, flow 0, front buttons, collar, cuff, pockets, material leather, seams 1, texture 0.4)"]);
         // null is as it usually is, which for a jacket is open, with a zip, of shell.
         let j = try_change(&j, json!({ "wear": { "outer": { "open": null, "front": null, "material": null } } })).unwrap();
-        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit 0, length 0, sleeve 1, drape 0, folds 0, front zip, open, collar, cuff, pockets, seams 1, texture 0.4)"]);
+        assert_eq!(differences(&t, &j), ["outer nothing → base_jacket #2a2624 (fit -0.2, length 0, sleeve 1, drape 0.3, folds 0, flow 0, front zip, open, collar, cuff, pockets, seams 1, texture 0.4)"]);
         // What goes under them, beside a whole-body piece too.
         let u = try_change(&d, json!({ "wear": { "whole": "male_worksuit01", "under_top": { "id": "base_under_top", "size": 1 }, "under_bottom": "base_under_bottom" } })).unwrap();
         assert_eq!(differences(&d, &u)[..2], ["under_top nothing → base_under_top (size 1, length -0.75, sleeve -1)", "under_bottom nothing → base_under_bottom (size -0.5, rise 0)"]);

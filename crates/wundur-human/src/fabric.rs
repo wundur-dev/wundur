@@ -377,6 +377,7 @@ pub(crate) struct Trims {
     pub tucked: bool,
     pub pockets: bool,
     pub cargo: bool,
+    pub laces: bool,
     /// How large its panels are drawn, if not as large as they are (0).
     pub zoom: f32,
 }
@@ -392,6 +393,11 @@ fn sewn(f: &Finish, slot: &str, id: &str, sheet: &Sheet, g: &Garment, trims: Tri
                 let from = part * rows;
                 for (i, (o, to)) in lay(sheet, from, to.len() / N).iter().zip(to).enumerate().filter(|x| x.1.0.0 > 0) {
                     let (u, v) = ((i % N) as f32 * TEXEL, PICTURE - ((from + i / N) as f32 + 0.5) * TEXEL);
+                    if slot == "shoes" {
+                        let (a, right) = (&o.1, u > 1.0);
+                        *to = stitch::shoe(&g.marks.feet[right as usize], Vec3::new(a[0], a[1], a[2]), if right { -1.0 } else { 1.0 }, v > SOLES - 0.01);
+                        continue;
+                    }
                     // The body of a top and its sleeves, or legs: not what is sewn on it already.
                     let (body, sleeve) = if slot == "bottom" { (v < TURNED - 0.03, false) } else { (v < STRIPS + 0.02, (SLEEVES - 0.03..HOOD - 0.015).contains(&v) && !(0.86..1.14).contains(&u)) };
                     if !body && !sleeve {
@@ -413,7 +419,7 @@ fn sewn(f: &Finish, slot: &str, id: &str, sheet: &Sheet, g: &Garment, trims: Tri
 pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: Option<&Sheet>, painted: f32, trims: Trims, g: Option<&Garment>, relieved: bool) -> ([Texture; 2], Option<Texture>) {
     let folds = g.and_then(folds);
     let folds = folds.as_deref();
-    let made = sheet.zip(g).filter(|_| slot != "shoes" && is_sewn(f, trims)).map(|(s, g)| sewn(f, slot, id, s, g, trims));
+    let made = sheet.zip(g).filter(|_| if slot == "shoes" { trims.laces } else { is_sewn(f, trims) }).map(|(s, g)| sewn(f, slot, id, s, g, trims));
     let made = made.as_deref();
     let (kind, tile) = (kind(f.material), tile(f.material));
     let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
@@ -488,7 +494,7 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
     let dyed = |x: usize, y: usize, at: Option<&At>| -> ([u8; 4], [u8; 4]) {
         let t = tile[y % TILE * TILE + x % TILE];
         let mut c = print(x, y, at);
-        let mut rough = kind.rough + t[3] * 0.3;
+        let mut rough = (kind.rough + t[3] * 0.3 - 0.4 * f.shine).max(if f.shine > 0.0 { 0.12 } else { 0.0 });
         let (u, v) = ((x as f32 + 0.5) * TEXEL, PICTURE - (y as f32 + 0.5) * TEXEL);
         if slot != "bottom" && (BUTTONS - 0.02..HOOD - 0.015).contains(&v) && (0.88..0.93).contains(&u) {
             rough = 0.35;
@@ -653,7 +659,7 @@ fn first_grey(c: Color) -> f32 {
 
 /// Whether anything sewn is drawn on it.
 pub(crate) fn is_sewn(f: &Finish, t: Trims) -> bool {
-    f.seams > 0.0 || t.pockets || t.cargo
+    f.seams > 0.0 || t.pockets || t.cargo || t.laces
 }
 
 /// What is known of each texel of `many` rows: 2 on the cloth, 1 just past its edge, so that

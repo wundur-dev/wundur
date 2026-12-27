@@ -2,10 +2,10 @@
 //! stitches, a waistband and fly, pockets. All of it is worked out from where a place is on the
 //! garment, in metres, so it is as large on every body.
 
-use wundur_render::glam::Vec2;
+use wundur_render::glam::{Vec2, Vec3};
 
 use crate::doc::Fabric;
-use crate::tailor::{Marks, RIBS};
+use crate::tailor::{Marks, RIBS, Shoe};
 
 /// A place on a garment.
 #[derive(Clone, Copy)]
@@ -329,6 +329,78 @@ fn top(k: &Kind, m: &Marks, p: &Spot, two: bool, to: &mut Made) {
     }
 }
 
+/// A laced shoe: its toe cap, the two flaps its laces run through with the tongue between them,
+/// its heel, all sewn on, and the edge of its sole. `sole`: whether the place is on that.
+pub(crate) fn shoe(of: &Shoe, p: Vec3, out: f32, sole: bool) -> Made {
+    let mut to = Made::default();
+    let way = (of.toe - of.heel).normalize_or(Vec2::Y);
+    let long = of.heel.distance(of.toe);
+    let from = Vec2::new(p.x, p.z) - of.heel;
+    // Along it from the heel, across it from its middle, and up from its sole.
+    let (s, w, y) = (from.dot(way), from.perp_dot(way) * out, p.y - of.floor);
+    if sole {
+        let mid = (of.floor + of.under) / 2.0;
+        // A heel, and where its two layers meet.
+        to.groove(p.y - mid - (of.floor - of.under) * 0.12, 0.8);
+        if p.y < mid {
+            to.groove(s - long * 0.3, 1.0);
+        }
+        return to;
+    }
+    // Where the upper is sewn to the sole.
+    to.groove(y - 0.0015, 1.0);
+    to.sew(y - 0.0055, s + w, 0.7);
+    // The cap over the toes lies on the rest.
+    let cap = long * 0.77 - 6.0 * w * w;
+    let past = s - cap;
+    to.high += 0.0007 * smooth(-0.0008, 0.0008, past);
+    to.dark = to.dark.max(0.35 * (-((past + 0.0012) / 0.0018).powi(2)).exp());
+    to.sew(past - 0.003, w, 1.0);
+    to.sew(past - 0.0055, w + 0.002, 1.0);
+    // Up the foot from where the laces begin, which it goes as it rises.
+    let begin = long * 0.665;
+    let up = (begin - s) * 0.8 + y.max(0.0) * 0.6 - 0.045 * 0.6;
+    let front = smooth(long * 0.28, long * 0.36, s);
+    // The two flaps, a little further apart at the top.
+    let gap = 0.0065 + 0.05 * up.max(0.0);
+    let flaps = (up + 0.012).min(0.031 - w.abs() + 0.06 * up.max(0.0));
+    let open = smooth(-0.002, 0.002, up + 0.001) * front;
+    let on = smooth(-0.0008, 0.0008, flaps) * front;
+    to.high += 0.0008 * on * smooth(gap - 0.0008, gap + 0.0008, w.abs()).max(1.0 - open);
+    to.dark = to.dark.max(0.35 * (-((flaps + 0.0012) / 0.0018).powi(2)).exp() * front);
+    to.sew(flaps - 0.003, up + w, front);
+    // The tongue is deeper in.
+    let tongue = open * (1.0 - smooth(gap - 0.0008, gap + 0.0008, w.abs()));
+    to.high -= 0.0006 * tongue;
+    to.dark = to.dark.max(0.38 * tongue);
+    // Eyelets and the laces across from one to the next.
+    const EVERY: f32 = 0.0125;
+    let row = (up / EVERY - 0.5).round().max(0.0);
+    let at = up - (row + 0.5) * EVERY;
+    let hole = gap + 0.0065;
+    let near = Vec2::new(w.abs() - hole, at).length();
+    let lace = |d: f32, end: f32| line(d, 0.0021) * smooth(end + 0.001, end - 0.001, w.abs()) * front * smooth(0.0, 0.002, up);
+    // One runs straight across, and one slants to the next pair under it.
+    let slant = (up / EVERY).rem_euclid(1.0) - 0.5 - 0.5 * (w / hole).clamp(-1.0, 1.0);
+    let slant = (slant - slant.round()) * EVERY;
+    let (over, below) = (lace(at, hole), lace(slant, hole));
+    if up > 0.0 {
+        to.metal = to.metal.max(line(near, 0.0024) * front * (1.0 - over));
+        to.dark = to.dark.max(0.8 * line(near, 0.0011) * front);
+    }
+    let laced = over.max(below);
+    to.high = to.high.max(-0.0002) + 0.0016 * laced * (1.0 - (if over > 0.0 { at } else { slant } / 0.0021).powi(2)).max(0.0).sqrt();
+    to.thread = to.thread.max(laced * 1.15);
+    to.dark = (to.dark + 0.25 * (-((at.abs() - 0.0028) / 0.001).powi(2)).exp() * smooth(hole + 0.001, hole - 0.001, w.abs()) * open) * (1.0 - laced);
+    // Round the heel.
+    let back = long * 0.3 - s - 0.9 * (y - 0.02).max(0.0) * 0.6 + 0.35 * (0.02 - y).max(0.0);
+    to.high += 0.0007 * smooth(-0.0008, 0.0008, back);
+    to.dark = to.dark.max(0.35 * (-((back + 0.0012) / 0.0018).powi(2)).exp());
+    to.sew(back - 0.003, y, 1.0);
+    to.sew(back - 0.0055, y + 0.002, 1.0);
+    to
+}
+
 fn mixed(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
@@ -340,7 +412,7 @@ mod tests {
     /// Each setting draws something of its own, on what it is for, and none of them nothing.
     #[test]
     fn seams_and_pockets_are_drawn_where_they_are() {
-        let marks = Marks { low: 0.05, high: 1.0, pit: 1.3, knee: 0.5, hips: 0.95, waist: 0.0, wide: 0.17, side: vec![] };
+        let marks = Marks { low: 0.05, high: 1.0, pit: 1.3, knee: 0.5, hips: 0.95, waist: 0.0, wide: 0.17, side: vec![], feet: Default::default() };
         let none = Kind { id: "base_bottom", fabric: Fabric::Denim, pockets: false, cargo: false, open: false, ribbed: false, cuff: false, tucked: false, seams: 0.0 };
         let many = |k: Kind, marks: &Marks| {
             let mut n = 0;
@@ -361,5 +433,27 @@ mod tests {
             assert_eq!(many(Kind { id, ..none }, &tops), 0);
             assert!(many(Kind { id, pockets: true, ..none }, &tops) > 500, "{id}");
         }
+    }
+
+    /// Laces are up the front of the foot, the same on both, and none on the toes or the heel.
+    #[test]
+    fn a_shoe_laces_up_the_front() {
+        let shoe_at = Shoe { heel: Vec2::new(0.1, -0.08), toe: Vec2::new(0.12, 0.18), floor: 0.02, under: 0.0 };
+        let on = |s: f32, w: f32, y: f32, out: f32| {
+            let way = (shoe_at.toe - shoe_at.heel).normalize();
+            let p = shoe_at.heel + way * s + way.perp() * w * out;
+            shoe(&shoe_at, Vec3::new(p.x, shoe_at.floor + y, p.y), out, false)
+        };
+        let laced = |s: [f32; 2], y: f32| {
+            let all = (0..400).map(|i| on(s[0] + (s[1] - s[0]) * i as f32 / 400.0, 0.004 - 0.008 * (i % 7) as f32 / 6.0, y, 1.0));
+            all.filter(|m| m.thread > 0.9 && m.high > 0.0005).count()
+        };
+        assert!(laced([0.1, 0.15], 0.07) > 60 && laced([0.215, 0.255], 0.03) == 0, "{} {}", laced([0.1, 0.15], 0.07), laced([0.215, 0.255], 0.03));
+        for (s, w, y) in [(0.12, 0.01, 0.06), (0.2, -0.02, 0.03), (0.03, 0.02, 0.05)] {
+            let (a, b) = (on(s, w, y, 1.0), on(s, w, y, -1.0));
+            assert!((a.high - b.high).abs() < 1e-5 && (a.dark - b.dark).abs() < 1e-3 && a.high.abs() < 0.004 && a.dark <= 1.0);
+        }
+        let sole = shoe(&shoe_at, Vec3::new(0.1, 0.004, -0.0), 1.0, true);
+        assert!(sole.thread == 0.0);
     }
 }

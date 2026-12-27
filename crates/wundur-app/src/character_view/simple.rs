@@ -7,6 +7,9 @@ use crate::character_cast::{name, types};
 use std::sync::OnceLock;
 use wundur_human::kinds::{self, ALWAYS, ENDS, KINDS, Recipe, is_type};
 
+const PEOPLE: &str = "People to start from";
+const BODY: &str = "Body";
+const HAIRCUT: &str = "Haircut";
 const PERSON: &str = "Person";
 const HAIR_AND_EYES: &str = "Hair and eyes";
 const CLOTHES: &str = "Clothes";
@@ -43,7 +46,50 @@ fn called(s: &'static Setting) -> std::borrow::Cow<'static, str> {
 /// The group of a type of the person's own.
 const OWN: &str = "Your type";
 
-const PICTURES: [(&str, &[u8]); 11] = [
+const PICTURES: [(&str, &[u8]); 54] = [
+    ("person-nora", include_bytes!("../../assets/character/person-nora.png")),
+    ("person-amara", include_bytes!("../../assets/character/person-amara.png")),
+    ("person-mei", include_bytes!("../../assets/character/person-mei.png")),
+    ("person-lucia", include_bytes!("../../assets/character/person-lucia.png")),
+    ("person-ingrid", include_bytes!("../../assets/character/person-ingrid.png")),
+    ("person-priya", include_bytes!("../../assets/character/person-priya.png")),
+    ("person-daniel", include_bytes!("../../assets/character/person-daniel.png")),
+    ("person-kofi", include_bytes!("../../assets/character/person-kofi.png")),
+    ("person-kenji", include_bytes!("../../assets/character/person-kenji.png")),
+    ("person-omar", include_bytes!("../../assets/character/person-omar.png")),
+    ("person-walter", include_bytes!("../../assets/character/person-walter.png")),
+    ("person-jonas", include_bytes!("../../assets/character/person-jonas.png")),
+    ("cut-crop", include_bytes!("../../assets/character/cut-crop.png")),
+    ("cut-fade", include_bytes!("../../assets/character/cut-fade.png")),
+    ("cut-buzz", include_bytes!("../../assets/character/cut-buzz.png")),
+    ("cut-curly-fade", include_bytes!("../../assets/character/cut-curly-fade.png")),
+    ("cut-short-curls", include_bytes!("../../assets/character/cut-short-curls.png")),
+    ("cut-afro", include_bytes!("../../assets/character/cut-afro.png")),
+    ("cut-side-part", include_bytes!("../../assets/character/cut-side-part.png")),
+    ("cut-slick", include_bytes!("../../assets/character/cut-slick.png")),
+    ("cut-swept", include_bytes!("../../assets/character/cut-swept.png")),
+    ("cut-bob", include_bytes!("../../assets/character/cut-bob.png")),
+    ("cut-fringe", include_bytes!("../../assets/character/cut-fringe.png")),
+    ("cut-curly-bob", include_bytes!("../../assets/character/cut-curly-bob.png")),
+    ("cut-long", include_bytes!("../../assets/character/cut-long.png")),
+    ("cut-waves", include_bytes!("../../assets/character/cut-waves.png")),
+    ("cut-long-curls", include_bytes!("../../assets/character/cut-long-curls.png")),
+    ("slim-woman", include_bytes!("../../assets/character/body-slim-woman.png")),
+    ("slim-man", include_bytes!("../../assets/character/body-slim-man.png")),
+    ("average-woman", include_bytes!("../../assets/character/body-average-woman.png")),
+    ("average-man", include_bytes!("../../assets/character/body-average-man.png")),
+    ("athletic-woman", include_bytes!("../../assets/character/body-athletic-woman.png")),
+    ("athletic-man", include_bytes!("../../assets/character/body-athletic-man.png")),
+    ("strong-woman", include_bytes!("../../assets/character/body-strong-woman.png")),
+    ("strong-man", include_bytes!("../../assets/character/body-strong-man.png")),
+    ("curvy-woman", include_bytes!("../../assets/character/body-curvy-woman.png")),
+    ("curvy-man", include_bytes!("../../assets/character/body-curvy-man.png")),
+    ("broad-woman", include_bytes!("../../assets/character/body-broad-woman.png")),
+    ("broad-man", include_bytes!("../../assets/character/body-broad-man.png")),
+    ("full-woman", include_bytes!("../../assets/character/body-full-woman.png")),
+    ("full-man", include_bytes!("../../assets/character/body-full-man.png")),
+    ("heavy-woman", include_bytes!("../../assets/character/body-heavy-woman.png")),
+    ("heavy-man", include_bytes!("../../assets/character/body-heavy-man.png")),
     ("human", include_bytes!("../../assets/character/type-human.png")),
     ("elf", include_bytes!("../../assets/character/type-elf.png")),
     ("orc", include_bytes!("../../assets/character/type-orc.png")),
@@ -112,6 +158,25 @@ impl CharacterView {
         }
         self.request(cx);
         cx.notify();
+    }
+
+    /// Give them a ready-made body: a step to undo.
+    fn embody(&mut self, to: &bodies::Figure, window: &mut Window, cx: &mut Context<Self>) {
+        self.note = None;
+        self.change(CharacterDoc { settings: to.on(self.doc.settings), ..self.doc.clone() }, window, cx);
+    }
+
+    /// Put a ready-made person in the place of whoever is here: a step to undo.
+    fn become_one(&mut self, to: &people::Person, window: &mut Window, cx: &mut Context<Self>) {
+        self.change(to.instead_of(&self.doc), window, cx);
+        self.note = Some(format!("{}: {}. Everything about them can be changed; undo brings back who was here.", to.name, to.says));
+        cx.notify();
+    }
+
+    /// Cut their hair so, in the colour it is: a step to undo.
+    fn cut_hair(&mut self, to: &people::Haircut, window: &mut Window, cx: &mut Context<Self>) {
+        self.note = None;
+        self.change(to.on(&self.doc), window, cx);
     }
 
     pub(super) fn someone_else(&mut self, seed: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,6 +276,12 @@ impl CharacterView {
     pub(super) fn simple_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let muted = cx.theme().muted_foreground;
         let small = |text: String| div().flex_none().px(px(6.)).text_xs().text_color(muted).child(text).into_any_element();
+        if self.group(PEOPLE, people::PEOPLE.len(), &[], rows, cx) {
+            let tiles = people::PEOPLE.iter().map(|p| {
+                self.tile(format!("cv-person-{}", p.id), p.name, &format!("person-{}", p.id), p.is(&self.doc), 6.0, cx).tooltip(move |window, cx| Tooltip::new(p.says).build(window, cx)).on_click(cx.listener(move |v, _, window, cx| v.become_one(p, window, cx)))
+            });
+            rows.push(Self::grid().children(tiles).into_any_element());
+        }
         let of = self.doc.kind.as_ref().map(|k| k.name.clone());
         if self.group("Type", KINDS.len() + self.world.types.len(), &[], rows, cx) {
             let tiles = KINDS.iter().map(|k| {
@@ -234,6 +305,21 @@ impl CharacterView {
             }));
             let save = Button::new("cv-type-save").ghost().xsmall().label("Save as a type…").tooltip("Make a type of whoever this is, to start others from").on_click(cx.listener(|v, _, window, cx| v.pick_type_file(window, cx)));
             rows.push(div().flex_none().px(px(6.)).pt_1().flex().flex_wrap().gap_1().child(other).child(save).into_any_element());
+        }
+        if self.group(BODY, bodies::FIGURES.len(), &[], rows, cx) {
+            let sex = if self.doc.settings.of("masculine") >= 0.5 { "man" } else { "woman" };
+            let now = bodies::of(&self.doc.settings).map(|f| f.id);
+            let tiles = bodies::FIGURES.iter().map(|f| {
+                self.tile(format!("cv-body-{}", f.id), f.name, &format!("{}-{sex}", f.id), now == Some(f.id), 4.0, cx).tooltip(move |window, cx| Tooltip::new(f.says).build(window, cx)).on_click(cx.listener(move |v, _, window, cx| v.embody(f, window, cx)))
+            });
+            rows.push(Self::grid().children(tiles).into_any_element());
+        }
+        if self.group(HAIRCUT, people::HAIRCUTS.len(), &[], rows, cx) {
+            let now = people::cut_of(&self.doc).map(|c| c.id);
+            let tiles = people::HAIRCUTS.iter().map(|c| {
+                self.tile(format!("cv-cut-{}", c.id), c.name, &format!("cut-{}", c.id), now == Some(c.id), 5.0, cx).tooltip(move |window, cx| Tooltip::new(c.name).build(window, cx)).on_click(cx.listener(move |v, _, window, cx| v.cut_hair(c, window, cx)))
+            });
+            rows.push(Self::grid().children(tiles).into_any_element());
         }
         if self.group("Style", kinds::STYLES.len() + self.world.looks().len(), &[], rows, cx) {
             let tiles = kinds::STYLES.iter().map(|s| {
@@ -290,7 +376,8 @@ impl CharacterView {
         }
     }
 
-    /// `type <name>` (one of its own too), `type save <path>`, `much <0 to 1>`, `another <number>`,
+    /// `type <name>` (one of its own too), `type save <path>`, `body <name>`, `person <name>`,
+    /// `haircut <name>`, `much <0 to 1>`, `another <number>`,
     /// `draw <style>`, `simple on|off`.
     pub(super) fn simple_command(&mut self, cmd: &str, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         match cmd {
@@ -303,6 +390,18 @@ impl CharacterView {
                 let own = types(&self.dir()).into_iter().map(|t| t.1).find(|r| r.name.eq_ignore_ascii_case(arg));
                 let r = own.or_else(|| kinds::kind(arg).map(Recipe::of)).ok_or_else(|| format!("no type {arg}"))?;
                 self.make(&r, window, cx);
+            }
+            "body" => {
+                let f = bodies::figure(arg).ok_or_else(|| format!("no body {arg}"))?;
+                self.embody(f, window, cx);
+            }
+            "person" => {
+                let p = people::person(arg).ok_or_else(|| format!("no person {arg}"))?;
+                self.become_one(p, window, cx);
+            }
+            "haircut" => {
+                let c = people::haircut(arg).ok_or_else(|| format!("no haircut {arg}"))?;
+                self.cut_hair(c, window, cx);
             }
             "much" => {
                 let much: f32 = arg.parse().map_err(|_| format!("no number in {arg}"))?;
@@ -317,5 +416,19 @@ impl CharacterView {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PICTURES, bodies, kinds, people, picture, KINDS};
+
+    #[test]
+    fn every_tile_has_its_picture() {
+        let bodies = bodies::FIGURES.iter().flat_map(|f| ["woman", "man"].map(|s| format!("{}-{s}", f.id)));
+        let ids = bodies.chain(people::PEOPLE.iter().map(|p| format!("person-{}", p.id))).chain(people::HAIRCUTS.iter().map(|c| format!("cut-{}", c.id))).chain(KINDS.iter().map(|k| k.id.to_string())).chain(kinds::STYLES.iter().map(|s| s.id.to_string()));
+        let ids: Vec<String> = ids.collect();
+        ids.iter().for_each(|id| assert!(picture(id).is_some(), "{id}"));
+        assert_eq!(ids.len(), PICTURES.len());
     }
 }

@@ -114,6 +114,9 @@ pub enum Lit {
     Plain,
     /// It goes in and comes out again close by, redder.
     Skin,
+    /// As [`Lit::Skin`], but it is worked out for every place how much light comes out of it that
+    /// went in round it. How much of that there is, to 255.
+    Deep(u8),
     /// It shines across the strands, which run down the picture.
     Hair,
     /// Shadows fall on it softly, and nothing glints: what lies over it does.

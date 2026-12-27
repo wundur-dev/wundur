@@ -244,7 +244,7 @@ impl Clips {
         along.sort_by(f32::total_cmp);
         let slid = along.get(along.len() * 7 / 10).copied().unwrap_or(0.0);
         // Shuffling about goes both ways.
-        let slid = if slides.iter().sum::<Vec3>().length() < 0.5 * slides.iter().map(|v| v.length()).sum::<f32>() { 0.0 } else { slid };
+        let slid = if slides.iter().sum::<Vec3>().length() < 0.45 * slides.iter().map(|v| v.length()).sum::<f32>() { 0.0 } else { slid };
         let carried = (at[at.len() - 1].1 - at[0].1).with_y(0.0).length() / long;
         Some(slid + carried).filter(|s| *s > 0.25)
     }
@@ -516,7 +516,7 @@ mod tests {
         let of = |n: &str| clips.list().iter().position(|c| c.0 == n).unwrap_or_else(|| panic!("{n}"));
         assert!(MOVES.iter().all(|m| clips.speed(&h, of(m.0)).is_some()));
         for n in ["Walk", "Walk, formal", "Jog", "Sprint", "Crouch walk", "Walk, carrying", "Zombie walk"] {
-            let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap());
+            let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap_or_else(|| panic!("{n}: its feet stay nowhere")));
             assert!((seen / said - 1.0).abs() < 0.2, "{n}: {said} {seen}");
         }
         for n in ["Idle", "Idle, relaxed", "Sitting", "Sitting, upright", "Talking", "Dance"] {

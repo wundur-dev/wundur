@@ -22,6 +22,8 @@ use crate::view::{CpuRenderer, FrameRenderer, FrameSpec};
 const SAMPLES: u32 = 4;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// The light on skin, and how far away it is.
+const GLOW: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Draws on the GPU when there is one, else on the CPU.
 pub struct GpuRenderer {
@@ -124,6 +126,9 @@ struct MatU {
     slots: [SlotU; 5],
 }
 
+/// How a picture is sampled: wrapped across and down, nearest, with mipmaps, along what is seen aslant.
+type Sampled = (u32, u32, bool, bool, bool);
+
 /// The device and what every renderer shares: started once, for the whole app.
 struct Shared {
     device: wgpu::Device,
@@ -134,9 +139,11 @@ struct Shared {
     frame_layout: wgpu::BindGroupLayout,
     mat_layout: wgpu::BindGroupLayout,
     /// By (double sided, flat, the soft part of [`Alpha::Soft`]).
-    pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
+    pipelines: HashMap<(bool, bool, For), wgpu::RenderPipeline>,
+    /// By (double sided, flat): only the light on it is drawn.
+    glowing: HashMap<(bool, bool), wgpu::RenderPipeline>,
     backdrop: wgpu::RenderPipeline,
-    samplers: Mutex<HashMap<(u32, u32, bool, bool), wgpu::Sampler>>,
+    samplers: Mutex<HashMap<Sampled, wgpu::Sampler>>,
     white: wgpu::TextureView,
     magenta: wgpu::TextureView,
 }
@@ -168,6 +175,18 @@ struct Target {
     depth: wgpu::TextureView,
     readback: wgpu::Buffer,
     row: u32,
+    /// The light on what light goes into, and how far away it is; made once there is any.
+    glow: Option<[wgpu::TextureView; 2]>,
+}
+
+/// What a model is drawn for: to be seen, to be blended over that, for the light on its skin, or to be
+/// seen as strands, whose edges cover part of a pixel.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum For {
+    Seen,
+    Soft,
+    Glow,
+    Strands,
 }
 
 impl Shared {
@@ -198,6 +217,12 @@ impl Shared {
                     binding: 2,
                     visibility: frag,
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
             ],
@@ -257,22 +282,25 @@ impl Shared {
         };
         let white = tex1([255; 4]);
         let magenta = tex1([255, 0, 255, 255]);
-        let mut pipelines = HashMap::new();
+        let (mut pipelines, mut glowing) = (HashMap::new(), HashMap::new());
         for double_sided in [false, true] {
             for flat in [false, true] {
-                for soft in [false, true] {
-                    pipelines.insert((double_sided, flat, soft), Self::pipeline(&device, &module, &pipeline_layout, double_sided, flat, soft));
+                for what in [For::Seen, For::Soft, For::Strands] {
+                    pipelines.insert((double_sided, flat, what), Self::pipeline(&device, &module, &pipeline_layout, double_sided, flat, what));
                 }
+                glowing.insert((double_sided, flat), Self::pipeline(&device, &module, &pipeline_layout, double_sided, flat, For::Glow));
             }
         }
-        Some(Shared { device, queue, seen, seen_layout, frame_layout, mat_layout, pipelines, backdrop, samplers: Mutex::new(HashMap::new()), white, magenta })
+        Some(Shared { device, queue, seen, seen_layout, frame_layout, mat_layout, pipelines, glowing, backdrop, samplers: Mutex::new(HashMap::new()), white, magenta })
     }
 
-    fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, double_sided: bool, flat: bool, soft: bool) -> wgpu::RenderPipeline {
+    fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, double_sided: bool, flat: bool, what: For) -> wgpu::RenderPipeline {
         {
             let attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4];
-            let constants = [("FLAT", if flat { 1.0 } else { 0.0 }), ("SOFT", if soft { 1.0 } else { 0.0 })];
-            let target = wgpu::ColorTargetState { blend: soft.then_some(wgpu::BlendState::ALPHA_BLENDING), ..COLOR.into() };
+            let (soft, glow, strands) = (what == For::Soft, what == For::Glow, what == For::Strands);
+            let constants = [("FLAT", if flat { 1.0 } else { 0.0 }), ("SOFT", if soft { 1.0 } else { 0.0 }), ("GLOW", if glow { 1.0 } else { 0.0 }), ("STRANDS", if strands { 1.0 } else { 0.0 })];
+            // How much of a pixel a strand covers is not how solid the picture is there.
+            let target = wgpu::ColorTargetState { write_mask: if strands { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL }, blend: soft.then_some(wgpu::BlendState::ALPHA_BLENDING), ..if glow { GLOW } else { COLOR }.into() };
             let opts = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("model"),
@@ -285,7 +313,7 @@ impl Shared {
                 },
                 primitive: wgpu::PrimitiveState { cull_mode: if double_sided { None } else { Some(wgpu::Face::Back) }, front_face: wgpu::FrontFace::Ccw, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!soft), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
-                multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+                multisample: wgpu::MultisampleState { count: if glow { 1 } else { SAMPLES }, alpha_to_coverage_enabled: strands, ..Default::default() },
                 fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs_model"), compilation_options: opts, targets: &[Some(target)] }),
                 multiview_mask: None,
                 cache: None,
@@ -293,8 +321,10 @@ impl Shared {
         }
     }
 
-    fn sampler(&self, r: &TexRef) -> wgpu::Sampler {
-        let key = (r.wrap[0], r.wrap[1], r.nearest, r.mipmaps);
+    /// (`long`: for what is much finer across than along, as strands are.)
+    fn sampler(&self, r: &TexRef, long: bool) -> wgpu::Sampler {
+        let long = long && r.mipmaps && !r.nearest;
+        let key = (r.wrap[0], r.wrap[1], r.nearest, r.mipmaps, long);
         self.samplers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -313,6 +343,7 @@ impl Shared {
                     min_filter: f,
                     mipmap_filter: if r.mipmaps { wgpu::MipmapFilterMode::Linear } else { wgpu::MipmapFilterMode::Nearest },
                     lod_max_clamp: if r.mipmaps { 32.0 } else { 0.0 },
+                    anisotropy_clamp: if long { 8 } else { 1 },
                     ..Default::default()
                 })
             })
@@ -379,7 +410,16 @@ impl Gpu {
                         Alpha::Soft(c) => c,
                         Alpha::Opaque => 0.0,
                     },
-                    match m.lit { Lit::Strands => 2.25, Lit::Toned => 2.4, Lit::Line => 0.0, _ => m.lit as u8 as f32 },
+                    match m.lit {
+                        Lit::Plain | Lit::Line => 0.0,
+                        Lit::Skin => 1.0,
+                        Lit::Deep(k) => 1.0 + 0.25 * k as f32 / 255.0,
+                        Lit::Hair => 2.0,
+                        Lit::Strands => 2.25,
+                        Lit::Toned => 2.4,
+                        Lit::Eye => 3.0,
+                        Lit::Clear => 4.0,
+                    },
                 ],
                 slots: [SlotU::default(); 5],
             };
@@ -396,9 +436,9 @@ impl Gpu {
                             None => ([0.0, 0.0, 1.0, 1.0], 0.0, 0.0),
                         };
                         u.slots[i] = SlotU { info: [if skip { 0.0 } else { 1.0 }, r.tex_coord as f32, r.amount, y], xform: x, rot: [rot, 0.0, 0.0, 0.0] };
-                        bound.push((view.unwrap_or_else(|| self.s.magenta.clone()), self.s.sampler(r)));
+                        bound.push((view.unwrap_or_else(|| self.s.magenta.clone()), self.s.sampler(r, m.lit == Lit::Strands)));
                     }
-                    None => bound.push((self.s.white.clone(), self.s.sampler(&PLAIN))),
+                    None => bound.push((self.s.white.clone(), self.s.sampler(&PLAIN, false))),
                 }
             }
             let buf = self.s.buffer(bytemuck::bytes_of(&u), wgpu::BufferUsages::UNIFORM);
@@ -423,7 +463,7 @@ impl Gpu {
             let depth = make(DEPTH, SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
             let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
             let readback = self.s.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-            self.target = Some(Target { size: (w, h), msaa, resolve, depth, readback, row });
+            self.target = Some(Target { size: (w, h), msaa, resolve, depth, readback, row, glow: None });
         }
         self.target.as_ref().unwrap()
     }
@@ -528,14 +568,30 @@ impl Gpu {
             view_formats: &[],
         }).create_view(&Default::default());
         let seen_group = self.s.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.s.seen_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }] });
-        let frame_group = self.s.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        // What light goes into: first how much of it there is, then how much comes out where.
+        let glows = key_col[3] == 0.0 && model.materials.iter().any(|m| matches!(m.lit, Lit::Deep(_)));
+        self.target(w, h);
+        if glows && self.target.as_ref().is_some_and(|t| t.glow.is_none()) {
+            let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+            let make = |format| self.s.device.create_texture(&wgpu::TextureDescriptor { label: Some("glow"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
+            let made = [make(GLOW), make(DEPTH)];
+            self.target.iter_mut().for_each(|t| t.glow = Some(made.clone()));
+        }
+        let glow = self.target.as_ref().and_then(|t| t.glow.clone()).filter(|_| glows);
+        let group = |glow: &wgpu::TextureView| self.s.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.s.frame_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&cast_view) }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&cast_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(glow) },
+            ],
         });
+        // It isn't there to be read while it is drawn.
+        let (glow_group, frame_group) = (group(&self.s.white), group(glow.as_ref().map_or(&self.s.white, |g| &g[0])));
         let vbuf = self.s.buffer(bytemuck::cast_slice(&verts), wgpu::BufferUsages::VERTEX);
         let ibuf = self.s.buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
-        self.target(w, h);
         let t = self.target.as_ref().unwrap();
         let loaded = self.loaded.as_ref().unwrap();
         let mut enc = self.s.device.create_command_encoder(&Default::default());
@@ -561,6 +617,26 @@ impl Gpu {
                     pass.set_bind_group(1, &loaded.mats[*m], &[]);
                     pass.draw_indexed(range.clone(), 0, 0..1);
                 }
+            }
+        }
+        if let Some([glow, depth]) = &glow {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glow"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: glow, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &glow_group, &[]);
+            pass.set_vertex_buffer(0, vbuf.slice(..));
+            pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            // Only skin gives any to skin, and what is in front of it is told by how far away it is.
+            for ((m, flat), range) in &draws {
+                let Some(mat) = model.materials.get(*m).filter(|m| matches!(m.lit, Lit::Deep(_))) else { continue };
+                pass.set_pipeline(&self.s.glowing[&(mat.double_sided, *flat)]);
+                pass.set_bind_group(1, &loaded.mats[*m], &[]);
+                pass.draw_indexed(range.clone(), 0, 0..1);
             }
         }
         {
@@ -593,7 +669,8 @@ impl Gpu {
                     if soft && mat.is_none_or(|mm| !matches!(mm.alpha, Alpha::Soft(_))) {
                         continue;
                     }
-                    pass.set_pipeline(&self.s.pipelines[&(mat.is_some_and(|mm| mm.double_sided), *flat, soft)]);
+                    let what = if soft { For::Soft } else if mat.is_some_and(|mm| mm.lit == Lit::Strands && matches!(mm.alpha, Alpha::Mask(_))) { For::Strands } else { For::Seen };
+                    pass.set_pipeline(&self.s.pipelines[&(mat.is_some_and(|mm| mm.double_sided), *flat, what)]);
                     pass.set_bind_group(1, &loaded.mats[*m], &[]);
                     // A line, to so many sides.
                     pass.draw_indexed(range.clone(), 0, 0..if is_line(*m) { 12 } else { 1 });
@@ -684,5 +761,39 @@ mod tests {
             }
             assert!(far < 150 * 100 / 20, "{look:?}: {far} pixels differ much");
         }
+    }
+
+    /// Light that goes into skin comes out again round there, red further off than blue; and what
+    /// isn't skin is drawn as it was, before and after.
+    #[test]
+    fn light_goes_into_skin_red_the_furthest() {
+        let dir = std::env::temp_dir().join(format!("wundur-gpu-skin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cube.glb");
+        std::fs::write(&path, crate::test_cube([0.6, 0.6, 0.6], None)).unwrap();
+        let mut model = crate::gltf::load(&path).unwrap();
+        // As small as a fingertip: light goes a few millimetres.
+        for n in &mut model.nodes {
+            n.scale *= 0.012;
+            n.translation *= 0.012;
+        }
+        let scene = crate::pose::pose(&model, None);
+        let orbit = crate::view::Orbit::fit(&scene, 35.0, 20.0, 1.0);
+        let mut g = GpuRenderer::default();
+        if !g.start() {
+            eprintln!("no GPU here: skipped");
+            return;
+        }
+        let spec = FrameSpec { width: 200, height: 200, look: crate::Look::default(), best: false };
+        let mut draw = |lit| {
+            model.materials.iter_mut().for_each(|m| m.lit = lit);
+            g.render(&model, &scene, &orbit.camera(), &spec)
+        };
+        let plain = draw(Lit::Plain);
+        let (on, into) = (draw(Lit::Skin), draw(Lit::Deep(255)));
+        assert!(draw(Lit::Plain) == plain);
+        // Where it is brighter now than with light that stays where it falls.
+        let more = [0, 1, 2].map(|c| on.pixels().zip(into.pixels()).filter(|(a, b)| b[c] as i32 - a[c] as i32 > 4).count());
+        assert!(more[0] > 100 && more[0] > more[2] * 5 / 4, "{more:?}");
     }
 }

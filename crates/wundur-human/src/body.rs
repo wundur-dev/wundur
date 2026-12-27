@@ -34,6 +34,8 @@ pub struct Macro {
     pub masculine: f32,
     /// Shares of African, Asian and Caucasian.
     pub heritage: [f32; 3],
+    /// 0 muscle and weight as MakeHuman has them, 1 as [`natural`].
+    pub natural: f32,
 }
 
 /// MakeHuman's age scale for `years` (10 and up).
@@ -51,6 +53,34 @@ fn steps(v: f32, names: [&'static str; 3], from: f32) -> [(&'static str, f32); 2
         let u = ((v - 0.5) / 0.5).clamp(0.0, 1.0);
         [(names[1], 1.0 - u), (names[2], u)]
     }
+}
+
+const MUSCLES: [&str; 3] = ["minmuscle", "averagemuscle", "maxmuscle"];
+const WEIGHTS: [&str; 3] = ["minweight", "averageweight", "maxweight"];
+
+/// How much of each of MakeHuman's whole-body shapes, by muscle and then weight, somebody of so
+/// much muscle and weight has. Its own scales do little but where two of them meet: all of the
+/// weight on an average body is 5 litres and all of the muscle makes it smaller, where little
+/// muscle with much weight is 40 to 50 litres, and much of both a body builder. So what a slider
+/// goes to is made of those that have the shape: weight mostly fat with some muscle under it,
+/// muscle a body builder's with little fat.
+fn natural(muscle: f32, weight: f32, sex: &str) -> [[f32; 3]; 3] {
+    let man = sex == "male";
+    // At each of the nine places: how much of (muscle, weight).
+    type Parts = &'static [(usize, usize, f32)];
+    let places: [[Parts; 3]; 3] = [
+        [&[(0, 0, 0.9)], &[(0, 1, 0.6), (0, 0, 0.15)], if man { &[(0, 2, 0.95)] } else { &[(0, 2, 1.0)] }],
+        [&[(1, 0, 0.75), (0, 0, 0.15)], &[], if man { &[(0, 2, 0.65), (2, 2, 0.35)] } else { &[(0, 2, 0.85), (2, 2, 0.3)] }],
+        [&[(2, 0, 0.6), (2, 2, 0.25)], if man { &[(2, 2, 0.6), (2, 1, 0.3)] } else { &[(2, 2, 0.45), (2, 1, 0.45)] }, if man { &[(2, 2, 1.0), (0, 2, 0.4)] } else { &[(2, 2, 1.0), (0, 2, 0.45)] }],
+    ];
+    let mut out = [[0.0; 3]; 3];
+    let near = |v: f32| if v < 0.5 { [(0, 1.0 - v * 2.0), (1, v * 2.0)] } else { [(1, 2.0 - v * 2.0), (2, v * 2.0 - 1.0)] };
+    for (m, a) in near(muscle) {
+        for (w, b) in near(weight) {
+            places[m][w].iter().for_each(|(i, j, k)| out[*i][*j] += a * b * k);
+        }
+    }
+    out
 }
 
 /// The whole-body targets for `m`, each with its strength.
@@ -71,10 +101,15 @@ pub fn macro_targets(m: &Macro) -> Vec<(String, f32)> {
             for (race, r) in ["african", "asian", "caucasian"].iter().zip(m.heritage) {
                 out.push((format!("{race}-{sex}-{age}"), a * r));
             }
-            for (muscle, mu) in steps(m.muscle, ["minmuscle", "averagemuscle", "maxmuscle"], 0.0) {
-                for (weight, w) in steps(m.weight, ["minweight", "averageweight", "maxweight"], 0.0) {
+            if m.natural > 0.0 {
+                for (muscle, row) in MUSCLES.iter().zip(natural(m.muscle, m.weight, sex)) {
+                    out.extend(WEIGHTS.iter().zip(row).map(|(weight, k)| (format!("universal-{sex}-{age}-{muscle}-{weight}"), a * k * m.natural)));
+                }
+            }
+            for (muscle, mu) in steps(m.muscle, MUSCLES, 0.0) {
+                for (weight, w) in steps(m.weight, WEIGHTS, 0.0) {
                     let (build, k) = (format!("{sex}-{age}-{muscle}-{weight}"), a * mu * w);
-                    out.push((format!("universal-{build}"), k));
+                    out.push((format!("universal-{build}"), k * (1.0 - m.natural)));
                     // The middle of these scales is the body as it is: no target.
                     out.extend(heights.iter().chain(&proportions).filter(|x| !x.0.is_empty()).map(|(n, x)| (format!("{build}-{n}"), k * x)));
                     for (cup, c) in cups {
@@ -162,6 +197,7 @@ pub fn asked(s: &Settings) -> Vec<(String, f32)> {
         firmness: s.of("firmness"),
         masculine: s.of("masculine"),
         heritage: s.heritage(),
+        natural: s.of("natural_build"),
     });
     let likeness = s.of("toon_likeness");
     for sl in &SLIDERS {
@@ -228,6 +264,8 @@ pub fn blend(body: &Body, targets: &[(String, f32)]) -> Vec<Vec3> {
 const CHEST: f32 = 7.0;
 const NECK: f32 = 18.0;
 const SHOULDERS: f32 = 8.0;
+/// How far the collar bones go down, or up, with all of `shoulder_slope` (degrees).
+const SLOPE: f32 = 14.0;
 
 /// Hold the body as the posture sliders say, the face level throughout. The spine bends as one
 /// curve, from the small of the back to the skull, and the shoulders ride on it. It is the rest
@@ -292,7 +330,10 @@ pub(crate) fn stand(body: &Body, s: &Settings, pos: &mut [Vec3]) {
     }
     const COLLAR: f32 = 2.6;
     let roll = (SHOULDERS + shoulders * 15.0).to_radians();
-    let shoulder = |i: usize, p: Vec3| carry(COLLAR, at[i]) + leans(COLLAR) * Quat::from_rotation_y(roll * at[i].x.signum()) * (p - at[i]);
+    // The collar bones as steep as they are; at none of it nothing is turned.
+    let slope = (s.of("shoulder_slope") * SLOPE).to_radians();
+    let collar = |side: f32| if slope == 0.0 { Quat::from_rotation_y(roll * side) } else { Quat::from_rotation_z(-slope * side) * Quat::from_rotation_y(roll * side) };
+    let shoulder = |i: usize, p: Vec3| carry(COLLAR, at[i]) + leans(COLLAR) * collar(at[i].x.signum()) * (p - at[i]);
     for (i, p) in pos.iter_mut().enumerate() {
         let weights = || (0..4).map(|k| (body.bones[i][k] as usize, body.weights[i][k])).filter(|x| x.1 > 0.0);
         // How far up the spine it is: between its bones' parts of it, so it changes evenly.
@@ -640,7 +681,7 @@ impl Human {
         let out = self.ways_out();
         for (p, g) in self.worn.iter().filter_map(|p| Some((p, p.sewn.as_ref()?))) {
             let gaps = p.gaps();
-            g.covers(&self.bare, &out).into_iter().filter(|v| !gaps.at(self.bare[*v])).for_each(|v| self.hidden[v] = true);
+            g.covers(&self.bare, &out, self.settings.of("natural_joints") > 0.0).into_iter().filter(|v| !gaps.at(self.bare[*v])).for_each(|v| self.hidden[v] = true);
         }
         if let Some((rim, deep)) = &self.waist {
             // Between a shirt and a waistband as close as the skin there is no room for that.
@@ -688,11 +729,11 @@ impl Human {
             if !bottom && !shoulders {
                 continue;
             }
-            let into = if bottom { 0.01 } else { 0.025 };
+            let into = if bottom { 0.01 } else { 0.06 };
             let gaps = p.gaps();
             let on = |v: usize| bottom || self.bare[v].y > chest && crate::tailor::on_arm(v) < 0.7;
-            for s in g.sinks(&self.bare, &self.drawn_skin()) {
-                if s.edge > into && s.far < CLOSE && on(s.v) && g.ends_skin(self.bare[s.v]) && !gaps.at(self.bare[s.v]) {
+            for s in g.sinks(&self.bare, &self.drawn_skin(), shoulders) {
+                if s.edge > into + if bottom { 0.0 } else { 3.0 * s.far } && s.far < CLOSE && on(s.v) && g.ends_skin(self.bare[s.v]) && !gaps.at(self.bare[s.v]) {
                     deep.insert(s.v, (into, s.edge));
                 }
             }
@@ -729,8 +770,9 @@ impl Human {
         let mut at = self.bare.clone();
         up.iter().for_each(|(v, (n, k))| at[*v] = self.bare[*v].lerp(self.bare[*n], *k));
         let of = self.drawn_skin();
+        let soon = self.settings.of("natural_joints") > 0.0;
         let all: Vec<_> = std::thread::scope(|s| {
-            let parts: Vec<_> = self.worn.iter().filter_map(|p| p.sewn.as_ref()).map(|g| s.spawn(|| g.sinks(&at, &of))).collect();
+            let parts: Vec<_> = self.worn.iter().filter_map(|p| p.sewn.as_ref()).map(|g| s.spawn(|| g.sinks(&at, &of, soon))).collect();
             parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
         let out = self.ways_out();
@@ -754,7 +796,9 @@ impl Human {
 
     /// Painted things show less of their weave.
     fn soften(&mut self) {
-        self.model.materials[0].lit = if self.settings.of("skin_natural") * (1.0 - self.settings.of("toon_flat")) * (1.0 - self.settings.of("painted")) > 0.0 { wundur_render::gltf::Lit::Skin } else { Default::default() };
+        let real = (1.0 - self.settings.of("toon_flat")) * (1.0 - self.settings.of("painted"));
+        let deep = (self.settings.of("skin_deep") * real * 255.0).round() as u8;
+        self.model.materials[0].lit = if deep > 0 { wundur_render::gltf::Lit::Deep(deep) } else if self.settings.of("skin_natural") * real > 0.0 { wundur_render::gltf::Lit::Skin } else { Default::default() };
         // Then shadows fall on the eyes too, and the layer over them has all that glints.
         let wet = crate::wet::much(&self.settings);
         self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() == "eyes").for_each(|(m, _)| m.lit = if wet > 0.0 { wundur_render::gltf::Lit::Eye } else { Default::default() });
@@ -2411,7 +2455,10 @@ mod tests {
         for n in 0..200 {
             let t = targets(&mixed(n));
             let sum = |p: &str| t.iter().filter(|x| x.0.starts_with(p)).map(|x| x.1).sum::<f32>();
-            assert!((sum("universal") - 1.0).abs() < 4e-3);
+            // With a natural build it is more where there is more of somebody.
+            assert!(sum("universal") < 1.5 && t.iter().all(|x| x.1.is_finite()));
+            let plain = targets(&mixed(n).with("natural_build", 0.0));
+            assert!((plain.iter().filter(|x| x.0.starts_with("universal")).map(|x| x.1).sum::<f32>() - 1.0).abs() < 4e-3);
             assert!((["african", "asian", "caucasian"].map(sum).iter().sum::<f32>() - 1.0).abs() < 4e-3);
             assert!(t.iter().all(|x| body.targets.contains_key(&x.0)), "{t:?}");
         }
@@ -2572,6 +2619,12 @@ mod tests {
                     assert!(at == sl.usual || look(on.with(sl.id, at)) != look(on), "{} at {at}", sl.id);
                     continue;
                 }
+                if sl.id == "skin_deep" {
+                    // How light goes into it, not what is painted on it.
+                    let lit = |s: Settings| { let mut h = Human::new(s); h.paint(); h.model.materials[0].lit };
+                    assert!(at == sl.usual || lit(s) != lit(d), "{} at {at}", sl.id);
+                    continue;
+                }
                 if matches!(sl.group, "Skin details" | "Skin colour") {
                     // At an age, with freckles and of some colour, for those that are about them.
                     let on = d.with("age", 60.0).with("freckles", 0.5).with("skin_color", if sl.id == "skin_color" { 0.0 } else { 0.5 });
@@ -2613,9 +2666,12 @@ mod tests {
                     continue;
                 }
                 let far = Human::new(s).pose(None).pos.iter().zip(&usual).map(|(a, b)| (*a - *b).length()).fold(0.0, f32::max);
+                // A natural build is another only away from the middle of muscle and weight.
+                let s = if sl.id == "natural_build" { s.with("weight", 0.9) } else { s };
+                let far = if sl.id == "natural_build" { Human::new(s).pose(None).pos.iter().zip(&Human::new(d.with("weight", 0.9)).pose(None).pos).map(|(a, b)| a.distance(*b)).fold(0.002 * (at == 0.0) as u8 as f32, f32::max) } else { far };
                 // Abs are in the skin's relief, not its shape, and soft light only in which way it
                 // faces; a neckline's shape is there under a top.
-                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "soft_face" | "neckline_shape" | "neckline_height"), "{} at {at} moves {far}", sl.id);
+                assert!(far > 0.001 || matches!(sl.id, "tone" | "skin_warmth" | "abs" | "definition" | "skin_even" | "soft_face" | "neckline_shape" | "neckline_height"), "{} at {at} moves {far}", sl.id);
             }
         }
     }

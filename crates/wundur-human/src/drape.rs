@@ -277,6 +277,18 @@ impl Fine {
         sides
     }
 
+    /// Put it back where it was before it fell, by `back` (0 to 1 for each place): a cloth that
+    /// rests on somebody's chest and waistband sags in every hollow, and creases straight across,
+    /// in the same places on everybody. Then raise each place by `add` (metres).
+    pub(crate) fn press(&mut self, start: &[Vec3], back: &[f32], add: &[f32]) {
+        self.at.iter_mut().zip(start).zip(back).for_each(|((p, q), k)| *p = p.lerp(*q, *k));
+        let out = self.normals();
+        self.at.iter_mut().zip(&out).zip(add).for_each(|((p, n), k)| *p += n * k);
+        self.out = self.normals();
+        let sides: Vec<Edge> = self.small().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).map(|[a, b]| Edge { a, b, long: 0.0 }).collect();
+        self.deepen(&sides);
+    }
+
     /// How high each place is.
     fn deepen(&mut self, sides: &[Edge]) {
         // Deep in it is where what is round it is higher.

@@ -26,13 +26,14 @@ struct Slot {
 struct Mat {
   base: vec4<f32>,
   emissive: vec4<f32>, // w: unlit
-  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff, lit as: 0 plain, 1 skin, 2 hair, 3 an eye, 4 clear
+  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff, lit as: 0 plain, 1 skin (to 1.25: so much light goes into it), 2 hair, 3 an eye, 4 clear
   slots: array<Slot, 5>,
 };
 
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var shadow_tex: texture_2d<f32>;
 @group(0) @binding(2) var cast_t: texture_depth_2d;
+@group(0) @binding(3) var glow_t: texture_2d<f32>; // the light on skin, w how far away
 
 @group(1) @binding(0) var<uniform> M: Mat;
 @group(1) @binding(1) var base_t: texture_2d<f32>;
@@ -249,9 +250,72 @@ fn lobe(ndh: f32, ndl: f32, ndv: f32, rough: f32) -> f32 {
   return d * (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k)) / (4.0 * ndl * ndv + 1e-4);
 }
 
+// How far light goes in skin before it comes out again, in the world's lengths (metres): red
+// through blood and fat, green and blue hardly under the surface.
+const DEEP: vec3<f32> = vec3<f32>(0.0026, 0.0009, 0.0005);
+const TAKES: i32 = 36;
+
+// The light that gets on skin, before its colour: what `scattered` spreads. Sharp as the surface
+// is; it is spreading that makes it soft.
+fn onto_skin(n: vec3<f32>, flat: vec3<f32>, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, flat, spin_at(at), 0.0025, 0.006);
+  var c = vec3<f32>(0.0);
+  for (var i = 0; i < 3; i = i + 1) {
+    let ld = F.light[i].xyz;
+    // A lamp is as wide as a face: it isn't gone all at once.
+    let nl = clamp((dot(n, ld) + 0.06) / 1.06, 0.0, 1.0);
+    var lit = vec3<f32>(nl);
+    if (i == 0) {
+      lit = lit * got.x;
+      // Through what is thin: ears, the wings of the nose, fingers.
+      let back = clamp(0.35 - dot(flat, ld), 0.0, 1.0);
+      lit = lit + back * exp(-got.z * vec3<f32>(170.0, 620.0, 900.0)) * vec3<f32>(0.5, 0.2, 0.12);
+    }
+    c = c + lit * F.light_col[i].rgb * 0.9;
+  }
+  // Light in a fold has been through the skin round it, again and again: it is red.
+  return c + around(normalize(mix(n, flat, 0.4))) * F.sky.w * pow(vec3<f32>(ao), vec3<f32>(0.7, 1.1, 1.2));
+}
+
+// What comes out of skin at a place: what went in round it, by how far that is. Burley's
+// normalized diffusion: at `r` a share of (exp(-r/d) + exp(-r/3d)) / (8 pi d r), taken at
+// places strewn as red's is, so that the few that are taken count alike.
+fn scattered(own: vec3<f32>, at: vec4<f32>, away: f32) -> vec3<f32> {
+  let size = vec2<f32>(textureDimensions(glow_t));
+  let lens = length(vec3<f32>(F.view_proj[0].y, F.view_proj[1].y, F.view_proj[2].y));
+  let texels = 0.5 * F.floor.w * lens / away;
+  // From so far off that it is all within one of them, there is nothing to spread.
+  if (DEEP.r * 5.0 * texels < 0.6 || size.x < 2.0) {
+    return own;
+  }
+  let turn = spin_at(at);
+  var sum = vec3<f32>(0.0);
+  var all = vec3<f32>(0.0);
+  for (var i = 0; i < TAKES; i = i + 1) {
+    let u = 1.0 - (f32(i) + 0.5) / f32(TAKES);
+    let g = pow(1.0 + 4.0 * u * (2.0 * u + sqrt(1.0 + 4.0 * u * u)), 1.0 / 3.0);
+    let r = 3.0 * DEEP.r * log((1.0 + 1.0 / g + g) / (4.0 * u));
+    let a = f32(i) * 2.399963 + turn;
+    let to = vec2<i32>(floor(at.xy + vec2<f32>(cos(a), sin(a)) * r * texels));
+    var got = textureLoad(glow_t, clamp(to, vec2<i32>(0), vec2<i32>(size) - 1), 0);
+    // As far as it is through space: from the nose to the cheek behind it is too far.
+    let off = got.w - away;
+    let far = select(10.0, sqrt(r * r + off * off), got.w > 0.0);
+    let strewn = (exp(-r / DEEP.r) + exp(-r / (3.0 * DEEP.r))) / DEEP.r;
+    let k = (exp(-far / DEEP) + exp(-far / (3.0 * DEEP))) / DEEP / max(strewn, 1e-6);
+    sum = sum + got.rgb * k;
+    all = all + k;
+  }
+  // Where little was found it is as it is.
+  let few = 0.02 * f32(TAKES);
+  return (sum + own * few) / (all + few);
+}
+
 // Skin: `n` as its picture has it, `flat` as its shape is. Red goes furthest in, so it goes on
 // round the edge of a shadow, and hardly sees what is small.
 fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  // How much of the light is worked out by where it goes.
+  let through = clamp((M.pbr.w - 1.0) * 4.0, 0.0, 1.0);
   let got = reached(p, flat, spin_at(at), 0.0035, 0.012);
   let far = vec3<f32>(0.16, 0.09, 0.06);
   let ndv = max(dot(n, v), 1e-3);
@@ -271,7 +335,7 @@ fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f
       lit = lit + back * exp(-got.z * vec3<f32>(170.0, 620.0, 900.0)) * vec3<f32>(0.45, 0.2, 0.13);
     }
     let ndl = dot(n, ld);
-    c = c + albedo * lit * li * 0.82;
+    c = c + albedo * lit * li * 0.82 * (1.0 - through);
     if (ndl > 0.0) {
       let hv = normalize(ld + v);
       let ndh = max(dot(n, hv), 0.0);
@@ -284,7 +348,11 @@ fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f
   // What is in a fold has light that went through the skin round it: red.
   let deep = pow(vec3<f32>(ao), vec3<f32>(0.85, 1.05, 1.1));
   let fr = 0.028 + (max(1.0 - rough, 0.028) - 0.028) * pow(1.0 - ndv, 5.0);
-  c = c + albedo * around(normalize(mix(n, flat, 0.5))) * F.sky.w * deep;
+  c = c + albedo * around(normalize(mix(n, flat, 0.5))) * F.sky.w * deep * (1.0 - through);
+  if (through > 0.0) {
+    let away = (F.view_proj * vec4<f32>(p, 1.0)).w;
+    c = c + albedo * scattered(onto_skin(n, flat, ao, at, p), at, away) * through;
+  }
   return c + fr * env(reflect(-v, n), rough) * ao * 0.8;
 }
 
@@ -500,15 +568,24 @@ fn toon(albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, ndv: f32, rough: f32, met
 
 // Drawing only what the solid pass left out, to be blended over it.
 override SOFT: f32 = 0.0;
+// Only the light that gets on skin, and how far away it is.
+override GLOW: f32 = 0.0;
+override STRANDS: f32 = 0.0;
+
+// How much of a pixel a strand covers, by how solid its picture is there and how fast that changes.
+fn covers(a: f32, by: f32) -> f32 {
+  return clamp((a - M.pbr.z) / max(by, 0.3) + 0.5, 0.0, 1.0);
+}
 
 @fragment
 fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
+  let by = fwidth(a);
   let c = shade(in, front);
-  if (M.pbr.w > 3.5 && SOFT > 0.5) {
+  if (M.pbr.w > 3.5 && SOFT > 0.5 || GLOW > 0.5) {
     return c;
   }
-  return vec4<f32>(c.rgb, select(1.0, a, SOFT > 0.5));
+  return vec4<f32>(c.rgb, select(select(1.0, a, SOFT > 0.5), covers(a, by), STRANDS > 0.5));
 }
 
 fn shade(in: VOut, front: bool) -> vec4<f32> {
@@ -530,11 +607,16 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   if (M.slots[0].info.x > 0.5) {
     base = base * vec4<f32>(srgb_to_linear(bt.rgb), bt.a);
   }
+  let by = fwidth(base.a);
   if (M.emissive.w > 1.5) {
     // The line goes round locks, not round every hair.
     base.a = far.a;
   }
-  if (SOFT > 0.5) {
+  if (STRANDS > 0.5) {
+    if (covers(base.a, by) < 0.1) {
+      discard;
+    }
+  } else if (SOFT > 0.5) {
     if (base.a >= M.pbr.z || base.a < 0.01) {
       discard;
     }
@@ -616,6 +698,9 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   }
   let albedo = base.rgb;
   let ndv = max(dot(n, v), 1e-3);
+  if (GLOW > 0.5) {
+    return vec4<f32>(onto_skin(n, smooth_n, ao, in.clip, in.pos), (F.view_proj * vec4<f32>(in.pos, 1.0)).w);
+  }
   if (shading > 0.5 && shading < 1.5) {
     return vec4<f32>(linear_to_srgb(toon(albedo, n, v, ndv, rough, metal, ao) + emissive), 1.0);
   }

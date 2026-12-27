@@ -1330,7 +1330,7 @@ impl Piece {
     /// What is sewn on it that is drawn otherwise: what closes it, whether it is open, and
     /// whether its hem and cuffs are ribbed.
     pub(crate) fn trims(&self) -> fabric::Trims {
-        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo, zoom: self.sewn.as_ref().map_or(0.0, |g| if g.zoom < 1.0 { g.zoom } else { 0.0 }) })
+        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo, laces: c.laces, zoom: self.sewn.as_ref().map_or(0.0, |g| if g.zoom < 1.0 { g.zoom } else { 0.0 }) })
     }
 
     /// What those depend on beside its finish, its colour and the look.

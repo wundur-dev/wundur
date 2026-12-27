@@ -12,6 +12,8 @@ use super::*;
 const ONE: usize = 16;
 const LONG: usize = 128;
 const EACH: usize = LONG / ONE;
+/// A curl is bent in so many places.
+const CURLY: usize = 72;
 /// Half as wide as a strip of a single hair is, of which the hair takes about a third.
 pub(super) const THIN: f32 = 0.0085;
 
@@ -48,7 +50,7 @@ struct Stray {
 impl Cut {
     /// Whether its picture has single hairs on it.
     pub(super) fn has_ones(&self) -> bool {
-        self.strays > 0.0 && !self.puffs
+        (self.strays > 0.0 || self.fine > 0.0) && !self.puffs
     }
 
     /// Those on their picture (`cap`: the cap's part of it).
@@ -67,7 +69,8 @@ impl Cut {
 
     /// About how many triangles it may take.
     pub(super) fn budget(&self) -> usize {
-        (3000.0 + 1000.0 * self.fine + 26_000.0 * self.fine * self.fine) as usize
+        // (What is bent all along takes more of them.)
+        ((3000.0 + 1000.0 * self.fine + 26_000.0 * self.fine * self.fine) * (1.0 + 0.5 * smooth(0.1, 0.4, self.curl))) as usize
     }
 
     /// How many broad strips are on the picture.
@@ -134,7 +137,9 @@ impl Cut {
         const LEAD: usize = 24;
         let mut leads: HashMap<u32, (Vec<Vec3>, f32)> = HashMap::new();
         let mid = |h: &Hair| self.gathered(h.at[h.at.len() * 3 / 5]);
-        if self.toned > 0.0 {
+        // (Curls the more, the tighter they are.)
+        let together = (0.55 * self.toned).max(0.8 * smooth(0.1, 0.5, self.curl));
+        if together > 0.0 {
             for i in &known {
                 let lead = leads.entry(mid(&hairs[*i]).to_bits()).or_insert_with(|| (vec![Vec3::ZERO; LEAD], 0.0));
                 lead.0.iter_mut().zip(evenly(&hairs[*i].at, LEAD)).for_each(|(a, b)| *a += b);
@@ -165,26 +170,26 @@ impl Cut {
                 match leads.get(&own.to_bits()) {
                     Some((lead, _)) => {
                         let at = evenly(&h.at, LEAD).iter().zip(lead).enumerate().map(|(i, (p, l))| {
-                            let much = 0.55 * self.toned * smooth(0.25, 1.0, i as f32 / (LEAD - 1) as f32);
+                            let much = together * smooth(if self.toned > 0.0 { 0.25 } else { 0.0 }, if self.toned > 0.0 { 1.0 } else { 0.5 }, i as f32 / (LEAD - 1) as f32);
                             *p + (*l - *p).clamp_length_max(0.35) * much
                         }).collect();
-                        self.wisp(&Hair { at, k: h.k }, upper, high, lit, s);
+                        self.wisp(&Hair { at, k: h.k }, upper, own, high, lit, s);
                         s.runs.last_mut().unwrap().lock = Some(own);
                     }
-                    None => self.wisp(h, upper, high, lit, s),
+                    None => self.wisp(h, upper, own, high, lit, s),
                 }
             }
         }
     }
 
-    /// One of those, along that hair.
-    fn wisp(&self, h: &Hair, upper: bool, high: &dyn Fn(f32, f32) -> f32, lit: &dyn Fn(Vec3) -> f32, s: &mut Strips) {
+    /// One of those, along that hair (`lock`: of the one it goes with).
+    fn wisp(&self, h: &Hair, upper: bool, lock: f32, high: &dyn Fn(f32, f32) -> f32, lit: &dyn Fn(Vec3) -> f32, s: &mut Strips) {
         const SO: usize = 24;
         let of = |s: u32| hash(h.k, 860 + s);
         let mut p = evenly(&h.at, SO);
         for q in &mut p {
             let (az, el) = round(*q);
-            let most = high(az, el) * if upper { 2.6 } else { 1.8 } + 0.05 + 0.6 * smooth(10.0, -35.0, el);
+            let most = high(az, el) * if self.level.is_none() && self.curl > 0.4 { 1.2 } else if upper { 2.6 } else { 1.8 } + 0.05 + 0.6 * smooth(10.0, -35.0, el);
             let off = Skull::get().off(*q);
             if off > most {
                 *q -= grown::out(*q) * (off - most) * 0.8;
@@ -196,17 +201,30 @@ impl Cut {
         }
         // None ends where the next does.
         let end = 1.0 - (0.05 + 0.2 * self.uneven) * of(0) - 0.25 * of(1).powi(4);
-        let p = evenly(&p[..((SO as f32 * end).round() as usize).clamp(4, SO)], SO);
+        let mut p = evenly(&p[..((SO as f32 * end).round() as usize).clamp(4, SO)], SO);
+        if self.curl > 0.1 {
+            // Round and round the way it goes, with those of its lock.
+            let tuft = Vec3::new(hash(lock.to_bits(), 165), hash(lock.to_bits(), 166), 0.0);
+            let line = evenly(&p, CURLY);
+            let part = line[0].distance(line[1]);
+            p = (0..CURLY).map(|i| {
+                let along = (line[(i + 1).min(CURLY - 1)] - line[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
+                let out = flat(grown::out(line[i]), along).normalize_or(Vec3::Z);
+                let (side, ahead, much) = self.curls(tuft, h.k, part * i as f32);
+                line[i] + (along.cross(out) * side + out * (ahead + 0.6)) * much * 0.8
+            }).collect();
+        }
+        let rows = p.len();
         let wide = self.wide * (1.0 - 0.3 * self.fine) * if upper { 0.05 + 0.035 * of(2) } else { 0.085 + 0.05 * of(2) };
         let sides = across(&p, (of(3) - 0.5) * if self.toned > 0.0 { 0.2 } else if upper { 0.9 } else { 0.5 });
         let close = !upper || of(4) < 0.35;
         let cell = if close { (of(5) * CLOSE as f32) as usize % CLOSE } else { CLOSE + (of(5) * (WISPS - CLOSE) as f32) as usize % (WISPS - CLOSE) };
-        let kept = fewest(&p, if upper { 0.011 } else { 0.018 });
+        let kept = fewest(&p, if self.curl > 0.1 { 0.016 } else if upper { 0.011 } else { 0.018 });
         let first = s.made.at.len() as u32;
         let comes = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0])).0;
         let (own, turned) = (0.86 + 0.24 * of(6), of(7) > 0.5);
         for &n in &kept {
-            let t = n as f32 / (SO - 1) as f32;
+            let t = n as f32 / (rows - 1) as f32;
             let light = lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72);
             for x in [-1.0f32, 1.0] {
                 let q = p[n] + sides[n] * x * wide * (0.35 + 0.65 * smooth(0.0, 0.25, t)) * (1.0 + self.toned * (0.3 - 0.65 * smooth(0.6, 1.0, t)));
@@ -226,16 +244,117 @@ impl Cut {
         s.ladder(first, kept.len());
     }
 
+    /// Fine short hairs all along where it begins, some of them before the rest: without them it is as
+    /// if cut out and laid on.
+    pub(super) fn hairline(&self, hairs: &[Hair], s: &mut Strips) {
+        const SO: usize = 10;
+        let mut along: Vec<(f32, &Hair)> = hairs.iter().filter(|h| {
+            let (az, el) = round(h.at[0]);
+            let hidden = if self.level.is_some() { 100.0 } else if self.taper > 0.0 || self.high > 0.0 { 62.0 } else { 180.0 };
+            el - self.starts(az) < 3.5 && az.abs() < hidden && self.done(h.at[0]).spiky <= SPIKY
+        }).map(|h| (hash(h.k, 900), h)).collect();
+        along.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, h) in along.into_iter().take((300.0 + 900.0 * self.fine) as usize) {
+            let of = |s: u32| hash(h.k, 901 + s);
+            let whole = h.at.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+            let long = (0.14 + 0.32 * of(0)).min(whole);
+            let own = evenly(&h.at, 40);
+            let own = evenly(&own[..((40.0 * long / whole) as usize).clamp(3, 40)], SO);
+            // Most a little before the line, a few further.
+            let (az, el) = round(own[0]);
+            let by = grown::on_skull(az, el - 1.2 * of(1) - 3.2 * of(2).powi(3)) - own[0];
+            let p: Vec<Vec3> = own.iter().enumerate().map(|(i, p)| {
+                let t = i as f32 / (SO - 1) as f32;
+                let q = *p + by * (1.0 - 0.6 * t);
+                let off = Skull::get().off(q);
+                q + grown::out(q) * (0.004 + (off.clamp(0.0, 0.1) + 0.025 * of(3)) * smooth(0.0, 1.0, t) - off)
+            }).collect();
+            let sides = across(&p, (of(4) - 0.5) * 0.5);
+            let kept = fewest(&p, 0.012);
+            // Single ones, and among them a few that go together.
+            let one = of(7) < 0.7;
+            let cell = if one { (of(5) * (EACH * 4) as f32) as usize } else { CLOSE + (of(5) * (WISPS - CLOSE) as f32) as usize % (WISPS - CLOSE) };
+            let (first, half) = (s.made.at.len() as u32, if one { THIN * (0.55 + 0.4 * of(6)) * self.width() } else { 0.022 + 0.02 * of(6) });
+            for &n in &kept {
+                for x in [-1.0f32, 1.0] {
+                    s.made.verts.push(s.made.at.len());
+                    let t = n as f32 / (SO - 1) as f32;
+                    s.made.at.push(p[n] + sides[n] * x * half * if one { 1.0 } else { 0.25 + 0.75 * smooth(0.0, 0.4, t) });
+                    s.made.uv.push(if one { at_one(cell, 0.5 + x * 0.5, t) } else { at_wisp(cell, 0.5 + x * 0.5, 0.7 + 0.3 * t) });
+                    s.comes.push(az);
+                    s.open.push(0.95);
+                }
+            }
+            if self.level.is_some() {
+                s.locks.push(crate::settle::Lock { first: first as usize, rows: kept.len(), round: 2, sheet: false });
+            }
+            s.ladder(first, kept.len());
+            s.runs.last_mut().unwrap().single = one;
+        }
+    }
+
+    /// How much of the head round each of the cap's places strips lie over, 0 to 1.
+    fn covered(&self, s: &Strips) -> Vec<f32> {
+        const SIDE: usize = 51;
+        let cell = |p: Vec3| {
+            let (az, el) = round(p);
+            (on_cap(az, el) - Vec2::new(0.0, TALL as f32)) / CAP as f32 * SIDE as f32
+        };
+        // How large one of them is on the head.
+        let one = (CAP as f32 / SIDE as f32 / CURL_PX).powi(2);
+        let mut on = vec![0.0f32; SIDE * SIDE];
+        for r in &s.runs {
+            for i in 1..r.rows {
+                let at = |i: usize, x: usize| s.made.at[r.first + i * 2 + x];
+                let (a, b) = ((at(i - 1, 0) + at(i - 1, 1)) * 0.5, (at(i, 0) + at(i, 1)) * 0.5);
+                let much = (at(i, 0) - at(i, 1)).length() * a.distance(b) / one;
+                for t in [0.17, 0.5, 0.83] {
+                    let q = cell(a.lerp(b, t));
+                    if q.cmpge(Vec2::ZERO).all() && q.cmplt(Vec2::splat(SIDE as f32)).all() {
+                        on[q.y as usize * SIDE + q.x as usize] += much / 3.0;
+                    }
+                }
+            }
+        }
+        for _ in 0..3 {
+            let was = on.clone();
+            for (i, o) in on.iter_mut().enumerate() {
+                let (x, y) = (i % SIDE, i / SIDE);
+                let at = |x: usize, y: usize| was[y.min(SIDE - 1) * SIDE + x.min(SIDE - 1)];
+                *o = (at(x, y) * 2.0 + at(x + 1, y) + at(x.saturating_sub(1), y) + at(x, y + 1) + at(x, y.saturating_sub(1))) / 6.0;
+            }
+        }
+        s.made.at[..CAPPED.min(s.made.at.len())].iter().map(|p| {
+            let q = cell(*p).clamp(Vec2::ZERO, Vec2::splat(SIDE as f32 - 1.0));
+            smooth(0.15, 1.6, on[q.y as usize * SIDE + q.x as usize])
+        }).collect()
+    }
+
     /// How much light gets to each of its places through the hair over it: hardly any to the roots, to
     /// what is under all the rest, and by the neck. (`under`: so many are of the cap and the broad
-    /// strips, over which the others are.)
-    pub(super) fn deepen(&self, crowd: &Crowd, under: usize, s: &mut Strips) {
-        let beneath = 1.0 - 0.62 * smooth(0.1, 0.6, self.fine);
+    /// strips, over which the others are; `line`: those of the hairline, which are before the rest.)
+    pub(super) fn deepen(&self, crowd: &Crowd, under: usize, line: std::ops::Range<usize>, s: &mut Strips) {
+        // (Curls let light in between them.)
+        let springy = smooth(0.2, 0.6, self.curl);
+        let beneath = 1.0 - 0.62 * smooth(0.1, 0.6, self.fine) * (1.0 - 0.5 * springy);
         s.deep = s.made.at.iter().enumerate().map(|(i, p)| {
             let over = crowd.over(*p, grown::out(*p));
             let below = smooth(-15.0, -45.0, round(*p).1) * smooth(0.95, 0.5, Vec2::new(p.x, p.z - MIDDLE.z).length());
-            Vec2::new(if i < under { beneath } else { 1.0 } * (-0.3 * over).exp() * (1.0 - 0.6 * below) * (0.5 + 0.5 * smooth(0.0, 0.12, Skull::get().off(*p))), 0.5)
+            // Coils stand on the cap, out in the light.
+            let (own, over) = if s.coils.contains(&i) { (1.0, over * 0.4) } else if i < under { (beneath, over) } else { (1.0, over) };
+            Vec2::new(own * (-0.3 * (1.0 - 0.3 * springy) * over).exp() * (1.0 - 0.6 * below) * (0.5 + 0.5 * smooth(0.0, 0.12, Skull::get().off(*p))), 0.5)
         }).collect();
+        s.deep[line].iter_mut().for_each(|d| d.x = d.x.max(0.8));
+        // The cap is only under the rest where there is a rest: elsewhere it is all the hair there is.
+        if self.toned == 0.0 {
+            let covered = self.covered(s);
+            for ((d, much), p) in s.deep.iter_mut().zip(covered).zip(&s.made.at) {
+                let below = smooth(-15.0, -45.0, round(*p).1) * smooth(0.95, 0.5, Vec2::new(p.x, p.z - MIDDLE.z).length());
+                d.x += (0.85 * (1.0 - 0.6 * below) - d.x).max(0.0) * (1.0 - much);
+            }
+            // Light finds its way in from below and behind, too: it is dark in there, not black.
+            s.deep.iter_mut().for_each(|d| d.x = 0.2 + 0.8 * d.x);
+        }
         // Every strip its own number.
         if self.toned > 0.0 {
             // Painted, those of one lock have one.
@@ -284,7 +403,8 @@ impl Cut {
                 kinds[3].push((of(4), i));
             }
         }
-        let much = self.strays;
+        // Among curls a straight one is out of place.
+        let much = self.strays * (1.0 - 0.85 * smooth(0.15, 0.5, self.curl));
         let mut all: Vec<Stray> = vec![];
         for (kind, n) in [170.0, 50.0, 90.0, 60.0].into_iter().enumerate() {
             let of = &mut kinds[kind];
