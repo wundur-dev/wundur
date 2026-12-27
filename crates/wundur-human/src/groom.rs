@@ -1531,7 +1531,7 @@ impl Cut {
             let single = loose > 0.0 && self.has_ones() && of(19) < 0.3 * self.strays;
             // Every third comes out of the scalp a little before its lock does, so that where the
             // long hair begins is no edge.
-            let early = loose > 0.4 && k / seen.len() as u32 % 3 == 0;
+            let early = loose > 0.4 && (k / seen.len() as u32).is_multiple_of(3);
             let begin = if early { 0 } else { 2 + 2 * (of(4) * last as f32 * 0.3) as usize };
             let steps: Vec<usize> = std::iter::once(begin).chain((early && !bends[i].contains(&3)).then_some(3)).chain(bends[i].iter().copied().filter(|n| *n > begin)).collect();
             let first = s.made.at.len() as u32;
