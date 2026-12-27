@@ -27,10 +27,12 @@ pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https:
 
 /// How fast those that go somewhere go, in metres a second on their own skeleton: from the
 /// same library's files in which they do (these stay in place).
-const MOVES: [(&str, f32); 18] = [
-    ("Walk", 0.97),
-    ("Walk, formal", 0.97),
-    ("Jog", 5.36),
+const MOVES: [(&str, f32); 20] = [
+    ("Walk", 1.33),
+    ("Walk, formal", 1.33),
+    ("Jog", 3.93),
+    ("Walk, high knees", 0.97),
+    ("Jog, high knees", 5.36),
     ("Sprint", 8.25),
     ("Crouch walk", 0.75),
     ("Push", 0.3),
@@ -157,7 +159,7 @@ impl Clips {
     /// Those that come with Wundur.
     pub fn built_in() -> Clips {
         static READ: OnceLock<[Arc<Set>; 2]> = OnceLock::new();
-        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(unpack(b)).expect("the packed animations")))).to_vec())
+        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(calmer(unpack(b))).expect("the packed animations")))).to_vec())
     }
 
     /// Each animation's name and length in seconds.
@@ -301,6 +303,20 @@ fn unpack(packed: &[u8]) -> Model {
     let skin = Skin { joints: (0..nodes.len()).collect(), inverse_bind: h.bind.iter().map(Mat4::from_cols_array).collect() };
     let roots = h.bones.iter().enumerate().filter(|b| b.1.1.is_none()).map(|b| b.0).collect();
     Model { nodes, roots, meshes: vec![], skins: vec![skin], materials: vec![], images: vec![], animations, facts: Facts::default() }
+}
+
+/// Those of them whose steps are made calmer ([`crate::gait`]), and what they were at the end.
+fn calmer(mut model: Model) -> Model {
+    for steps in &crate::gait::STEPS {
+        let Some(i) = model.animations.iter().position(|a| a.name == steps.clip) else { continue };
+        let find = |name: &str| model.nodes.iter().position(|n| plain(&n.name) == name);
+        let Some(to) = crate::gait::calmer(&model, &model.animations[i], steps, find) else { continue };
+        let was = std::mem::replace(&mut model.animations[i], to);
+        if let Some(name) = steps.before {
+            model.animations.push(Animation { name: name.into(), ..was });
+        }
+    }
+    model
 }
 
 impl Set {
