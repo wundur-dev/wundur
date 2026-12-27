@@ -90,7 +90,7 @@ struct FrameU {
     ground: [f32; 4],
     /// Key light colour, w: shading (0 material, 1 toon, 2 unlit, 3 clay).
     key_col: [f32; 4],
-    /// x: floor y, y: floor on, z: dark, w: viewport height.
+    /// x: floor y, y: floor on, z: backdrop (0 light, 1 dark, 2 a portrait's), w: viewport height.
     floor: [f32; 4],
     /// x, y: shadow origin; z: cell; w: cells a side.
     shadow: [f32; 4],
@@ -492,7 +492,7 @@ impl Gpu {
             sky,
             ground,
             key_col,
-            floor: [scene.min.y, if floor_on { 1.0 } else { 0.0 }, if spec.look.dark { 1.0 } else { 0.0 }, h as f32],
+            floor: [scene.min.y, if floor_on { 1.0 } else { 0.0 }, if spec.look.light == crate::Rig::Portrait { 2.0 } else if spec.look.dark { 1.0 } else { 0.0 }, h as f32],
             shadow: match &shadow {
                 Some(s) => [s.origin.x, s.origin.y, s.cell, s.n as f32],
                 None => [0.0, 0.0, 1.0, 1.0],

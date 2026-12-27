@@ -50,7 +50,7 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Body, "Tail", &["tail_long", "tail_thick", "tail_taper", "tail_lift", "tail_curl", "tail_side", "tail_fur", "tail_tuft", "tail_spade", "tail_spikes", "tail_stripes", "tail_color", "tail_hue", "tail_vivid", "tail_light", "tail_swing"], true),
     section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
     section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
-    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "lid_uneven", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
+    section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "lid_uneven", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_wet", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
     section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_soft", "brow_taper", "brow_hairs", "brow_angle", "brow_height", "brow_ridge"], true),
     section(Tab::Face, "Nose", &["nose_width", "nose_length", "nose_height", "nose_tip", "nose_tip_width", "nose_bridge", "nose_bridge_width", "nostrils", "nose_forward", "nose_hump"], true),
     section(Tab::Face, "Mouth", &["nose_mouth", "mouth_height", "mouth_width", "mouth_corners", "mouth_crooked", "upper_lip", "lower_lip", "upper_lip_height", "lower_lip_height", "cupids_bow", "mouth_forward"], true),
@@ -102,7 +102,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 242] = [
+const ALIASES: [(&str, &str); 243] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -284,6 +284,7 @@ const ALIASES: [(&str, &str); 242] = [
     ("skin_vivid", "color colour saturation strong"),
     ("skin_light", "pale white black albino chalk ash dark"),
     ("drained", "pale grey gray sick ill bloodless dead ashen cold"),
+    ("eye_wet", "cornea tears glossy shiny realistic deep highlight"),
     ("eye_cloudy", "milky blind white cataract dead pale"),
     ("eye_yellow", "sclera jaundice sick ill whites"),
     ("eye_bloodshot", "sclera red veins tired sick whites"),

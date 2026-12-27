@@ -114,6 +114,10 @@ pub enum Lit {
     Skin,
     /// It shines across the strands, which run down the picture.
     Hair,
+    /// Shadows fall on it softly, and nothing glints: what lies over it does.
+    Eye,
+    /// Seen through, but for what glints on it.
+    Clear,
 }
 
 #[derive(Clone, PartialEq)]

@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 316;
+const COUNT: usize = 317;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -407,6 +407,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Tusks and fangs", "tusk_lip", "Lips pushed out round their roots", 0.0, 1.0, 0.6),
     scale("Tusks and fangs", "tusk_worn", "Sharp / worn tips", -1.0, 1.0, 0.0),
     scale("Tusks and fangs", "tusk_uneven", "One unlike the other", 0.0, 1.0, 0.35),
+    // Light in the eyes as in real ones: `wet`.
+    scale("Eyes", "eye_wet", "Wet: a clear layer over a deep iris", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

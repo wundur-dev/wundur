@@ -431,6 +431,8 @@ pub struct Human {
     pub(crate) tail: Vec<crate::swing::Bone>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
     eyes: (image::RgbaImage, Vec<Vec3>, crate::eyes::Drawn),
+    /// How wet they were then.
+    wetted: f32,
 }
 
 /// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
@@ -514,7 +516,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default() };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default(), wetted: 0.0 };
         h.put_on(&Wear::none());
         h
     }
@@ -532,7 +534,7 @@ impl Human {
         // sides others.
         let apart = |s: &Settings| (s.of("lock_separation") > 0.0, s.of("lock_separation") > 0.0 && s.of("front_variety") > 0.0, s.of("lock_separation") > 0.0 && s.of("full_sides") > 0.0);
         let there = |s: &Settings| crate::growths::Growths::of(s).there();
-        let other = there(&settings) != there(&self.settings) || apart(&settings) != apart(&self.settings) && self.wears_undercut();
+        let other = there(&settings) != there(&self.settings) || (crate::wet::much(&settings) > 0.0) != (crate::wet::much(&self.settings) > 0.0) || apart(&settings) != apart(&self.settings) && self.wears_undercut();
         // So is any the other way round, or with a streak elsewhere, and any that is grown, grown
         // another way.
         let grown = self.worn.iter().any(Piece::is_grown);
@@ -595,7 +597,7 @@ impl Human {
             for (i, p) in self.worn.iter().enumerate() {
                 self.model.meshes[0].prims.push(p.prim(own + i));
                 // Wundur's own are painted when they are to be drawn.
-                let made = p.finish.is_none() && !crate::growths::is(p.slot());
+                let made = p.finish.is_none() && !crate::growths::is(p.slot()) && p.slot() != crate::wet::SLOT;
                 self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (p.slot() == crate::mouth::SLOT).then(crate::mouth::touch)]);
                 if p.slot() == "eyes" {
                     self.eyes = (p.eyes(), vec![], Default::default());
@@ -729,12 +731,18 @@ impl Human {
     /// Painted things show less of their weave.
     fn soften(&mut self) {
         self.model.materials[0].lit = if self.settings.of("skin_natural") * (1.0 - self.settings.of("toon_flat")) * (1.0 - self.settings.of("painted")) > 0.0 { wundur_render::gltf::Lit::Skin } else { Default::default() };
+        // Then shadows fall on the eyes too, and the layer over them has all that glints.
+        let wet = crate::wet::much(&self.settings);
+        self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() == "eyes").for_each(|(m, _)| m.lit = if wet > 0.0 { wundur_render::gltf::Lit::Eye } else { Default::default() });
         let left = 1.0 - 0.85 * self.settings.of("painted");
         let dull = self.settings.of("painted");
         let plain = self.settings.of("toon_cloth");
         for (m, p) in self.model.materials[OWN..].iter_mut().zip(&self.worn).filter(|x| !matches!(x.1.slot(), "eyes" | crate::mouth::SLOT)) {
             (m.base, m.alpha) = p.now();
             let left = if crate::doc::is_clothes(p.slot()) { left * (1.0 - 0.9 * plain) } else { left };
+            if p.slot() == crate::wet::SLOT {
+                continue;
+            }
             m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
             if let Some(t) = &mut m.normal_tex {
                 t.amount = left;
@@ -749,7 +757,7 @@ impl Human {
         let things = OWN + self.worn.len();
         for (i, m) in self.model.materials.iter_mut().take(things).enumerate() {
             let slot = i.checked_sub(OWN).map(|i| self.worn[i].slot());
-            if slot == Some(crate::mouth::SLOT) {
+            if slot == Some(crate::mouth::SLOT) || slot == Some(crate::wet::SLOT) {
                 continue;
             }
             // What has no colour of its own to go back to.
@@ -948,8 +956,8 @@ impl Human {
                 if round {
                     f.add(prim.indices.as_chunks::<3>().0.split_at(p.sewn.as_ref().unwrap().outer).0, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
                 }
-            } else if crate::growths::is(p.slot()) {
-                // Laid once the rest is: `reshape`.
+            } else if crate::growths::is(p.slot()) || p.slot() == crate::wet::SLOT {
+                // Laid once the rest is: `reshape`, `shade_eyes`.
             } else {
                 let sits = p.sits;
                 if let Some(over) = inner {
@@ -1310,7 +1318,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         if self.drawn != Some(now) && (self.drawn.is_some() || now != [0.0; 20]) {
             let prims = &self.model.meshes[0].prims;
             let made: Vec<(usize, Texture)> = std::thread::scope(|s| {
-                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT | crate::growths::HORNS | crate::growths::TAIL) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || {
+                let all: Vec<_> = self.worn.iter().enumerate().filter(|p| !matches!(p.1.slot(), "eyes" | crate::mouth::SLOT | crate::wet::SLOT | crate::growths::HORNS | crate::growths::TAIL) && p.1.finish.is_none()).map(|(i, p)| s.spawn(move || {
                     // Hair that is grown has fewer strands to begin with, and grey keeps its streaks.
                     let much = match p.slot() { "hair" if p.is_grown() => plain_grown, "hair" if !g.is_any() => plain_hair, s if crate::doc::is_clothes(s) => plain_cloth, _ => 0.0 };
                     (i, p.finer(p.plainer(p.drawn(p.picture(), &prims[OWN + i], drawn.0, if p.slot() == "lashes" { drawn.1.max(lashes) } else { drawn.1 }, lashes), much)))
@@ -1407,7 +1415,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let prim = &self.model.meshes[0].prims[OWN + i];
         let shape: Vec<Vec3> = prim.positions.iter().copied().chain(lids.iter().flatten().map(|v| self.bare[*v])).collect();
         let drawn = crate::eyes::Drawn::of(&self.settings);
-        if shape == self.eyes.1 && drawn == self.eyes.2 {
+        let wet = self.worn.iter().position(|p| p.slot() == crate::wet::SLOT);
+        let water = crate::wet::much(&self.settings);
+        // Laid anew, it isn't anywhere yet.
+        let dry = wet.is_some_and(|w| self.model.meshes[0].prims[OWN + w].positions.iter().all(|p| *p == Vec3::ZERO)) || wet.is_some() && self.wetted != water;
+        if shape == self.eyes.1 && drawn == self.eyes.2 && !dry {
             return;
         }
         let normals = prim.normals.as_ref().unwrap();
@@ -1473,7 +1485,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             };
             let (middle, edge) = (place(m, 0.5)?, place(m, 0.5 + iris)?);
             let mut eye = crate::eyes::Eye { middle, iris: middle.distance(edge), lid: None };
-            if drawn.is_under_lid() {
+            if drawn.is_under_lid() || wet.is_some() {
                 let near = |p: &Vec3| p.x * middle.x > 0.0;
                 let ball: Vec<Vec3> = prim.positions.iter().copied().filter(near).collect();
                 let lids: Vec<[Vec3; 3]> = tris.iter().filter(|t| near(&t.1)).map(|t| t.0).collect();
@@ -1482,6 +1494,15 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             Some(eye)
         });
         let plain = drawn == Default::default();
+        let water = wet.map(|w| {
+            let side = eyes.each_ref().map(|e| e.as_ref().map_or(0.0, |e| e.middle.x));
+            let balls: [Vec<[Vec3; 3]>; 2] = std::array::from_fn(|k| prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| prim.positions[i as usize])).filter(|t| t[0].x * side[k] > 0.0).collect());
+            let round: [Vec<[Vec3; 3]>; 2] = std::array::from_fn(|k| tris.iter().filter(|t| t.1.x * side[k] > 0.0).map(|t| t.0).collect());
+            let of = std::array::from_fn(|k| eyes[k].as_ref().map(|e| crate::wet::Eye { middle: e.middle, iris: e.iris, ball: &balls[k], lids: &round[k] }));
+            let mut to = self.model.meshes[0].prims[OWN + w].clone();
+            crate::wet::lay(&of, water, (prim.joints.as_ref().unwrap()[0], prim.weights.as_ref().unwrap()[0]), &mut to);
+            (w, to)
+        });
         for t in prim.indices.as_chunks::<3>().0 {
             let p = t.map(|i| uv[i as usize] * Vec2::new(w as f32, h as f32));
             let o = t.map(|i| open[i as usize]);
@@ -1518,6 +1539,10 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         self.model.images[PICTURES + EACH * i] = Some(Texture::new(img));
         (self.eyes.1, self.eyes.2) = (shape, drawn);
+        if let Some((w, to)) = water {
+            self.model.meshes[0].prims[OWN + w] = to;
+        }
+        self.wetted = crate::wet::much(&self.settings);
     }
 
     #[cfg(test)]
@@ -1990,7 +2015,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
 /// Whether what is worn there has no outline.
 fn unlined(slot: &str) -> bool {
-    matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT)
+    matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT | crate::wet::SLOT)
 }
 
 /// A dark line where the lashes grow, drawn on the skin.

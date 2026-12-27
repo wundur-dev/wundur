@@ -931,7 +931,7 @@ impl Render for ModelView {
             State::Failed(e) => root.child(div().flex_1().flex().items_center().justify_center().p_4().text_sm().text_color(muted).child(format!("Couldn't show {}: {e}", self.path.display()))),
             State::Ready(l) => {
                 let (summary, warnings) = (l.summary.clone(), l.warnings.clone());
-                let overlay_fg = if self.look.dark { hsla(0., 0., 0.85, 0.85) } else { hsla(0., 0., 0.15, 0.75) };
+                let overlay_fg = if self.look.is_dark() { hsla(0., 0., 0.85, 0.85) } else { hsla(0., 0., 0.15, 0.75) };
                 let status = format!("{} · {:.0} ms", self.renderer_name, self.frame_ms);
                 let toolbar = self.toolbar(window, cx);
                 let stage = self.stage(cx).child(
