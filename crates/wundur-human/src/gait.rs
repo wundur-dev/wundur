@@ -23,21 +23,34 @@ pub(crate) struct Steps {
     pub behind: f32,
     /// How much of what the hips, the back and the arms do is left.
     pub sway: f32,
-    /// How far the head is lifted, degrees.
+    /// How far the back comes up from how it leans, and the head from how it hangs then,
+    /// degrees.
+    pub upright: f32,
     pub head: f32,
     /// How far the elbows come in to the sides, degrees.
     pub elbows: f32,
 }
 
 /// Those that come with Wundur and are done so.
-pub(crate) const STEPS: [Steps; 3] = [
-    Steps { clip: "Walk", before: Some("Walk, high knees"), takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 0.9, head: 12.0, elbows: 0.0 },
-    Steps { clip: "Walk, formal", before: None, takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 1.0, head: 10.0, elbows: 0.0 },
-    Steps { clip: "Jog", before: Some("Jog, high knees"), takes: 0.72, far: 0.57, high: 0.6, bob: 0.36, tip: 0.75, behind: 0.12, sway: 0.75, head: 14.0, elbows: 16.0 },
+pub(crate) const STEPS: [Steps; 9] = [
+    Steps { clip: "Walk", before: Some("Walk, high knees"), takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 0.9, upright: 0.0, head: 12.0, elbows: 0.0 },
+    Steps { clip: "Walk, formal", before: None, takes: 1.03, far: 1.05, high: 0.3, bob: 0.75, tip: 0.8, behind: 0.02, sway: 1.0, upright: 0.0, head: 10.0, elbows: 0.0 },
+    Steps { clip: "Jog", before: Some("Jog, high knees"), takes: 0.72, far: 0.57, high: 0.6, bob: 0.36, tip: 0.75, behind: 0.12, sway: 0.75, upright: 7.0, head: 8.0, elbows: 16.0 },
+    Steps { clip: "Sprint", before: Some("Sprint, bounding"), takes: 0.55, far: 0.95, high: 0.9, bob: 0.38, tip: 0.9, behind: 0.06, sway: 0.85, upright: 14.0, head: 6.0, elbows: 6.0 },
+    Steps { clip: "Walk, carrying", before: Some("Walk, carrying a lot"), takes: 1.6, far: 1.0, high: 0.6, bob: 0.45, tip: 1.0, behind: 0.0, sway: 1.0, upright: -9.0, head: -9.0, elbows: 0.0 },
+    // These only look where they go.
+    Steps { clip: "Crouch walk", before: None, takes: 2.0, far: 1.0, high: 1.0, bob: 1.0, tip: 1.0, behind: 0.0, sway: 1.0, upright: 6.0, head: 24.0, elbows: 0.0 },
+    Steps { clip: "Zombie walk", before: None, takes: 1.33, far: 1.0, high: 1.0, bob: 1.0, tip: 1.0, behind: 0.0, sway: 1.0, upright: 8.0, head: 30.0, elbows: 0.0 },
+    Steps { clip: "Zombie idle", before: None, takes: 1.33, far: 1.0, high: 1.0, bob: 1.0, tip: 1.0, behind: 0.0, sway: 1.0, upright: 8.0, head: 30.0, elbows: 0.0 },
+    Steps { clip: "Zombie attack", before: None, takes: 1.8, far: 1.0, high: 1.0, bob: 1.0, tip: 1.0, behind: 0.0, sway: 1.0, upright: 8.0, head: 30.0, elbows: 0.0 },
 ];
 
 /// The least there is between the shin and the foot, degrees, from the knee to the ball of it.
 const ANKLE: f32 = 93.0;
+
+/// How far under where it rests the ball of a foot goes at most, metres: some clips press it into
+/// the floor.
+const DEEP: f32 = 0.012;
 
 type At = Vec<(Vec3, Quat)>;
 
@@ -90,7 +103,7 @@ pub(crate) fn calmer(model: &Model, of: &Animation, steps: &Steps, find: impl Fn
         let p = w[l[3]].0;
         let floor = rest[l[3]].0.y;
         let turn = w[l[2]].1 * rest[l[2]].1.inverse();
-        let to = Vec3::new(p.x, floor + (p.y - floor) * if p.y > floor { steps.high } else { 1.0 }, seat.z + (p.z - seat.z) * steps.far - steps.behind);
+        let to = Vec3::new(p.x, floor + if p.y > floor { (p.y - floor) * steps.high } else { (p.y - floor).max(-DEEP) }, seat.z + (p.z - seat.z) * steps.far - steps.behind);
         (to, Quat::IDENTITY.slerp(turn, steps.tip))
     }).collect()).collect();
     let ankle = |l: &[usize; 4], b: &(Vec3, Quat)| b.0 - b.1 * (rest[l[3]].0 - rest[l[2]].0);
@@ -121,6 +134,18 @@ pub(crate) fn calmer(model: &Model, of: &Animation, steps: &Steps, find: impl Fn
     }
     for (f, o) in own.iter_mut().enumerate() {
         place(o, high(f, down));
+        let up = |o: &mut At, of: &[Option<usize>], by: f32| {
+            let of: Vec<usize> = of.iter().copied().flatten().collect();
+            for n in &of {
+                let w = world(o);
+                let on = parent[*n].map_or(Quat::IDENTITY, |p| w[p].1);
+                let up = Quat::from_rotation_x(-(by / of.len() as f32).to_radians());
+                o[*n].1 = (on.inverse() * up * on * o[*n].1).normalize();
+            }
+        };
+        if steps.upright != 0.0 {
+            up(o, &["Spine", "Spine1", "Spine2"].map(&find), steps.upright);
+        }
         let w = world(o);
         for (l, b) in legs.iter().zip(&balls) {
             let [thigh, knee, foot, _] = *l;
@@ -169,10 +194,14 @@ pub(crate) fn calmer(model: &Model, of: &Animation, steps: &Steps, find: impl Fn
             let inward = Quat::from_rotation_z(side * steps.elbows.to_radians());
             o[n].1 = (on.inverse() * inward * on * o[n].1).normalize();
         }
-        // The neck and the head share it, about the body's own side to side.
+        // The neck and the head share it, about the body's own side to side: a head that hangs comes
+        // up as far as level at most.
+        let face = above[1].map_or(Vec3::Z, |n| w[n].1 * rest[n].1.inverse() * Vec3::Z);
+        let hangs = (-face.y).atan2(face.z.max(0.0)).to_degrees();
+        let lift = if steps.head > 0.0 { steps.head.min(hangs.max(0.0)) } else { steps.head };
         for n in above.into_iter().flatten() {
             let on = parent[n].map_or(Quat::IDENTITY, |p| w[p].1);
-            let up = Quat::from_rotation_x(-(steps.head * 0.5).to_radians());
+            let up = Quat::from_rotation_x(-(lift * 0.5).to_radians());
             o[n].1 = (on.inverse() * up * on * o[n].1).normalize();
         }
     }
@@ -223,6 +252,16 @@ mod tests {
                 assert!(knee.contains(&most(clip, 1)), "{clip}: knee {}", most(clip, 1));
                 assert!(most(clip, 3) < 12.0, "{clip}: head {}", most(clip, 3));
             }
+            // A sprint pushes off far behind, and neither it nor a load bounces.
+            let g = |clip: &str| h.gait(&clips, named(&clips, clip), 48);
+            let bob = |clip: &str| { let g = g(clip); g.iter().map(|m| m[4]).fold(f32::MIN, f32::max) - g.iter().map(|m| m[4]).fold(f32::MAX, f32::min) };
+            assert!((55.0..80.0).contains(&most("Sprint", 0)) && (30.0..50.0).contains(&-g("Sprint").iter().map(|m| m[0]).fold(f32::MAX, f32::min)));
+            assert!(bob("Sprint") < 0.09 && bob("Sprint, bounding") > 0.13 && bob("Walk, carrying") < 0.08, "{} {}", bob("Sprint"), bob("Walk, carrying"));
+            // They look where they go.
+            for clip in ["Sprint", "Walk, carrying", "Crouch walk", "Zombie idle", "Zombie walk"] {
+                let looks = g(clip).iter().map(|m| m[3]).sum::<f32>() / 48.0;
+                assert!(looks.abs() < 22.0, "{clip}: {looks} down");
+            }
             // As they were, they are still there.
             assert!(most("Walk, high knees", 0) > most("Walk", 0) + 6.0 && most("Jog, high knees", 0) > 65.0);
         }
@@ -248,11 +287,12 @@ mod tests {
                     let now = at(long * k as f32 / 120.0);
                     for j in toes {
                         let under = h.rest()[j].at.y - now[j].0.y;
-                        assert!(under < 0.025, "{}: a toe is {under} under the floor", s.clip);
+                        // Between two frames as it pushes off, a sprinter's goes a little deeper.
+                        assert!(under < if s.clip == "Sprint" { 0.035 } else { 0.025 }, "{}: a toe is {under} under the floor", s.clip);
                     }
                     for j in legs {
                         let fast = now[j].0.distance(last[j].0) / (long / 120.0);
-                        assert!(fast < 12.0, "{}: a leg jumps, {fast} m/s", s.clip);
+                        assert!(fast < if s.clip == "Sprint" { 24.0 } else { 12.0 }, "{}: a leg jumps, {fast} m/s", s.clip);
                     }
                     last = now;
                 }

@@ -27,13 +27,14 @@ pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https:
 
 /// How fast those that go somewhere go, in metres a second on their own skeleton: from the
 /// same library's files in which they do (these stay in place).
-const MOVES: [(&str, f32); 20] = [
+const MOVES: [(&str, f32); 22] = [
     ("Walk", 1.33),
     ("Walk, formal", 1.33),
     ("Jog", 3.93),
     ("Walk, high knees", 0.97),
     ("Jog, high knees", 5.36),
-    ("Sprint", 8.25),
+    ("Sprint", 9.5),
+    ("Sprint, bounding", 8.25),
     ("Crouch walk", 0.75),
     ("Push", 0.3),
     ("Roll", 3.4),
@@ -41,7 +42,8 @@ const MOVES: [(&str, f32); 20] = [
     ("Sword attack", 0.98),
     ("Fall dead", 0.27),
     // Of the second part: from its feet, which walk in place, and from how far its root goes.
-    ("Walk, carrying", 0.62),
+    ("Walk, carrying", 0.78),
+    ("Walk, carrying a lot", 0.62),
     ("Zombie walk", 0.93),
     ("Sword cut", 0.81),
     ("Sword cut back", 0.2),
