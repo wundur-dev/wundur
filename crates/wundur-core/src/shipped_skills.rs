@@ -100,6 +100,23 @@ mod tests {
         }
     }
 
+    /// The page `game-craft` keeps, and the note in every starter project that sends agents to it.
+    #[test]
+    fn a_new_game_is_pointed_at_its_record() {
+        let skill = read(&json!({ "skill": "game-craft" })).unwrap();
+        for heading in ["## Decided", "## Made up, not agreed yet", "## Open", "## Not now"] {
+            assert!(skill.contains(heading), "{heading}");
+        }
+        for (engine, notes) in [
+            ("godot", include_str!("../../../packs/engines/godot/template/common/AGENTS.md")),
+            ("phaser", include_str!("../../../packs/engines/phaser/template/common/AGENTS.md")),
+            ("threejs", include_str!("../../../packs/engines/threejs/template/common/AGENTS.md")),
+            ("unity", include_str!("../../../packs/engines/unity/template/common/AGENTS.md")),
+        ] {
+            assert!(notes.contains("`GAME.md`") && notes.contains("`game-craft`"), "{engine}");
+        }
+    }
+
     #[test]
     fn a_wrong_call_says_what_there_is() {
         assert!(read(&json!({})).unwrap_err().contains("character-from-picture"));
