@@ -15,6 +15,7 @@ Open this folder in Unity Hub (Add > Add project from disk) and press Play.
 
 ## Notes for agents
 
+- Read `GAME.md` first, once there is one: what the person has decided, and what is only made up so far. Wundur's `game-craft` skill (`read_skill`) says how to keep it.
 - Scripts go in `Assets/Scripts/`, one `MonoBehaviour` per file, named as its class.
 - Keep each asset's `.meta` file with it (move and rename them together); Unity links assets by the GUIDs in them.
 - Sprites: Unity slices and packs them itself (Sprite Editor, Sprite Atlas).
