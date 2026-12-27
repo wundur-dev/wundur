@@ -27,11 +27,14 @@ pub const BUILT_IN_BY: &str = "Universal Animation Library by Quaternius, https:
 
 /// How fast those that go somewhere go, in metres a second on their own skeleton: from the
 /// same library's files in which they do (these stay in place).
-const MOVES: [(&str, f32); 18] = [
-    ("Walk", 0.97),
-    ("Walk, formal", 0.97),
-    ("Jog", 5.36),
-    ("Sprint", 8.25),
+const MOVES: [(&str, f32); 22] = [
+    ("Walk", 1.33),
+    ("Walk, formal", 1.33),
+    ("Jog", 3.93),
+    ("Walk, high knees", 0.97),
+    ("Jog, high knees", 5.36),
+    ("Sprint", 9.5),
+    ("Sprint, bounding", 8.25),
     ("Crouch walk", 0.75),
     ("Push", 0.3),
     ("Roll", 3.4),
@@ -39,7 +42,8 @@ const MOVES: [(&str, f32); 18] = [
     ("Sword attack", 0.98),
     ("Fall dead", 0.27),
     // Of the second part: from its feet, which walk in place, and from how far its root goes.
-    ("Walk, carrying", 0.62),
+    ("Walk, carrying", 0.78),
+    ("Walk, carrying a lot", 0.62),
     ("Zombie walk", 0.93),
     ("Sword cut", 0.81),
     ("Sword cut back", 0.2),
@@ -157,7 +161,7 @@ impl Clips {
     /// Those that come with Wundur.
     pub fn built_in() -> Clips {
         static READ: OnceLock<[Arc<Set>; 2]> = OnceLock::new();
-        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(unpack(b)).expect("the packed animations")))).to_vec())
+        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(calmer(unpack(b))).expect("the packed animations")))).to_vec())
     }
 
     /// Each animation's name and length in seconds.
@@ -240,7 +244,7 @@ impl Clips {
         along.sort_by(f32::total_cmp);
         let slid = along.get(along.len() * 7 / 10).copied().unwrap_or(0.0);
         // Shuffling about goes both ways.
-        let slid = if slides.iter().sum::<Vec3>().length() < 0.5 * slides.iter().map(|v| v.length()).sum::<f32>() { 0.0 } else { slid };
+        let slid = if slides.iter().sum::<Vec3>().length() < 0.45 * slides.iter().map(|v| v.length()).sum::<f32>() { 0.0 } else { slid };
         let carried = (at[at.len() - 1].1 - at[0].1).with_y(0.0).length() / long;
         Some(slid + carried).filter(|s| *s > 0.25)
     }
@@ -301,6 +305,20 @@ fn unpack(packed: &[u8]) -> Model {
     let skin = Skin { joints: (0..nodes.len()).collect(), inverse_bind: h.bind.iter().map(Mat4::from_cols_array).collect() };
     let roots = h.bones.iter().enumerate().filter(|b| b.1.1.is_none()).map(|b| b.0).collect();
     Model { nodes, roots, meshes: vec![], skins: vec![skin], materials: vec![], images: vec![], animations, facts: Facts::default() }
+}
+
+/// Those of them whose steps are made calmer ([`crate::gait`]), and what they were at the end.
+fn calmer(mut model: Model) -> Model {
+    for steps in &crate::gait::STEPS {
+        let Some(i) = model.animations.iter().position(|a| a.name == steps.clip) else { continue };
+        let find = |name: &str| model.nodes.iter().position(|n| plain(&n.name) == name);
+        let Some(to) = crate::gait::calmer(&model, &model.animations[i], steps, find) else { continue };
+        let was = std::mem::replace(&mut model.animations[i], to);
+        if let Some(name) = steps.before {
+            model.animations.push(Animation { name: name.into(), ..was });
+        }
+    }
+    model
 }
 
 impl Set {
@@ -498,7 +516,7 @@ mod tests {
         let of = |n: &str| clips.list().iter().position(|c| c.0 == n).unwrap_or_else(|| panic!("{n}"));
         assert!(MOVES.iter().all(|m| clips.speed(&h, of(m.0)).is_some()));
         for n in ["Walk", "Walk, formal", "Jog", "Sprint", "Crouch walk", "Walk, carrying", "Zombie walk"] {
-            let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap());
+            let (said, seen) = (clips.speed(&h, of(n)).unwrap(), clips.by_feet(&h, of(n)).unwrap_or_else(|| panic!("{n}: its feet stay nowhere")));
             assert!((seen / said - 1.0).abs() < 0.2, "{n}: {said} {seen}");
         }
         for n in ["Idle", "Idle, relaxed", "Sitting", "Sitting, upright", "Talking", "Dance"] {

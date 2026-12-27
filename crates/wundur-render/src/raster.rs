@@ -213,6 +213,10 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
         let g = (p[1] - p[0]).cross(p[2] - p[0]);
         let front = g.dot(b.eye - p[0]) > 0.0;
         let m = mat(t);
+        // Only the GPU draws those.
+        if m.lit == crate::gltf::Lit::Line {
+            continue;
+        }
         if !front && !m.double_sided {
             continue;
         }
@@ -717,6 +721,9 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
         }
     }
     let (mut metal, mut rough) = (m.metallic, m.roughness);
+    if m.lit.is_hair() {
+        metal = 0.0;
+    }
     if let Some(r) = &m.mr_tex {
         let s = tex(model, r, uv_for(scene, tri, b, r), rt.lod);
         rough *= s.y;

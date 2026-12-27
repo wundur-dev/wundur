@@ -24,7 +24,7 @@ use wundur_human::body::limited;
 use wundur_human::mouth;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
+use wundur_human::{bodies, people, CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_human::tattoo::{self, Spot, Tattoo};
 use wundur_render::pose::Scene;
@@ -162,7 +162,7 @@ const FILTH: [[u8; 3]; 8] = [[78, 57, 38], [168, 146, 112], [30, 28, 27], [62, 5
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 29] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "drape", "sole", "toe", "seams", "texture", "pattern_scale", "worn", "stain", "stain_size", "stain_place", "stain_wet", "ragged", "holes", "hole_size", "hole_place", "scatter"];
+const SITS: [&str; 31] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "flow", "drape", "sole", "toe", "seams", "texture", "shine", "pattern_scale", "worn", "stain", "stain_size", "stain_place", "stain_wet", "ragged", "holes", "hole_size", "hole_place", "scatter"];
 
 /// The least a control of how something sits goes to.
 fn least(name: &str) -> f32 {
@@ -477,10 +477,10 @@ impl CharacterView {
             .map(|s| {
                 let step = if s.id == "age" || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
                 let state = cx.new(|_| SliderState::new().min(s.min).max(s.max).step(step).default_value(doc.settings.get(s.id).unwrap_or(s.usual)));
-                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, _, cx| match ev {
-                    SliderEvent::Change(x) => v.slide(s.id, x.end(), cx),
+                subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, window, cx| match ev {
+                    SliderEvent::Change(x) => v.slide(s.id, x.end(), window, cx),
                     SliderEvent::Release(x) => {
-                        v.slide(s.id, x.end(), cx);
+                        v.slide(s.id, x.end(), window, cx);
                         v.let_go(cx);
                     }
                 }));
@@ -686,10 +686,18 @@ impl CharacterView {
     // ------------------------------------------------------------------ changes
 
     /// A slider moved: one step to undo from when it is picked up to when it is let go.
-    fn slide(&mut self, id: &str, value: f32, cx: &mut Context<Self>) {
+    fn slide(&mut self, id: &str, value: f32, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.doc.clone();
         if !self.doc.settings.set(id, value) || self.doc == now {
             return;
+        }
+        // A ready-made body is a man's or a woman's.
+        if id == "masculine" {
+            self.doc.settings = bodies::follow(&now.settings, self.doc.settings);
+            for (s, state) in SLIDERS.iter().zip(&self.sliders).filter(|s| s.0.id != id && self.doc.settings.of(s.0.id) != now.settings.of(s.0.id)) {
+                let at = self.doc.settings.of(s.id);
+                state.update(cx, |x, cx| x.set_value(at, window, cx));
+            }
         }
         self.before.get_or_insert(now);
         self.note = None;
@@ -931,7 +939,7 @@ impl CharacterView {
             human.dress(&doc.wear);
             human.tattoo(&doc.tattoos, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true }).map(|e| (to, e))
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, hair: false, helpers: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;
@@ -1346,7 +1354,7 @@ impl CharacterView {
     }
 
     /// Tests and scripting (the control channel's `character …`): `set <slider> <value>`,
-    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked|open|hood|pockets|cargo on|off`,
+    /// `drag <slider> <value>` (without letting go), `wear <slot> <id>|none`, `has <slot> collar|cuff|tucked|open|hood|pockets|cargo|laces on|off`,
     /// `neck crew|scoop|v|high`, `front <slot> plain|zip|buttons`,
     /// `paint <slot> <#rrggbb>|none`, `fabric <slot> <name>`, `pattern <slot> <name>`,
     /// `second <slot> <#rrggbb>` (the pattern's other colour), `colors <slot>` (open or close its picker), `credits`,
@@ -1364,7 +1372,7 @@ impl CharacterView {
             "set" | "drag" => {
                 let (Some(i), Ok(value)) = (SLIDERS.iter().position(|s| s.id == two.0), two.1.trim().parse::<f32>()) else { return format!("no slider or value in {arg}") };
                 self.sliders[i].update(cx, |s, cx| s.set_value(value, window, cx));
-                self.slide(two.0, value, cx);
+                self.slide(two.0, value, window, cx);
                 if cmd == "set" {
                     self.let_go(cx);
                 }
@@ -1422,7 +1430,8 @@ impl CharacterView {
                 }
             }
             "fitting" | "outfit" => self.choose_outfit(SLOTS.iter().find(|s| s.0 == arg && slot_tab(s.0) == Tab::Outfit).map_or(COLORS, |s| s.0), cx),
-            "simple" | "type" | "much" | "another" | "draw" => {
+            "body" if arg.is_empty() => self.look_from(0.0, 0.0, false, cx),
+            "simple" | "type" | "body" | "person" | "haircut" | "much" | "another" | "draw" => {
                 if let Err(e) = self.simple_command(cmd, arg, window, cx) {
                     return e;
                 }
@@ -1549,7 +1558,6 @@ impl CharacterView {
             "dark" => self.set_look(Look { dark: !self.look.dark, ..self.look }, cx),
             "fixed" => self.set_look(Look { fixed_light: !self.look.fixed_light, ..self.look }, cx),
             "face" => self.look_from(20.0, 4.0, true, cx),
-            "body" => self.look_from(0.0, 0.0, false, cx),
             "undo" => self.undo(window, cx),
             "redo" => self.redo(window, cx),
             "save" => self.save(cx),
@@ -2796,15 +2804,15 @@ mod tests {
         let waist = |n: &str| CharacterDoc::read(&at(n)).unwrap().settings.of("waist");
         run("set waist -0.5", cx);
         assert!(run("clone", cx).ends_with("ada-1.character.json") && run("clone", cx).ends_with("ada-2.character.json"));
-        assert_eq!((waist("ada"), waist("ada-1")), (0.0, -0.5));
+        assert_eq!((waist("ada"), waist("ada-1")), (wundur_human::bodies::fresh().of("waist"), -0.5));
         cx.update(|cx| assert!(v.read(cx).dirty() && v.read(cx).path == at("ada")));
         // Not over another.
         assert!(run("rename ada-1", cx).contains("already exists"));
         run("ask-name", cx);
         run("rename Ada in red", cx);
-        assert!(!at("ada").exists() && waist("Ada in red") == 0.0);
+        assert!(!at("ada").exists() && waist("Ada in red") == wundur_human::bodies::fresh().of("waist"));
         run("save-as sub/eva", cx);
-        assert_eq!((waist("Ada in red"), waist("sub/eva")), (0.0, -0.5));
+        assert_eq!((waist("Ada in red"), waist("sub/eva")), (wundur_human::bodies::fresh().of("waist"), -0.5));
         cx.update(|cx| assert!(!v.read(cx).dirty() && v.read(cx).path == at("sub/eva")));
         assert_eq!(CharacterDoc::read(&at("sub/eva")).unwrap().clips_path(&dir.join("sub")).unwrap(), dir.join("walk.glb"));
         // A name that was completed was not asked about.
@@ -2947,7 +2955,7 @@ mod tests {
         assert_eq!((saved.of("age"), saved.of("waist")), (61.0, -0.5));
         run(&v, "undo", cx);
         run(&v, "undo", cx);
-        cx.update(|cx| assert_eq!(v.read(cx).doc.settings, Settings::default()));
+        cx.update(|cx| assert_eq!(v.read(cx).doc.settings, wundur_human::bodies::fresh()));
         run(&v, "redo", cx);
         cx.update(|cx| assert_eq!(v.read(cx).doc.settings.of("age"), 61.0));
         // What is worn: a choice and a colour are a step each, and brows follow the hair.
@@ -3115,7 +3123,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), written);
         // Body starts with two groups open; a search finds across tabs, by other words too.
         run("tab body", cx);
-        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape neckline_height mannequin waist hips shoulders back abs seat chest_muscle lats belly chest_depth");
+        assert_eq!(shows(cx), "masculine age height muscle weight proportions bust firmness neckline_shape neckline_height mannequin natural_build natural_joints waist hips shoulders back abs definition seat chest_muscle lats belly chest_depth");
         run("find neck sloped", cx);
         assert_eq!(shows(cx), "neck_angle");
         run("tab face", cx);
@@ -3188,6 +3196,14 @@ mod tests {
         let of = |id: &str, cx: &mut TestAppContext| cx.update(|cx| v.read(cx).doc.settings.of(id));
         let steps = |cx: &mut TestAppContext| cx.update(|cx| v.read(cx).undo.len());
         assert!(run("panel", cx).starts_with("simple") && shows(cx).starts_with("masculine age height"));
+        // Somebody ready-made and another cut: a step each, and back to who was here.
+        run("person walter", cx);
+        run("haircut slicked back", cx);
+        assert_eq!((of("masculine", cx), of("cut_gel", cx) > 0.5, steps(cx)), (1.0, true, 2));
+        assert!(run("haircut mullet", cx).contains("no haircut"));
+        run("undo", cx);
+        run("undo", cx);
+        assert_eq!((of("nose_width", cx), steps(cx)), (0.3, 0));
         run("type orc", cx);
         assert!(shows(cx).contains("tusk_long") && shows(cx).contains("horn_long") && shows(cx).split(' ').count() <= 21);
         assert_eq!((of("nose_width", cx), steps(cx)), (0.6, 1));

@@ -42,13 +42,13 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 
 #[rustfmt::skip]
 pub const SECTIONS: [Section; 33] = [
-    section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin"], false),
-    section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
+    section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
+    section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "definition", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
     section(Tab::Body, "Hands and feet", &["hand_size", "foot_size"], true),
     section(Tab::Body, "Body hair", &["chest_hair", "limb_hair"], true),
     section(Tab::Body, "Tail", &["tail_long", "tail_thick", "tail_taper", "tail_lift", "tail_curl", "tail_side", "tail_fur", "tail_tuft", "tail_spade", "tail_spikes", "tail_stripes", "tail_color", "tail_hue", "tail_vivid", "tail_light", "tail_swing"], true),
-    section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_roll", "upper_back"], true),
+    section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_slope", "shoulder_roll", "upper_back"], true),
     section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
     section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "lid_uneven", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_wet", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
     section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_soft", "brow_taper", "brow_hairs", "brow_angle", "brow_height", "brow_ridge"], true),
@@ -62,12 +62,12 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
     section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
     section(Tab::Skin, "Any colour", &["skin_color", "skin_hue", "skin_vivid", "skin_light", "drained"], false),
-    section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "pores", "blush", "tired", "skin_natural"], false),
+    section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "pores", "blush", "tired", "skin_even", "skin_natural", "skin_deep"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
@@ -102,7 +102,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 246] = [
+const ALIASES: [(&str, &str); 256] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -127,6 +127,7 @@ const ALIASES: [(&str, &str); 246] = [
     ("hair_front", "bangs fringe lock"),
     ("hair_strands", "detail texture"),
     ("cut_swing", "physics move bones bounce sway"),
+    ("hair_swing", "physics move bones bounce sway motion collar undercut bob"),
     ("hair_ink", "lines drawn comic telltale strands"),
     ("hair_ink_width", "lines thick thin"),
     ("hair_grey", "gray white silver old"),
@@ -153,7 +154,10 @@ const ALIASES: [(&str, &str); 246] = [
     ("cut_spikes", "spikes spiked punk anime gel points standing"),
     ("cut_spike_size", "spikes spiky number thickness"),
     ("cut_detail", "triangles polygons quality strands close-up budget"),
+    ("cut_toned", "ink paint detailed cel shading strands"),
+    ("cut_line", "ink outline contour silhouette"),
     ("cut_across", "fringe bangs swept side curtain"),
+    ("cut_bangs", "fringe bangs full blunt straight forehead brows"),
     ("cut_strays", "flyaway stray loose baby hairs wisps outline messy"),
     ("cut_tones", "colour variation highlights streaks natural"),
     ("cut_locks", "strands clumps detail"),
@@ -182,7 +186,13 @@ const ALIASES: [(&str, &str); 246] = [
     ("height", "tall short size"),
     ("muscle", "strong fit athletic"),
     ("abs", "six pack abdominals stomach belly toned core definition"),
+    ("definition", "toned ripped cut lean muscles collarbones"),
     ("weight", "fat thin heavy slim"),
+    ("natural_build", "muscle weight realistic body range"),
+    ("natural_joints", "helper bones shoulder elbow knee bend skinning"),
+    ("skin_even", "red knees legs feet blotchy uneven"),
+    ("skin_deep", "subsurface scattering translucent light absorbs soft wax ears glow metahuman"),
+    ("shoulder_slope", "posture traps square"),
     ("proportions", "ideal"),
     ("bust", "breasts chest"),
     ("firmness", "breasts chest sag"),

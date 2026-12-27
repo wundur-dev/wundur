@@ -301,6 +301,9 @@ pub fn style(name: &str) -> Option<&'static Style> {
     STYLES.iter().find(|k| k.id.eq_ignore_ascii_case(name) || k.name.eq_ignore_ascii_case(name))
 }
 
+/// What a drawn style takes away from skin and brows, and the realistic one leaves.
+const REAL: [&str; 2] = ["pores", "brow_soft"];
+
 impl Style {
     pub fn look(&self) -> WorldLook {
         let mut look = WorldLook::of(&Settings::default());
@@ -331,6 +334,14 @@ impl CharacterDoc {
     /// chosen otherwise than the two everyone starts with stay.
     pub fn styled(&self, to: &Style) -> CharacterDoc {
         let mut out = self.drawn(&to.look());
+        // Real skin and brows are part of whoever is new, and drawn styles are without: they keep
+        // their own, or have them again.
+        if to.id == "realistic" && self.settings.of("natural_joints") > 0.0 {
+            for id in REAL {
+                let own = self.settings.of(id);
+                out.settings.set(id, if own > 0.0 { own } else { crate::bodies::fresh().of(id) });
+            }
+        }
         let (plain, inked) = ("eyebrow001", "base_brows");
         let want = if matches!(to.id, "realistic" | "painted") { plain } else { inked };
         if let Some(w) = self.wear.get("brows").filter(|w| w.id != want && [plain, inked].contains(&w.id.as_str())) {
@@ -342,7 +353,11 @@ impl CharacterDoc {
 
     /// Whether they are drawn in a style.
     pub fn is_styled(&self, to: &Style) -> bool {
-        self.drawn(&to.look()).settings == self.settings
+        let mut drawn = self.drawn(&to.look()).settings;
+        if to.id == "realistic" {
+            REAL.into_iter().for_each(|id| { drawn.set(id, self.settings.of(id)); });
+        }
+        drawn == self.settings
     }
 
     /// Of no type: every slider the type set is where it was before.
@@ -397,9 +412,12 @@ impl CharacterDoc {
     /// not in `shown`.
     pub fn moved_besides(&self, shown: &[&str]) -> Vec<&'static str> {
         let style = STYLES.iter().find(|s| self.is_styled(s)).map(|s| s.look().on(Settings::default()));
-        let usual = Settings::default();
+        // What everybody new has, and a ready-made body, say nothing about this one.
+        let (usual, fresh) = (Settings::default(), crate::bodies::fresh());
+        let body = crate::bodies::of(&self.settings).is_some();
         SLIDERS.iter().map(|s| s.id)
-            .filter(|id| !shown.contains(id) && (self.settings.of(id) - usual.of(id)).abs() > 1e-4)
+            .filter(|id| !shown.contains(id) && [usual, fresh].iter().all(|u| (self.settings.of(id) - u.of(id)).abs() > 1e-4))
+            .filter(|id| !(body && crate::bodies::PLACES.contains(id)))
             .filter(|id| !self.kind.as_ref().is_some_and(|k| k.has(&self.settings, id)))
             .filter(|id| style.is_none_or(|s| (s.of(id) - self.settings.of(id)).abs() > 1e-4))
             .collect()
@@ -415,7 +433,7 @@ impl CharacterDoc {
         let drawn = WorldLook::of(&self.untyped().settings);
         out.settings = drawn.on(out.settings);
         let man = self.settings.of("masculine");
-        for id in ["masculine", "mannequin", "bust", "firmness", "neckline_shape", "neckline_height"] {
+        for id in ["masculine", "mannequin", "bust", "firmness", "neckline_shape", "neckline_height", "natural_joints", "natural_build", "skin_even", "skin_natural", "skin_deep", "pores", "eye_wet", "brow_hairs", "brow_taper", "brow_soft", "cut_real", "cut_detail"] {
             out.settings.set(id, self.settings.of(id));
         }
         // From one or two parts of the world.
@@ -436,6 +454,15 @@ impl CharacterDoc {
         for id in ["waist", "hips", "shoulders", "arms", "thighs", "legs", "neck_length", "neck_width"] {
             out.settings.set(id, 0.3 * r.bell());
         }
+        // One of the ready-made bodies, not quite as it comes.
+        if self.settings.of("natural_build") >= 1.0 {
+            let was = out.settings;
+            out.settings = crate::bodies::FIGURES[r.pick(crate::bodies::FIGURES.len())].on(was);
+            for id in ["muscle", "weight", "waist", "hips", "shoulders", "arms", "thighs", "legs", "neck_length", "neck_width"] {
+                let usual = slider(id).map_or(0.0, |s| s.usual);
+                out.settings.set(id, out.settings.of(id) + 0.3 * (was.of(id) - usual));
+            }
+        }
         for id in FACE {
             out.settings.set(id, 0.45 * r.bell());
         }
@@ -446,8 +473,19 @@ impl CharacterDoc {
         // Nobody bald gets hair, and a cut is one of those for their sex.
         if self.wear.get("hair").is_some() {
             let cuts: &[&str] = if man > 0.5 { &["base_crop", "base_side_part", "short01", "short02", "short04"] } else { &["base_bob", "base_waves", "short04", "ponytail01", "long01", "braid01"] };
+            // Whoever is new has one of the ready-made cuts, curls more often where people have them.
+            if self.settings.of("natural_build") >= 1.0 && self.settings.of("cut_real") > 0.0 {
+                let cuts: &[&str] = match (man > 0.5, parts[a]) {
+                    (true, "african") => &["curly-fade", "fade", "buzz", "afro"],
+                    (true, _) => &["crop", "fade", "side-part", "slick", "swept", "buzz"],
+                    (false, "african") => &["afro", "short-curls", "long-curls", "curly-bob", "long"],
+                    _ => &["bob", "fringe", "long", "waves", "curly-bob", "long-curls", "undercut"],
+                };
+                out = crate::people::haircut(cuts[r.pick(cuts.len())]).map_or(out.clone(), |c| c.on(&out));
+            } else {
             let cuts: Vec<_> = cuts.iter().filter(|c| crate::wear::item("hair", c).is_some_and(|i| !i.needs_credit())).collect();
             out.wear.put("hair", Some(cuts[r.pick(cuts.len())]));
+            }
             const HAIR: [[u8; 3]; 8] = [[24, 20, 20], [34, 26, 22], [45, 31, 24], [74, 48, 33], [110, 72, 46], [148, 104, 66], [190, 150, 98], [140, 62, 30]];
             let fair = if parts[a] == "caucasian" { HAIR.len() } else { 3 };
             out.wear.paint("hair", Some(Color(HAIR[r.pick(fair)])));
@@ -638,6 +676,21 @@ pub(crate) mod tests {
         assert_eq!(bo.settings.of("horn_long"), 0.7);
         assert_eq!(bo.foremost()[0], "skin_color");
         assert!(Recipe::parse("x", r#"{"format":"wundur-look","version":1,"settings":{}}"#).is_err() && !is_type(Path::new(".type.json")));
+    }
+
+    /// Whoever is new is realistic, and is so again after having been drawn any other way.
+    #[test]
+    fn somebody_new_comes_back_from_every_style() {
+        let new = crate::people::person("nora").unwrap().instead_of(&CharacterDoc::default());
+        assert!(new.is_styled(style("realistic").unwrap()));
+        for s in &STYLES[1..] {
+            let drawn = new.styled(s);
+            assert!(drawn.is_styled(s) && !drawn.is_styled(&STYLES[0]), "{}", s.id);
+            assert!(drawn.styled(&STYLES[0]).settings == new.settings, "{}", s.id);
+            // And somebody else comes drawn as whoever they take the place of.
+            let other = crate::people::person("kofi").unwrap().instead_of(&drawn);
+            assert!(other.is_styled(s) && crate::people::person("kofi").unwrap().is(&other), "{}", s.id);
+        }
     }
 
     #[test]

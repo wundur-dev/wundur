@@ -2,6 +2,7 @@
 //! lighter or darker, with lines, a flush, shadows under the eyes, freckles and moles laid on.
 //! They share one layout. What is worn under the clothes ([`crate::under`]) goes over it all.
 
+use wundur_render::glam::Vec3;
 use wundur_render::gltf::Texture;
 
 use std::sync::OnceLock;
@@ -52,8 +53,12 @@ pub struct Look {
     tint: crate::tint::Tint,
     /// How far it is one flat colour.
     flat: f32,
+    /// How far the body's broad colour is the same all over ([`Packed::even`]).
+    even: f32,
     /// How defined the abs are.
     abs: f32,
+    /// What else shows under the skin.
+    shows: crate::muscles::Shows,
     /// How dark the line along the lashes is.
     pub ink: f32,
     /// How dark it is in between the breasts, in a neckline.
@@ -77,12 +82,13 @@ impl Look {
         let freckles = s.of("freckles");
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), abs: s.of("abs"), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        let shows = crate::muscles::Shows::of(s);
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), even: s.of("skin_even"), abs: (s.of("abs") + shows.abs).min(1.0), shows, ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
     }
 
     /// Whether the light catches both alike.
     pub fn same_relief(&self, other: &Look) -> bool {
-        self.lined == other.lined && self.painted == other.painted && self.pores == other.pores && self.abs == other.abs && self.same_cover(other)
+        self.lined == other.lined && self.painted == other.painted && self.pores == other.pores && self.abs == other.abs && self.shows == other.shows && self.same_cover(other)
     }
 
     /// Whether the same skin is under cloth.
@@ -126,9 +132,17 @@ pub struct Packed {
     form: OnceLock<Vec<f32>>,
     /// How abs stand out ([`crate::painting::abs`]), as wide as the skins.
     abs: OnceLock<Vec<f32>>,
+    /// And bones, muscles and the chest's ([`crate::muscles`]), in 100ths.
+    under: OnceLock<Vec<[i8; 3]>>,
     /// How much of each texel is a mannequin's ([`under::plain`]), as wide as the skins.
     plain: OnceLock<Vec<f32>>,
+    /// What makes each skin's broad colour even, women's then men's: [`EVEN`] wide.
+    even: OnceLock<[Vec<[f32; 3]>; 3]>,
+    even_men: OnceLock<[Vec<[f32; 3]>; 3]>,
 }
+
+/// How wide the pictures of what evens a skin are: it is broad.
+const EVEN: usize = 512;
 
 impl std::ops::Deref for Skins {
     type Target = Packed;
@@ -169,6 +183,16 @@ impl Packed {
             if look.abs > 0.0 {
                 s.spawn(|| { packed.abs(); });
             }
+            if look.shows != Default::default() {
+                s.spawn(|| { packed.under(); });
+            }
+            if look.even > 0.0 {
+                for men in [false, true] {
+                    if (if men { look.male } else { 1.0 - look.male }) > 0.0 {
+                        s.spawn(move || { packed.even(men); });
+                    }
+                }
+            }
         });
     }
 
@@ -186,7 +210,7 @@ impl Packed {
                 let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
-            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new(), plain: OnceLock::new() }
+            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new(), under: OnceLock::new(), plain: OnceLock::new(), even: OnceLock::new(), even_men: OnceLock::new() }
         })
     }
 
@@ -201,6 +225,62 @@ impl Packed {
                 let soft = paint::brushed(px, *n as usize, 7, 26.0);
                 let soft = image::RgbaImage::from_raw(*n, *n, soft).unwrap();
                 Texture::new(image::imageops::resize(&soft, n * 2, n * 2, image::imageops::FilterType::Triangle)).levels
+            })
+        })
+    }
+
+    /// What each skin's colour is to be multiplied by for its legs, knees and feet to be of the
+    /// colour of its chest and belly: they were photographed redder, and the feet paler. What is
+    /// small stays, and so do the face and most of what hands have of their own.
+    fn even(&self, men: bool) -> &[Vec<[f32; 3]>; 3] {
+        (if men { &self.even_men } else { &self.even }).get_or_init(|| {
+            let (body, stood) = (Body::get(), crate::painting::stood());
+            let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+            let mut next: Vec<Vec<u32>> = vec![vec![]; stood.len()];
+            for t in run.as_chunks::<3>().0 {
+                let t = t.map(|i| body.verts[i as usize] as usize);
+                (0..3).for_each(|k| next[t[k]].extend([t[(k + 1) % 3] as u32, t[(k + 2) % 3] as u32]));
+            }
+            // Which places are the body's, and which it takes its colour from.
+            let drawn: std::collections::BTreeSet<u32> = run.iter().copied().collect();
+            let held = |v: usize, names: &[&str]| -> f32 { (0..4).filter(|k| names.iter().any(|n| body.joints[body.bones[v][*k] as usize].name.contains(n))).map(|k| body.weights[v][k]).sum() };
+            let trunk = |v: usize| held(v, &["Spine"]) > 0.6;
+            self.skins(men).each_ref().map(|s| {
+                // Blurred a little already: the small size of it.
+                let (n, _, px) = &s[3];
+                let mut color = vec![[0f32; 4]; stood.len()];
+                for i in &drawn {
+                    let uv = body.uv[*i as usize];
+                    let at = |x: f32| ((x - x.floor()) * *n as f32) as usize % *n as usize;
+                    let p = (at(uv.y) * *n as usize + at(uv.x)) * 4;
+                    let c = &mut color[body.verts[*i as usize] as usize];
+                    (0..3).for_each(|k| c[k] += (px[p + k].max(1) as f32).ln());
+                    c[3] += 1.0;
+                }
+                let mut soft: Vec<[f32; 3]> = color.iter().map(|c| [0, 1, 2].map(|k| c[k] / c[3].max(1.0))).collect();
+                let mut near_knees = vec![];
+                for round in 0..30 {
+                    if round == 4 {
+                        near_knees = soft.clone();
+                    }
+                    let was = soft.clone();
+                    for (v, near) in next.iter().enumerate().filter(|x| !x.1.is_empty()) {
+                        (0..3).for_each(|k| soft[v][k] = 0.4 * was[v][k] + 0.6 * near.iter().map(|w| was[*w as usize][k]).sum::<f32>() / near.len() as f32);
+                    }
+                }
+                let of: Vec<usize> = (0..stood.len()).filter(|v| color[*v][3] > 0.0 && trunk(*v)).collect();
+                let usual = [0, 1, 2].map(|k| of.iter().map(|v| soft[*v][k]).sum::<f32>() / of.len() as f32);
+                // Knees are red in a smaller patch, and legs have nothing small to be kept.
+                for (v, s) in soft.iter_mut().enumerate() {
+                    let leg = held(v, &["Leg", "Foot"]);
+                    (0..3).for_each(|k| s[k] += (near_knees[v][k] - s[k]) * leg);
+                }
+                let gain: Vec<[f32; 3]> = (0..stood.len()).map(|v| {
+                    let k = (1.0 - held(v, &["Head", "Neck", "Eye"])).clamp(0.0, 1.0) * (1.0 - 0.45 * held(v, &["Hand"]));
+                    [0, 1, 2].map(|c| ((usual[c] - soft[v][c]) * k).clamp(-0.5, 0.5).exp())
+                }).collect();
+                let of = [0, 1, 2].map(|c| paint::spread(&body.uv, run, &body.verts.iter().map(|v| gain[*v as usize][c]).collect::<Vec<_>>(), EVEN));
+                (0..EVEN * EVEN).map(|i| [0, 1, 2].map(|c| if of[c][i] > 0.0 { of[c][i] } else { 1.0 })).collect()
             })
         })
     }
@@ -229,15 +309,63 @@ impl Packed {
     }
 
     fn abs(&self) -> &[f32] {
-        self.abs.get_or_init(|| {
-            let body = Body::get();
-            let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
-            // Where each texel is, then how they stand out there: smooth across the triangles.
-            let (stood, n) = (crate::painting::stood(), self.relief.width() as usize);
-            let at = |k: usize| paint::spread(&body.uv, run, &body.verts.iter().map(|v| stood[*v as usize][k]).collect::<Vec<_>>(), n);
-            let (x, y, z) = (at(0), at(1), at(2));
-            (0..n * n).map(|i| crate::painting::abs(wundur_render::glam::Vec3::new(x[i], y[i], z[i]))).collect()
+        self.abs.get_or_init(|| self.by_place(crate::painting::abs))
+    }
+
+    fn under(&self) -> &[[i8; 3]] {
+        self.under.get_or_init(|| {
+            // -128 where no skin is: it goes on past its edges there, or each would be a cliff.
+            const NONE: i8 = -128;
+            let mut out = self.by_place(|p| if p == Vec3::ZERO { [NONE; 3] } else { [crate::muscles::bones(p), crate::muscles::muscles(p), crate::muscles::chest(p)].map(|h| (h * 100.0).clamp(-127.0, 127.0) as i8) });
+            let n = self.relief.width() as usize;
+            // Each size half the last, of what there is; then each hole filled from the next one down.
+            let mut sizes = vec![];
+            let (mut of, mut w) = (&out, n);
+            while w > 16 {
+                let half: Vec<[i8; 3]> = (0..w * w / 4).map(|i| {
+                    let (x, y) = (i % (w / 2) * 2, i / (w / 2) * 2);
+                    let four = [y * w + x, y * w + x + 1, (y + 1) * w + x, (y + 1) * w + x + 1].map(|i| of[i]);
+                    let many = four.iter().filter(|p| p[0] != NONE).count() as i32;
+                    if many == 0 { [NONE; 3] } else { [0, 1, 2].map(|c| (four.iter().filter(|p| p[0] != NONE).map(|p| p[c] as i32).sum::<i32>() / many) as i8) }
+                }).collect();
+                sizes.push(half);
+                (of, w) = (sizes.last().unwrap(), w / 2);
+            }
+            let hole = |i: usize| {
+                let (mut x, mut y, mut w) = (i % n, i / n, n);
+                for s in &sizes {
+                    (x, y, w) = (x / 2, y / 2, w / 2);
+                    if s[y * w + x][0] != NONE {
+                        return s[y * w + x];
+                    }
+                }
+                [0; 3]
+            };
+            let holes: Vec<(usize, [i8; 3])> = (0..n * n).filter(|i| out[*i][0] == NONE).map(|i| (i, hole(i))).collect();
+            holes.into_iter().for_each(|(i, v)| out[i] = v);
+            out
         })
+    }
+
+    /// Something of each texel by where on the body it is ([`crate::painting::stood`]).
+    fn by_place<T: Send + Clone + Default>(&self, of: impl Fn(Vec3) -> T + Sync) -> Vec<T> {
+        let body = Body::get();
+        let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+        // Where each texel is, then what is there: smooth across the triangles.
+        let (stood, n) = (crate::painting::stood(), self.relief.width() as usize);
+        let at = |k: usize| paint::spread(&body.uv, run, &body.verts.iter().map(|v| stood[*v as usize][k]).collect::<Vec<_>>(), n);
+        let [x, y, z] = std::thread::scope(|s| [0, 1, 2].map(|k| s.spawn(move || at(k))).map(|t| t.join().unwrap()));
+        let mut out = vec![T::default(); n * n];
+        std::thread::scope(|s| {
+            for (part, out) in out.chunks_mut(n * n.div_ceil(8)).enumerate() {
+                let (x, y, z, of) = (&x, &y, &z, &of);
+                s.spawn(move || out.iter_mut().enumerate().for_each(|(i, o)| {
+                    let i = part * n * n.div_ceil(8) + i;
+                    *o = of(Vec3::new(x[i], y[i], z[i]));
+                }));
+            }
+        });
+        out
     }
 
 }
@@ -271,6 +399,37 @@ impl Skins {
                         let c: [f32; 3] = std::array::from_fn(|c| p[c] as f32 * left[c]);
                         let grey = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
                         (0..3).for_each(|j| p[j] = (grey + (c[j] - grey) * (1.0 + more)).clamp(0.0, 255.0) as u8);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Bring the body's broad colour to that of its chest and belly.
+    fn evened(&self, shares: &[(bool, usize, u32)], much: f32, px: &mut [u8]) {
+        let n = crate::sheet::N;
+        let depth = self.cover[0].2.as_chunks::<4>().0;
+        let maps: Vec<(&[[f32; 3]], f32)> = shares.iter().filter(|x| x.2 > 0).map(|(men, i, k)| (&self.even(*men)[*i][..], *k as f32 / 256.0)).collect();
+        let one: Vec<[f32; 3]> = (0..EVEN * EVEN).map(|i| [0, 1, 2].map(|c| 1.0 + (maps.iter().map(|(m, k)| m[i][c] * k).sum::<f32>() / maps.iter().map(|m| m.1).sum::<f32>() - 1.0) * much)).collect();
+        let step = EVEN as f32 / n as f32;
+        std::thread::scope(|s| {
+            let run = n / 8;
+            for (part, px) in px.chunks_mut(run * n * 4).enumerate() {
+                let one = &one;
+                s.spawn(move || {
+                    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let i = part * run * n + i;
+                        let skin = 1.0 - ((inside(&depth[i]) as f32 - 10.0) / 16.0).clamp(0.0, 1.0);
+                        if skin <= 0.0 {
+                            continue;
+                        }
+                        let (x, y) = (((i % n) as f32 + 0.5) * step - 0.5, ((i / n) as f32 + 0.5) * step - 0.5);
+                        let (x, y) = (x.clamp(0.0, EVEN as f32 - 1.001), y.clamp(0.0, EVEN as f32 - 1.001));
+                        let (a, b, u, v) = (x as usize, y as usize, x.fract(), y.fract());
+                        for c in 0..3 {
+                            let g = (one[b * EVEN + a][c] * (1.0 - u) + one[b * EVEN + a + 1][c] * u) * (1.0 - v) + (one[(b + 1) * EVEN + a][c] * (1.0 - u) + one[(b + 1) * EVEN + a + 1][c] * u) * v;
+                            p[c] = (p[c] as f32 * (1.0 + (g - 1.0) * skin)).round().min(255.0) as u8;
+                        }
                     }
                 });
             }
@@ -347,6 +506,7 @@ impl Skins {
             let light = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 > 110.0;
             c.map(|c| if light { c * 0.5 } else { c + (255.0 - c) * 0.6 })
         });
+        let (shares, even) = (of.clone(), look.even);
         let mut px = {
                 let l = 0;
                 let (w, _, depth) = &self.cover[l];
@@ -401,6 +561,9 @@ impl Skins {
                 spot(&mut out, *w, look, depth.as_chunks::<4>().0);
                 out
         };
+        if even > 0.0 {
+            self.evened(&shares, even, &mut px);
+        }
         if look.flat > 0.0 {
             self.flatten(look, &mut px);
         }
@@ -462,6 +625,8 @@ impl Skins {
         let n = self.relief.width() as usize;
         let (relief, lines, depth) = (self.relief.as_raw(), &self.details[0].2, &self.cover[0].2);
         let abs = (look.abs > 0.0).then(|| self.abs());
+        let shows = [look.shows.bones, look.shows.muscles, look.shows.chest].map(|k| k * crate::muscles::DEEP / 100.0 * (1.0 - 0.6 * look.painted));
+        let under = (shows != [0.0; 3]).then(|| self.under());
         let plain = look.mannequin.then(|| self.plain());
         let height: Vec<f32> = (0..n * n)
             .map(|i| {
@@ -473,6 +638,10 @@ impl Skins {
                 }
                 if let Some(abs) = abs {
                     skin += (1.0 - 0.6 * look.painted) * abs[i] * look.abs * ABS;
+                }
+                if let Some(under) = under {
+                    // (A mannequin is smooth.)
+                    skin += plain.map_or(1.0, |p| 1.0 - p[i]) * (0..3).map(|k| under[i][k] as f32 * shows[k]).sum::<f32>();
                 }
                 skin * (1.0 - 0.92 * look.flat) * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
@@ -614,6 +783,35 @@ mod tests {
             let on_cloth = px.iter().zip(&plain).enumerate().map(|(i, p)| (p, &cloth.as_chunks::<4>().0[i / 4])).filter(|((a, b), s)| inside(s) > 40 && a.abs_diff(**b) > 0).count();
             assert_eq!(on_cloth, 0, "{id}");
         }
+    }
+
+    /// Evened out, the legs are of the trunk's colour and what is fine in the skin is still
+    /// there; muscles are in its relief only, and none are there unless asked for.
+    #[test]
+    fn skin_is_evened_out_and_muscles_are_in_its_relief() {
+        let mut skins = Skins::read();
+        let under = [0, 1].map(|half| Some(under::cover(half, true, false)));
+        let d = Settings::default();
+        skins.lay(&Look::of(&d, under));
+        let of = |s: Settings| skins.mix(&Look::of(&s, under));
+        let (plain, even) = (of(d), of(d.with("skin_even", 1.0)));
+        let (body, n) = (Body::get(), crate::sheet::N);
+        let held = |v: usize, names: [&str; 2]| (0..4).filter(|k| names.iter().any(|n| body.joints[body.bones[v][*k] as usize].name.ends_with(n))).map(|k| body.weights[v][k]).sum::<f32>();
+        // How much redder than green it is on the whole where these bones both hold it.
+        let red = |px: &[u8], pick: &dyn Fn(usize) -> bool| {
+            let px = px.as_chunks::<4>().0;
+            let of: Vec<f32> = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().filter(|i| pick(body.verts[**i as usize] as usize)).filter_map(|i| {
+                let uv = body.uv[*i as usize];
+                let c = px[((uv.y.fract() * n as f32) as usize).min(n - 1) * n + ((uv.x.fract() * n as f32) as usize).min(n - 1)];
+                (c[1] > 0).then(|| c[0] as f32 / c[1] as f32)
+            }).collect();
+            of.iter().sum::<f32>() / of.len() as f32
+        };
+        let knee = |v: usize| (0.3..0.7).contains(&held(v, ["LeftLeg", "RightLeg"])) && held(v, ["LeftUpLeg", "RightUpLeg"]) > 0.3;
+        let trunk = |v: usize| held(v, ["Spine1", "Spine2"]) > 0.9;
+        let apart = |px: &[u8]| (red(px, &knee) / red(px, &trunk) - 1.0).abs();
+        assert!(apart(&plain) > 0.015 && apart(&even) < apart(&plain) * 0.75, "{} {}", apart(&plain), apart(&even));
+        assert!(of(d.with("definition", 1.0)) == plain);
     }
 
     /// Skin takes any colour, dark and light; what is under the clothes keeps its own.

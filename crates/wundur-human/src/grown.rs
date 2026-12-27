@@ -172,6 +172,7 @@ pub(crate) struct Asked {
     shave: f32,
     over_face: f32,
     fall: f32,
+    bangs: f32,
     /// How far it gathers into solid locks.
     bind: f32,
     /// And how far those are twisted.
@@ -194,6 +195,8 @@ pub(crate) struct Asked {
     /// How many hairs lie loose.
     strays: f32,
     fine: f32,
+    /// How far a painted one is made that finely, and lit in a few tones.
+    toned: f32,
     curl: f32,
     coarse: f32,
     wild: f32,
@@ -211,11 +214,13 @@ impl Asked {
     }
 
     pub fn of(s: &crate::Settings) -> Asked {
+        let painted = s.of("painted").max(s.of("ink"));
+        let toned = if painted > 0.0 && s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { s.of("cut_toned") } else { 0.0 };
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
         Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 {
             // A cartoon's curls are puffs; its other hair is in big shapes.
             f32::from(s.of("cut_curl") > PUFFS)
-        } else { s.of("cut_real") }, drawn: (0.9 * s.of("painted")).max(s.of("ink")), inked: s.of("ink").min(s.of("hair_ink") * 1.3), tones: s.of("cut_tones"), before: s.of("cut_before"), shave: s.of("cut_shave"), over_face: s.of("cut_sweep"), fall: s.of("cut_across"), bind: s.of("cut_bind"), twist: s.of("cut_twist"), swept: crate::hairdo::Shape::of(s), touch: crate::locks::Touch::of(s), dots: if s.of("cut_shave") != 0.0 { [s.of("stubble_dots"), s.of("stubble")] } else { [0.0; 2] }, gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), strays: s.of("cut_strays") * (1.0 - s.of("painted").max(s.of("ink"))), fine: if s.of("painted").max(s.of("ink")) > 0.0 { 0.0 } else { s.of("cut_detail") }, beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
+        } else { s.of("cut_real") }, drawn: if toned > 0.0 { 0.0 } else { (0.9 * s.of("painted")).max(s.of("ink")) }, inked: if toned > 0.0 { 0.0 } else { s.of("ink").min(s.of("hair_ink") * 1.3) }, tones: s.of("cut_tones"), before: s.of("cut_before"), shave: s.of("cut_shave"), over_face: s.of("cut_sweep"), fall: s.of("cut_across"), bangs: s.of("cut_bangs"), bind: s.of("cut_bind"), twist: s.of("cut_twist"), swept: crate::hairdo::Shape::of(s), touch: crate::locks::Touch::of(s), dots: if s.of("cut_shave") != 0.0 { [s.of("stubble_dots"), s.of("stubble")] } else { [0.0; 2] }, gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), strays: s.of("cut_strays") * if toned > 0.0 { 1.0 } else { 1.0 - painted }, fine: if painted > 0.0 && toned == 0.0 { 0.0 } else { s.of("cut_detail") }, toned, beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
     }
 }
 
@@ -436,21 +441,26 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, fall: to.fall, bind: to.bind, twist: to.twist, laid: None, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, strays: to.strays, fine: to.fine, beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, fall: to.fall, bangs: [to.bangs, 0.3 * to.fringe], bind: to.bind, twist: to.twist, laid: None, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, strays: to.strays, fine: to.fine, toned: to.toned, beard: to.beard };
     let mut c = match id {
         "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, lift: 46.0 * full.sqrt() + 14.0 * to.lift, top: 0.62 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 170, wide: 0.75, taper: 26.0 + 20.0 * to.fade.max(0.0), choppy: 0.75 + 0.25 * to.locks.clamp(-1.0, 1.0), along: 5, ..base },
         "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 130, wide: 0.8, taper: 24.0 + 20.0 * to.fade.max(0.0), choppy: 0.12, quiff: 0.55 + 0.45 * to.lift.clamp(-1.0, 1.0), along: 9, ..base },
         SWEPT => crate::groom::Cut { level: Some(1.2), laid: Some((to.swept, to.touch)), puffs: false, shave: -0.6, bind: 1.0, loft: [0.0; 2], across: 0.25, forward: -0.5, lift: 8.0, body: 0.5, strips: 150, wide: 1.1, along: 16, ..base },
-        "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: 0.23 + 0.15 * to.wave, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 64, wide: 1.25, along: 24, ..base },
+        "base_waves" => crate::groom::Cut { level: Some(between(to.length, 1.7, 2.9, 3.9)), vee: 0.45, layers: 0.9, across: 0.25, forward: -0.5, lift: 14.0 * full, body: 0.6 * full, wave: if to.wave < 0.0 { 0.23 * (1.0 + 0.93 * to.wave) } else { 0.23 + 0.15 * to.wave }, length: 1.25, frizz: 0.25, uneven: 0.3 + 0.4 * to.uneven, strips: 64, wide: 1.25, along: 24, ..base },
         _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full + 26.0 * to.lift.max(0.0), quiff: 0.5 * to.lift.max(0.0), wave: 0.2 * to.wave.max(0.0), length: 1.05, layers: 0.6 * to.uneven.max(0.0), body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 150, wide: 1.1, along: 16, ..base },
     };
     c.strips = (c.strips as f32 * strips) as usize;
     // A few broad strips don't cover the forehead: a fringe across it takes some finer ones.
-    if c.fall > 0.0 && c.level.is_some() && to.drawn == 0.0 {
-        c.fine = c.fine.max(0.35 * smooth(0.0, 0.3, c.fall));
+    if c.fall.max(c.bangs[0]) > 0.0 && c.level.is_some() && to.drawn == 0.0 {
+        c.fine = c.fine.max(0.35 * smooth(0.0, 0.3, c.fall.max(c.bangs[0])));
     }
-    // Curls and solid locks are made their own way, and puffs are.
-    c.fine = if to.curl > 0.25 || to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
+    // Solid locks are made their own way, and puffs are.
+    if c.toned > 0.0 {
+        c.fine = c.fine.max(0.2);
+    }
+    // Locks laid by hand are combed loose, but for a cartoon's smooth ones. (Painted, they are lit by
+    // the lock.)
+    c.fine = if c.laid.as_ref().is_some_and(|l| c.toned > 0.0 || !l.1.smooth) { c.fine } else if to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
     c.of_kind(to.curl, to.coarse, to.wild)
 }
 
@@ -1340,6 +1350,42 @@ mod tests {
         }
     }
 
+    /// Swept locks of loose strands are as many as was asked for (at the least detail as many as it
+    /// takes to cover them), out of the head and off its shaved side, whichever that is and however
+    /// they are cut, drawn or not.
+    #[test]
+    fn combed_locks_keep_to_their_side() {
+        std::thread::scope(|t| for (detail, most, ink) in [(0.1, 18_000, 0.0), (0.5, 21_000, 0.0), (1.0, 62_000, 0.0), (0.1, 18_000, 0.6), (0.5, 21_000, 0.6)] {
+            t.spawn(move || for (id, v) in [("cut_strays", 1.0), ("cut_strays", 0.0), ("cut_volume", 1.0), ("cut_wave", 1.0), ("cut_length", -1.0), ("cut_locks", 1.0), ("cut_uneven", 1.0)] {
+                let s = Settings::default().with("cut_real", 1.0).with("cut_detail", detail).with("cut_toned", 0.25).with("ink", ink).with(id, v);
+                let style = Style::of(SWEPT, &Asked::of(&s));
+                assert!(style.groom.as_ref().is_some_and(|c| c.fine > 0.0 && (c.toned > 0.0) == (ink > 0.0)));
+                let (m, comes) = made(&style);
+                let what = format!("{detail} {ink} {id} {v}");
+                let many = m.indices.len() / 3;
+                assert!((8_000..most).contains(&many), "{what}: {many} triangles");
+                assert!(comes.len() == m.at.len() && m.uv.len() == m.verts.len() && m.indices.iter().all(|i| (*i as usize) < m.verts.len()), "{what}");
+                assert!(m.uv.iter().all(|p| p.min_element() >= 0.0 && p.max_element() <= 1.0), "{what}: off its picture");
+                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < 4.5), "{what}");
+                let drawn: std::collections::HashSet<usize> = m.indices.iter().map(|i| m.verts[*i as usize]).collect();
+                let inside = drawn.iter().filter(|i| m.at[**i].y > MIDDLE.y && Skull::get().off(m.at[**i]) < -0.03).count();
+                assert!(inside * 25 < drawn.len(), "{what}: {inside} of {} in the head", drawn.len());
+                let shaved = drawn.iter().filter(|i| { let p = m.at[**i]; p.x < -0.55 && p.y < 7.8 && (0.0..0.9).contains(&p.z) }).count();
+                assert!(shaved == 0, "{what}: {shaved} on the shaved side");
+            });
+        });
+        // Worn the other way round it is the same on the other side.
+        let worn = |mirror: f32| {
+            let mut h = Human::new(Settings::default().with("cut_real", 1.0).with("cut_detail", 0.5).with("cut_toned", 0.25).with("hair_mirror", mirror));
+            h.dress(&Wear::default().with("hair", SWEPT));
+            let i = 1 + h.slots().position(|s| s == "hair").unwrap();
+            h.model.meshes[0].prims[i].positions.clone()
+        };
+        let (one, other) = (worn(0.0), worn(1.0));
+        let left = |at: &[Vec3]| at.iter().filter(|p| p.x > 0.0).count() as f32 / at.len() as f32;
+        assert!(left(&one) > 0.55 && (left(&one) + left(&other) - 1.0).abs() < 0.02, "{} and {}", left(&one), left(&other));
+    }
+
     /// In every style each kind of hair is whole: no line round the cards its strands are on, and a
     /// cartoon's curls are round.
     #[test]
@@ -1402,11 +1448,12 @@ mod tests {
                     (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
                 };
                 let was = look(&mut h);
-                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz", "cut_across", "cut_detail", "cut_strays"].contains(&s.id)) {
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz", "cut_across", "cut_bangs", "cut_detail", "cut_strays", "cut_toned", "cut_line", "hair_swing"].contains(&s.id)) {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
                         // Where its side is shaved, and to which side it goes, are the undercut's own; and
                         // painted strands are for hair that isn't of strands, as it always is.
-                        if id == SWEPT && ["cut_part", "cut_fade", "cut_strands", "cut_real"].contains(&sl.id) {
+                        // (And only long hair is wavy as it comes.)
+                        if at < 0.0 && sl.id == "cut_wave" || id == SWEPT && ["cut_part", "cut_fade", "cut_strands", "cut_real"].contains(&sl.id) {
                             continue;
                         }
                         h.set(Settings::default().with(sl.id, at));
@@ -1421,10 +1468,10 @@ mod tests {
                 let was = look(&mut h);
                 h.set(real.with("cut_tones", 0.0));
                 assert!(look(&mut h) != was, "cut_tones on {id}");
-                for much in ["cut_across", "cut_detail", "cut_strays"] {
+                for much in ["cut_across", "cut_bangs", "cut_detail", "cut_strays"] {
                     // None of them does anything to locks laid by hand; only
                     // what hangs has a fringe to lay across.
-                    let does = id != SWEPT && (much != "cut_across" || ["base_bob", "base_waves"].contains(&id));
+                    let does = id != SWEPT && (!["cut_across", "cut_bangs"].contains(&much) || ["base_bob", "base_waves"].contains(&id));
                     h.set(real.with(much, 1.0));
                     assert!(look(&mut h) != was || !does, "{much} on {id}");
                 }
@@ -1452,6 +1499,8 @@ mod tests {
                     assert!(look(&mut h) != was, "cut_before on {id}");
                     h.set(real.with("cut_bind", 1.0));
                     let bound = look(&mut h);
+                    h.set(real.with("cut_wave", -1.0));
+                    assert!(look(&mut h) != was, "straight {id}");
                     assert!(bound != was, "cut_bind on {id}");
                     h.set(real.with("cut_bind", 1.0).with("cut_twist", 1.0));
                     assert!(look(&mut h) != bound, "cut_twist on {id}");
@@ -1517,5 +1566,35 @@ mod tests {
         // (The nape goes a little with the neck.)
         assert!(share("base_crop", 0.0) > 0.6 && share("base_side_part", 1.0) > 0.6);
         assert!(share("base_bob", 1.0) < 0.5);
+    }
+
+    /// Drawn in ink, hair can be of many strips with one line round it, and neither is there before
+    /// it is asked for; a file has what a game's own material needs only when that is asked for.
+    #[test]
+    fn inked_hair_can_be_of_many_strips_with_one_line_round_it() {
+        for id in [SWEPT, "base_bob"] {
+            let ink = Settings::default().with("cut_real", 1.0).with("ink", 0.6).with("painted", 0.6).with("outline", 0.3).with("cut_detail", 0.5);
+            let of = |s: Settings| {
+                let mut h = Human::new(s);
+                h.dress(&Wear::default().with("hair", id));
+                h.paint();
+                h
+            };
+            let count = |h: &Human, line: bool| h.model.meshes[0].prims.iter().filter(|p| p.material.is_some_and(|m| h.model.materials[m].lit == if line { wundur_render::gltf::Lit::Line } else { wundur_render::gltf::Lit::Toned })).map(|p| p.indices.len() / 3).sum::<usize>();
+            let plain = of(ink.with("cut_line", 1.0));
+            assert_eq!((count(&plain, true), count(&plain, false)), (0, 0), "{id}");
+            let mut toned = of(ink.with("cut_toned", 0.3));
+            assert_eq!(count(&toned, true), 0, "{id}");
+            // Locks laid by hand are thick, and take twice as many to cover.
+            assert!(if id == SWEPT { 19_000..21_000 } else { 9_000..11_000 }.contains(&count(&toned, false)), "{id}: {}", count(&toned, false));
+            assert!(count(&of(ink.with("cut_toned", 0.3).with("cut_line", 1.0)), true) > 5000, "{id}");
+            for hair in [false, true] {
+                let o = crate::export::Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, hair, helpers: true };
+                let m = crate::export::model(&mut toned, &crate::Clips::built_in(), None, &o);
+                let told: Vec<_> = m.meshes.iter().flat_map(|m| &m.prims).filter(|p| !p.told.is_empty()).collect();
+                assert_eq!(told.len(), usize::from(hair), "{id}");
+                assert!(told.iter().all(|p| p.told.len() == 4 && p.told.iter().all(|t| t.len() == p.positions.len() && t.iter().all(|v| v.is_finite()))), "{id}");
+            }
+        }
     }
 }

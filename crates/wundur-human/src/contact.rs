@@ -660,6 +660,30 @@ impl Human {
         set
     }
 
+    /// How a clip that goes somewhere walks, in each of `n` moments of it: how far the left thigh is
+    /// forward of straight down, how far the knee bends, how far the trunk leans and the head tips
+    /// forward (degrees), how high the hips are (in lengths of the leg), and how much faster or
+    /// slower than its speed the foot on the floor goes (a share of it, the same in each).
+    pub fn gait(&self, clips: &Clips, clip: usize, n: usize) -> Vec<[f32; 6]> {
+        let at = |n: &str| self.joint(&format!("mixamorig:{n}")).expect("a joint of the body");
+        let (hips, thigh, knee, foot, toe, neck, head) = (at("Hips"), at("LeftUpLeg"), at("LeftLeg"), at("LeftFoot"), at("LeftToeBase"), at("Neck"), at("Head"));
+        let long = clips.list()[clip].1;
+        let rest = self.rest();
+        let leg = rest[thigh].at.distance(rest[knee].at) + rest[knee].at.distance(rest[foot].at);
+        let w: Vec<World> = (0..=n).map(|i| self.world(&clips.pose(self, clip, long * i as f32 / n as f32))).collect();
+        let ahead = |v: Vec3| v.z.atan2(v.y.abs()).to_degrees();
+        // How fast the toe goes back while it bears the weight.
+        let mut back: Vec<f32> = (0..n).filter(|i| w[*i][toe].0.y < rest[toe].at.y + 0.02 && w[i + 1][toe].0.y < rest[toe].at.y + 0.02).map(|i| (w[i][toe].0.z - w[i + 1][toe].0.z) * n as f32 / long).collect();
+        back.sort_by(f32::total_cmp);
+        let speed = clips.speed(self, clip).unwrap_or(0.0);
+        let slip = if back.is_empty() || speed == 0.0 { 0.0 } else { back[back.len() / 2] / speed - 1.0 };
+        w[..n].iter().map(|w| {
+            let (t, s) = (w[knee].0 - w[thigh].0, w[foot].0 - w[knee].0);
+            let face = w[head].1 * rest[head].turn.inverse() * Vec3::Z;
+            [ahead(t), t.angle_between(s).to_degrees(), ahead(w[neck].0 - w[hips].0), (-face.y).atan2(face.z).to_degrees(), w[hips].0.y / leg, slip]
+        }).collect()
+    }
+
     /// How much of a clip each hand spends within `far` of a place: to find what it is meant to touch.
     pub fn beside(&self, clips: &Clips, clip: usize, far: f32) -> [[f32; PLACES.len()]; 2] {
         let solid = Solid::new(self);

@@ -159,6 +159,9 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
                     if let Some(uv) = &p.uv0 {
                         at["TEXCOORD_0"] = json!(bin.floats(&uv.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 2, "VEC2", verts, false));
                     }
+                    for (k, uv) in p.told.iter().enumerate() {
+                        at[format!("TEXCOORD_{}", k + 1)] = json!(bin.floats(&uv.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 2, "VEC2", verts, false));
+                    }
                     if let Some(c) = &p.colors {
                         at["COLOR_0"] = json!(bin.floats(&c.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 4, "VEC4", verts, false));
                     }
@@ -344,6 +347,7 @@ pub fn compact(p: &mut Prim) {
     p.normals.iter_mut().for_each(|v| pick(v, &keep));
     p.uv0.iter_mut().for_each(|v| pick(v, &keep));
     p.uv1.iter_mut().for_each(|v| pick(v, &keep));
+    p.told.iter_mut().for_each(|v| pick(v, &keep));
     p.colors.iter_mut().for_each(|v| pick(v, &keep));
     p.joints.iter_mut().for_each(|v| pick(v, &keep));
     p.weights.iter_mut().for_each(|v| pick(v, &keep));

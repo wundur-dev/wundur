@@ -233,7 +233,7 @@ const OUTLINE: [[f32; 2]; 17] = [[-1.2, 1.2], [-1.12, 1.6], [-0.95, 1.86], [-0.5
 const CENTRE: [f32; 2] = [0.0, 0.8];
 
 /// The sliders as the picture was matched with: the varied front is as drawn there.
-const AS_DRAWN: Shape = Shape { hairline: -0.5, sweep: 1.0, tip: 0.0, reach: 0.0, fade: 0.0, apart: 0.55, flick: 0.5, crown: -0.8, variety: 1.0, sides: 0.0, dots: 0.0, mirror: false, sits: crate::hairdo::Sits::sides(-1.0, 0.0) };
+const AS_DRAWN: Shape = Shape { hairline: -0.5, sweep: 1.0, tip: 0.0, reach: 0.0, fade: 0.0, apart: 0.55, flick: 0.5, crown: -0.8, variety: 1.0, sides: 0.0, dots: 0.0, mirror: false, strands: false, sits: crate::hairdo::Sits::sides(-1.0, 0.0) };
 /// A length between the pupils, on the packed body.
 const LONG: f32 = 0.68;
 
@@ -663,6 +663,14 @@ pub(crate) fn laid(shape: &Shape, touch: &Touch) -> Vec<Laid> {
         let light = SIDES.iter().find(|d| d.was == k && shape.sides > 0.0).map(|d| d.light).or_else(|| DRAWN.iter().find(|d| d.was == k && shape.variety > 0.0).map(|d| d.light)).unwrap_or(0.42 + 0.2 * (k as f32 * 0.618).fract());
         let under = if shape.sides > 0.0 { SIDES.iter().any(|d| d.under && d.was == k) || k == 16 || k == 17 } else { (16..LOCKS.len()).contains(&k) };
         Laid { rings, light, under }
+    }).collect()
+}
+
+/// How far round the head (degrees to their left) the lock each of these places is on comes down.
+pub(crate) fn comes(at: &[Vec3]) -> Vec<f32> {
+    at.chunks((ALONG - 1) * ROUND + 1).flat_map(|p| {
+        let end = p.iter().fold(p[0], |a, b| if b.y < a.y { *b } else { a }) - MIDDLE;
+        std::iter::repeat_n(end.x.atan2(end.z).to_degrees(), p.len())
     }).collect()
 }
 

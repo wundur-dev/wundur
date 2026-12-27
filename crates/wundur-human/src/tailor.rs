@@ -325,6 +325,19 @@ pub(crate) struct Marks {
     /// up from `low`: where the panels meet isn't quite
     /// straight.
     pub side: Vec<f32>,
+    /// Of shoes, the left and the right.
+    pub feet: [Shoe; 2],
+}
+
+/// Where a shoe is, in metres.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shoe {
+    /// The middle of its heel and of its toe, seen from above.
+    pub heel: Vec2,
+    pub toe: Vec2,
+    /// Where its upper leaves the sole, and the sole's underside.
+    pub floor: f32,
+    pub under: f32,
 }
 
 impl Marks {
@@ -1001,10 +1014,11 @@ impl Garment {
     }
 
     /// Which of the body's positions are well under it.
-    pub(crate) fn covers(&self, body: &[Vec3], out: &[Vec3]) -> Vec<usize> {
+    /// (`much`: skin goes on well in under every edge, so that where cloth stands off nobody sees it end.)
+    pub(crate) fn covers(&self, body: &[Vec3], out: &[Vec3], much: bool) -> Vec<usize> {
         // One sees up a skirt a way.
         let (skirt, high) = (self.is_skirt(), self.round + 0.06);
-        self.covers_of(body, out, parts(), |p, _| if skirt && p.y < high { 0.2 } else { 0.008 }, false)
+        self.covers_of(body, out, parts(), |p, _| if skirt && p.y < high { 0.2 } else if much { 0.06 } else { 0.008 }, false)
     }
 
     /// Whether it hangs round both legs together.
@@ -1057,7 +1071,8 @@ impl Garment {
     /// How skin under it stays there as it bends: it goes in, to be some way from the cloth that
     /// lies over it, and is held as that is; less so towards an edge, where what is bare begins.
     /// Only of those of the body's positions `of` asks for.
-    pub(crate) fn sinks(&self, body: &[Vec3], of: &[usize]) -> Vec<Sunk> {
+    /// (`soon`: from the edge on nearly all of it, as wide necks lie on shoulders that move.)
+    pub(crate) fn sinks(&self, body: &[Vec3], of: &[usize], soon: bool) -> Vec<Sunk> {
         const ROOM: f32 = 0.007;
         const NEAR: f32 = 0.03;
         let cell = |p: Vec3| (p / NEAR).floor().as_ivec3();
@@ -1095,8 +1110,9 @@ impl Garment {
                     }
                 }
             }
-            let much = smooth(0.0, 0.012, best.2);
             let far = best.0.sqrt();
+            // What is bare right beside the edge gives a little too, or it comes up through it there.
+            let much = if soon { 0.45 * smooth(0.016, 0.004, far) + 0.55 * smooth(0.0, 0.005, best.2) } else { smooth(0.0, 0.012, best.2) };
             (far < NEAR && much > 0.0).then(|| Sunk {
                 v: *v,
                 far,
@@ -1393,8 +1409,42 @@ impl Garment {
         }).collect()
     }
 
+    /// The same, as it is on clothes that are worn: what is spare is their width, which runs down
+    /// from the chest, the seat and the thighs in long folds. Their length breaks over a shoe,
+    /// behind a knee, inside an elbow and a little at the crotch, and a top's hangs from the
+    /// shoulders (below 0: a little is taken up, so that it doesn't pile up on a waistband).
+    fn flows(&self, f: &Figure, drawn: bool) -> Vec<[f32; 2]> {
+        let near = |p: Vec3, q: Vec3, far: f32| (-(p.distance(q) / far).powi(2)).exp();
+        let bottom = !self.part.iter().any(|p| matches!(p, Part::Arm(_))) && self.open.is_empty();
+        let low = self.at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let (hips, chest) = (f.joint("Hips").y, self.pit);
+        let limbs = ["Left", "Right"].map(|name| ["Arm", "ForeArm", "Hand", "Leg", "Foot"].map(|n| f.joint(&format!("{name}{n}"))));
+        self.at.iter().zip(&self.part).map(|(p, part)| match part {
+            Part::Skirt => [0.16, 0.0],
+            Part::Arm(side) => {
+                let [arm, elbow, hand, ..] = limbs[(*side < 0.0) as usize];
+                let bends = near(*p, elbow + Vec3::Z * 0.03, 0.09);
+                [0.3 + 0.4 * bends, 0.55 * bends + 0.5 * near(*p, hand, 0.11) + 0.12 * near(*p, arm, 0.1)]
+            }
+            Part::Leg(side) if p.y < hips - 0.02 => {
+                let [.., knee, foot] = limbs[(*side < 0.0) as usize];
+                let behind = near(*p, knee - Vec3::Z * 0.05, 0.085);
+                let breaks = near(p.with_y(p.y - 0.02), foot + Vec3::Z * 0.03, 0.12);
+                let fork = near(*p, Vec3::new(0.0, hips - 0.08, 0.04), 0.1);
+                [0.32 + 0.3 * breaks, 0.4 * behind + 0.6 * breaks + 0.2 * fork]
+            }
+            _ if bottom => [0.08, 0.0],
+            _ => {
+                let down = ((chest - p.y) / (chest - low).max(0.05)).clamp(0.0, 1.0);
+                let side = smooth(0.05, 0.16, p.x.abs());
+                let wide = 0.6 * down.powf(1.2) * mix(0.6, 1.0, side) + 0.3 * side * near(p.with_z(0.0), Vec3::new(p.x, chest - 0.03, 0.0), 0.1);
+                [wide, if drawn { 0.5 * down.powi(3) } else { -0.25 * smooth(0.0, 0.2, down) }]
+            }
+        }).collect()
+    }
+
     /// Let its cloth fall into folds, `much` from 0 to 1; what is sewn on it goes with it.
-    fn fall(&mut self, held: &[f32], gathers: &[[f32; 2]], much: f32, stiff: f32, under: &crate::wear::Under) {
+    fn fall(&mut self, held: &[f32], gathers: &[[f32; 2]], (much, flow): (f32, f32), stiff: f32, f: &Figure, under: &crate::wear::Under) {
         let many = held.len();
         self.rest = self.at.clone();
         let tris: Vec<[usize; 3]> = self.tris[..self.plain].iter().map(|t| t.map(|v| self.verts[v as usize].0)).collect();
@@ -1405,7 +1455,24 @@ impl Garment {
         let [wide, tall] = [0, 1].map(|k| of(&|p| gathers.get(p).map_or(0.0, |g| g[k])));
         let gathers: Vec<[f32; 2]> = wide.into_iter().zip(tall).map(|(a, b)| [a, b]).collect();
         let (held, off, loose) = (of(&|p| held.get(p).copied().unwrap_or(1.0)), of(&|p| self.off[p] + 0.001), of(&|p| room[p]));
+        let top = self.part.iter().any(|p| matches!(p, Part::Arm(_))) || !self.open.is_empty();
+        let legs = self.part.iter().any(|p| matches!(p, Part::Leg(_)));
+        let start = (flow > 0.0 && (top || legs)).then(|| fine.at.clone());
         fine.fall(&held, &off, &loose, &gathers, under, crate::drape::Fall { slack: 0.27 * much, stiff, pull: 0.4, reach: 0.05 });
+        if let Some(start) = start {
+            // A top's sleeves are left as they fell.
+            let on = of(&|p| (p < many && (legs || self.part[p] == Part::Trunk)) as u8 as f32);
+            let worn: Vec<(f32, f32)> = if legs {
+                let of = Strode::of(f);
+                start.iter().map(|p| of.at(*p)).collect()
+            } else {
+                let of = Worn::of(self, many);
+                start.iter().map(|p| (of.at(*p), 0.9)).collect()
+            };
+            let back: Vec<f32> = on.iter().zip(&worn).map(|(k, w)| k * w.1 * flow).collect();
+            let folds: Vec<f32> = (0..start.len()).map(|i| on[i] * (1.0 - held[i]) * mix(0.5, 1.0, loose[i]) * flow * much * worn[i].0).collect();
+            fine.press(&start, &back, &folds);
+        }
         let mut moved = vec![Vec3::ZERO; self.at.len()];
         let to = fine.broad(many);
         let mut cloth = vec![false; self.at.len()];
@@ -1556,6 +1623,125 @@ impl Garment {
     }
 }
 
+/// Where a top somebody wears has its folds: from under the arms down and in, from the chest
+/// down, at the sides of the waist, and wide ones at the hem. No two sides are alike, and nor
+/// are two bodies; both change evenly with their shape.
+struct Worn {
+    pit: f32,
+    hem: f32,
+    /// How far out its sides are under the arms.
+    wide: f32,
+    /// How far forward its sides are.
+    mid: f32,
+    /// What makes this body's its own.
+    own: f32,
+}
+
+impl Worn {
+    fn of(g: &Garment, many: usize) -> Worn {
+        let trunk = || (0..many).filter(|i| g.part[*i] == Part::Trunk).map(|i| g.at[i]);
+        let hem = trunk().map(|p| p.y).fold(f32::MAX, f32::min);
+        let side = trunk().filter(|p| (p.y - g.pit + 0.03).abs() < 0.03).fold(Vec3::ZERO, |a, p| if p.x > a.x { p } else { a });
+        let wide = side.x.max(0.1);
+        Worn { pit: g.pit, hem, wide, mid: side.z, own: (g.pit + wide * 3.0) * 9.0 }
+    }
+
+    /// How far out a place is raised, in metres, on cloth that folds as much as it can.
+    fn at(&self, p: Vec3) -> f32 {
+        let long = (self.pit - self.hem).max(0.1);
+        // Across from the middle to the side, and down from under the arm to the hem.
+        let q = Vec2::new(p.x / self.wide, (self.pit - p.y) / long);
+        let (front, half) = (p.z >= self.mid, if p.x > 0.0 { 0.0 } else { 1.0 });
+        let differs = |k: f32| (self.own * (1.0 + 0.37 * k) + k * 2.4 + half * 1.9).sin();
+        let x = q.x.abs();
+        // A soft ridge with a hollow to either side, fading out at its ends.
+        let fold = |k: f32, a: [f32; 2], b: [f32; 2], w: f32| {
+            let d = Vec2::new(0.05 * differs(k), 0.05 * differs(k + 9.0));
+            let (a, b) = (Vec2::from(a) + d, Vec2::from(b) + Vec2::new(d.y, -d.x));
+            let scale = Vec2::new(self.wide, long);
+            let (p, a, b) = (Vec2::new(x, q.y) * scale, a * scale, b * scale);
+            (1.0 + 0.35 * differs(k + 2.0)) * ridge(p, a, b, w, 0.09 * differs(k + 4.0))
+        };
+        let mut h = 0.0;
+        if front {
+            h += fold(0.0, [0.92, -0.06], [0.42, 0.42], 0.011) + 0.8 * fold(1.0, [0.98, 0.1], [0.62, 0.62], 0.012) + 0.55 * fold(2.0, [0.8, -0.3], [0.6, 0.05], 0.012);
+            h += 0.6 * fold(3.0, [0.38, 0.28], [0.3, 0.9], 0.015);
+        } else {
+            h += 0.9 * fold(5.0, [0.9, -0.1], [0.45, 0.35], 0.012) + 0.8 * fold(6.0, [0.62, 0.05], [0.4, 0.75], 0.014) + 0.6 * fold(7.0, [0.95, 0.15], [0.7, 0.6], 0.012);
+            h += 0.5 * fold(8.0, [0.16, 0.2], [0.2, 0.7], 0.014);
+        }
+        // Where the waist goes in, short ones round the side.
+        h += 0.5 * fold(10.0, [1.0, 0.52], [0.6, 0.66], 0.009) + 0.4 * fold(11.0, [1.0, 0.64], [0.72, 0.73], 0.008);
+        // Wide ones at the hem.
+        let down = smooth(0.45, 1.0, q.y);
+        let round = p.x.atan2(p.z - self.mid);
+        h += 0.55 * down * ((round * 7.0 + self.own + 1.3 * (round * 2.0 + self.own).sin()).sin() + 0.5 * (round * 12.0 + self.own * 1.7).sin());
+        h * 0.016
+    }
+}
+
+/// How high a fold from `a` to `b` is at `p`, up to 1: a soft ridge `w` wide with a hollow to
+/// either side, which fades out at its ends and bends a little on the way.
+fn ridge(p: Vec2, a: Vec2, b: Vec2, w: f32, bend: f32) -> f32 {
+    let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+    let c = a.lerp(b, t) + (b - a).perp() * bend * (t * PI).sin();
+    let d = p.distance(c) / (w * mix(0.8, 1.3, t));
+    (t * PI).sin().max(0.0).powf(0.6) * ((-d * d).exp() - 0.45 * (-(d - 1.7).powi(2) * 1.6).exp())
+}
+
+/// Where trousers somebody wears have theirs: from the crotch out across the thighs, down the
+/// outside, and from behind the knees round to the front. What breaks over a shoe is left as it
+/// fell.
+struct Strode {
+    /// Of the left leg and the right: the hip, the knee and the ankle.
+    legs: [[Vec3; 3]; 2],
+    fork: f32,
+    own: f32,
+}
+
+impl Strode {
+    fn of(f: &Figure) -> Strode {
+        let legs = ["Left", "Right"].map(|name| ["UpLeg", "Leg", "Foot"].map(|n| f.joint(&format!("{name}{n}"))));
+        Strode { legs, fork: legs[0][0].y - 0.05, own: (legs[0][0].y + legs[0][1].x * 3.0) * 9.0 }
+    }
+
+    /// How far out a place is raised, in metres, on cloth that folds as much as it can; and how
+    /// much of how it was cut it goes back to.
+    fn at(&self, p: Vec3) -> (f32, f32) {
+        const ROUND: f32 = 0.075;
+        let half = if p.x > 0.0 { 0.0 } else { 1.0 };
+        let [hip, knee, ankle] = self.legs[half as usize];
+        let c = if p.y > knee.y { knee.lerp(hip, (p.y - knee.y) / (hip.y - knee.y)) } else { knee.lerp(ankle, (knee.y - p.y) / (knee.y - ankle.y)) };
+        // Round from the front, by the outside to the back; and up from the knee.
+        let round = ((p.x - c.x) * if half == 0.0 { 1.0 } else { -1.0 }).atan2(p.z - c.z);
+        let up = p.y - knee.y;
+        let differs = |k: f32| (self.own * (1.0 + 0.37 * k) + k * 2.4 + half * 1.9).sin();
+        let fold = |k: f32, a: [f32; 2], b: [f32; 2], w: f32| {
+            let to = |[r, y]: [f32; 2]| Vec2::new((r + 0.18 * differs(k + r)) * ROUND, (y + 0.03 * differs(k + y + 9.0)) * if y > 0.0 { self.fork - knee.y } else { knee.y - ankle.y });
+            let (a, b) = (to(a), to(b));
+            // The short way round from the middle of it.
+            let mid = (a.x + b.x) / 2.0 / ROUND;
+            let r = mid + (round - mid + PI).rem_euclid(2.0 * PI) - PI;
+            (1.0 + 0.35 * differs(k + 2.0)) * ridge(Vec2::new(r * ROUND, up), a, b, w, 0.12 * differs(k + 4.0))
+        };
+        let mut h = 0.0;
+        // Out from the crotch, and down the thigh from the hip.
+        h += 0.3 * fold(0.0, [-1.3, 1.02], [0.35, 0.86], 0.011) + 0.32 * fold(1.0, [-1.4, 0.92], [-0.1, 0.66], 0.012);
+        h += 0.5 * fold(2.0, [1.5, 0.85], [0.9, 0.2], 0.014) + 0.3 * fold(3.0, [0.5, 0.62], [0.2, 0.2], 0.016);
+        // Round the knee from behind it, up and down.
+        h += 0.8 * fold(4.0, [2.6, 0.04], [0.9, 0.26], 0.010) + 0.75 * fold(5.0, [2.7, -0.06], [0.9, -0.22], 0.010);
+        h += 0.75 * fold(6.0, [-2.6, 0.03], [-0.9, 0.2], 0.010) + 0.7 * fold(7.0, [-2.6, -0.08], [-0.8, -0.26], 0.010);
+        h += 0.5 * fold(8.0, [2.5, 0.16], [1.3, 0.4], 0.011) + 0.45 * fold(9.0, [-2.4, 0.15], [-1.4, 0.38], 0.011);
+        // Behind it, and under the seat.
+        h += 0.7 * fold(10.0, [2.4, 0.0], [3.9, 0.03], 0.009) + 0.3 * fold(11.0, [2.5, 0.92], [3.9, 0.98], 0.011);
+        // Down the shin.
+        h += 0.4 * fold(12.0, [0.9, -0.2], [0.35, -0.62], 0.013) + 0.35 * fold(13.0, [-1.0, -0.25], [-0.5, -0.65], 0.013);
+        // It breaks over the front of a shoe, and less down its heel.
+        let shoe = (1.0 - smooth(0.13, 0.24, p.y - ankle.y)) * mix(1.0, 0.45, smooth(1.2, 2.2, round.abs()));
+        (h * 0.016 * (1.0 - shoe), 1.0 - shoe)
+    }
+}
+
 /// The nearest of a triangle to `p`, as its corners' shares.
 fn nearest([a, b, c]: [Vec3; 3], p: Vec3) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
@@ -1656,7 +1842,15 @@ fn finish(mut g: Garment, c: &Cut, (outer, ribbed): (bool, bool), f: &Figure, un
     }
     tuck.iter().for_each(|t| g.tuck(t));
     let held = g.held_by_sewing(c, ribbed, tuck);
-    let gathers = if c.folds > -1.0 { g.gathers(f, ribbed || tuck.is_some()) } else { vec![] };
+    let drawn = ribbed || tuck.is_some();
+    let gathers = if c.folds <= -1.0 {
+        vec![]
+    } else if c.flow <= -1.0 {
+        g.gathers(f, drawn)
+    } else {
+        let k = (c.flow + 1.0) / 2.0;
+        g.gathers(f, drawn).into_iter().zip(g.flows(f, drawn)).map(|(a, b)| [mix(a[0], b[0], k), mix(a[1], b[1], k)]).collect()
+    };
     g.trim(c, outer, under);
     g.flatten();
     g.shrink();
@@ -1677,6 +1871,7 @@ fn finish(mut g: Garment, c: &Cut, (outer, ribbed): (bool, bool), f: &Figure, un
         hips: f.joint("Hips").y,
         wide: (0..of.len()).filter(trunk).filter(|i| if legs { (of[*i].y - f.joint("Hips").y).abs() < 0.03 } else { of[*i].y < g.pit }).map(|i| of[i].x).fold(0.0, f32::max),
         side: vec![],
+        feet: g.marks.feet,
     };
     if legs {
         let edge: Vec<Vec3> = g.verts.iter().zip(&g.across).filter(|(v, far)| **far == 0.0 && v.0 < held.len() && g.at[v.0].x > 0.0).map(|(v, _)| g.at[v.0]).collect();
@@ -1686,7 +1881,7 @@ fn finish(mut g: Garment, c: &Cut, (outer, ribbed): (bool, bool), f: &Figure, un
         g.bulge();
     }
     if c.folds > -1.0 {
-        g.fall(&held, &gathers, (c.folds + 1.0) / 2.0, stiff, under);
+        g.fall(&held, &gathers, ((c.folds + 1.0) / 2.0, (c.flow + 1.0) / 2.0), stiff, f, under);
     }
     g.hang(f, outer);
     g
@@ -2368,6 +2563,16 @@ fn boots(c: &Cut, f: &Figure, under: &crate::wear::Under) -> Garment {
         let mut out = last.reach[from];
         out.iter_mut().for_each(|r| *r += welt);
         let (high, low) = (last.floor + lip, last.floor - thick);
+        let (from_heel, to_toe) = g.at[upper[0][0]..].iter().take(BOOT).fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.z), b.max(p.z)));
+        // The middle of it at the heel and across the ball of the foot.
+        let across = |lo: f32, hi: f32| {
+            let of = upper[0][..BOOT].iter().map(|i| g.at[*i]).filter(|p| (lo..hi).contains(&((p.z - from_heel) / (to_toe - from_heel))));
+            let (a, b) = of.fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            (a + b) / 2.0
+        };
+        let (heel, ball) = (Vec2::new(across(0.08, 0.25), from_heel), Vec2::new(across(0.6, 0.8), from_heel + 0.7 * (to_toe - from_heel)));
+        let toe = heel + (ball - heel) * ((to_toe - from_heel) / (ball.y - heel.y));
+        g.marks.feet[n] = Shoe { heel, toe, floor: high, under: low };
         let edge = |g: &mut Garment, y: f32| -> Vec<usize> { Last::ring(&out, side, y).into_iter().map(|p| g.place(p, Part::Foot(side))).collect() };
         let sole = g.at.len();
         let seam: Vec<usize> = upper[0][..BOOT].iter().map(|i| g.place(g.at[*i], Part::Foot(side))).collect();
@@ -3038,6 +3243,31 @@ pub(crate) mod tests {
         let (chest, waist) = (hangs.pit, hangs.pit - 0.2);
         let less = |y: f32| size(&hangs, y).x - size(&rests, y).x;
         assert!(less(waist) > 0.02 && less(chest) < 0.012, "{} at the waist, {} at the chest", less(waist), less(chest));
+    }
+
+    /// Folds that run down leave a shirt's front as it was cut, but for folds of a few
+    /// millimetres; they are on both sides, and nobody has quite another's.
+    #[test]
+    fn worn_clothes_fold_evenly_and_nobodys_are_anothers() {
+        let of = |s: Settings, flow: f32| {
+            let mut h = Human::new(s);
+            let wear: Wear = serde_json::from_str(&format!(r#"{{"top":{{"id":"base_top","fit":-0.2,"drape":0.6,"folds":0,"flow":{flow}}}}}"#)).unwrap();
+            h.dress(&wear);
+            let g = h.sewn().next().unwrap();
+            let (n, cut) = (g.normals(), &g.rest);
+            (0..cut.len().min(g.at.len())).filter(|i| g.part[*i] == Part::Trunk && cut[*i].y < g.pit).map(|i| (cut[i], (g.at[i] - cut[i]).dot(n[i]))).collect::<Vec<_>>()
+        };
+        let d = Settings::default();
+        let (woman, man) = (of(d, 1.0), of(d.with("masculine", 1.0), 1.0));
+        for all in [&woman, &man] {
+            let most = all.iter().map(|x| x.1.abs()).fold(0.0, f32::max);
+            assert!((0.002..0.02).contains(&most), "{most}");
+            for side in [-1.0, 1.0] {
+                assert!(all.iter().any(|x| x.0.x * side > 0.03 && x.1.abs() > 0.0015));
+            }
+        }
+        let far = |a: &[(Vec3, f32)]| a.iter().map(|x| x.1.abs()).sum::<f32>() / a.len() as f32;
+        assert!(far(&woman) < far(&of(d, -1.0)));
     }
 
     /// Nor do legs through a skirt or a dress.

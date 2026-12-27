@@ -450,6 +450,8 @@ pub(crate) struct Styled {
     pub growths: crate::growths::Growths,
     /// How wet the eyes are.
     pub wet: f32,
+    /// Whether the undercut's separate locks have bones to swing by.
+    pub swings: bool,
 }
 
 /// What a hair needs to be cut and coloured.
@@ -475,7 +477,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s), swings: s.of("hair_swing") > 0.0 && s.of("lock_separation") > 0.0 }
     }
 }
 
@@ -585,6 +587,11 @@ impl Piece {
             let mut piece = Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() };
             if shape.mirror {
                 piece.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            if item.is_undercut() && to.swings {
+                // Held as its locks lie with all the sliders.
+                let at = crate::hairdo::places(to.hair);
+                piece.barber.rig = Some(crate::swing::Rig::new(&at, &crate::locks::comes(&at), true));
             }
             piece.greying(&to.grey);
             return piece;
@@ -1189,6 +1196,8 @@ impl Piece {
             held = self.barber.rig.as_ref().map_or_else(|| self.first.iter().map(|p| crate::grown::held(*p)).collect(), |r| r.held.clone());
             held.truncate(scalp);
             held.extend(skin);
+        } else if let Some(rig) = &self.barber.rig {
+            held = rig.held.clone();
         }
         // Less light gets to hair under other hair.
         let open = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map(|c| c.strips().open.iter().map(|o| wundur_render::glam::Vec4::new(*o, *o, *o, 1.0)).collect());
@@ -1203,6 +1212,7 @@ impl Piece {
             indices: self.indices.clone(),
             material: Some(material),
             shapes: vec![],
+            told: vec![],
         }
     }
 
@@ -1238,6 +1248,23 @@ impl Piece {
     pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 3]> {
         let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref()?;
         Some([0..crate::groom::CAPPED, cut.strips().spikes.clone(), cut.strips().bodies.clone()])
+    }
+
+    /// How far its hair is lit in painted tones.
+    pub(crate) fn toned(&self) -> f32 {
+        self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).filter(|c| c.fine > 0.0).map_or(0.0, |c| c.toned)
+    }
+
+    /// Its places that are of single hairs.
+    pub(crate) fn singles(&self) -> Vec<std::ops::Range<usize>> {
+        let Some(c) = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) else { return vec![] };
+        c.strips().runs.iter().filter(|r| r.single).map(|r| r.first..r.first + r.rows * 2).collect()
+    }
+
+    /// What a game is told of its hair ([`crate::groom::told`]).
+    pub(crate) fn told(&self) -> Option<Vec<Vec<Vec2>>> {
+        let c = self.barber.grown.as_ref()?.groom.as_ref()?;
+        Some(crate::groom::told(c).into_iter().map(|mut t| { t.resize(self.verts.len(), Vec2::ZERO); t }).collect())
     }
 
     /// Whether it is hair of single strands.
@@ -1303,7 +1330,7 @@ impl Piece {
     /// What is sewn on it that is drawn otherwise: what closes it, whether it is open, and
     /// whether its hem and cuffs are ribbed.
     pub(crate) fn trims(&self) -> fabric::Trims {
-        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo, zoom: self.sewn.as_ref().map_or(0.0, |g| if g.zoom < 1.0 { g.zoom } else { 0.0 }) })
+        self.cut.map_or_else(Default::default, |c| fabric::Trims { front: c.front, open: c.open, ribbed: c.is_ribbed(&self.item.id), cuff: c.cuff, tucked: c.tucked, pockets: c.pockets, cargo: c.cargo, laces: c.laces, zoom: self.sewn.as_ref().map_or(0.0, |g| if g.zoom < 1.0 { g.zoom } else { 0.0 }) })
     }
 
     /// What those depend on beside its finish, its colour and the look.
@@ -1331,6 +1358,7 @@ impl Piece {
         Material {
             name: self.item.id.clone(),
             lit: match self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) {
+                Some(c) if c.fine > 0.0 && c.toned > 0.0 => wundur_render::gltf::Lit::Toned,
                 Some(c) if c.fine > 0.0 => wundur_render::gltf::Lit::Strands,
                 Some(_) => wundur_render::gltf::Lit::Hair,
                 None => Default::default(),
@@ -1341,6 +1369,7 @@ impl Piece {
             occlusion_tex: (self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
+            metallic: self.toned(),
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),

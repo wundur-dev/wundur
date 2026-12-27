@@ -57,7 +57,7 @@ fn main() {
             let x = (o.pos[t[1]] - o.pos[t[0]]).cross(o.pos[t[2]] - o.pos[t[0]]);
             t.iter().for_each(|v| nrm[*v] += x);
         }
-        let mut p = Prim { positions: of.iter().map(|c| o.pos[c.0]).collect(), normals: Some(of.iter().map(|c| nrm[c.0].normalize_or(Vec3::Y)).collect()), uv0: Some(of.iter().map(|c| o.uv[c.1]).collect()), uv1: None, colors: None, joints: None, weights: None, indices: tris, material: None, shapes: vec![] };
+        let mut p = Prim { positions: of.iter().map(|c| o.pos[c.0]).collect(), normals: Some(of.iter().map(|c| nrm[c.0].normalize_or(Vec3::Y)).collect()), uv0: Some(of.iter().map(|c| o.uv[c.1]).collect()), uv1: None, colors: None, joints: None, weights: None, indices: tris, material: None, shapes: vec![], told: vec![] };
         if half == 0 {
             glb::simplify(&mut p, TEETH, true, &[]);
         }
