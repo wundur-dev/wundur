@@ -35,6 +35,7 @@ mod gait;
 mod wet;
 mod hairdo;
 pub mod handles;
+mod joints;
 pub mod kinds;
 pub mod likeness;
 mod locks;

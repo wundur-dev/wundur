@@ -283,6 +283,15 @@ pub(crate) fn t_pose(m: &mut Model) {
             place(&m.nodes, &mut at);
         }
     }
+    // Those between the body's own go as they do in any pose.
+    if let Some(own) = crate::joints::Joints::new(|n| find(&m.nodes, n)) {
+        for (b, q) in own.bones(&was).into_iter().zip(own.turned(&was, &at)) {
+            if let Some(i) = m.nodes.iter().position(|n| n.name == b.name) {
+                m.nodes[i].rotation = (at[b.parent].1.inverse() * q * was[i].1).normalize();
+            }
+        }
+        place(&m.nodes, &mut at);
+    }
     // The mesh, as those bones now hold it.
     let by = |at: &[(Vec3, Quat)], inverse: &[Mat4]| -> Vec<Mat4> { joints.iter().zip(inverse).map(|(j, i)| Mat4::from_rotation_translation(at[*j].1, at[*j].0) * *i).collect() };
     let turned = by(&at, &m.skins[0].inverse_bind);

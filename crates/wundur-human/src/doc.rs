@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 323;
+const COUNT: usize = 324;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -419,6 +419,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Tusks and fangs", "tusk_uneven", "One unlike the other", 0.0, 1.0, 0.35),
     // Light in the eyes as in real ones: `wet`.
     scale("Eyes", "eye_wet", "Wet: a clear layer over a deep iris", 0.0, 1.0, 0.0),
+    // Of the skeleton, not the shape (`joints`): on in what is made new.
+    scale("Build", "natural_joints", "Joints bend as before / as flesh does", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -1488,7 +1490,8 @@ pub struct CharacterDoc {
 
 impl Default for CharacterDoc {
     fn default() -> Self {
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], kind: None, other: Map::new() }
+        // What a file doesn't say is as it always was; what is made new has what came since.
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: Settings::default().with("natural_joints", 1.0), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], kind: None, other: Map::new() }
     }
 }
 

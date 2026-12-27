@@ -333,6 +333,9 @@ pub struct Rest {
     pub dir: Vec3,
 }
 
+/// What holds each corner of a part of the mesh.
+type Held = (Vec<[u16; 4]>, Vec<Vec4>);
+
 /// What its holes and ragged hems depend on.
 fn tears(f: &Finish) -> [f32; 5] {
     if f.holes <= 0.0 && f.ragged <= 0.0 { [0.0; 5] } else { [f.ragged, f.holes, f.hole_size, f.hole_place, f.scatter] }
@@ -397,6 +400,10 @@ pub struct Human {
     /// Long hair's bones, after the body's, and how they last swung.
     pub(crate) strands: Vec<crate::swing::Bone>,
     pub(crate) swung: crate::swing::Swung,
+    /// The bones that help the body's own ([`crate::joints`]), last of all, and what held each part
+    /// of the mesh before they did.
+    pub(crate) helpers: Vec<crate::swing::Bone>,
+    plain: Vec<Option<Held>>,
     pub(crate) rest: Vec<Rest>,
     /// How far it has each of its face's other shapes on as it is posed, which is no part of its
     /// settings; and whether the blink, and those of speaking, are known for this face.
@@ -517,7 +524,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default(), wetted: 0.0 };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, tail: vec![], eyes: Default::default(), wetted: 0.0 };
         h.put_on(&Wear::none());
         h
     }
@@ -593,6 +600,7 @@ impl Human {
             self.drawn = None;
             self.finished = vec![None; self.worn.len()];
             self.grown = None;
+            self.let_go();
             self.model.meshes[0].prims.truncate(own);
             self.model.images.truncate(PICTURES);
             for (i, p) in self.worn.iter().enumerate() {
@@ -889,6 +897,7 @@ impl Human {
 
     fn fit(&mut self) {
         let own = OWN;
+        self.let_go();
         let plain = self.settings.of("toon_cloth");
         let cut_for = self.cut_for();
         let kept = self.laid.take().filter(|l| l.0 == cut_for);
@@ -1851,8 +1860,6 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         hair.extend(self.tail.iter().cloned());
         even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
-        self.soften();
-        self.outline();
         // Joints: where they are without that.
         dipped.iter().for_each(|(v, by)| pos[*v].z += by);
         let middle = |of: &[usize]| of.iter().map(|&i| pos[i]).sum::<Vec3>() / of.len().max(1) as f32;
@@ -1877,7 +1884,46 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             (nd.translation, nd.rotation) = (at, turn);
             self.model.skins[0].inverse_bind[i] = Mat4::from_rotation_translation(r.turn, r.at).inverse();
         }
+        self.help(hair.len());
+        self.soften();
+        self.outline();
         self.hang(hair);
+    }
+
+    /// Have the bones between the body's own hold what they do, if it is to have them: they come
+    /// after `hair` others.
+    fn help(&mut self, hair: usize) {
+        self.helpers.clear();
+        if self.settings.of("natural_joints") <= 0.0 {
+            return;
+        }
+        let rest: Vec<(Vec3, Quat)> = self.rest.iter().map(|r| (r.at, r.turn)).collect();
+        let joints = crate::joints::Joints::own();
+        self.helpers = joints.bones(&rest);
+        let (first, things) = (rest.len() + hair, self.things());
+        self.plain = self.model.meshes[0].prims[..things].iter_mut().map(|p| {
+            let was = p.joints.clone().zip(p.weights.clone());
+            joints.hold(&rest, first, p);
+            was
+        }).collect();
+    }
+
+    /// Everything held by the body's own bones alone again.
+    fn let_go(&mut self) {
+        for (p, was) in self.model.meshes[0].prims.iter_mut().zip(std::mem::take(&mut self.plain)) {
+            if let Some((joints, weights)) = was.filter(|w| w.0.len() == p.positions.len()) {
+                (p.joints, p.weights) = (Some(joints), Some(weights));
+            }
+        }
+    }
+
+    /// What of the body's own bones holds each corner of a part of the mesh.
+    pub(crate) fn held_by(&self, part: usize) -> Option<(&[[u16; 4]], &[Vec4])> {
+        let p = &self.model.meshes[0].prims[part];
+        match self.plain.get(part).and_then(Option::as_ref) {
+            Some((j, w)) => Some((j, w)),
+            None => Some((p.joints.as_ref()?, p.weights.as_ref()?)),
+        }
     }
 
     /// How far the skin goes in between the breasts, where a top would otherwise show it flat:
@@ -2495,8 +2541,8 @@ mod tests {
         for sl in &SLIDERS {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
-                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "crease_ink" | "outline") || sl.group == "Painted face" {
-                    // These are in the pictures and the outline.
+                if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "crease_ink" | "outline" | "natural_joints") || sl.group == "Painted face" {
+                    // These are in the pictures and the outline, and one shows as it moves (`joints`).
                     continue;
                 }
                 // (A woman has none to lose.)

@@ -162,12 +162,39 @@ impl Human {
             m.skins[0].joints.push(node);
             m.skins[0].inverse_bind.push(Mat4::from_rotation_translation(b.turn, b.at).inverse());
         }
+        let first = node_of(own + bones.len());
+        for (i, b) in self.helpers.iter().enumerate() {
+            let (at, turn) = (self.rest[b.parent].at, self.rest[b.parent].turn);
+            m.nodes.push(Node { name: b.name.clone(), children: vec![], translation: turn.inverse() * (b.at - at), rotation: (turn.inverse() * b.turn).normalize(), scale: Vec3::ONE, matrix: None, mesh: None, skin: None, point: false });
+            m.nodes[node_of(b.parent)].children.push(first + i);
+            m.skins[0].joints.push(first + i);
+            m.skins[0].inverse_bind.push(Mat4::from_rotation_translation(b.turn, b.at).inverse());
+        }
         self.strands = bones;
         self.swung = Swung::default();
     }
 
+    /// The whole skeleton with the body's own joints so: the hair as it swings, and those that help.
+    pub(crate) fn swinging(&self, set: Vec<Option<Trs>>, clips: &Clips, clip: usize, time: f32, fitted: Option<&Fitted>) -> Vec<Option<Trs>> {
+        self.helped(self.swung(set, clips, clip, time, fitted))
+    }
+
+    /// With the bones that help turned as the body's own have it.
+    pub(crate) fn helped(&self, mut set: Vec<Option<Trs>>) -> Vec<Option<Trs>> {
+        if self.helpers.is_empty() || set.is_empty() {
+            return set;
+        }
+        let now = self.world(&set);
+        let rest: Vec<(Vec3, Quat)> = self.rest.iter().map(|r| (r.at, r.turn)).collect();
+        let first = node_of(rest.len() + self.strands.len());
+        set.resize(first, None);
+        let turned = crate::joints::Joints::own().turned(&rest, &now);
+        set.extend(self.helpers.iter().zip(turned).enumerate().map(|(i, (b, q))| Some((self.model.nodes[first + i].translation, (now[b.parent].1.inverse() * q * b.turn).normalize(), Vec3::ONE))));
+        set
+    }
+
     /// `set`, the body's joints in a moment of a clip, with the hair as it swings then.
-    pub(crate) fn swinging(&self, mut set: Vec<Option<Trs>>, clips: &Clips, clip: usize, time: f32, fitted: Option<&Fitted>) -> Vec<Option<Trs>> {
+    fn swung(&self, mut set: Vec<Option<Trs>>, clips: &Clips, clip: usize, time: f32, fitted: Option<&Fitted>) -> Vec<Option<Trs>> {
         if self.strands.is_empty() || set.is_empty() {
             return set;
         }
@@ -323,7 +350,7 @@ impl Human {
             if slot.is_some_and(|s| s == "hair" || crate::growths::is(s)) {
                 continue;
             }
-            let (Some(n), Some(j), Some(w)) = (&prim.normals, &prim.joints, &prim.weights) else { continue };
+            let (Some(n), Some((j, w))) = (&prim.normals, self.held_by(i)) else { continue };
             // The face and the ears lie close under hair as it is: only clothes count so high up.
             let high = if outside && i == 0 { high.min(neck.y + 0.04) } else { high };
             let near = |p: Vec3| (low..high).contains(&p.y) && p.x.abs() < wide;
