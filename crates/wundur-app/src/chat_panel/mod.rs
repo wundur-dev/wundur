@@ -782,7 +782,7 @@ impl ChatPanel {
         if let Some(ix) = found {
             // The piece holding it, in a reply in pieces.
             let reply = match &items[ix] {
-                Item::Assistant { text: t, .. } => t.clone(),
+                Item::Assistant { text: t, .. } => t.text.clone(),
                 _ => String::new(),
             };
             let at = reply.find(text).unwrap_or(0);

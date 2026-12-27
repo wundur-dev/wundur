@@ -11,7 +11,8 @@ use crate::summary;
 /// What a search looks through in `item`.
 pub fn item_text(item: &Item) -> Cow<'_, str> {
     match item {
-        Item::User(t) | Item::Notice(t) | Item::Error(t) => Cow::Borrowed(t),
+        Item::User(t) => Cow::Borrowed(t),
+        Item::Notice(t) | Item::Error(t) => Cow::Borrowed(t),
         Item::Assistant { text, .. } => Cow::Borrowed(text),
         Item::Tool(t) => {
             let mut s = format!("{} {}", t.name, t.summary);

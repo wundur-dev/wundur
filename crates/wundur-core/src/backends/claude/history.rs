@@ -102,7 +102,7 @@ fn user_text(v: &Value) -> Option<String> {
             .join("\n"),
         _ => return None,
     };
-    let t = text.trim();
+    let t = crate::message_time::strip(&text).trim();
     (!t.is_empty() && !t.starts_with('<')).then(|| t.to_string())
 }
 
@@ -208,6 +208,11 @@ pub fn session_count(host: &dyn Host, claude_home: &Path, folder: &Path) -> (usi
         .collect();
     let newest = files.iter().filter_map(|p| host.modified(p)).max();
     (files.len(), newest)
+}
+
+/// When a session file's line was written.
+fn line_time(v: &Value) -> Option<u64> {
+    v.get("timestamp").and_then(Value::as_str).and_then(crate::message_time::parse_iso)
 }
 
 /// The events one line of a session file stands for (sidechain lines belong to subagents'
@@ -494,6 +499,7 @@ pub fn load_streaming(host: &dyn Host, path: &Path, cwd: &str) -> std::io::Resul
         if let Some(end) = turn_end(&v) {
             last_turn = Some(end.clone());
         }
+        chat.replay_time = line_time(&v);
         chat.apply_all(line_events(&v, &mut mapper));
         if let Some(end) = turn_end(&v) {
             chat.apply(end);
@@ -561,6 +567,7 @@ pub fn load_segment(host: &dyn Host, path: &Path, cwd: &str, from: u64, to: u64)
         if let Ok(v) = serde_json::from_str::<Value>(line)
             && !is_boundary(&v)
         {
+            chat.replay_time = line_time(&v);
             chat.apply_all(line_events(&v, &mut mapper));
         }
         true
@@ -582,6 +589,7 @@ pub fn load_conversation(text: &str, cwd: &str) -> Conversation {
         if chat.session_id.is_none() {
             chat.session_id = v.get("sessionId").and_then(Value::as_str).map(str::to_string);
         }
+        chat.replay_time = line_time(&v);
         chat.apply_all(line_events(&v, &mut mapper));
         if let Some(end) = turn_end(&v) {
             // The token counts of each finished turn (the last one gives the context in use).
@@ -613,6 +621,7 @@ pub fn attach_subagent(chat: &mut Conversation, tool_use_id: &str, text: &str) {
     let mut tally = Tally::default();
     for line in text.lines() {
         if let Ok(v) = serde_json::from_str::<Value>(line) {
+            chat.replay_time = line_time(&v);
             chat.apply_all(subagent_line_events(&v, tool_use_id, &mut mapper));
             let usd = tally.add(&v);
             if usd > 0.0 {
@@ -1397,5 +1406,32 @@ let sessions = [s("s1", 10), s("s2", 30), s("s3", 20)];
         let found = seen(&|_| Some(PathBuf::from("/p")), &procs[..2]);
         let pairs: Vec<(Option<u32>, &str)> = found.iter().map(|l| (l.pid, l.id.as_str())).collect();
         assert_eq!(pairs, [(Some(101), "s2"), (Some(102), "s3")]);
+    }
+
+    #[test]
+    fn a_recorded_message_reads_back_without_its_time_line_and_with_its_time() {
+        use serde_json::json;
+        let sent = crate::message_time::add("fix the boss", "Sun 27 Dec 2026, 15:48 (UTC-5)", Some(40));
+        let text = [
+            json!({"type": "user", "timestamp": "2001-09-09T01:46:40.000Z", "message": {"role": "user", "content": sent}}),
+            json!({"type": "assistant", "timestamp": "2001-09-09T01:46:45.000Z", "message": {"id": "m1", "role": "assistant", "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Fixed."}]}}),
+            // One sent while a turn ran is recorded as an attachment.
+            json!({"type": "attachment", "timestamp": "2001-09-09T01:46:50.000Z", "attachment": {"type": "queued_command", "prompt": sent}}),
+        ]
+        .map(|v| v.to_string())
+        .join("\n");
+        assert_eq!(summarize(&text).0, "fix the boss");
+        let chat = load_conversation(&text, "/p");
+        let said: Vec<(&str, Option<u64>)> = chat
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::User(t) | Item::Assistant { text: t, .. } => Some((t.as_str(), t.at)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [("fix the boss", Some(1_000_000_000)), ("Fixed.", Some(1_000_000_005)), ("fix the boss", Some(1_000_000_010))]);
+        assert_eq!(chat.last_reply_at(), Some(1_000_000_005));
     }
 }
