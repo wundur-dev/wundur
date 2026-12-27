@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 322;
+const COUNT: usize = 323;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -319,6 +319,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Style", "crease_ink", "Ink creases on collars and fronts", 0.0, 1.0, 0.0),
     // How its bones swing (`swing`).
     scale("Hair shape", "cut_swing", "Long hair swings stiff / loose", -1.0, 1.0, 0.0),
+    // For hair to the jaw: its locks trail, bounce and slide over the collar.
+    scale("Hair shape", "hair_swing", "Short hair hangs still / swings freely", 0.0, 1.0, 0.0),
     // Shapes no person has (`toon`).
     scale("Stylized", "stylized", "Stylized", 0.0, 1.0, 0.0),
     scale("Stylized", "toon_head", "Head small / large", -1.0, 1.0, 0.0),

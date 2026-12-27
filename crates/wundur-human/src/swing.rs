@@ -306,9 +306,15 @@ impl Human {
 
     /// The shoulders, chest and back in each of these moments, in what is worn on them.
     fn shoulders(&self, worlds: &[World]) -> Vec<Under> {
+        self.round_neck(worlds, 0.04, false)
+    }
+
+    /// The same up to so far over the neck's joint. `outside`: of clothes, only the side that
+    /// faces away from the neck, so that what is inside a collar is brought out of it.
+    fn round_neck(&self, worlds: &[World], up: f32, outside: bool) -> Vec<Under> {
         let rest = self.rest();
         let neck = rest[self.joint("mixamorig:Neck").expect("a joint of the body")].at;
-        let (low, high, wide) = (neck.y - 0.4, neck.y + 0.04, 0.26);
+        let (low, high, wide) = (neck.y - 0.4, neck.y + up, 0.26);
         // Each corner: where it rests, its way out, and what holds it.
         type Corner = (Vec3, Vec3, [u16; 4], Vec4);
         let mut tris: Vec<[Corner; 3]> = vec![];
@@ -318,8 +324,11 @@ impl Human {
                 continue;
             }
             let (Some(n), Some(j), Some(w)) = (&prim.normals, &prim.joints, &prim.weights) else { continue };
+            // The face and the ears lie close under hair as it is: only clothes count so high up.
+            let high = if outside && i == 0 { high.min(neck.y + 0.04) } else { high };
             let near = |p: Vec3| (low..high).contains(&p.y) && p.x.abs() < wide;
-            tris.extend(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| near(prim.positions[*i]))).map(|t| t.map(|i| (prim.positions[i], n[i], j[i], w[i]))));
+            let faces = |t: &[usize; 3]| !outside || i == 0 || { let (p, n) = (t.iter().map(|i| prim.positions[*i]).sum::<Vec3>() / 3.0, t.iter().map(|i| n[*i]).sum::<Vec3>()); n.dot((p - neck).with_y(0.0).normalize_or(Vec3::Z)) + n.y.max(0.0) > 0.0 };
+            tris.extend(prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| near(prim.positions[*i])) && faces(t)).map(|t| t.map(|i| (prim.positions[i], n[i], j[i], w[i]))));
         }
         crate::contact::all(worlds.len(), |f| {
             let w = &worlds[f];
@@ -420,10 +429,192 @@ impl Human {
         out
     }
 
+    /// How hair to the jaw swings when it is asked to: each lock is thrown by what the head does as
+    /// in [`Human::trail`], further, and its end follows its root a moment later; it lifts as the
+    /// head drops. Where it would go into the face, the neck or a collar it slides over them.
+    fn flow(&self, worlds: &[World], dt: f32) -> Turns {
+        let rest = self.rest();
+        let own = rest.len();
+        let head = self.joint("mixamorig:Head").expect("a joint of the body");
+        let strands = &self.strands[..self.strands.len() - self.tail.len()];
+        let chains: Vec<&[Bone]> = strands.chunks(LONG).collect();
+        let n = worlds.len();
+        if chains.is_empty() {
+            return vec![vec![]; n];
+        }
+        let much = self.settings().of("hair_swing");
+        let loose = 1.7f32.powf(self.settings().of("cut_swing"));
+        let loops = n > 16 && worlds[0].iter().zip(&worlds[n - 1]).all(|(a, b)| a.0.distance(b.0) < 0.03);
+        let before = if loops { (2.5 / (dt * (n - 1) as f32)).ceil() as usize * (n - 1) } else { (0.8 / dt) as usize };
+        let air = self.air(worlds, dt);
+        let middle = Vec3::new(0.0, strands.iter().map(|b| b.at.y).fold(f32::MIN, f32::max), rest[head].at.z);
+        let turned = |i: usize| worlds[i][head].1 * rest[head].turn.inverse();
+        const DOWN: Vec3 = Vec3::new(0.0, -9.8, 0.0);
+        let ways: Vec<Vec3> = chains.iter().map(|c| (c[LONG - 1].end - c[0].at).normalize_or(Vec3::NEG_Y)).collect();
+        let outs: Vec<Vec3> = chains.iter().map(|c| (c[LONG - 1].end - middle).with_y(0.0).normalize_or(Vec3::Z)).collect();
+        // Each lock's own place is what is thrown about: turning the head throws the front one way
+        // and the back the other.
+        let there = |i: usize, c: usize| worlds[i][head].0 + turned(i) * (chains[c][1].at - rest[head].at);
+        let pulls: Vec<Vec<Vec3>> = (0..n).map(|i| {
+            let (a, b) = if loops { ((i + n - 2) % (n - 1), (i + 1) % (n - 1)) } else { (i.saturating_sub(1), (i + 1).min(n - 1)) };
+            (0..chains.len()).map(|c| {
+                let speeds = if !loops && (i == 0 || i == n - 1) { Vec3::ZERO } else { (there(a, c) + there(b, c) - there(i, c) * 2.0) / (dt * dt) };
+                turned(i).inverse() * (DOWN - speeds.clamp_length_max(30.0) + air * 0.8) - DOWN
+            }).collect()
+        }).collect();
+        // Whole sways of the little it does by itself in a clip, for it to come round.
+        let sways = (dt * (n - 1) as f32 / 2.8).round().max(1.0);
+        // How far each lock is thrown at its root and at its end, in each moment.
+        let mut state = vec![[Vec3::ZERO; 4]; chains.len()];
+        let mut thrown: Vec<Vec<[Vec3; LONG]>> = vec![];
+        for step in 0..before + n {
+            let i = match step.checked_sub(before) { Some(i) => i, None if loops => step % (n - 1), None => 0 };
+            let mut now = vec![];
+            for (c, s) in state.iter_mut().enumerate() {
+                let (way, out) = (ways[c], outs[c]);
+                let of = crate::hairdo::hash(c as u32, 77);
+                let fast = 10.5 * (0.88 + 0.24 * of) / loose.sqrt();
+                let pull = pulls[i][c];
+                let mut to = (pull - way * pull.dot(way)) * 0.05;
+                // Lighter as the head drops, it stands off; pressed down, it lies closer.
+                to += out * (pull.y * 0.022).clamp(-0.08, 0.3);
+                to -= out * to.dot(out).min(0.0) * 0.6;
+                let around = way.cross(out);
+                let phase = i as f32 / (n - 1).max(1) as f32 * sways * std::f32::consts::TAU + of * 5.0;
+                to += (around * phase.sin() + out * 0.5 * (phase * 2.0 + 1.0).sin()) * 0.014;
+                to *= much * loose;
+                if step == 0 {
+                    (s[0], s[2]) = (to, to);
+                }
+                s[1] += ((to - s[0]) * fast * fast - s[1] * 2.0 * 0.5 * fast) * dt;
+                s[0] += s[1] * dt;
+                let slow = fast * 1.25;
+                s[3] += ((s[0] - s[2]) * slow * slow - s[3] * 2.0 * 0.55 * slow) * dt;
+                s[2] += s[3] * dt;
+                let most = |v: Vec3, most: f32| v.normalize_or(Vec3::ZERO) * most * (v.length() / most).tanh();
+                now.push([most(s[0] * 0.4, 0.3), most(s[0].lerp(s[2], 0.5) * 0.8, 0.5), most(s[2] * 1.2, 0.7)]);
+            }
+            if step >= before {
+                thrown.push(now);
+            }
+        }
+        // Only what goes across a lock bends it.
+        let bends = |way: Vec3, by: Vec3| { let across = way.cross(by); Quat::from_axis_angle(across.normalize_or(Vec3::X), across.length()) };
+        // A few places on each lock, below where the head holds it: those that may meet something.
+        let slot = 1 + self.slots().position(|s| s == "hair").expect("it has bones, so it is worn");
+        let prim = &self.model.meshes[0].prims[slot];
+        let (joints, weights) = (prim.joints.as_ref().expect("held"), prim.weights.as_ref().expect("held"));
+        let mut on: Vec<Vec<usize>> = vec![vec![]; chains.len()];
+        for v in 0..prim.positions.len() {
+            let mut each = vec![0.0; chains.len()];
+            joints[v].iter().zip(weights[v].to_array()).filter(|x| *x.0 as usize >= own).for_each(|(j, w)| if let Some(e) = each.get_mut((*j as usize - own) / LONG) { *e += w });
+            if let Some(c) = (0..each.len()).max_by(|a, b| each[*a].total_cmp(&each[*b])).filter(|c| each[*c] > 0.5) {
+                on[c].push(v);
+            }
+        }
+        // What holds none, on a shaved side, keeps still.
+        thrown.iter_mut().for_each(|t| t.iter_mut().zip(&on).filter(|x| x.1.is_empty()).for_each(|(t, _)| *t = [Vec3::ZERO; LONG]));
+        on.iter_mut().for_each(|o| { let by = (o.len() / 260).max(1); *o = o.iter().copied().step_by(by).collect() });
+        // Where a place is on the head, with the locks thrown so.
+        let posed = |by: &[[Vec3; LONG]], v: usize| {
+            let p = prim.positions[v];
+            joints[v].iter().zip(weights[v].to_array()).filter(|x| x.1 > 0.0).map(|(j, w)| w * match (*j as usize).checked_sub(own) {
+                Some(b) if b < strands.len() => {
+                    let (c, k) = (b / LONG, b % LONG);
+                    let mut at = chains[c][0].at;
+                    for i in 0..k {
+                        at += bends(ways[c], by[c][i]) * (chains[c][i + 1].at - chains[c][i].at);
+                    }
+                    at + bends(ways[c], by[c][k]) * (p - chains[c][k].at)
+                }
+                _ => p,
+            }).sum::<Vec3>()
+        };
+        // Pushed aside, a lock gives the more the nearer its end.
+        const GIVES: [f32; LONG] = [0.2, 0.65, 1.0];
+        const UP: f32 = 0.13;
+        // How far each may be moved out from the head, or in: radians at its end.
+        const LEAST: f32 = -0.08;
+        const EACH: f32 = 0.04;
+        const WAYS: usize = 16;
+        let still = &self.round_neck(&[rest.iter().map(|r| (r.at, r.turn)).collect()], UP, true)[0];
+        // How deep each place rests; what is deeper rests inside, and stays there.
+        let deep: Vec<Vec<Option<f32>>> = on.iter().map(|o| o.iter().map(|v| { let d = still.nearest(prim.positions[*v]).map_or(0.0, |n| n.2.min(0.0)); (d > -0.006).then_some(d - 0.0015) }).collect()).collect();
+        // Every third moment is looked at: how much of each lock is in the clothes or the neck,
+        // moved so far.
+        let looked: Vec<usize> = (0..n).step_by(3).collect();
+        let seen: Vec<World> = looked.iter().map(|i| worlds[*i].clone()).collect();
+        let round = self.round_neck(&seen, UP, true);
+        let within: Vec<Vec<[f32; WAYS]>> = crate::contact::all(looked.len(), |l| {
+            let (i, mut all) = (looked[l], vec![[0.0; WAYS]; chains.len()]);
+            let h = turned(i);
+            for w in 0..WAYS {
+                let by: Vec<[Vec3; LONG]> = (0..chains.len()).map(|c| std::array::from_fn(|k| thrown[i][c][k] + outs[c] * (LEAST + EACH * w as f32) * GIVES[k])).collect();
+                for (c, all) in all.iter_mut().enumerate() {
+                    let much = on[c].iter().zip(&deep[c]).filter(|(v, deep)| deep.is_some_and(|deep| {
+                        // Just under the cloth, and not past its edge: over the neck of a coat or well
+                        // inside it there is nothing to be moved out of.
+                        round[l].nearest(worlds[i][head].0 + h * (posed(&by, **v) - rest[head].at)).is_some_and(|x| x.2 < deep && x.2 > -0.015 && x.0 * x.0 - x.2 * x.2 < 0.008 * 0.008)
+                    })).count();
+                    // Few show as much as many do: a single tip through a collar is seen.
+                    all[w] = 4.0 * (much as f32 * 90.0 / on[c].len().max(1) as f32).sqrt();
+                }
+            }
+            all
+        });
+        // The way through the clip that keeps each most out of them with the least moving about.
+        let steps = looked.len();
+        let times = if loops { 3 } else { 1 };
+        let ways_out: Vec<Vec<f32>> = (0..chains.len()).map(|c| {
+            let own = |w: usize| 4.0 * (LEAST + EACH * w as f32).abs();
+            let mut cost: [f32; WAYS] = std::array::from_fn(own);
+            let mut from: Vec<[usize; WAYS]> = vec![];
+            for l in 0..steps * times {
+                let was = cost;
+                let mut best = [0; WAYS];
+                for w in 0..WAYS {
+                    // Held aside all the while isn't seen; going out and back by itself is.
+                    let to = |a: usize| { let by = EACH * (a as f32 - w as f32); was[a] + 140.0 * by * by + 35.0 * by.abs() };
+                    best[w] = (0..WAYS).min_by(|a, b| to(*a).total_cmp(&to(*b))).expect("there are some");
+                    cost[w] = to(best[w]) + within[l % steps][c][w] + own(w);
+                }
+                from.push(best);
+            }
+            let mut w = (0..WAYS).min_by(|a, b| cost[*a].total_cmp(&cost[*b])).expect("there are some");
+            let mut path = vec![0.0; from.len()];
+            for l in (0..from.len()).rev() {
+                path[l] = LEAST + EACH * w as f32;
+                w = from[l][w];
+            }
+            path[steps * (times / 2)..steps * (times / 2 + 1)].to_vec()
+        }).collect();
+        let at = |i: i32| if loops { i.rem_euclid(n as i32 - 1) as usize } else { i.clamp(0, n as i32 - 1) as usize };
+        let soft = |of: &[Vec<f32>]| (0..n as i32).map(|i| (0..chains.len()).map(|c| (-4..=4).map(|d| of[at(i + d)][c]).sum::<f32>() / 9.0).collect()).collect::<Vec<Vec<f32>>>();
+        let pushed: Vec<Vec<f32>> = (0..n).map(|i| ways_out.iter().map(|p| { let (l, k) = (i / 3, (i % 3) as f32 / 3.0); p[l] + (p[(l + 1).min(steps - 1)] - p[l]) * k }).collect()).collect();
+        let pushed = soft(&soft(&pushed));
+        let mut out: Turns = (0..n).map(|i| {
+            let h = turned(i);
+            chains.iter().enumerate().flat_map(|(c, chain)| {
+                let mut parent = worlds[i][head].1;
+                chain.iter().enumerate().map(|(k, b)| {
+                    let q = (h * bends(ways[c], thrown[i][c][k] + outs[c] * pushed[i][c] * GIVES[k]) * b.turn).normalize();
+                    let on = (parent.inverse() * q).normalize();
+                    parent = q;
+                    on
+                }).collect::<Vec<_>>()
+            }).collect()
+        }).collect();
+        if loops {
+            come_round(&mut out);
+        }
+        out
+    }
+
     /// How the hair swings while the body goes through these moments, so long apart.
     fn swing(&self, worlds: &[World], dt: f32) -> Turns {
         // Locks to the jaw have a shape of their own.
         match self.hair().as_deref() {
+            Some(id) if self.settings().of("hair_swing") > 0.0 && (id == crate::grown::SWEPT || id == "base_undercut" || id != "base_waves" && self.settings().of("cut_real") > 0.0 && self.settings().of("toon_hair") == 0.0) => return self.flow(worlds, dt),
             Some(crate::grown::SWEPT) => return self.trail(worlds, dt, 1.0),
             Some("base_waves") | None => {}
             _ if self.settings().of("cut_real") > 0.0 && self.settings().of("toon_hair") == 0.0 => return self.trail(worlds, dt, 1.4),
@@ -753,6 +944,35 @@ mod tests {
                 all += hair.len();
             }
             assert!((inside as f32) < all as f32 * most, "{name}: {inside} of {all}");
+        }
+    }
+
+    /// Asked to, hair to the jaw swings further, the undercut's solid locks too; it comes round
+    /// where the clip does and doesn't jump, and set back it is as it was.
+    #[test]
+    fn short_hair_swings_when_asked() {
+        let clips = Clips::built_in();
+        let settings = |v: f32| Settings::default().with("masculine", 0.0).with("cut_real", 1.0).with("lock_separation", 0.3).with("full_sides", 1.0).with("front_variety", 1.0).with("hair_swing", v);
+        for id in [crate::grown::SWEPT, "base_undercut"] {
+            let mut h = Human::new(settings(0.0));
+            h.dress(&Wear::default().with("hair", id).with("outer", "base_jacket"));
+            assert_eq!(h.strands.len(), if id == "base_undercut" { 0 } else { 18 }, "{id}");
+            let walk = |h: &Human| { let (clip, long) = named(&clips, "Walk"); h.turns(&clips, clip, long, None) };
+            let much = |t: &Turns| (0..t[0].len()).map(|b| t.iter().map(|f| f[b].angle_between(t[0][b])).fold(0.0, f32::max)).sum::<f32>();
+            let still = much(&walk(&h));
+            h.set(settings(1.0));
+            assert_eq!(h.strands.len(), 18, "{id}");
+            let t = walk(&h);
+            assert!(much(&t) > still * 1.5 + 0.1, "{id}: {} {still}", much(&t));
+            assert!(t[0].iter().zip(&t[t.len() - 1]).all(|(a, b)| a.angle_between(*b) < 0.02), "{id} doesn't come round");
+            for name in ["Walk", "Sprint", "Idle, relaxed", "Shake the head"] {
+                let (clip, long) = named(&clips, name);
+                let t = h.turns(&clips, clip, long, None);
+                let fast = t.windows(2).flat_map(|w| w[0].iter().zip(&w[1]).map(|(a, b)| a.angle_between(*b)).collect::<Vec<_>>()).fold(0.0, f32::max);
+                assert!(t.iter().flatten().all(|q| q.is_finite() && q.is_normalized()) && fast < 0.12, "{id} {name} jumps {fast}");
+            }
+            h.set(settings(0.0));
+            assert_eq!(h.strands.len(), if id == "base_undercut" { 0 } else { 18 }, "{id}");
         }
     }
 

@@ -1400,6 +1400,8 @@ impl Cut {
             let rows = if loose > 0.4 { &core[i] } else if lean { &bends[i] } else { &rows };
             for &n in rows {
                 let t = n as f32 / last as f32;
+                // Under loose strands it stops short of their ends: its own tip isn't seen by itself.
+                let n = (n as f32 * (1.0 - 0.16 * loose)).round() as usize;
                 for &c in &round_it {
                     let a = c as f32 / RING as f32 * std::f32::consts::TAU;
                     let p = l.rings[n][c % RING].lerp(mids[i][n].0, 0.15 * loose);

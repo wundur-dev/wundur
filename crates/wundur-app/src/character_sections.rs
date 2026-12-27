@@ -62,7 +62,7 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots"], false),
     section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -102,7 +102,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 248] = [
+const ALIASES: [(&str, &str); 249] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -127,6 +127,7 @@ const ALIASES: [(&str, &str); 248] = [
     ("hair_front", "bangs fringe lock"),
     ("hair_strands", "detail texture"),
     ("cut_swing", "physics move bones bounce sway"),
+    ("hair_swing", "physics move bones bounce sway motion collar undercut bob"),
     ("hair_ink", "lines drawn comic telltale strands"),
     ("hair_ink_width", "lines thick thin"),
     ("hair_grey", "gray white silver old"),

@@ -539,7 +539,7 @@ impl Human {
         // So is any the other way round, or with a streak elsewhere, and any that is grown, grown
         // another way.
         let grown = self.worn.iter().any(Piece::is_grown);
-        let turned = |s: &Settings| { let to = crate::wear::Styled::of(s); (to.trim.mirror, to.grey.place(), grown.then_some(to.grown)) };
+        let turned = |s: &Settings| { let to = crate::wear::Styled::of(s); (to.trim.mirror, to.grey.place(), grown.then_some(to.grown), to.swings) };
         let turned = turned(&settings) != turned(&self.settings);
         self.settings = settings;
         if other {

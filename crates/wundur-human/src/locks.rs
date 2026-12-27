@@ -666,6 +666,14 @@ pub(crate) fn laid(shape: &Shape, touch: &Touch) -> Vec<Laid> {
     }).collect()
 }
 
+/// How far round the head (degrees to their left) the lock each of these places is on comes down.
+pub(crate) fn comes(at: &[Vec3]) -> Vec<f32> {
+    at.chunks((ALONG - 1) * ROUND + 1).flat_map(|p| {
+        let end = p.iter().fold(p[0], |a, b| if b.y < a.y { *b } else { a }) - MIDDLE;
+        std::iter::repeat_n(end.x.atan2(end.z).to_degrees(), p.len())
+    }).collect()
+}
+
 /// How many pixels the picture is wide and high, and those about the edge of each lock's part of
 /// it that the next one's don't show through when it is seen small.
 const N: usize = 1024;

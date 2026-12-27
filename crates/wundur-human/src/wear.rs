@@ -450,6 +450,8 @@ pub(crate) struct Styled {
     pub growths: crate::growths::Growths,
     /// How wet the eyes are.
     pub wet: f32,
+    /// Whether the undercut's separate locks have bones to swing by.
+    pub swings: bool,
 }
 
 /// What a hair needs to be cut and coloured.
@@ -475,7 +477,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s), swings: s.of("hair_swing") > 0.0 && s.of("lock_separation") > 0.0 }
     }
 }
 
@@ -585,6 +587,11 @@ impl Piece {
             let mut piece = Piece { item, places, verts: made.verts.clone(), uv: made.uv.clone(), indices: made.indices.clone(), group: 3, hides: vec![], near: vec![], color, sits, trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() };
             if shape.mirror {
                 piece.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            if item.is_undercut() && to.swings {
+                // Held as its locks lie with all the sliders.
+                let at = crate::hairdo::places(to.hair);
+                piece.barber.rig = Some(crate::swing::Rig::new(&at, &crate::locks::comes(&at), true));
             }
             piece.greying(&to.grey);
             return piece;
@@ -1189,6 +1196,8 @@ impl Piece {
             held = self.barber.rig.as_ref().map_or_else(|| self.first.iter().map(|p| crate::grown::held(*p)).collect(), |r| r.held.clone());
             held.truncate(scalp);
             held.extend(skin);
+        } else if let Some(rig) = &self.barber.rig {
+            held = rig.held.clone();
         }
         // Less light gets to hair under other hair.
         let open = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map(|c| c.strips().open.iter().map(|o| wundur_render::glam::Vec4::new(*o, *o, *o, 1.0)).collect());
