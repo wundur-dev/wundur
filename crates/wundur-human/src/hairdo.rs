@@ -66,6 +66,9 @@ pub(crate) struct Shape {
     pub dots: f32,
     /// The other way round, stubble and all.
     pub mirror: bool,
+    /// Whether the locks are loose strands: finer stubble, and the dark under them fades out where
+    /// the hair does.
+    pub strands: bool,
     pub sits: Sits,
 }
 
@@ -223,7 +226,7 @@ pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), mirror: s.of("hair_mirror") >= 0.5, sits: Sits::of(s) }
+        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), mirror: s.of("hair_mirror") >= 0.5, strands: false, sits: Sits::of(s) }
     }
 
     /// What it is the mirror image of, for one that is.
@@ -437,7 +440,11 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     // width, wherever they are.
     if shape.apart > 0.0 && (az < -14.0 || d.z < 0.3 || shape.variety > 0.0) {
         // Dotted, the edge by the locks is clean too.
-        let deep = smooth(0.034 - 0.02 * shape.dots, 0.002, near);
+        let deep = if shape.strands {
+            // Dark all over where hair grows, not only right by a lock: from the shaved side round.
+            let grows = smooth(-14.0, -6.0, az).max(smooth(0.0, 8.0, el - between(&EDGE, az)));
+            smooth(0.03, 0.002, near).max(grows) * smooth(0.0, 0.7, grown)
+        } else { smooth(0.034 - 0.02 * shape.dots, 0.002, near) };
         return if deep > 0.0 { Scalp::Covered(grown, deep) } else { Scalp::Shaved(grown) };
     }
     if az < -14.0 && el < between(&EDGE, az) {
@@ -480,7 +487,7 @@ pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape
         let flick = r(3) < 0.4 && y >= sy && y < sy + 7 && x == sx + (y - sy) / 3;
         let grain = 0.92 + 0.1 * hash(x / 2, y / 2);
         if shape.dots > 0.0 && deep < 1.0 {
-            let k = dotted(at, *g, dark, n) * (1.0 - deep) + 0.9 * deep;
+            let k = dotted(at, *g, dark, n, shape.strands) * (1.0 - deep) + 0.9 * deep;
             let plain = (g * dark * grain).min(0.95);
             let plain = plain + (0.9 - plain) * deep;
             return Some((plain + (k - plain) * shape.dots, k));
@@ -548,7 +555,7 @@ pub(crate) fn paint_roots(px: &mut [u8], r: &Roots) {
     for ((i, at), k) in all.iter().zip(much.into_iter().flatten()) {
         let k = if dots > 0.0 && k > 0.0 {
             let on = Vec2::new((*i % sheet::N) as f32, (*i / sheet::N) as f32) / sheet::N as f32;
-            k + (dotted(on, k, dark, sheet::N) - k) * dots
+            k + (dotted(on, k, dark, sheet::N, false) - k) * dots
         } else { k };
         if k > 0.0 {
             let old = 1.0 - (1.0 - r.grey.all) * (1.0 - r.grey.temples * Grey::beside(*at));
@@ -582,8 +589,9 @@ impl Roots {
 }
 
 /// Stubble as an artist dots it, at a place on the picture: an even tone that ends in a clean,
-/// grainy edge where it was cut, fine grain, and here and there a round dot.
-pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
+/// grainy edge where it was cut, fine grain, and here and there a round dot. (`small`: many small
+/// ones instead, as hairs that were just cut are.)
+pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize, small: bool) -> f32 {
     let at = at * n as f32;
     // The dots nearest it, one in each square, each somewhere in it.
     let dots = |size: f32, share: f32, r: f32, seed: u32| {
@@ -602,6 +610,13 @@ pub(crate) fn dotted(at: Vec2, grown: f32, dark: f32, n: usize) -> f32 {
     let tone = 0.62 * dark * (0.94 + 0.12 * hash(at.x as u32 / 2, at.y as u32 / 2));
     let fine = dots(7.0, 0.7, 1.1, 5) * 0.22;
     let bold = dots(19.0, 0.62, 2.4, 91) * 0.75;
+    if small {
+        // The further from the hair, the fewer.
+        let edge = smooth(0.02, 0.6, grown + (hash(at.x as u32 / 3, at.y as u32 / 3) - 0.5) * 0.2);
+        let some = dots(5.0, 0.35 + 0.45 * grown, 1.0, 33) * 0.34;
+        let more = dots(8.0, 0.25 + 0.4 * grown, 1.35, 57) * 0.42;
+        return (edge * (tone * 0.85 + (1.0 - tone) * some.max(more))).min(0.95);
+    }
     (edge * (tone + (1.0 - tone) * fine.max(bold))).min(0.95)
 }
 

@@ -4,6 +4,7 @@
 //! other out. They are waved and cut last, and strips of strands are laid along them: what a game
 //! can draw.
 
+mod combed;
 mod fine;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1254,7 +1255,7 @@ impl Cut {
             s.runs[from..].iter_mut().for_each(|r| r.single = true);
         }
         if self.fine > 0.0 && by_hand {
-            s.deep = vec![Vec2::new(0.6, 0.5); s.made.at.len()];
+            s.deep = vec![Vec2::new(if self.is_combed() { 0.08 } else { 0.6 }, 0.5); s.made.at.len()];
             let (from, of) = &s.laid;
             s.deep[*from..].iter_mut().zip(of).for_each(|(d, l)| *d = Vec2::new(l.y, l.z));
         } else if self.fine > 0.0 {
@@ -1364,6 +1365,9 @@ impl Cut {
     fn by_hand(&self, shape: &crate::hairdo::Shape, touch: &crate::locks::Touch, s: &mut Strips) {
         use crate::locks::ROUND as RING;
         let all = crate::locks::laid(shape, touch);
+        if self.is_combed() {
+            return self.combed(shape, &all, s);
+        }
         let last = all.first().map_or(0, |l| l.rings.len() - 1);
         // The middle of each, and how thick it is there.
         let mids: Vec<Vec<(Vec3, f32)>> = all.iter().map(|l| l.rings.iter().map(|r| {
@@ -1384,20 +1388,20 @@ impl Cut {
         // With fine strips over them there is only as much of the locks as their shape needs: places
         // where they bend, and one flat side towards the head.
         let lean = self.fine > 0.0;
-        // The less it is painted, the less there is of the locks themselves, dark under loose hair.
-        let loose = if lean { 1.0 - self.toned } else { 0.0 };
+        // The less it is painted, the less there is of the locks themselves. (Looser than this they
+        // are combed: [`Cut::is_combed`].)
+        let loose = if lean { (1.0 - self.toned).min(0.4) } else { 0.0 };
         let ridge = |turn: f32| ridge(turn) + (1.0 - ridge(turn)) * 0.75 * loose;
-        let core: Vec<Vec<usize>> = mids.iter().map(|m| { let mut rows = fewest(&m.iter().map(|c| c.0).collect::<Vec<_>>(), 0.03); if loose > 0.4 && !rows.contains(&5) { rows.push(5); rows.sort_unstable(); } rows }).collect();
         let bends: Vec<Vec<usize>> = mids.iter().zip(&all).map(|(m, l)| {
             let line: Vec<Vec3> = m.iter().map(|c| c.0).collect();
-            fewest(&line, if l.under { 0.03 } else if self.toned < 0.6 { 0.006 } else { 0.015 - 0.012 * self.fine })
+            fewest(&line, if l.under { 0.03 } else { 0.015 - 0.012 * self.fine })
         }).collect();
         let rows: Vec<usize> = (0..=last).filter(|i| i % 2 == 0 || *i == last).collect();
         let round_it: Vec<usize> = if lean { vec![0, 2, 3, 5, 7, RING] } else { (0..=RING).step_by(2).collect() };
         for (i, l) in all.iter().enumerate() {
             let first = s.made.at.len();
             let cell = TUFTS + i % (CELLS - TUFTS);
-            let rows = if loose > 0.4 { &core[i] } else if lean { &bends[i] } else { &rows };
+            let rows = if lean { &bends[i] } else { &rows };
             for &n in rows {
                 let t = n as f32 / last as f32;
                 // Under loose strands it stops short of their ends: its own tip isn't seen by itself.
@@ -1471,49 +1475,6 @@ impl Cut {
                 s.ladder(first, steps.len());
             }
         }
-        // Where the root of one lies bare, beside what is shaved, short hairs come up out of the
-        // scalp before it and go in under its own, so that it doesn't begin as a block.
-        if loose > 0.4 {
-            let skin = crate::hairdo::skin();
-            for i in 0..all.len() {
-                let (root, half) = (mids[i][0].0, mids[i][3].1.max(0.12));
-                let along = (mids[i][4].0 - root).normalize_or(Vec3::NEG_Y);
-                let before = root - along * (0.3 + half * 0.5);
-                if mids.iter().enumerate().any(|(j, m)| j != i && m.iter().any(|(c, h)| c.distance(before) < h.max(0.1) * 1.25)) {
-                    continue;
-                }
-                let count = (10.0 + 26.0 * half.min(0.5)) as u32;
-                for j in 0..count {
-                    let of = |s: u32| hash(i as u32 * 64 + j + 70_000, s);
-                    let across = ((j as f32 + of(1)) / count as f32 * 2.0 - 1.0) * 1.15;
-                    let first = s.made.at.len() as u32;
-                    let long = 0.04 + 0.22 * of(2) * of(3);
-                    let goes = 4 + (of(4) * 5.0) as usize;
-                    for step in 0..4usize {
-                        let u = step as f32 / 3.0;
-                        let n = (u * goes as f32).round() as usize;
-                        let (c, h) = mids[i][n];
-                        let o = grown::out(c);
-                        let way = (mids[i][n + 1].0 - mids[i][n.saturating_sub(1)].0).normalize_or(along);
-                        let side = way.cross(o).normalize_or(Vec3::X);
-                        // On the scalp before the lock, then up onto the outside of it.
-                        let on = c + side * across * h.max(half * 0.7) - way * long * (1.0 - u) * if step == 0 { 1.0 } else { 0.5 };
-                        let lies = skin.nearest(on * 0.1).map_or(on, |(_, n, off)| on + n * (0.025 - off * 10.0));
-                        let q = lies.lerp(on + o * h * (1.0 - across * across * 0.7).max(0.1).sqrt() * [1.0, 1.0, 1.02, 0.8][step], smooth(0.15, 1.0, u));
-                        let w = [0.004, 0.024, 0.036, 0.008][step] * (0.7 + 0.8 * of(5));
-                        for x in [-1.0f32, 1.0] {
-                            s.made.verts.push(s.made.at.len());
-                            s.made.at.push(q + side * x * w);
-                            s.made.uv.push(fine::at_wisp((of(6) * 12.0) as usize % 12, 0.5 + x * 0.5, 0.05 + 0.5 * u));
-                            s.comes.push(low(i));
-                            told.push(Vec3::new(0.12 * u, 0.3 + 0.35 * of(7) + 0.2 * u, lot(i)));
-                            s.open.push(0.5 + 0.35 * of(8));
-                        }
-                    }
-                    s.ladder(first, 4);
-                }
-            }
-        }
         // Painted, finer ones round them: along their edges and out past their ends.
         let most = if self.fine > 0.0 { self.budget() } else { 0 };
         let seen: Vec<usize> = (0..all.len()).filter(|i| !all[*i].under).collect();
@@ -1529,11 +1490,8 @@ impl Cut {
             let (aside, off) = ((of(14) - 0.5) * 1.5 * loose, loose * (0.02 + 0.07 * of(15) + 0.12 * of(16).powi(6)));
             let (bend, turned) = ((0.02 + 0.035 * of(17)) * loose, of(18) * 6.3);
             let single = loose > 0.0 && self.has_ones() && of(19) < 0.3 * self.strays;
-            // Every third comes out of the scalp a little before its lock does, so that where the
-            // long hair begins is no edge.
-            let early = loose > 0.4 && (k / seen.len() as u32).is_multiple_of(3);
-            let begin = if early { 0 } else { 2 + 2 * (of(4) * last as f32 * 0.3) as usize };
-            let steps: Vec<usize> = std::iter::once(begin).chain((early && !bends[i].contains(&3)).then_some(3)).chain(bends[i].iter().copied().filter(|n| *n > begin)).collect();
+            let begin = 2 + 2 * (of(4) * last as f32 * 0.3) as usize;
+            let steps: Vec<usize> = std::iter::once(begin).chain(bends[i].iter().copied().filter(|n| *n > begin)).collect();
             let first = s.made.at.len() as u32;
             let (end, flip) = ((0.02 + 0.09 * of(5)) * (1.0 + 2.0 * loose * of(20)), of(6) < 0.5);
             for &n in &steps {
@@ -1542,7 +1500,7 @@ impl Cut {
                 let x = turn.rem_euclid(1.0) * RING as f32;
                 let p = l.rings[n][x as usize % RING].lerp(l.rings[n][(x as usize + 1) % RING], x.fract());
                 let o = (p - c).normalize_or(grown::out(c));
-                let along = (mids[i][(n + 1).min(last)].0 - mids[i][n.saturating_sub(1)].0).normalize_or(Vec3::NEG_Y);
+                let along = (mids[i][(n + 1).min(last)].0 - mids[i][n - 1].0).normalize_or(Vec3::NEG_Y);
                 let side = along.cross(o).normalize_or(Vec3::X);
                 let frays = smooth(0.55, 1.0, t);
                 let q = p + o * (0.02 + 0.02 * of(7) + 0.05 * frays * (of(8) - 0.2)) + side * (of(9) - 0.5) * 0.05 * frays + if n == last { along * end } else { Vec3::ZERO };
@@ -1550,7 +1508,7 @@ impl Cut {
                 let q = q + side * (aside * half * spread + bend * ((t * 9.0 + turned).sin() - turned.sin()) * smooth(0.0, 0.4, t)) + o * off * if single { 1.6 } else { 1.0 } * smooth(0.0, 0.4, t);
                 // Where it begins it is down among the others.
                 let sunk = loose * (1.0 - smooth(0.0, 5.0, (n - begin) as f32));
-                let q = q - o * half * if early { 1.1 } else { 0.35 } * sunk - if early && n == 0 { along * (0.05 + 0.25 * of(21)) } else { Vec3::ZERO };
+                let q = q - o * half * 0.35 * sunk;
                 let w = if single { fine::THIN } else { 0.03 + 0.035 * of(10) + 0.04 * loose } * smooth(-2.0 + 1.6 * loose, 5.0 + 3.0 * loose, n as f32 - begin as f32) * (1.0 - 0.7 * smooth(0.7, 1.0, t));
                 for x in [-1.0f32, 1.0] {
                     s.made.verts.push(s.made.at.len());
@@ -1866,6 +1824,9 @@ impl Cut {
             if self.puffs {
                 on.px.fill([0.95, 1.0, 0.5, 0.0]);
                 return on.px;
+            }
+            if self.is_combed() && *cell < DENSE {
+                return self.draw_tress(*cell);
             }
             if self.fine > 0.0 && (FINE_FROM..DENSE).contains(cell) {
                 return self.draw_wisps(*cell);

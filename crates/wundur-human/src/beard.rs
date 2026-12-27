@@ -177,7 +177,7 @@ impl Beard {
                 if g <= 0.0 { return (0.0, 1.0) }
                 let wide = if at.x < N as f32 { 1.4 } else { 1.0 };
                 let (k, shade) = grown(p, g, self.much, wide);
-                let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
+                let (k, shade) = if self.dots > 0.0 { (k + (dotted(at * wide * wide / N as f32, g, 0.3 + 0.7 * self.much, N, false) - k) * self.dots, shade + (1.0 - shade) * self.dots) } else { (k, shade) };
                 if self.real {
                     // A soft shadow, and the hairs too short to stand.
                     let soft = g * (0.07 + 0.42 * self.much) + 0.08 * k;

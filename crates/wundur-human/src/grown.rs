@@ -1348,6 +1348,39 @@ mod tests {
         }
     }
 
+    /// Swept locks of loose strands are as many as was asked for, out of the head and off its shaved
+    /// side, whichever that is and however they are cut.
+    #[test]
+    fn combed_locks_keep_to_their_side() {
+        std::thread::scope(|t| for (detail, most) in [(0.1, 14_000), (0.5, 21_000), (1.0, 62_000)] {
+            t.spawn(move || for (id, v) in [("cut_strays", 1.0), ("cut_strays", 0.0), ("cut_volume", 1.0), ("cut_wave", 1.0), ("cut_length", -1.0), ("cut_locks", 1.0), ("cut_uneven", 1.0)] {
+                let s = Settings::default().with("cut_real", 1.0).with("cut_detail", detail).with("cut_toned", 0.25).with(id, v);
+                let (m, comes) = made(&Style::of(SWEPT, &Asked::of(&s)));
+                let what = format!("{detail} {id} {v}");
+                let many = m.indices.len() / 3;
+                assert!((8_000..most).contains(&many), "{what}: {many} triangles");
+                assert!(comes.len() == m.at.len() && m.uv.len() == m.verts.len() && m.indices.iter().all(|i| (*i as usize) < m.verts.len()), "{what}");
+                assert!(m.uv.iter().all(|p| p.min_element() >= 0.0 && p.max_element() <= 1.0), "{what}: off its picture");
+                assert!(m.at.iter().all(|p| p.is_finite() && p.distance(MIDDLE) < 4.5), "{what}");
+                let drawn: std::collections::HashSet<usize> = m.indices.iter().map(|i| m.verts[*i as usize]).collect();
+                let inside = drawn.iter().filter(|i| m.at[**i].y > MIDDLE.y && Skull::get().off(m.at[**i]) < -0.03).count();
+                assert!(inside * 25 < drawn.len(), "{what}: {inside} of {} in the head", drawn.len());
+                let shaved = drawn.iter().filter(|i| { let p = m.at[**i]; p.x < -0.55 && p.y < 7.8 && (0.0..0.9).contains(&p.z) }).count();
+                assert!(shaved == 0, "{what}: {shaved} on the shaved side");
+            });
+        });
+        // Worn the other way round it is the same on the other side.
+        let worn = |mirror: f32| {
+            let mut h = Human::new(Settings::default().with("cut_real", 1.0).with("cut_detail", 0.5).with("cut_toned", 0.25).with("hair_mirror", mirror));
+            h.dress(&Wear::default().with("hair", SWEPT));
+            let i = 1 + h.slots().position(|s| s == "hair").unwrap();
+            h.model.meshes[0].prims[i].positions.clone()
+        };
+        let (one, other) = (worn(0.0), worn(1.0));
+        let left = |at: &[Vec3]| at.iter().filter(|p| p.x > 0.0).count() as f32 / at.len() as f32;
+        assert!(left(&one) > 0.55 && (left(&one) + left(&other) - 1.0).abs() < 0.02, "{} and {}", left(&one), left(&other));
+    }
+
     /// In every style each kind of hair is whole: no line round the cards its strands are on, and a
     /// cartoon's curls are round.
     #[test]
@@ -1544,7 +1577,8 @@ mod tests {
             assert_eq!((count(&plain, true), count(&plain, false)), (0, 0), "{id}");
             let mut toned = of(ink.with("cut_toned", 0.3));
             assert_eq!(count(&toned, true), 0, "{id}");
-            assert!((9_000..11_000).contains(&count(&toned, false)), "{id}: {}", count(&toned, false));
+            // Locks laid by hand are thick, and take twice as many to cover.
+            assert!(if id == SWEPT { 19_000..21_000 } else { 9_000..11_000 }.contains(&count(&toned, false)), "{id}: {}", count(&toned, false));
             assert!(count(&of(ink.with("cut_toned", 0.3).with("cut_line", 1.0)), true) > 5000, "{id}");
             for hair in [false, true] {
                 let o = crate::export::Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, hair };

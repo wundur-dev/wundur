@@ -419,10 +419,14 @@ fn painted(c: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, own: f32, 
   }
   // Its darks go to ink, not to grey.
   let grey = vec3<f32>(dot(c, vec3<f32>(0.3, 0.6, 0.1)));
-  let c1 = mix(grey, c, 0.45);
+  // Dark hair goes nearly grey as it is painted up; light hair keeps its colour, and isn't.
+  let fair = smoothstep(0.05, 0.3, grey.x);
+  let c1 = mix(grey, c, mix(0.45, 1.1, fair));
+  // Light finds its way through it to what lies deep.
+  tone = max(tone, 1.25 * fair);
   let ink = c1 * vec3<f32>(0.75, 0.75, 0.95);
-  let body = mix(ink, c1, smoothstep(0.55, 2.4, tone)) * tone;
-  return body * (F.light_col[0].rgb * 0.75 + around(flat) * F.sky.w * 0.6) + c * edge * 1.6 * (F.light_col[1].rgb + F.light_col[2].rgb) * 0.5;
+  let body = mix(ink, c1, smoothstep(0.55, 2.4, tone)) * tone * mix(1.0, 0.42, fair);
+  return body * (F.light_col[0].rgb * 0.75 + around(flat) * F.sky.w * 0.6) + c * edge * mix(1.6, 0.6, fair) * (F.light_col[1].rgb + F.light_col[2].rgb) * 0.5;
 }
 
 // The eye itself, under what is wet on it: the lids and the hair shade it, softly.
