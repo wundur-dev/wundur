@@ -18,12 +18,13 @@ pub struct Haircut {
 }
 
 /// Every slider a haircut places: as somebody new has it where the cut doesn't say.
-pub const PLACES: [&str; 24] = [
+pub const PLACES: [&str; 40] = [
     "cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_curl", "cut_coarse", "cut_frizz", "cut_ends", "cut_uneven", "cut_locks", "cut_before", "cut_shave", "cut_bind", "cut_twist", "cut_sweep",
     "cut_across", "cut_bangs", "cut_gel", "cut_spikes", "cut_strays", "cut_real",
+    "hair_size", "hair_up", "hair_left", "hair_crown", "hairline", "sweep", "lock_separation", "front_variety", "full_sides", "end_flick", "stubble", "stubble_fade", "stubble_dots", "cut_toned", "cut_tones", "cut_line",
 ];
 
-pub const HAIRCUTS: [Haircut; 15] = [
+pub const HAIRCUTS: [Haircut; 16] = [
     Haircut { id: "crop", name: "Crop", of: "base_crop", sets: &[("cut_volume", 0.2)] },
     Haircut { id: "fade", name: "Fade", of: "base_crop", sets: &[("cut_fade", 1.0), ("cut_length", 0.0), ("cut_volume", 0.2), ("cut_lift", 0.4)] },
     Haircut { id: "buzz", name: "Buzz cut", of: "base_crop", sets: &[("cut_length", -1.0), ("cut_volume", -0.8), ("cut_lift", 0.0), ("cut_strays", 0.0)] },
@@ -33,6 +34,12 @@ pub const HAIRCUTS: [Haircut; 15] = [
     Haircut { id: "side-part", name: "Side part", of: "base_side_part", sets: &[("cut_volume", 0.4)] },
     Haircut { id: "slick", name: "Slicked back", of: "base_side_part", sets: &[("cut_gel", 0.9), ("cut_lift", 0.0), ("cut_volume", -0.2), ("cut_strays", 0.0)] },
     Haircut { id: "swept", name: "Long on top", of: "base_side_part", sets: &[("cut_length", 1.0), ("cut_volume", 0.8), ("cut_lift", 1.0), ("cut_wave", 0.5)] },
+    Haircut { id: "undercut", name: "Undercut", of: "base_swept", sets: &[
+        ("cut_volume", 0.0), ("cut_lift", 0.0), ("cut_wave", 0.0), ("cut_uneven", 0.0), ("hair_size", -0.25), ("hair_up", -0.35), ("hair_left", -1.0), ("hair_crown", -0.85), ("hairline", -0.6), ("sweep", 1.0), ("lock_separation", 0.3),
+        ("front_variety", 1.0), ("full_sides", 1.0), ("end_flick", 0.7), ("stubble", 0.5), ("stubble_fade", 1.0), ("stubble_dots", 1.0),
+        // Of loose strands with ink and paint too.
+        ("cut_toned", 0.25), ("cut_tones", 0.3), ("cut_line", 0.7),
+    ] },
     Haircut { id: "bob", name: "Bob", of: "base_bob", sets: &[("cut_volume", 0.35), ("cut_lift", 0.3)] },
     Haircut { id: "fringe", name: "Bob with a fringe", of: "base_bob", sets: &[("cut_bangs", 0.8), ("cut_volume", 0.3), ("cut_lift", 0.0)] },
     Haircut { id: "curly-bob", name: "Curly bob", of: "base_bob", sets: &[("cut_curl", 0.45), ("cut_volume", 0.5), ("cut_length", 0.25)] },
@@ -231,5 +238,18 @@ mod tests {
             }
         }
         assert!(person("Nora").is_some() && haircut("side part").is_some());
+    }
+
+    #[test]
+    fn an_undercut_is_of_loose_strands_and_leaves_nothing_to_the_next_cut() {
+        let nora = person("nora").unwrap().instead_of(&CharacterDoc::default());
+        let of = |id: &str, d: &CharacterDoc| haircut(id).unwrap().on(d);
+        let cut = of("undercut", &nora);
+        assert_eq!(cut_of(&cut).map(|c| c.id), Some("undercut"));
+        assert_eq!(of("bob", &cut), of("bob", &nora));
+        let mut h = crate::Human::new(cut.settings);
+        h.dress(&cut.wear);
+        let hair: Vec<_> = h.model.materials.iter().filter(|m| m.name == "base_swept").map(|m| m.lit).collect();
+        assert!(!hair.is_empty() && hair.iter().all(|l| *l == wundur_render::gltf::Lit::Strands), "{hair:?}");
     }
 }

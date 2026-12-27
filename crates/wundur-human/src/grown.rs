@@ -458,8 +458,9 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     if c.toned > 0.0 {
         c.fine = c.fine.max(0.2);
     }
-    // (Painted, locks laid by hand are lit by the lock, with fine strips at their edges and ends.)
-    c.fine = if c.laid.is_some() && c.toned > 0.0 { c.fine } else if to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
+    // Locks laid by hand are combed loose, but for a cartoon's smooth ones. (Painted, they are lit by
+    // the lock.)
+    c.fine = if c.laid.as_ref().is_some_and(|l| c.toned > 0.0 || !l.1.smooth) { c.fine } else if to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
     c.of_kind(to.curl, to.coarse, to.wild)
 }
 
@@ -1349,15 +1350,18 @@ mod tests {
         }
     }
 
-    /// Swept locks of loose strands are as many as was asked for, out of the head and off its shaved
-    /// side, whichever that is and however they are cut.
+    /// Swept locks of loose strands are as many as was asked for (at the least detail as many as it
+    /// takes to cover them), out of the head and off its shaved side, whichever that is and however
+    /// they are cut, drawn or not.
     #[test]
     fn combed_locks_keep_to_their_side() {
-        std::thread::scope(|t| for (detail, most) in [(0.1, 14_000), (0.5, 21_000), (1.0, 62_000)] {
+        std::thread::scope(|t| for (detail, most, ink) in [(0.1, 18_000, 0.0), (0.5, 21_000, 0.0), (1.0, 62_000, 0.0), (0.1, 18_000, 0.6), (0.5, 21_000, 0.6)] {
             t.spawn(move || for (id, v) in [("cut_strays", 1.0), ("cut_strays", 0.0), ("cut_volume", 1.0), ("cut_wave", 1.0), ("cut_length", -1.0), ("cut_locks", 1.0), ("cut_uneven", 1.0)] {
-                let s = Settings::default().with("cut_real", 1.0).with("cut_detail", detail).with("cut_toned", 0.25).with(id, v);
-                let (m, comes) = made(&Style::of(SWEPT, &Asked::of(&s)));
-                let what = format!("{detail} {id} {v}");
+                let s = Settings::default().with("cut_real", 1.0).with("cut_detail", detail).with("cut_toned", 0.25).with("ink", ink).with(id, v);
+                let style = Style::of(SWEPT, &Asked::of(&s));
+                assert!(style.groom.as_ref().is_some_and(|c| c.fine > 0.0 && (c.toned > 0.0) == (ink > 0.0)));
+                let (m, comes) = made(&style);
+                let what = format!("{detail} {ink} {id} {v}");
                 let many = m.indices.len() / 3;
                 assert!((8_000..most).contains(&many), "{what}: {many} triangles");
                 assert!(comes.len() == m.at.len() && m.uv.len() == m.verts.len() && m.indices.iter().all(|i| (*i as usize) < m.verts.len()), "{what}");

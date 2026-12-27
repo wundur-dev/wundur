@@ -479,7 +479,7 @@ impl CharacterDoc {
                     (true, "african") => &["curly-fade", "fade", "buzz", "afro"],
                     (true, _) => &["crop", "fade", "side-part", "slick", "swept", "buzz"],
                     (false, "african") => &["afro", "short-curls", "long-curls", "curly-bob", "long"],
-                    _ => &["bob", "fringe", "long", "waves", "curly-bob", "long-curls"],
+                    _ => &["bob", "fringe", "long", "waves", "curly-bob", "long-curls", "undercut"],
                 };
                 out = crate::people::haircut(cuts[r.pick(cuts.len())]).map_or(out.clone(), |c| c.on(&out));
             } else {

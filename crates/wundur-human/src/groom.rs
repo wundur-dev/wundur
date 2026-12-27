@@ -1299,7 +1299,7 @@ impl Cut {
             self.curtain(all, &mut s);
         }
         let under = s.made.at.len();
-        let by_hand = self.laid.is_some() && self.toned > 0.0;
+        let by_hand = self.laid.is_some() && (self.toned > 0.0 || self.is_combed());
         if self.strays > 0.0 && !self.puffs && !by_hand {
             let from = s.runs.len();
             self.stray(hairs, &crowd, &high, &mut s);

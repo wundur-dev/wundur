@@ -46,7 +46,7 @@ fn called(s: &'static Setting) -> std::borrow::Cow<'static, str> {
 /// The group of a type of the person's own.
 const OWN: &str = "Your type";
 
-const PICTURES: [(&str, &[u8]); 54] = [
+const PICTURES: [(&str, &[u8]); 55] = [
     ("person-nora", include_bytes!("../../assets/character/person-nora.png")),
     ("person-amara", include_bytes!("../../assets/character/person-amara.png")),
     ("person-mei", include_bytes!("../../assets/character/person-mei.png")),
@@ -73,6 +73,7 @@ const PICTURES: [(&str, &[u8]); 54] = [
     ("cut-curly-bob", include_bytes!("../../assets/character/cut-curly-bob.png")),
     ("cut-long", include_bytes!("../../assets/character/cut-long.png")),
     ("cut-waves", include_bytes!("../../assets/character/cut-waves.png")),
+    ("cut-undercut", include_bytes!("../../assets/character/cut-undercut.png")),
     ("cut-long-curls", include_bytes!("../../assets/character/cut-long-curls.png")),
     ("slim-woman", include_bytes!("../../assets/character/body-slim-woman.png")),
     ("slim-man", include_bytes!("../../assets/character/body-slim-man.png")),
@@ -102,6 +103,17 @@ const PICTURES: [(&str, &[u8]); 54] = [
     ("film", include_bytes!("../../assets/character/style-film.png")),
     ("saturday", include_bytes!("../../assets/character/style-saturday.png")),
 ];
+
+/// A haircut's name where its whole one doesn't fit under its picture.
+fn short(c: &people::Haircut) -> &'static str {
+    match c.id {
+        "short-curls" => "Curls",
+        "slick" => "Slicked",
+        "swept" => "Swept",
+        "fringe" => "Fringe",
+        _ => c.name,
+    }
+}
 
 fn picture(id: &str) -> Option<Arc<Image>> {
     static ALL: OnceLock<Vec<Arc<Image>>> = OnceLock::new();
@@ -317,13 +329,13 @@ impl CharacterView {
         if self.group(HAIRCUT, people::HAIRCUTS.len(), &[], rows, cx) {
             let now = people::cut_of(&self.doc).map(|c| c.id);
             let tiles = people::HAIRCUTS.iter().map(|c| {
-                self.tile(format!("cv-cut-{}", c.id), c.name, &format!("cut-{}", c.id), now == Some(c.id), 5.0, cx).tooltip(move |window, cx| Tooltip::new(c.name).build(window, cx)).on_click(cx.listener(move |v, _, window, cx| v.cut_hair(c, window, cx)))
+                self.tile(format!("cv-cut-{}", c.id), short(c), &format!("cut-{}", c.id), now == Some(c.id), 4.0, cx).tooltip(move |window, cx| Tooltip::new(c.name).build(window, cx)).on_click(cx.listener(move |v, _, window, cx| v.cut_hair(c, window, cx)))
             });
             rows.push(Self::grid().children(tiles).into_any_element());
         }
         if self.group("Style", kinds::STYLES.len() + self.world.looks().len(), &[], rows, cx) {
             let tiles = kinds::STYLES.iter().map(|s| {
-                self.tile(format!("cv-draw-{}", s.id), s.name, s.id, self.doc.is_styled(s), kinds::STYLES.len() as f32, cx).on_click(cx.listener(move |v, _, window, cx| v.change(v.doc.styled(s), window, cx)))
+                self.tile(format!("cv-draw-{}", s.id), s.name, s.id, self.doc.is_styled(s), 3.0, cx).on_click(cx.listener(move |v, _, window, cx| v.change(v.doc.styled(s), window, cx)))
             });
             rows.push(Self::grid().children(tiles).into_any_element());
             if !self.world.looks().is_empty() {
