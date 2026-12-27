@@ -445,6 +445,10 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
         _ => crate::groom::Cut { level: Some(between(to.length, 0.7, 1.2, 1.9)), across: 0.25, forward: -0.5, lift: 13.0 * full + 26.0 * to.lift.max(0.0), quiff: 0.5 * to.lift.max(0.0), wave: 0.2 * to.wave.max(0.0), length: 1.05, layers: 0.6 * to.uneven.max(0.0), body: 0.6 * full, uneven: 0.07 + 0.3 * to.uneven.max(0.0), frizz: 0.1, strips: 150, wide: 1.1, along: 16, ..base },
     };
     c.strips = (c.strips as f32 * strips) as usize;
+    // A few broad strips don't cover the forehead: a fringe across it takes some finer ones.
+    if c.fall > 0.0 && c.level.is_some() && to.drawn == 0.0 {
+        c.fine = c.fine.max(0.35 * smooth(0.0, 0.3, c.fall));
+    }
     // Curls and solid locks are made their own way, and puffs are.
     c.fine = if to.curl > 0.25 || to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
     c.of_kind(to.curl, to.coarse, to.wild)

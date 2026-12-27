@@ -1190,7 +1190,7 @@ impl Cut {
             let first = s.made.at.len() as u32;
             // Short ones are only their ends: the rest is on the cap.
             let from = if self.level.is_some() { 0 } else { 7 };
-            let kept: Vec<usize> = fewest(&p[from..], if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
+            let kept: Vec<usize> = fewest(&p[from..], if self.fall > 0.0 { 0.012 } else if self.wave > 0.0 { 0.02 } else if self.level.is_some() { 0.03 } else { 0.014 }).into_iter().map(|n| n + from).collect();
             for &n in &kept {
                 let o = grown::out(p[n]);
                 let much = if self.level.is_some() { lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72) } else { 0.95 } * (0.9 + 0.15 * hash(*k, 65)) * (1.0 - 0.3 * self.done(p[n]).gel);
@@ -1816,7 +1816,7 @@ impl Cut {
             for (j, p) in own.iter().enumerate() {
                 let (az, el) = round(*p);
                 let (off, top) = (Skull::get().off(*p), high(az, el));
-                if el < -58.0 || self.level.is_some() && off > top + 0.12 + self.bind {
+                if el < -58.0 || self.level.is_some() && off > top + 0.12 + self.bind + 0.5 * self.falls(h.at[0]) {
                     break;
                 }
                 up += (off / top).min(1.3);

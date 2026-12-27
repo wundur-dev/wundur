@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use wundur_render::glam::{IVec3, Mat4, Quat, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Lit, Mesh, Model, Node, Path3, Prim, Skin, Texture};
+use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, Path3, Prim, Skin, Texture};
 use wundur_render::glb;
 
 use crate::clips::{BUILT_IN_BY, Clips};

@@ -4,7 +4,7 @@
 use glam::{Vec3, Vec4};
 use serde_json::{Value, json};
 
-use crate::gltf::{Alpha, Interp, Lit, Model, Path3, Prim, TexRef, Texture};
+use crate::gltf::{Alpha, Interp, Model, Path3, Prim, TexRef, Texture};
 
 /// How strongly a material mirrors, beside how roughly.
 const SPECULAR: &str = "KHR_materials_specular";
