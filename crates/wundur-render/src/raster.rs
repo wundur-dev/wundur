@@ -79,6 +79,13 @@ pub struct Look {
     pub fixed_light: bool,
 }
 
+impl Look {
+    /// Whether what is behind the model is dark.
+    pub fn is_dark(&self) -> bool {
+        self.dark || self.light == Rig::Portrait
+    }
+}
+
 /// How surfaces are shaded. Everything but [`Shading::Material`] overrides what the model's
 /// materials ask for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -149,10 +156,13 @@ pub enum Rig {
     Sunset,
     /// Dim blue moonlight with a bright rim: a dark scene.
     Night,
+    /// One warm lamp beside the camera, a warm rim from behind and a dark brown backdrop, whatever
+    /// [`Look::dark`] says: for faces up close.
+    Portrait,
 }
 
 impl Rig {
-    pub const ALL: [Rig; 7] = [Rig::Studio, Rig::Neutral, Rig::Daylight, Rig::Overcast, Rig::Sunset, Rig::Lamplight, Rig::Night];
+    pub const ALL: [Rig; 8] = [Rig::Studio, Rig::Neutral, Rig::Portrait, Rig::Daylight, Rig::Overcast, Rig::Sunset, Rig::Lamplight, Rig::Night];
 
     /// Its name in settings and commands.
     pub fn id(self) -> &'static str {
@@ -164,6 +174,7 @@ impl Rig {
             Rig::Daylight => "daylight",
             Rig::Sunset => "sunset",
             Rig::Night => "night",
+            Rig::Portrait => "portrait",
         }
     }
 
@@ -176,6 +187,7 @@ impl Rig {
             Rig::Daylight => "Daylight",
             Rig::Sunset => "Sunset",
             Rig::Night => "Night",
+            Rig::Portrait => "Portrait",
         }
     }
 
@@ -288,8 +300,8 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
                 // Shading.
                 for ly in 0..bh {
                     let y = y0 + ly;
-                    let bg = background(y as f32 / h as f32, look.dark);
                     for x in 0..w {
+                        let bg = background(x as f32 / w as f32, y as f32 / h as f32, look);
                         let at = ly * w + x;
                         let ri = id[at];
                         if ri == u32::MAX {
@@ -603,10 +615,17 @@ impl Lights {
                 0.5,
                 0.5,
             ),
+            Rig::Portrait => (
+                [Lamp([-0.74, 0.42, 0.6], Vec3::new(1.0, 0.75, 0.52), 1.95), Lamp([-0.2, -0.55, 0.8], Vec3::new(1.0, 0.8, 0.62), 0.12), Lamp([0.6, 0.62, -0.6], Vec3::new(1.0, 0.74, 0.46), 2.6)],
+                Vec3::new(0.15, 0.115, 0.085),
+                Vec3::new(0.075, 0.05, 0.036),
+                0.6,
+                0.6,
+            ),
         };
         let place = |c: [f32; 3]| (right * c[0] + up * c[1] + to_cam * c[2]).normalize();
         let dirs = [0, 1, 2].map(|i| (place(lamps[i].0), lamps[i].1 * lamps[i].2));
-        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading, true_color: matches!(look.light, Rig::Neutral | Rig::Overcast | Rig::Lamplight) }
+        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading, true_color: matches!(look.light, Rig::Neutral | Rig::Overcast | Rig::Lamplight | Rig::Portrait) }
     }
 
     /// The sky and ground's light from direction `n`.
@@ -641,9 +660,15 @@ fn env(dir: Vec3, rough: f32, l: &Lights) -> Vec3 {
     (base + l.key_col * soft_box) * l.env
 }
 
-fn background(t: f32, dark: bool) -> Vec3 {
+fn background(over: f32, t: f32, look: &Look) -> Vec3 {
     // Already display values: a soft studio grey (or near black), lighter at the top.
-    if dark {
+    if look.light == Rig::Portrait {
+        // A dark wall with the lamp's last light on it, and to the right the edge of its shadow.
+        let step = |a: f32, b: f32, x: f32| { let k = ((x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
+        let glow = (-((over - 0.62) / 0.3).powi(2) - (t / 0.75).powi(2)).exp();
+        let lit = 1.0 - 0.85 * step(-0.03, 0.14, over - 0.7 - 0.16 * t);
+        Vec3::new(0.052, 0.031, 0.018) * (0.25 + 0.75 * lit) + Vec3::new(0.15, 0.105, 0.066) * glow * lit
+    } else if look.dark {
         Vec3::new(0.19, 0.20, 0.22).lerp(Vec3::new(0.09, 0.095, 0.105), t)
     } else {
         Vec3::new(0.80, 0.81, 0.83).lerp(Vec3::new(0.60, 0.61, 0.63), t)

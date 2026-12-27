@@ -448,6 +448,8 @@ pub(crate) struct Styled {
     pub grown: crate::grown::Asked,
     /// Horns, tusks and a tail.
     pub growths: crate::growths::Growths,
+    /// How wet the eyes are.
+    pub wet: f32,
 }
 
 /// What a hair needs to be cut and coloured.
@@ -473,7 +475,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s) }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s) }
     }
 }
 
@@ -674,6 +676,10 @@ impl Piece {
                 let same = self.styled.iris == to.iris;
                 self.styled = *to;
                 return !same;
+            }
+            crate::wet::SLOT => {
+                self.styled.wet = to.wet;
+                return false;
             }
             _ => true,
         };
@@ -1190,7 +1196,7 @@ impl Piece {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
             uv0: Some(self.barber.sheet.as_ref().map_or(&self.uv, |s| &s.uv).clone()),
-            uv1: None,
+            uv1: self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).filter(|c| c.fine > 0.0).map(|c| { let mut d = c.strips().deep.clone(); d.resize(self.verts.len(), Vec2::new(1.0, 0.5)); d }),
             colors: open,
             joints: Some(self.verts.iter().map(|v| held[*v].0).collect()),
             weights: Some(self.verts.iter().map(|v| held[*v].1).collect()),
@@ -1245,6 +1251,7 @@ impl Piece {
             _ if self.finish.is_some() => 1.0,
             "eyes" => 0.12,
             crate::mouth::SLOT => 1.0,
+            crate::wet::SLOT => 0.06,
             crate::growths::HORNS => 0.42,
             crate::growths::TAIL => 0.7,
             // Solid locks show their shape better less glossy.
@@ -1312,6 +1319,9 @@ impl Piece {
 
     /// `image`: its picture; after it its relief and how rough it is, if it has any.
     pub(crate) fn material(&self, image: usize) -> Material {
+        if self.slot() == crate::wet::SLOT {
+            return crate::wet::material(self.styled.wet);
+        }
         let clothes = is_clothes(&self.item.slot);
         // What Wundur makes has its colour in its picture.
         let grey = self.barber.grey.is_any();
@@ -1320,7 +1330,11 @@ impl Piece {
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
-            lit: if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { wundur_render::gltf::Lit::Hair } else { Default::default() },
+            lit: match self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) {
+                Some(c) if c.fine > 0.0 => wundur_render::gltf::Lit::Strands,
+                Some(_) => wundur_render::gltf::Lit::Hair,
+                None => Default::default(),
+            },
             base: (tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)) * if grey { 1.0 } else { self.room().powf(2.2) }).with_w(1.0),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
             mr_tex: (self.finish.is_some() || self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
@@ -1980,6 +1994,15 @@ fn growth(slot: &'static str, of: &crate::growths::Growths) -> Piece {
     Piece { item, places, verts: (0..uv.len()).collect(), uv, indices, group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
 }
 
+/// The clear layer over the eyes: where it is is worked out for each face.
+fn water(to: &Styled) -> Piece {
+    static ITEM: OnceLock<Item> = OnceLock::new();
+    let item = ITEM.get_or_init(|| Item { slot: crate::wet::SLOT.into(), id: crate::wet::SLOT.into(), name: crate::wet::LABEL.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 });
+    let (uv, indices) = crate::wet::mesh();
+    let places = uv.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
+    Piece { item, places, verts: (0..uv.len()).collect(), uv, indices, group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: *to, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
+}
+
 /// What is worn as hair, by itself.
 pub(crate) fn hair(wear: &Wear, to: &Styled) -> Option<Piece> {
     let w = wear.get("hair")?;
@@ -1993,7 +2016,7 @@ pub(crate) fn pieces(wear: &Wear, to: &Styled) -> Vec<Piece> {
         let mut p = Piece::styled(item(w.slot, &w.id)?, w.color, w.fit, to);
         (p.cut, p.finish) = (w.cut, w.finish);
         Some(p)
-    }).chain(to.growths.slots().map(|s| growth(s, &to.growths))).chain([mouth()]).collect()
+    }).chain(to.growths.slots().map(|s| growth(s, &to.growths))).chain((to.wet > 0.0 && wear.get("eyes").is_some()).then(|| water(to))).chain([mouth()]).collect()
 }
 
 #[cfg(test)]

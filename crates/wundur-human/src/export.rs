@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use wundur_render::glam::{IVec3, Mat4, Quat, Vec3, Vec4};
-use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Lit, Mesh, Model, Node, Path3, Prim, Skin, Texture};
+use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, Path3, Prim, Skin, Texture};
 use wundur_render::glb;
 
 use crate::clips::{BUILT_IN_BY, Clips};
@@ -63,7 +63,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     }
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
-    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, crate::growths::label(s).unwrap_or_else(|| SLOTS.iter().find(|x| x.0 == s).map_or("Mouth", |x| x.1))))).filter(|n| o.speech || n.0 != crate::mouth::SLOT).collect();
+    let names: Vec<(&str, &str)> = std::iter::once(("body", "Body")).chain(human.slots().map(|s| (s, crate::growths::label(s).or((s == crate::wet::SLOT).then_some(crate::wet::LABEL)).unwrap_or_else(|| SLOTS.iter().find(|x| x.0 == s).map_or("Mouth", |x| x.1))))).filter(|n| o.speech || n.0 != crate::mouth::SLOT).collect();
     // Not the outline: an engine draws its own, as wide on the screen from near and far.
     let things = names.len();
     let mut prims = from.meshes[0].prims[..things].to_vec();
@@ -78,7 +78,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
     // So do clothes made of few triangles already: with fewer, skin comes through them.
     let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
-    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT) || few.contains(&slot);
+    let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT | crate::wet::SLOT) || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
@@ -134,7 +134,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // into the picture.
         let (color, left, own) = crate::body::unlit(m);
         m.base = color;
-        if m.lit == Lit::Hair {
+        if m.lit.is_hair() {
             // The live view has a way of its own to light hair. An engine's own material shows it
             // lighter, and grey where one looks along it.
             m.base = (m.base.truncate() * HAIR).extend(m.base.w);

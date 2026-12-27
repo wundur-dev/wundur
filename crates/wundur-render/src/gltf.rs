@@ -114,6 +114,21 @@ pub enum Lit {
     Skin,
     /// It shines across the strands, which run down the picture.
     Hair,
+    /// Shadows fall on it softly, and nothing glints: what lies over it does.
+    Eye,
+    /// Seen through, but for what glints on it.
+    Clear,
+    /// Hair of many strips: as [`Lit::Hair`], but light goes round, through and back out of each
+    /// hair, and there is less of it the deeper they lie. The second texture coordinates say how much
+    /// gets there, and a number by lot for each strip.
+    Strands,
+}
+
+impl Lit {
+    /// Whether it is hair, of either kind.
+    pub fn is_hair(self) -> bool {
+        matches!(self, Lit::Hair | Lit::Strands)
+    }
 }
 
 #[derive(Clone, PartialEq)]

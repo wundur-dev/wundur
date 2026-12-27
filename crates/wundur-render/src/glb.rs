@@ -4,7 +4,7 @@
 use glam::{Vec3, Vec4};
 use serde_json::{Value, json};
 
-use crate::gltf::{Alpha, Interp, Lit, Model, Path3, Prim, TexRef, Texture};
+use crate::gltf::{Alpha, Interp, Model, Path3, Prim, TexRef, Texture};
 
 /// How strongly a material mirrors, beside how roughly.
 const SPECULAR: &str = "KHR_materials_specular";
@@ -133,7 +133,7 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
                 Alpha::Mask(c) => (out["alphaMode"], out["alphaCutoff"]) = (json!("MASK"), json!(c)),
                 Alpha::Blend | Alpha::Soft(_) => out["alphaMode"] = json!("BLEND"),
             }
-            if m.lit == Lit::Hair {
+            if m.lit.is_hair() {
                 // Strands don't mirror as one flat surface does: without this hair is grey where one
                 // looks along it. What doesn't know of it leaves it out.
                 out["extensions"] = json!({ SPECULAR: { "specularFactor": (0.5 + 1.2 * (1.0 - m.roughness)).min(1.0) } });
@@ -279,7 +279,7 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
             doc[key] = json!(all);
         }
     }
-    if model.materials.iter().any(|m| m.lit == Lit::Hair) {
+    if model.materials.iter().any(|m| m.lit.is_hair()) {
         doc["extensionsUsed"] = json!([SPECULAR]);
     }
     let mut text = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;

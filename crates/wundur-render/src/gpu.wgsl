@@ -11,7 +11,7 @@ struct Frame {
   sky: vec4<f32>,     // w ambient
   ground: vec4<f32>,  // w environment
   key_col: vec4<f32>, // w shading: 0 material, 1 toon, 2 unlit, 3 clay
-  floor: vec4<f32>,   // x floor y, y floor on, z dark, w viewport height
+  floor: vec4<f32>,   // x floor y, y floor on, z backdrop: 0 light, 1 dark, 2 a portrait's, w viewport height
   shadow: vec4<f32>,  // origin xy, cell, cells a side
   seen: mat4x4<f32>,  // from the world to where the key light sees it
   casts: vec4<f32>,    // on, how wide, how deep, texels a side
@@ -26,7 +26,7 @@ struct Slot {
 struct Mat {
   base: vec4<f32>,
   emissive: vec4<f32>, // w: unlit
-  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff, lit as: 0 plain, 1 skin, 2 hair
+  pbr: vec4<f32>,      // metallic, roughness, alpha cutoff, lit as: 0 plain, 1 skin, 2 hair, 3 an eye, 4 clear
   slots: array<Slot, 5>,
 };
 
@@ -83,7 +83,15 @@ fn neutral(v: vec3<f32>) -> vec3<f32> {
   return mix(c * top / peak, vec3<f32>(top), 1.0 - 1.0 / (0.15 * (peak - top) + 1.0));
 }
 
-fn background(t: f32) -> vec3<f32> {
+fn background(over: f32, t: f32, spin: f32) -> vec3<f32> {
+  if (F.floor.z > 1.5) {
+    // A dark wall with the lamp's last light on it, and to the right the edge of its shadow.
+    let glow = exp(-pow((over - 0.62) / 0.3, 2.0) - pow(t / 0.75, 2.0));
+    let lit = 1.0 - 0.85 * smoothstep(-0.03, 0.14, over - 0.7 - 0.16 * t);
+    // So dark that its steps would be seen: strewn.
+    let grain = (spin / 6.2831853 - 0.5) / 255.0;
+    return vec3<f32>(0.052, 0.031, 0.018) * (0.25 + 0.75 * lit) + vec3<f32>(0.15, 0.105, 0.066) * glow * lit + grain;
+  }
   if (F.floor.z > 0.5) {
     return mix(vec3<f32>(0.19, 0.20, 0.22), vec3<f32>(0.09, 0.095, 0.105), t);
   }
@@ -126,7 +134,7 @@ fn shadow_at(x: f32, z: f32) -> f32 {
 
 @fragment
 fn fs_backdrop(in: BackOut) -> @location(0) vec4<f32> {
-  let bg = background(in.pos.y / F.floor.w);
+  let bg = background(in.ndc.x * 0.5 + 0.5, in.pos.y / F.floor.w, spin_at(in.pos));
   if (F.floor.y < 0.5) {
     return vec4<f32>(bg, 1.0);
   }
@@ -305,6 +313,102 @@ fn hair(picked: vec3<f32>, n: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32,
   return c + sheen + (albedo + warm * 0.9) * around(n) * F.sky.w + warm * F.light_col[0].rgb * 0.12;
 }
 
+fn bell(wide: f32, x: f32) -> f32 {
+  return exp(-0.5 * x * x / (wide * wide)) / (2.5066283 * wide);
+}
+
+fn fresnel(x: f32) -> f32 {
+  return 0.0465 + 0.9535 * pow(1.0 - clamp(x, 0.0, 1.0), 5.0);
+}
+
+// What a hair along `u` sends to `v` of light from `l`: off its surface, white (R); through it (TT);
+// and in, off its far side and out again, in its own colour twice over (TRT). After Brian Karis,
+// "Physically Based Hair Shading in Unreal" (SIGGRAPH 2016).
+fn fibre(c: vec3<f32>, u: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, shine: f32, thin: f32) -> vec3<f32> {
+  let sl = clamp(dot(u, l), -1.0, 1.0);
+  let sv = clamp(dot(u, v), -1.0, 1.0);
+  let cd = cos(0.5 * abs(asin(sv) - asin(sl)));
+  let lp = l - u * sl;
+  let vp = v - u * sv;
+  let cp = dot(lp, vp) / sqrt(dot(lp, lp) * dot(vp, vp) + 1e-4);
+  let ch = sqrt(clamp(0.5 + 0.5 * cp, 0.0, 1.0));
+  let tilt = 0.035;
+  let b = rough * rough;
+  // R
+  let sa = sin(-2.0 * tilt);
+  let ca = cos(2.0 * tilt);
+  let shift = 2.0 * sa * (ca * ch * sqrt(1.0 - sv * sv) + sa * sv);
+  let r = bell(b * 1.4142 * max(ch, 0.05), sl + sv - shift) * 0.25 * ch * fresnel(sqrt(clamp(0.5 + 0.5 * dot(v, l), 0.0, 1.0)));
+  // TT
+  let bent = 1.0 / (1.19 / cd + 0.36 * cd);
+  let h = ch * (1.0 + bent * (0.6 - 0.8 * cp));
+  let f = 1.0 - fresnel(cd * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+  let once = pow(c, vec3<f32>(0.5 * sqrt(max(1.0 - h * h * bent * bent, 0.0)) / cd));
+  let tt = bell(b * 0.5, sl + sv - tilt) * exp(-3.65 * cp - 3.98) * f * f * once;
+  // TRT
+  let g = fresnel(cd * 0.5);
+  let trt = bell(b * 2.0, sl + sv - 4.0 * tilt) * exp(17.0 * cp - 16.78) * (1.0 - g) * (1.0 - g) * g * pow(c, vec3<f32>(0.8 / cd));
+  return vec3<f32>(r * shine) + tt * thin + trt * shine;
+}
+
+// Hair of many strips. `n` as its picture has it, `flat` as all of the hair is; `own`: how light this
+// hair is beside others; `deep.x`: how much light gets to where it lies.
+fn strands(picked: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, rough: f32, own: f32, deep: vec2<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, flat, spin_at(at), 0.003, 0.012);
+  let open = clamp(deep.x, 0.0, 1.0);
+  // What goes through dark hair again and again would come out orange.
+  let c = clamp(mix(vec3<f32>(dot(picked, vec3<f32>(0.3, 0.6, 0.1))), picked, 0.9), vec3<f32>(0.002), vec3<f32>(0.95));
+  // Each hair lies and shines a little its own way.
+  let lot = own - 1.0;
+  let u = normalize(t + n * (0.10 * (deep.y - 0.5) + 0.12 * lot));
+  let r = clamp(0.2 + 0.42 * rough - 0.06 * lot, 0.16, 0.7);
+  let shine = (0.4 + 0.4 * deep.y) * mix(0.08, 1.7, smoothstep(0.7, 1.9, own));
+  // As hair is lit that has no surface: from where it is seen.
+  let faced = normalize(v - u * dot(u, v));
+  let round = normalize(mix(faced, flat, 0.65) + n * 0.25);
+  var sum = vec3<f32>(0.0);
+  for (var i = 0; i < 3; i = i + 1) {
+    let l = F.light[i].xyz;
+    let on = dot(flat, l);
+    // The first lamp's shadow says how much hair is before it; for the others it is guessed.
+    let through = select(clamp((on + 0.45) / 0.9, 0.0, 1.0), exp(-got.z * 85.0) * (0.25 + 0.75 * got.y), i == 0);
+    let light = through * mix(open, 1.0, 0.06);
+    let wrap = clamp((dot(round, l) + 0.35) / 1.35, 0.0, 1.0);
+    let luma = max(dot(c, vec3<f32>(0.3, 0.6, 0.1)), 1e-3);
+    let soft = c * (0.4 + 0.75 * deep.y) * (0.55 + 0.45 * min(own, 1.6)) * wrap * pow(c / luma, vec3<f32>(1.0 - through) * 0.5);
+    sum = sum + F.light_col[i].rgb * light * (soft + fibre(c, u, v, l, select(min(r + 0.14, 0.8), r, i == 0), shine * select(0.55, 1.0, i == 0), open * open) * PI * clamp(on * 2.0 + 0.9, 0.0, 1.0));
+  }
+  return sum + c * around(round) * F.sky.w * open * open * 1.1 + 0.03 * around(flat) * open * open;
+}
+
+// The eye itself, under what is wet on it: the lids and the hair shade it, softly.
+fn eye(albedo: vec3<f32>, n: vec3<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, n, spin_at(at), 0.0022, 0.006);
+  let round = vec3<f32>(0.3, 0.22, 0.18);
+  var c = albedo * around(n) * F.sky.w;
+  for (var i = 0; i < 3; i = i + 1) {
+    let lit = clamp((dot(n, F.light[i].xyz) + round) / (1.0 + round), vec3<f32>(0.0), vec3<f32>(1.0));
+    c = c + albedo * lit * F.light_col[i].rgb * select(1.0, got.x * 0.55 + got.y * 0.45, i == 0) * 0.9;
+  }
+  return c;
+}
+
+// What glints on something clear: each lamp as it is, a disc, and dimly all that is round it.
+fn clear(n: vec3<f32>, v: vec3<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, n, spin_at(at), 0.0015, 0.005);
+  let r = reflect(-v, n);
+  let f = 0.025 + 0.975 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  var c = env(r, 0.3) * f * (0.3 + 0.7 * got.y);
+  for (var i = 0; i < 3; i = i + 1) {
+    let d = dot(r, F.light[i].xyz);
+    let disc = smoothstep(0.988, 0.994, d) + 0.05 * pow(max(d, 0.0), 24.0);
+    // One sees a lamp itself, however little of the room it lights.
+    let lamp = F.light_col[i].rgb / sqrt(max(F.light_col[i].r, max(F.light_col[i].g, F.light_col[i].b)) + 1e-4);
+    c = c + lamp * disc * select(1.1, 1.2 * got.x, i == 0);
+  }
+  return c;
+}
+
 fn uv_for(s: Slot, in: VOut) -> vec2<f32> {
   var uv = select(in.uv0, in.uv1, s.info.y > 0.5);
   if (s.info.w > 0.5) {
@@ -353,6 +457,9 @@ override SOFT: f32 = 0.0;
 fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
   let c = shade(in, front);
+  if (M.pbr.w > 3.5 && SOFT > 0.5) {
+    return c;
+  }
   return vec4<f32>(c.rgb, select(1.0, a, SOFT > 0.5));
 }
 
@@ -408,7 +515,7 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   } else {
     n = normalize(in.nrm);
     // A strip of hair is lit as what it lies on, whichever side of it is seen.
-    if (!front && M.pbr.w < 1.5) {
+    if (!front && (M.pbr.w < 1.5 || M.pbr.w > 2.5)) {
       n = -n;
     }
   }
@@ -422,7 +529,7 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
       let t = normalize(t0 - n * dot(t0, n));
       let b = normalize(b0 - n * dot(b0, n));
       along = b;
-      if (M.pbr.w > 1.5) {
+      if (M.pbr.w > 1.5 && M.pbr.w < 2.5) {
         // Which way hair lies on its picture, where that is not down it.
         let size = vec2<f32>(textureDimensions(nrm_t, 0));
         let way = textureLoad(nrm_t, vec2<i32>(clamp(fract(uv_for(M.slots[2], in)) * size, vec2<f32>(0.0), size - 1.0)), 0).a;
@@ -458,12 +565,27 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   if (shading > 0.5 && shading < 1.5) {
     return vec4<f32>(linear_to_srgb(toon(albedo, n, v, ndv, rough, metal, ao) + emissive), 1.0);
   }
+  if (M.pbr.w > 3.5) {
+    // As much of it is there as glints.
+    let c = clear(n, v, in.clip, in.pos) * M.base.a / 0.12;
+    let s = linear_to_srgb(select(aces(c), neutral(c), F.key.w > 0.5));
+    let a = clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0);
+    return vec4<f32>(s / max(a, 1e-3), select(a, 0.0, clay));
+  }
   if (M.pbr.w > 0.5 && !clay) {
     var c = vec3<f32>(0.0);
-    if (M.pbr.w < 1.5) {
+    if (M.pbr.w > 2.5) {
+      c = eye(albedo, smooth_n, in.clip, in.pos);
+    } else if (M.pbr.w < 1.5) {
       c = skin(albedo, n, smooth_n, v, rough, ao, in.clip, in.pos);
     } else {
-      c = hair(albedo, n, along, v, rough, in.col.r, in.clip, in.pos);
+      if (M.pbr.w > 2.1) {
+        // How light this hair is beside the rest is only on its picture.
+        let own = clamp(srgb_to_linear(bt.rgb).g / 0.36, 0.0, 2.2);
+        c = strands(M.base.rgb * srgb_to_linear(bt.rgb), n, smooth_n, along, v, rough, own, in.uv1, in.clip, in.pos);
+      } else {
+        c = hair(albedo, n, along, v, rough, in.col.r, in.clip, in.pos);
+      }
     }
     c = c + emissive;
     if (F.key.w > 0.5) {
