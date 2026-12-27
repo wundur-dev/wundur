@@ -1398,7 +1398,7 @@ mod tests {
                     (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
                 };
                 let was = look(&mut h);
-                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz"].contains(&s.id)) {
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz", "cut_across", "cut_detail", "cut_strays"].contains(&s.id)) {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
                         // Where its side is shaved, and to which side it goes, are the undercut's own; and
                         // painted strands are for hair that isn't of strands, as it always is.
@@ -1417,6 +1417,13 @@ mod tests {
                 let was = look(&mut h);
                 h.set(real.with("cut_tones", 0.0));
                 assert!(look(&mut h) != was, "cut_tones on {id}");
+                for much in ["cut_across", "cut_detail", "cut_strays"] {
+                    // None of them does anything to locks laid by hand; only
+                    // what hangs has a fringe to lay across.
+                    let does = id != SWEPT && (much != "cut_across" || ["base_bob", "base_waves"].contains(&id));
+                    h.set(real.with(much, 1.0));
+                    assert!(look(&mut h) != was || !does, "{much} on {id}");
+                }
                 h.set(real.with("cut_gel", 1.0));
                 assert!(look(&mut h) != was, "cut_gel on {id}");
                 for (kind, much) in [("cut_curl", 0.6), ("cut_coarse", -1.0), ("cut_coarse", 1.0), ("cut_frizz", 1.0)] {

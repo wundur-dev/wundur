@@ -77,7 +77,7 @@ impl Cut {
             let close = k < CLOSE;
             let mut on = Sheet::new(WISP, TALL);
             on.fine = true;
-            let (n, mid) = (if close { 74 } else { 16 + 6 * (k % 4) }, WISP as f32 * 0.5);
+            let (n, mid) = (if close { 56 } else { 16 + 6 * (k % 4) }, WISP as f32 * 0.5);
             for j in 0..n as u32 {
                 let of = |s: u32| hash(j + 1000 * k as u32, 880 + s);
                 let x = ((j as f32 + of(0)) / n as f32 * 2.0 - 1.0) * if close { 0.92 } else { 0.86 };
@@ -90,7 +90,7 @@ impl Cut {
                     let x = x * (1.0 - 0.45 * smooth(0.35, 1.0, t)) + sway * ((t * (4.0 + 5.0 * of(6)) + turn).sin() - 0.5 * turn.sin());
                     Vec2::new(mid + x.clamp(-0.94, 0.94) * mid, t * TALL as f32)
                 }).collect();
-                on.stroke(&line, (0.5 + 0.45 * of(7)) * self.width(), 0.5 + 0.62 * of(8) + 0.3 * f32::from(of(10) > 0.88) + self.bleached(j + 1000 * k as u32), of(9), 0.75, self.warm(j + 1000 * k as u32, 0.0));
+                on.stroke(&line, (0.5 + 0.45 * of(7)) * self.width(), 0.42 + 0.68 * of(8) + 0.4 * f32::from(of(10) > 0.9) + self.bleached(j + 1000 * k as u32), of(9), 0.75, self.warm(j + 1000 * k as u32, 0.0));
             }
             let px = on.done();
             (0..TALL).for_each(|y| all[y * WIDE + w * WISP..][..WISP].copy_from_slice(&px[y * WISP..][..WISP]));
@@ -148,18 +148,18 @@ impl Cut {
                 *q -= grown::out(*q) * (off - most) * 0.8;
             }
         }
-        for _ in 0..3 {
+        for _ in 0..if self.wave > 0.05 { 1 } else { 3 } {
             let was = p.clone();
             (1..SO - 1).for_each(|i| p[i] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0);
         }
         // None ends where the next does.
         let end = 1.0 - (0.05 + 0.2 * self.uneven) * of(0) - 0.25 * of(1).powi(4);
         let p = evenly(&p[..((SO as f32 * end).round() as usize).clamp(4, SO)], SO);
-        let wide = self.wide * (1.0 - 0.35 * self.fine) * if upper { 0.045 + 0.035 * of(2) } else { 0.085 + 0.05 * of(2) };
-        let sides = across(&p, (of(3) - 0.5) * if upper { 1.3 } else { 0.7 });
+        let wide = self.wide * (1.0 - 0.3 * self.fine) * if upper { 0.05 + 0.035 * of(2) } else { 0.085 + 0.05 * of(2) };
+        let sides = across(&p, (of(3) - 0.5) * if upper { 0.9 } else { 0.5 });
         let close = !upper || of(4) < 0.35;
         let cell = if close { (of(5) * CLOSE as f32) as usize % CLOSE } else { CLOSE + (of(5) * (WISPS - CLOSE) as f32) as usize % (WISPS - CLOSE) };
-        let kept = fewest(&p, if upper { 0.016 } else { 0.022 });
+        let kept = fewest(&p, if upper { 0.011 } else { 0.018 });
         let first = s.made.at.len() as u32;
         let comes = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0])).0;
         let (own, turned) = (0.86 + 0.24 * of(6), of(7) > 0.5);
