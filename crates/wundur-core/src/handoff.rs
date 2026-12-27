@@ -52,10 +52,10 @@ pub fn draft(chat: &Conversation, folder: &Path, name: &str) -> String {
         match item {
             Item::User(text) => {
                 flush(&mut ask, &mut reply, &mut turns);
-                ask = Some(text.clone());
+                ask = Some(text.text.clone());
             }
             // The last thing said in the turn is what it ended on.
-            Item::Assistant { text, .. } if !text.trim().is_empty() => reply = text.clone(),
+            Item::Assistant { text, .. } if !text.trim().is_empty() => reply = text.text.clone(),
             _ => {}
         }
     }
@@ -193,7 +193,7 @@ mod tests {
     fn a_huge_session_keeps_its_latest_turns() {
         let mut chat = Conversation::default();
         for n in 0..400 {
-            chat.items.push(Item::User(format!("turn {n} {}", "x".repeat(300))));
+            chat.items.push(Item::User(format!("turn {n} {}", "x".repeat(300)).into()));
             chat.items.push(said(&format!("done {n} {}", "y".repeat(300))));
         }
         let text = draft(&chat, Path::new("/g"), "");

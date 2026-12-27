@@ -17,7 +17,7 @@ reverse). Tell them when each message was sent, and let the person see times on 
 - At the end of the message: the history reader takes text starting with `<` as the system's, and a
   slash command must come first.
 - Not added to slash commands (it would become part of their arguments), nor for an agent whose own
-  program already tells the model the time (Cursor: to confirm).
+  program already tells the model the time (Cursor).
 - Only our exact tag at the very end is stripped, so one the person typed elsewhere stays.
 - The agent's instructions say what the tag is and not to mention it.
 - No time known (an agent's history has none): nothing shows.

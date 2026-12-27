@@ -793,7 +793,7 @@ impl AgentSession {
             return;
         }
         let Some(at) = self.chat.items.iter().rposition(|i| matches!(i, Item::User(_))) else { return };
-        let Item::User(text) = self.chat.items[at].clone() else { return };
+        let Item::User(wundur_core::conversation::Said { text, .. }) = self.chat.items[at].clone() else { return };
         let images = match at.checked_sub(1).map(|b| &self.chat.items[b]) {
             Some(Item::Images(paths)) => paths.clone(),
             _ => Vec::new(),
@@ -1394,6 +1394,9 @@ impl AgentSession {
             cx.notify();
             return;
         }
+        // Before the message is in the chat: how long ago the last reply was. Not into a running
+        // turn, whose reply is not finished.
+        let last_reply = self.chat.last_reply_at().filter(|_| !self.chat.busy);
         if !text.is_empty() {
             if quiet {
                 self.chat.begin_turn();
@@ -1417,7 +1420,13 @@ impl AgentSession {
             self.chat.apply(Event::UserImages(images.clone()));
         }
         self.watch_turn(cx);
-        let (turn, text) = (self.chat.turn_start(), self.with_undo_note(text, "\n\n"));
+        let text = if quiet || self.backend.tells_time() {
+            text.to_string()
+        } else {
+            let now = wundur_core::message_time::now();
+            wundur_core::message_time::add(text, &clock_for_agent(now), last_reply.and_then(|t| now.checked_sub(t)))
+        };
+        let (turn, text) = (self.chat.turn_start(), self.with_undo_note(&text, "\n\n"));
         self.before_turn(
             turn,
             move |s, cx| {
@@ -1595,10 +1604,21 @@ mod fill_tests {
 /// them, in case its tool server is late or ignored, then parent mode's, when it is on.
 fn session_instructions(cx: &App) -> Option<String> {
     let wundur = "You are running inside Wundur Studio. When the person has to do something themselves (sign up, accept an agreement, add a secret or DNS record, test on a device, decide something), hand it to them as task cards with the wundur add_tasks tool instead of listing the steps in your reply, one card per step, and never with secret values. Use the wundur notify tool when long work finishes or needs them. For commands the person should run themselves, write run after the language on the code block's fence (```sh run): Wundur shows a Run button on it, and nothing runs until they press it. Leave run off code you only show and off commands you run yourself.";
+    let wundur = format!("{wundur}\n\n{}", wundur_core::message_time::INSTRUCTIONS);
     Some(match crate::parent_mode::instructions(cx) {
         Some(parent) => format!("{wundur}\n\n{parent}"),
-        None => wundur.to_string(),
+        None => wundur,
     })
+}
+
+/// A time as the agent is told it: `Sun 27 Dec 2026, 15:48 (UTC-5)`.
+fn clock_for_agent(at: u64) -> String {
+    use chrono::{Local, Offset, TimeZone};
+    let Some(t) = Local.timestamp_opt(at as i64, 0).single() else { return String::new() };
+    let minutes = t.offset().fix().local_minus_utc() / 60;
+    let (sign, m) = (if minutes < 0 { '-' } else { '+' }, minutes.abs());
+    let half = if m % 60 == 0 { String::new() } else { format!(":{:02}", m % 60) };
+    format!("{} (UTC{sign}{}{half})", t.format("%a %-d %b %Y, %H:%M"), m / 60)
 }
 
 /// The folders the project holding `folder` lets its sessions write to (none outside a project).

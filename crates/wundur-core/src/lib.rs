@@ -51,6 +51,7 @@ pub mod host;
 pub mod library;
 pub mod links;
 pub mod markdown_marks;
+pub mod message_time;
 pub mod mcp;
 pub mod model_look;
 pub mod sprites;

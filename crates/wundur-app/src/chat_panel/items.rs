@@ -965,7 +965,7 @@ impl ChatPanel {
                         .items_end()
                         .gap_1()
                         .children(edit.map(|b| div().invisible().group_hover(group.clone(), |d| d.visible()).child(b)))
-                        .child(hover_actions(group, format!("{key}-{ix}"), copy, muted))
+                        .child(hover_actions(group, format!("{key}-{ix}"), copy, text.at, muted))
                         .child(
                             div()
                                 .id(SharedString::from(format!("bubble-{key}-{ix}")))
@@ -989,7 +989,7 @@ impl ChatPanel {
                 }
                 // Claude's reply: plain text across the column, no bubble.
                 Item::Assistant { text, streaming } => {
-                    let copy = text.clone();
+                    let copy = text.text.clone();
                     let group = SharedString::from(format!("reply-{key}-{ix}"));
                     div()
                         .group(group.clone())
@@ -1000,7 +1000,7 @@ impl ChatPanel {
                         .text_color(fg)
                         .line_height(rems(1.5))
                         .child(self.markdown(SharedString::from(format!("msg-{key}-{ix}")), text, cx))
-                        .when(!streaming, |d| d.child(hover_actions(group, format!("{key}-{ix}"), copy, muted)))
+                        .when(!streaming, |d| d.child(hover_actions(group, format!("{key}-{ix}"), copy, text.at, muted)))
                         .into_any_element()
                 }
                 Item::Images(paths) => {
@@ -1112,7 +1112,7 @@ impl ChatPanel {
 
     /// One piece of a reply in pieces (see `rows`): its part of the text as Markdown; the last
     /// piece of a finished reply carries the Copy button, for the whole reply.
-    pub(super) fn render_reply_piece(&self, ix: usize, row: &super::rows::Row, text: &str, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_reply_piece(&self, ix: usize, row: &super::rows::Row, text: &wundur_core::conversation::Said, streaming: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (fg, muted) = (theme.foreground, theme.muted_foreground);
         let piece = text.get(row.range.clone()).unwrap_or_default();
@@ -1127,7 +1127,7 @@ impl ChatPanel {
             .text_color(fg)
             .line_height(rems(1.5))
             .child(self.markdown(SharedString::from(format!("msg-main{ix}-{}", row.part)), piece.trim_end(), cx))
-            .when(last && !streaming, |d| d.child(hover_actions(group, format!("main{ix}"), text.to_string(), muted)))
+            .when(last && !streaming, |d| d.child(hover_actions(group, format!("main{ix}"), text.text.clone(), text.at, muted)))
             .into_any_element()
     }
 
@@ -1260,13 +1260,31 @@ impl ChatPanel {
 /// an extra-small button.
 pub(super) const HOVER_ROW: f32 = 24.;
 
-/// Copy, by a message, shown while the pointer is over it.
-pub(super) fn hover_actions(group: SharedString, key: String, text: String, muted: Hsla) -> impl IntoElement {
+/// When a message was sent or a reply finished, as the chat shows it: the time, with the day
+/// when it was not today and the year when it was not this one.
+fn time_label(at: u64) -> Option<String> {
+    use chrono::{Datelike, Local, TimeZone};
+    let (t, now) = (Local.timestamp_opt(at as i64, 0).single()?, Local::now());
+    let format = if t.date_naive() == now.date_naive() {
+        "%H:%M"
+    } else if t.year() == now.year() {
+        "%-d %b, %H:%M"
+    } else {
+        "%-d %b %Y, %H:%M"
+    };
+    Some(t.format(format).to_string())
+}
+
+/// The time (`at`, when known) and Copy, by a message, shown while the pointer is over it.
+pub(super) fn hover_actions(group: SharedString, key: String, text: String, at: Option<u64>, muted: Hsla) -> impl IntoElement {
     div()
         .flex()
+        .flex_none()
+        .items_center()
         .gap_1()
         .invisible()
         .group_hover(group, |d| d.visible())
+        .children(at.and_then(time_label).map(|t| div().text_size(px(11.)).line_height(px(16.)).whitespace_nowrap().text_color(muted).child(t)))
         .child(
             Button::new(SharedString::from(format!("copy-{key}")))
                 .xsmall()
@@ -1746,7 +1764,7 @@ mod user_message_tests {
 
     impl Render for Message {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let item = Item::User(self.1.clone());
+            let item = Item::User(self.1.clone().into());
             let rows = self.0.update(cx, |p, cx| p.render_items(std::slice::from_ref(&item), "test", cx));
             div().w(px(COLUMN)).children(rows)
         }

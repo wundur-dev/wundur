@@ -86,11 +86,62 @@ pub struct PermissionPrompt {
     pub reply: Option<String>,
 }
 
+/// What the person or the agent said, and when it was sent or finished (Unix time; `None`: not
+/// known, as in a history without times). Used as the text it holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub at: Option<u64>,
+}
+
+impl std::ops::Deref for Said {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl std::ops::DerefMut for Said {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Self { text, at: None }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}
+
+impl PartialEq<str> for Said {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<&str> for Said {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    User(String),
+    User(Said),
     Assistant {
-        text: String,
+        text: Said,
         streaming: bool,
     },
     Tool(ToolCall),
@@ -283,6 +334,8 @@ pub struct Conversation {
     pub revision: u64,
     /// Applying a recorded history: no live clocks.
     pub replaying: bool,
+    /// While replaying: when what is applied now happened (Unix time), if the history says.
+    pub replay_time: Option<u64>,
 }
 
 impl Conversation {
@@ -293,9 +346,19 @@ impl Conversation {
         }
     }
 
+    /// When what is applied now happened: the history's time in a replay, else the clock's.
+    fn time(&self) -> Option<u64> {
+        if self.replaying { self.replay_time } else { Some(crate::message_time::now()) }
+    }
+
+    /// When the agent's last reply was finished, when known.
+    pub fn last_reply_at(&self) -> Option<u64> {
+        self.items.iter().rev().find_map(|i| if let Item::Assistant { text, .. } = i { Some(text.at) } else { None }).flatten()
+    }
+
     /// Record a message the user sent.
     pub fn push_user(&mut self, text: &str) {
-        self.items.push(Item::User(text.to_string()));
+        self.items.push(Item::User(Said { text: text.to_string(), at: self.time() }));
         self.begin_turn();
         self.delivery = Some(Delivery::Sending);
     }
@@ -522,7 +585,7 @@ impl Conversation {
         let from = self.items.iter().rposition(|i| matches!(i, Item::User(_)))?;
         // Images sent with the message sit just before it.
         let from = if from > 0 && matches!(self.items[from - 1], Item::Images(_)) { from - 1 } else { from };
-        let text = self.items[from..].iter().find_map(|i| if let Item::User(t) = i { Some(t.clone()) } else { None });
+        let text = self.items[from..].iter().find_map(|i| if let Item::User(t) = i { Some(t.text.clone()) } else { None });
         self.items.truncate(from);
         self.agents.truncate(self.turn_agents_from.min(self.agents.len()));
         self.streaming = None;
@@ -764,9 +827,11 @@ impl Conversation {
     }
 
     fn finish_streaming(&mut self) {
-        if let Some(Item::Assistant { streaming, .. }) =
+        let at = self.time();
+        if let Some(Item::Assistant { text, streaming }) =
             self.streaming.take().and_then(|i| self.items.get_mut(i))
         {
+            text.at = at;
             *streaming = false;
         }
     }
@@ -808,12 +873,12 @@ impl Conversation {
             }
             Event::TextStart => {
                 self.finish_streaming();
-                self.items.push(Item::Assistant { text: String::new(), streaming: true });
+                self.items.push(Item::Assistant { text: Said::default(), streaming: true });
                 self.streaming = Some(self.items.len() - 1);
             }
             Event::TextDelta(text) => {
                 if self.streaming.is_none() {
-                    self.items.push(Item::Assistant { text: String::new(), streaming: true });
+                    self.items.push(Item::Assistant { text: Said::default(), streaming: true });
                     self.streaming = Some(self.items.len() - 1);
                 }
                 if let Some(Item::Assistant { text: t, .. }) = self.streaming.and_then(|i| self.items.get_mut(i)) {
@@ -823,11 +888,13 @@ impl Conversation {
             }
             Event::Text { text, parent: Some(parent) } => {
                 if !text.trim().is_empty() {
+                    let text = Said { text, at: self.time() };
                     self.agent_entry(&parent).items.push(Item::Assistant { text, streaming: false });
                 }
             }
             Event::Text { text, parent: None } => {
                 // The finished text: it takes the place of what streamed, if anything did.
+                let text = Said { text, at: self.time() };
                 if let Some(Item::Assistant { text: t, streaming }) =
                     self.streaming.take().and_then(|i| self.items.get_mut(i))
                 {
@@ -839,7 +906,9 @@ impl Conversation {
             }
             Event::UserText(text) => {
                 self.finish_streaming();
-                self.items.push(Item::User(text));
+                // The time Wundur told the agent is not part of what the person wrote.
+                let text = crate::message_time::strip(&text).to_string();
+                self.items.push(Item::User(Said { text, at: self.time() }));
                 self.turn_agents_from = self.agents.len();
                 // Live (a session followed from its file): a turn has begun.
                 if !self.replaying {
@@ -1771,5 +1840,26 @@ mod asset_card_tests {
         chat.items = vec![Item::User("hello".into()), Item::Assistant { text: "Hi.".into(), streaming: false }];
         chat.attach_assets(&[(dir.clone(), None)]);
         assert!(matches!(&chat.items[0], Item::Asset(d) if *d == dir));
+    }
+
+    #[test]
+    fn live_messages_and_replies_carry_when_they_came() {
+        let before = crate::message_time::now();
+        let mut chat = Conversation::new("/p");
+        chat.push_user("hello");
+        assert_eq!(chat.last_reply_at(), None);
+        chat.apply(Event::TextStart);
+        chat.apply(Event::TextDelta("Hi".into()));
+        assert_eq!(chat.last_reply_at(), None, "not finished yet");
+        chat.apply(Event::Text { text: "Hi.".into(), parent: None });
+        assert!(chat.last_reply_at().is_some_and(|t| t >= before));
+        assert!(matches!(&chat.items[0], Item::User(t) if t.at.is_some_and(|t| t >= before)));
+        // A history that doesn't say when: not the time it was read.
+        let mut old = Conversation::new("/p");
+        old.replaying = true;
+        old.apply(Event::UserText("hello".into()));
+        old.apply(Event::Text { text: "Hi.".into(), parent: None });
+        assert_eq!(old.last_reply_at(), None);
+        assert!(matches!(&old.items[0], Item::User(t) if t.at.is_none()));
     }
 }
