@@ -762,7 +762,7 @@ mod tests {
         let clips = Clips::built_in();
         let (walk, _) = named(&clips, "Walk");
         let mut h = waves(Settings::default());
-        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![walk], fit: false, speech: false };
+        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![walk], fit: false, speech: false, hair: false };
         let m = crate::export::model(&mut h, &clips, None, &o);
         let of: Vec<usize> = (0..m.nodes.len()).filter(|n| m.nodes[*n].name.starts_with("Hair_")).collect();
         assert_eq!(of.len(), 18);

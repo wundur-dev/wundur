@@ -192,7 +192,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true) })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));

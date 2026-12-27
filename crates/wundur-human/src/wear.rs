@@ -1203,6 +1203,7 @@ impl Piece {
             indices: self.indices.clone(),
             material: Some(material),
             shapes: vec![],
+            told: vec![],
         }
     }
 
@@ -1238,6 +1239,23 @@ impl Piece {
     pub(crate) fn solids(&self) -> Option<[std::ops::Range<usize>; 3]> {
         let cut = self.barber.grown.as_ref().filter(|g| g.real > 0.0)?.groom.as_ref()?;
         Some([0..crate::groom::CAPPED, cut.strips().spikes.clone(), cut.strips().bodies.clone()])
+    }
+
+    /// How far its hair is lit in painted tones.
+    pub(crate) fn toned(&self) -> f32 {
+        self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).filter(|c| c.fine > 0.0).map_or(0.0, |c| c.toned)
+    }
+
+    /// Its places that are of single hairs.
+    pub(crate) fn singles(&self) -> Vec<std::ops::Range<usize>> {
+        let Some(c) = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) else { return vec![] };
+        c.strips().runs.iter().filter(|r| r.single).map(|r| r.first..r.first + r.rows * 2).collect()
+    }
+
+    /// What a game is told of its hair ([`crate::groom::told`]).
+    pub(crate) fn told(&self) -> Option<Vec<Vec<Vec2>>> {
+        let c = self.barber.grown.as_ref()?.groom.as_ref()?;
+        Some(crate::groom::told(c).into_iter().map(|mut t| { t.resize(self.verts.len(), Vec2::ZERO); t }).collect())
     }
 
     /// Whether it is hair of single strands.
@@ -1331,6 +1349,7 @@ impl Piece {
         Material {
             name: self.item.id.clone(),
             lit: match self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) {
+                Some(c) if c.fine > 0.0 && c.toned > 0.0 => wundur_render::gltf::Lit::Toned,
                 Some(c) if c.fine > 0.0 => wundur_render::gltf::Lit::Strands,
                 Some(_) => wundur_render::gltf::Lit::Hair,
                 None => Default::default(),
@@ -1341,6 +1360,7 @@ impl Piece {
             occlusion_tex: (self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
+            metallic: self.toned(),
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),

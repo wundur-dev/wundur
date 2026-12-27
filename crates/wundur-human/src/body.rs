@@ -500,6 +500,7 @@ impl Human {
                     indices: run.iter().map(|i| i - lo).collect(),
                     material: Some(i),
                     shapes: vec![],
+                    told: vec![],
                 }
             })
             .collect();
@@ -796,6 +797,20 @@ impl Human {
         self.model.materials.push(ink.clone());
         let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !unlined(self.worn[i - OWN].slot()))).collect();
         for i in of {
+            if i >= OWN && self.worn[i - OWN].toned() > 0.0 {
+                // One line round all of it, behind it: drawn a little way to every side.
+                let singles = self.worn[i - OWN].singles();
+                let mut p = prims[i].clone();
+                p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| !singles.iter().any(|s| s.contains(&(t[0] as usize)))).flatten().copied().collect();
+                if self.settings.of("cut_line") <= 0.0 {
+                    p.indices.clear();
+                }
+                p.material = Some(self.model.materials.len());
+                let of = self.model.materials[i].base_tex.clone();
+                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), lit: wundur_render::gltf::Lit::Line, metallic: wide * 1.5 * self.settings.of("cut_line"), ..ink.clone() });
+                prims.push(p);
+                continue;
+            }
             let mut p = prims[i].clone();
             let normals = p.normals.take().unwrap();
             let way = |at: &[Vec3], t: &[u32; 3]| { let [a, b, c] = t.map(|i| at[i as usize]); (b - a).cross(c - a) };

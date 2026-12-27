@@ -61,6 +61,8 @@ pub struct Prim {
     pub material: Option<usize>,
     /// Other shapes it can take on (morph targets).
     pub shapes: Vec<Shape>,
+    /// Further texture coordinates, only written: the second set and on.
+    pub told: Vec<Vec<Vec2>>,
 }
 
 /// How far each of a [`Prim`]'s vertices goes in another shape, at full strength, and how much
@@ -122,12 +124,18 @@ pub enum Lit {
     /// hair, and there is less of it the deeper they lie. The second texture coordinates say how much
     /// gets there, and a number by lot for each strip.
     Strands,
+    /// The same strips in a few painted tones, one for each lock and the light on it. How far, is where
+    /// other materials say how metallic they are.
+    Toned,
+    /// No surface: a line of ink round all of what it is drawn on, behind it. How wide it is (in
+    /// metres) is where other materials say how metallic they are.
+    Line,
 }
 
 impl Lit {
     /// Whether it is hair, of either kind.
     pub fn is_hair(self) -> bool {
-        matches!(self, Lit::Hair | Lit::Strands)
+        matches!(self, Lit::Hair | Lit::Strands | Lit::Toned)
     }
 }
 
@@ -627,7 +635,7 @@ pub fn load(path: &Path) -> Result<Model, String> {
             if uv0.is_none() && material.and_then(|m| materials[m].base_tex.as_ref()).is_some() {
                 facts.warn(format!("mesh {mi} has a texture but no texture coordinates: it can't show"));
             }
-            prims.push(Prim { positions, normals, uv0, uv1, colors, joints, weights, indices, material, shapes });
+            prims.push(Prim { positions, normals, uv0, uv1, colors, joints, weights, indices, material, shapes, told: vec![] });
         }
         meshes.push(Mesh { prims });
     }

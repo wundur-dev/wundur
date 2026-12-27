@@ -752,7 +752,7 @@ mod tests {
     fn a_file_has_them() {
         let clips = Clips::built_in();
         let mut h = Human::new(with(0.5));
-        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![0], fit: false, speech: true };
+        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![0], fit: false, speech: true, hair: false };
         let m = crate::export::model(&mut h, &clips, None, &o);
         for name in ["Horns", "Tail"] {
             let n = m.nodes.iter().find(|n| n.name == name && n.mesh.is_some()).unwrap();

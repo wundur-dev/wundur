@@ -101,6 +101,8 @@ pub(crate) struct Cut {
     pub strays: f32,
     /// How finely it is made, for a closer look: 0, as light as it can be; at 1 ten times as much.
     pub fine: f32,
+    /// How far it is lit in a few painted tones.
+    pub toned: f32,
     /// The beard and the hair on the body, which grow the same way.
     pub beard: Option<crate::beard::Beard>,
 }
@@ -130,6 +132,16 @@ impl Rope {
     }
 }
 
+/// A strip: its first place, how many pairs of them there are, whether it is a single hair, and a
+/// number by lot that is the same for all of its lock, if that is known.
+#[derive(Clone, Copy)]
+pub(crate) struct Run {
+    pub first: usize,
+    pub rows: usize,
+    pub single: bool,
+    pub lock: Option<f32>,
+}
+
 /// All a head of hair is, as strips: its mesh, how far round the head each place comes down, and
 /// how much light gets to it.
 pub(crate) struct Strips {
@@ -138,6 +150,7 @@ pub(crate) struct Strips {
     pub open: Vec<f32>,
     /// Where it is made finely: how much light gets to each place, down to none, and a number by lot.
     pub deep: Vec<Vec2>,
+    pub runs: Vec<Run>,
     /// From which of its places on it grows on the face and the body, not the scalp.
     pub skin: usize,
     /// Those that are of spikes: solid, and lit so.
@@ -166,7 +179,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], deep: vec![], skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], deep: vec![], runs: vec![], skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -452,6 +465,15 @@ impl Cut {
             }
         }
         Vec3::new(hash(best.1, 154), hash(best.1, 155), hash(best.1, 156))
+    }
+
+    /// By lot, for all of a lock: those that hang by each other half way down.
+    fn gathered(&self, mid: Vec3) -> f32 {
+        self.tuft(MIDDLE + (mid - MIDDLE) * 0.62).x
+    }
+
+    fn lock(&self, s: &Strips, r: &Run) -> f32 {
+        r.lock.unwrap_or_else(|| self.gathered(s.made.at[r.first + r.rows * 3 / 5 * 2]))
     }
 
     /// Whether a hair with its root there comes before the shoulder.
@@ -953,7 +975,7 @@ impl Cut {
         let h = HEADS.get(own, || own.laid());
         let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
         let m = &h.made;
-        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), deep: h.deep.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
+        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), deep: h.deep.clone(), runs: h.runs.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
         self.on_skin(&mut s);
         s
     }
@@ -1177,7 +1199,7 @@ impl Cut {
                 // Drawn, a lock comes to a point.
                 wide.iter_mut().enumerate().for_each(|(n, w)| *w *= 1.0 - 0.8 * self.drawn * smooth(0.62, 1.0, n as f32 / (POINTS - 1) as f32));
             }
-            let sides = across(p, (hash(*k, 64) - 0.5) * if self.level.is_some() { 0.5 } else { 0.2 });
+            let sides = across(p, (hash(*k, 64) - 0.5) * if self.toned > 0.0 { 0.1 } else if self.level.is_some() { 0.5 } else { 0.2 });
             let cell = if few { DENSE + j / 8 % 2 } else if shots.len() < self.dense() { shots.push((p.clone(), sides.clone(), wide.clone())); shots.len() - 1 } else {
                 // The picture of one that grows near it.
                 (0..self.dense()).min_by(|a, b| { let of = |c: usize| shots[c].0[0].distance(p[0]) + 0.6 * hash(*k, 400 + c as u32); of(*a).total_cmp(&of(*b)) }).unwrap()
@@ -1223,7 +1245,9 @@ impl Cut {
         }
         let under = s.made.at.len();
         if self.strays > 0.0 && !self.puffs {
+            let from = s.runs.len();
             self.stray(hairs, &crowd, &high, &mut s);
+            s.runs[from..].iter_mut().for_each(|r| r.single = true);
         }
         if self.fine > 0.0 {
             self.layer(hairs, &crowd, &high, &lit, &mut s);
@@ -1944,6 +1968,7 @@ impl Strips {
 
     /// Triangles between pairs of places down a strip.
     fn ladder(&mut self, first: u32, steps: usize) {
+        self.runs.push(Run { first: first as usize, rows: steps, single: false, lock: None });
         for i in 0..steps as u32 - 1 {
             let [a, b, c, d] = [first + i * 2, first + i * 2 + 1, first + i * 2 + 3, first + i * 2 + 2];
             self.made.indices.extend([a, b, c, a, c, d]);
@@ -2426,6 +2451,41 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
 pub(crate) fn height(cut: &Cut) -> Vec<f32> {
     // A beard is lit more as one shape.
     cut.strips().each_px(|i, p| (0.3 + 0.7 * p[2]) * p[1] * if i / N < TALL && i % N >= DENSE * WIDE { 0.4 } else { 1.0 })
+}
+
+/// What a game's own material for hair is told of each place, beside its picture: how far from the root
+/// and how much light gets there; a number by lot for its strip, and one for the lock that is in; which
+/// way hair runs there on the picture (across, down); and what it is (0 the cap, 1 a strip, 2 a single
+/// hair) and how far across that.
+pub(crate) fn told(cut: &Cut) -> [Vec<Vec2>; 4] {
+    let s = cut.strips();
+    let n = s.made.at.len();
+    let ways = &s.drawn.as_ref().expect("strips have a picture")[0].ways;
+    let mut to = [vec![Vec2::ZERO; n], vec![Vec2::splat(0.5); n], vec![Vec2::Y; n], vec![Vec2::new(1.0, 0.5); n]];
+    for i in 0..n {
+        to[0][i] = Vec2::new(0.5, s.deep.get(i).map_or(1.0, |d| d.x));
+        if i < CAPPED {
+            // From the crown to its edge.
+            to[0][i].x = 1.0 - (i / ACROSS) as f32 / DOWN as f32;
+            let q = (s.made.uv[i] * N as f32 - Vec2::new(0.0, TALL as f32)) / CAP as f32 * WAYS as f32;
+            let q = q.clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
+            to[2][i] = ways[q.y as usize * WAYS + q.x as usize].normalize_or(Vec2::Y);
+            to[3][i].x = 0.0;
+        }
+    }
+    for run @ &Run { first, rows, single, .. } in &s.runs {
+        let lots = Vec2::new(hash(first as u32, 895), cut.lock(&s, run));
+        let long: Vec<f32> = (0..rows).scan(0.0, |all, i| {
+            if i > 0 { *all += s.made.at[first + i * 2].distance(s.made.at[first + i * 2 - 2]) }
+            Some(*all)
+        }).collect();
+        for i in 0..rows * 2 {
+            to[0][first + i].x = long[i / 2] / long[rows - 1].max(1e-6);
+            to[1][first + i] = lots;
+            to[3][first + i] = Vec2::new(if single { 2.0 } else { 1.0 }, (i % 2) as f32);
+        }
+    }
+    to
 }
 
 /// The way they lie on its picture, over the relief `px`: a whole turn in what is seen through

@@ -46,6 +46,8 @@ struct Mat {
 @group(1) @binding(9) var emi_t: texture_2d<f32>;
 @group(1) @binding(10) var emi_s: sampler;
 
+const LINE_BACK: f32 = 0.02;
+
 override FLAT: f32 = 0.0;
 
 const PI: f32 = 3.14159265;
@@ -179,8 +181,18 @@ fn placed(v: VIn) -> VOut {
 }
 
 @vertex
-fn vs_model(v: VIn) -> VOut {
-  return placed(v);
+fn vs_model(v: VIn, @builtin(instance_index) i: u32) -> VOut {
+  if (M.emissive.w < 1.5) {
+    return placed(v);
+  }
+  // A line round something: a little to one side of it as it is seen, and behind it.
+  let right = normalize(vec3<f32>(F.view_proj[0].x, F.view_proj[1].x, F.view_proj[2].x));
+  let up = normalize(vec3<f32>(F.view_proj[0].y, F.view_proj[1].y, F.view_proj[2].y));
+  let a = f32(i) * 0.5235988;
+  var o = v;
+  let sight = normalize(v.pos - F.eye.xyz);
+  o.pos = v.pos + (right * cos(a) + up * sin(a)) * M.pbr.x + sight * LINE_BACK;
+  return placed(o);
 }
 
 // ---------------------------------------------------------------- what the key light gets to
@@ -381,6 +393,38 @@ fn strands(picked: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: ve
   return sum + c * around(round) * F.sky.w * open * open * 1.1 + 0.03 * around(flat) * open * open;
 }
 
+// The same, painted: a few clear tones, dark deep inside and light along the edge that is lit, with
+// each lock its own. `far`: how much of it, or as it would be otherwise.
+fn painted(c: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, own: f32, stroke: f32, deep: vec2<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+  let got = reached(p, flat, spin_at(at), 0.004, 0.016);
+  let l = F.light[0].xyz;
+  let lot = deep.y - 0.5;
+  // What single hairs do only frays the edge from one tone to the next.
+  let fray = clamp(own - 1.0, -0.6, 0.8) * 0.17 + clamp(stroke - 0.95, -0.4, 0.5) * 0.2;
+  let open = clamp(deep.x, 0.0, 1.0);
+  let wrap = clamp((dot(flat, l) + 0.35) / 1.35, 0.0, 1.0);
+  let q = wrap * (0.6 + 0.4 * got.y) * (0.25 + 0.75 * open) + 0.13 * lot + fray;
+  let e = 0.05;
+  var tone = 0.8 + 1.2 * smoothstep(0.13 - e, 0.13 + e, q) + 1.5 * smoothstep(0.32 - e, 0.32 + e, q) + 1.2 * smoothstep(0.62 - e, 0.62 + e, q);
+  // One broad band across each lock where the lamp glints, and the edge the lamps behind reach.
+  let u = normalize(t);
+  let half = normalize(l + v);
+  let along = dot(u, half) + 0.07 * lot;
+  let band = exp(-along * along / 0.018) * smoothstep(0.2, 0.45, q) + fray * 0.9;
+  tone = tone + 2.2 * smoothstep(0.45, 0.85, band);
+  var edge = 0.0;
+  for (var i = 1; i < 3; i = i + 1) {
+    let on = dot(flat, F.light[i].xyz);
+    edge = edge + smoothstep(0.42, 0.46, on * (1.0 - max(dot(flat, v), 0.0)) * open + fray) * min(max(F.light_col[i].r, F.light_col[i].b), 1.5);
+  }
+  // Its darks go to ink, not to grey.
+  let grey = vec3<f32>(dot(c, vec3<f32>(0.3, 0.6, 0.1)));
+  let c1 = mix(grey, c, 0.7);
+  let ink = c1 * vec3<f32>(0.75, 0.75, 0.95);
+  let body = mix(ink, c1, smoothstep(0.8, 3.0, tone)) * tone;
+  return body * (F.light_col[0].rgb * 0.75 + around(flat) * F.sky.w * 0.6) + c * edge * 1.6 * (F.light_col[1].rgb + F.light_col[2].rgb) * 0.5;
+}
+
 // The eye itself, under what is wet on it: the lids and the hair shade it, softly.
 fn eye(albedo: vec3<f32>, n: vec3<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
   let got = reached(p, n, spin_at(at), 0.0022, 0.006);
@@ -468,6 +512,8 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   var base = M.base * in.col;
   // Sampled before anything that branches, so the derivatives are good.
   let bt = textureSample(base_t, base_s, uv_for(M.slots[0], in));
+  // As if from further away: hairs that go together, as one.
+  let far = textureSampleBias(base_t, base_s, uv_for(M.slots[0], in), 2.5);
   let mrt = textureSample(mr_t, mr_s, uv_for(M.slots[1], in));
   let nt = textureSample(nrm_t, nrm_s, uv_for(M.slots[2], in));
   let ot = textureSample(occ_t, occ_s, uv_for(M.slots[3], in));
@@ -479,6 +525,10 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   let duy = dpdy(uvn);
   if (M.slots[0].info.x > 0.5) {
     base = base * vec4<f32>(srgb_to_linear(bt.rgb), bt.a);
+  }
+  if (M.emissive.w > 1.5) {
+    // The line goes round locks, not round every hair.
+    base.a = far.a;
   }
   if (SOFT > 0.5) {
     if (base.a >= M.pbr.z || base.a < 0.01) {
@@ -582,7 +632,12 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
       if (M.pbr.w > 2.1) {
         // How light this hair is beside the rest is only on its picture.
         let own = clamp(srgb_to_linear(bt.rgb).g / 0.36, 0.0, 2.2);
-        c = strands(M.base.rgb * srgb_to_linear(bt.rgb), n, smooth_n, along, v, rough, own, in.uv1, in.clip, in.pos);
+        let picked = srgb_to_linear(bt.rgb);
+        c = strands(M.base.rgb * picked, n, smooth_n, along, v, rough, own, in.uv1, in.clip, in.pos);
+        if (M.pbr.w > 2.3) {
+          let even = M.base.rgb * picked * 0.36 / max(picked.g, 0.02);
+          c = mix(c, painted(even, smooth_n, along, v, own, clamp(srgb_to_linear(far.rgb).g / 0.36, 0.0, 2.2), in.uv1, in.clip, in.pos), clamp(M.pbr.x, 0.0, 1.0));
+        }
       } else {
         c = hair(albedo, n, along, v, rough, in.col.r, in.clip, in.pos);
       }

@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 320;
+const COUNT: usize = 322;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -288,6 +288,10 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair shape", "cut_spike_size", "Spikes many and small / few and big", -1.0, 1.0, 0.0),
     // How many triangles it takes: about 3,000, 10,000 at a half and 30,000.
     scale("Hair shape", "cut_detail", "Light / close-up", 0.0, 1.0, 0.0),
+    // With ink or paint: made as finely as that, and lit in a few painted tones; and one line of ink
+    // round all of it.
+    scale("Hair shape", "cut_toned", "Drawn plainly / in many strips, in painted tones", 0.0, 1.0, 0.0),
+    scale("Hair shape", "cut_line", "No ink / one line around the hair", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_strays", "Neat / loose single hairs", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_tones", "One color / many tones", 0.0, 1.0, 0.5),
     // How the painting is done, and what is drawn on it.

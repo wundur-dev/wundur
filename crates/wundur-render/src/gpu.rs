@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use glam::{Mat4, Vec3, Vec4};
 use image::RgbaImage;
 
-use crate::gltf::{Alpha, Material, Model, TexRef};
+use crate::gltf::{Alpha, Lit, Material, Model, TexRef};
 use crate::pose::Scene;
 use crate::raster::{Camera, Lights, Shadow};
 use crate::view::{CpuRenderer, FrameRenderer, FrameSpec};
@@ -204,7 +204,7 @@ impl Shared {
         });
         // Drawing the map itself, it isn't there to be read.
         let seen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("seen"), entries: &[uniform(0, both)] });
-        let mut entries = vec![uniform(0, frag)];
+        let mut entries = vec![uniform(0, both)];
         for i in 0..5u32 {
             entries.push(wgpu::BindGroupLayoutEntry {
                 binding: 1 + i * 2,
@@ -369,7 +369,7 @@ impl Gpu {
             let refs = [&m.base_tex, &m.mr_tex, &m.normal_tex, &m.occlusion_tex, &m.emissive_tex];
             let mut u = MatU {
                 base: m.base.to_array(),
-                emissive: [m.emissive.x, m.emissive.y, m.emissive.z, if m.unlit { 1.0 } else { 0.0 }],
+                emissive: [m.emissive.x, m.emissive.y, m.emissive.z, if m.lit == Lit::Line { 2.0 } else if m.unlit { 1.0 } else { 0.0 }],
                 pbr: [
                     m.metallic,
                     m.roughness,
@@ -379,7 +379,7 @@ impl Gpu {
                         Alpha::Soft(c) => c,
                         Alpha::Opaque => 0.0,
                     },
-                    if m.lit == crate::gltf::Lit::Strands { 2.25 } else { m.lit as u8 as f32 },
+                    match m.lit { Lit::Strands => 2.25, Lit::Toned => 2.4, Lit::Line => 0.0, _ => m.lit as u8 as f32 },
                 ],
                 slots: [SlotU::default(); 5],
             };
@@ -475,7 +475,8 @@ impl Gpu {
             None => (vec![0.0], 1),
         };
         // Only what is lit as skin or hair has shadows on it.
-        let casts = model.materials.iter().any(|m| m.lit != crate::gltf::Lit::Plain);
+        let casts = model.materials.iter().any(|m| m.lit != Lit::Plain);
+        let is_line = |m: usize| model.materials.get(m).is_some_and(|m| m.lit == Lit::Line);
         let map: u32 = if casts { 3072 } else { 1 };
         let (wide, deep) = ((dist * (cam.fov * 0.5).tan() * 1.7 * aspect.max(1.0)).min((scene.max - scene.min).length() * 0.55).max(1e-3), (scene.max - scene.min).length() * 1.2 + 1e-3);
         let up = if lights.key.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
@@ -556,7 +557,7 @@ impl Gpu {
                 pass.set_bind_group(0, &seen_group, &[]);
                 pass.set_vertex_buffer(0, vbuf.slice(..));
                 pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                for ((m, _), range) in &draws {
+                for ((m, _), range) in draws.iter().filter(|d| !is_line(d.0.0)) {
                     pass.set_bind_group(1, &loaded.mats[*m], &[]);
                     pass.draw_indexed(range.clone(), 0, 0..1);
                 }
@@ -594,7 +595,8 @@ impl Gpu {
                     }
                     pass.set_pipeline(&self.s.pipelines[&(mat.is_some_and(|mm| mm.double_sided), *flat, soft)]);
                     pass.set_bind_group(1, &loaded.mats[*m], &[]);
-                    pass.draw_indexed(range.clone(), 0, 0..1);
+                    // A line, to so many sides.
+                    pass.draw_indexed(range.clone(), 0, 0..if is_line(*m) { 12 } else { 1 });
                 }
             }
         }
@@ -628,7 +630,7 @@ impl Gpu {
 static PLAIN: TexRef = TexRef { image: None, tex_coord: 0, wrap: [33071, 33071], nearest: false, mipmaps: false, transform: None, amount: 1.0 };
 
 static DEFAULT_MATERIAL: Material = Material {
-    lit: crate::gltf::Lit::Plain,
+    lit: Lit::Plain,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,

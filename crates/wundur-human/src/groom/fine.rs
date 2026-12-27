@@ -1,6 +1,8 @@
 //! What makes hair look like many hairs, over the few broad strips: single ones that go their own
 //! way along its outline, its parting and its ends.
 
+use std::collections::HashMap;
+
 use wundur_render::glam::{Vec2, Vec3};
 
 use super::*;
@@ -112,6 +114,29 @@ impl Cut {
         if known.is_empty() {
             return;
         }
+        // Painted, none that crosses the way most of the outer hair goes where it is: that is a tangle.
+        let known = if self.toned > 0.0 {
+            let cell = |p: Vec3| (p * 4.0).round().as_ivec3();
+            let steps = |i: usize| hairs[i].at.windows(2).map(|w| ((w[0] + w[1]) * 0.5, w[1] - w[0])).filter(|x| x.0.y > MIDDLE.y - 1.2 && round(x.0).1 < 40.0).collect::<Vec<_>>();
+            let mut flow: HashMap<wundur_render::glam::IVec3, Vec3> = HashMap::new();
+            known.iter().flat_map(|i| steps(*i)).for_each(|(p, d)| *flow.entry(cell(p)).or_default() += d * lit(p).powi(2));
+            let with: Vec<usize> = known.iter().copied().filter(|i| steps(*i).iter().all(|(p, d)| d.normalize_or_zero().dot(flow[&cell(*p)].normalize_or_zero()) > 0.75)).collect();
+            if with.len() > 200 { with } else { known }
+        } else {
+            known
+        };
+        // Those that hang by each other go together to one point: the middle of them.
+        const LEAD: usize = 24;
+        let mut leads: HashMap<u32, (Vec<Vec3>, f32)> = HashMap::new();
+        let mid = |h: &Hair| self.gathered(h.at[h.at.len() * 3 / 5]);
+        if self.toned > 0.0 {
+            for i in &known {
+                let lead = leads.entry(mid(&hairs[*i]).to_bits()).or_insert_with(|| (vec![Vec3::ZERO; LEAD], 0.0));
+                lead.0.iter_mut().zip(evenly(&hairs[*i].at, LEAD)).for_each(|(a, b)| *a += b);
+                lead.1 += 1.0;
+            }
+            leads.values_mut().for_each(|l| l.0.iter_mut().for_each(|p| *p /= l.1));
+        }
         let mut picked: Vec<[Vec3; 4]> = vec![];
         let mut lot = 0u32;
         for (upper, until) in [(false, has + most.saturating_sub(has) * 2 / 5), (true, most)] {
@@ -130,7 +155,19 @@ impl Cut {
                     }
                 }
                 picked.push(best.2);
-                self.wisp(&hairs[best.1], upper, high, lit, s);
+                let h = &hairs[best.1];
+                let own = mid(h);
+                match leads.get(&own.to_bits()) {
+                    Some((lead, _)) => {
+                        let at = evenly(&h.at, LEAD).iter().zip(lead).enumerate().map(|(i, (p, l))| {
+                            let much = 0.55 * self.toned * smooth(0.25, 1.0, i as f32 / (LEAD - 1) as f32);
+                            *p + (*l - *p).clamp_length_max(0.35) * much
+                        }).collect();
+                        self.wisp(&Hair { at, k: h.k }, upper, high, lit, s);
+                        s.runs.last_mut().unwrap().lock = Some(own);
+                    }
+                    None => self.wisp(h, upper, high, lit, s),
+                }
             }
         }
     }
@@ -156,7 +193,7 @@ impl Cut {
         let end = 1.0 - (0.05 + 0.2 * self.uneven) * of(0) - 0.25 * of(1).powi(4);
         let p = evenly(&p[..((SO as f32 * end).round() as usize).clamp(4, SO)], SO);
         let wide = self.wide * (1.0 - 0.3 * self.fine) * if upper { 0.05 + 0.035 * of(2) } else { 0.085 + 0.05 * of(2) };
-        let sides = across(&p, (of(3) - 0.5) * if upper { 0.9 } else { 0.5 });
+        let sides = across(&p, (of(3) - 0.5) * if self.toned > 0.0 { 0.2 } else if upper { 0.9 } else { 0.5 });
         let close = !upper || of(4) < 0.35;
         let cell = if close { (of(5) * CLOSE as f32) as usize % CLOSE } else { CLOSE + (of(5) * (WISPS - CLOSE) as f32) as usize % (WISPS - CLOSE) };
         let kept = fewest(&p, if upper { 0.011 } else { 0.018 });
@@ -167,7 +204,7 @@ impl Cut {
             let t = n as f32 / (SO - 1) as f32;
             let light = lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72);
             for x in [-1.0f32, 1.0] {
-                let q = p[n] + sides[n] * x * wide * (0.35 + 0.65 * smooth(0.0, 0.25, t));
+                let q = p[n] + sides[n] * x * wide * (0.35 + 0.65 * smooth(0.0, 0.25, t)) * (1.0 + self.toned * (0.3 - 0.65 * smooth(0.6, 1.0, t)));
                 // None of it in the head.
                 let off = Skull::get().off(q);
                 let q = if off < 0.012 && round(q).1 > -30.0 { q + grown::out(q) * (0.012 - off) } else { q };
@@ -195,6 +232,14 @@ impl Cut {
             Vec2::new(if i < under { beneath } else { 1.0 } * (-0.3 * over).exp() * (1.0 - 0.6 * below) * (0.5 + 0.5 * smooth(0.0, 0.12, Skull::get().off(*p))), 0.5)
         }).collect();
         // Every strip its own number.
+        if self.toned > 0.0 {
+            // Painted, those of one lock have one.
+            for r in s.runs.clone() {
+                let own = self.lock(s, &r);
+                s.deep[r.first..r.first + r.rows * 2].iter_mut().for_each(|d| d.y = own);
+            }
+            return;
+        }
         for l in 0..s.locks.len() {
             let l = &s.locks[l];
             let own = hash(l.first as u32, 895);
