@@ -379,7 +379,7 @@ impl Gpu {
                         Alpha::Soft(c) => c,
                         Alpha::Opaque => 0.0,
                     },
-                    m.lit as u8 as f32,
+                    if m.lit == crate::gltf::Lit::Strands { 2.25 } else { m.lit as u8 as f32 },
                 ],
                 slots: [SlotU::default(); 5],
             };

@@ -134,7 +134,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         // into the picture.
         let (color, left, own) = crate::body::unlit(m);
         m.base = color;
-        if m.lit == Lit::Hair {
+        if m.lit.is_hair() {
             // The live view has a way of its own to light hair. An engine's own material shows it
             // lighter, and grey where one looks along it.
             m.base = (m.base.truncate() * HAIR).extend(m.base.w);

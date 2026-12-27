@@ -136,6 +136,8 @@ pub(crate) struct Strips {
     pub made: Made,
     pub comes: Vec<f32>,
     pub open: Vec<f32>,
+    /// Where it is made finely: how much light gets to each place, down to none, and a number by lot.
+    pub deep: Vec<Vec2>,
     /// From which of its places on it grows on the face and the body, not the scalp.
     pub skin: usize,
     /// Those that are of spikes: solid, and lit so.
@@ -164,7 +166,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], deep: vec![], skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -951,7 +953,7 @@ impl Cut {
         let h = HEADS.get(own, || own.laid());
         let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
         let m = &h.made;
-        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
+        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), deep: h.deep.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
         self.on_skin(&mut s);
         s
     }
@@ -1219,11 +1221,13 @@ impl Cut {
         if self.level.is_some_and(|l| l > 1.8) && !self.puffs {
             self.curtain(all, &mut s);
         }
+        let under = s.made.at.len();
         if self.strays > 0.0 && !self.puffs {
             self.stray(hairs, &crowd, &high, &mut s);
         }
         if self.fine > 0.0 {
             self.layer(hairs, &crowd, &high, &lit, &mut s);
+            self.deepen(&crowd, under, &mut s);
         }
         let head = Arc::new(self.drawn(hairs, &shots, &high));
         s.drawn = Some([head.clone(), head]);

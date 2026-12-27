@@ -1196,7 +1196,7 @@ impl Piece {
             positions: vec![Vec3::ZERO; self.verts.len()],
             normals: Some(vec![Vec3::Y; self.verts.len()]),
             uv0: Some(self.barber.sheet.as_ref().map_or(&self.uv, |s| &s.uv).clone()),
-            uv1: None,
+            uv1: self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).filter(|c| c.fine > 0.0).map(|c| { let mut d = c.strips().deep.clone(); d.resize(self.verts.len(), Vec2::new(1.0, 0.5)); d }),
             colors: open,
             joints: Some(self.verts.iter().map(|v| held[*v].0).collect()),
             weights: Some(self.verts.iter().map(|v| held[*v].1).collect()),
@@ -1330,7 +1330,11 @@ impl Piece {
         let linear = |c: u8| (c as f32 / 255.0 * LIGHTEST).powf(2.2);
         Material {
             name: self.item.id.clone(),
-            lit: if self.barber.grown.as_ref().is_some_and(|s| s.groom.is_some()) { wundur_render::gltf::Lit::Hair } else { Default::default() },
+            lit: match self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) {
+                Some(c) if c.fine > 0.0 => wundur_render::gltf::Lit::Strands,
+                Some(_) => wundur_render::gltf::Lit::Hair,
+                None => Default::default(),
+            },
             base: (tint.map_or(Vec4::ONE, |Color([r, g, b])| Vec4::new(linear(r), linear(g), linear(b), 1.0)) * if grey { 1.0 } else { self.room().powf(2.2) }).with_w(1.0),
             normal_tex: self.has_relief().then(|| TexRef { image: Some(image + 1), ..tex.clone() }),
             mr_tex: (self.finish.is_some() || self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),

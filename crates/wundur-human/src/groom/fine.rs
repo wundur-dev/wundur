@@ -77,7 +77,7 @@ impl Cut {
             let close = k < CLOSE;
             let mut on = Sheet::new(WISP, TALL);
             on.fine = true;
-            let (n, mid) = (if close { 46 } else { 11 + 4 * (k % 4) }, WISP as f32 * 0.5);
+            let (n, mid) = (if close { 74 } else { 16 + 6 * (k % 4) }, WISP as f32 * 0.5);
             for j in 0..n as u32 {
                 let of = |s: u32| hash(j + 1000 * k as u32, 880 + s);
                 let x = ((j as f32 + of(0)) / n as f32 * 2.0 - 1.0) * if close { 0.92 } else { 0.86 };
@@ -90,7 +90,7 @@ impl Cut {
                     let x = x * (1.0 - 0.45 * smooth(0.35, 1.0, t)) + sway * ((t * (4.0 + 5.0 * of(6)) + turn).sin() - 0.5 * turn.sin());
                     Vec2::new(mid + x.clamp(-0.94, 0.94) * mid, t * TALL as f32)
                 }).collect();
-                on.stroke(&line, (0.85 + 0.55 * of(7)) * self.width(), 0.68 + 0.5 * of(8) + self.bleached(j + 1000 * k as u32), of(9), 0.75, self.warm(j + 1000 * k as u32, 0.0));
+                on.stroke(&line, (0.5 + 0.45 * of(7)) * self.width(), 0.5 + 0.62 * of(8) + 0.3 * f32::from(of(10) > 0.88) + self.bleached(j + 1000 * k as u32), of(9), 0.75, self.warm(j + 1000 * k as u32, 0.0));
             }
             let px = on.done();
             (0..TALL).for_each(|y| all[y * WIDE + w * WISP..][..WISP].copy_from_slice(&px[y * WISP..][..WISP]));
@@ -184,6 +184,24 @@ impl Cut {
         s.ladder(first, kept.len());
     }
 
+    /// How much light gets to each of its places through the hair over it: hardly any to the roots, to
+    /// what is under all the rest, and by the neck. (`under`: so many are of the cap and the broad
+    /// strips, over which the others are.)
+    pub(super) fn deepen(&self, crowd: &Crowd, under: usize, s: &mut Strips) {
+        let beneath = 1.0 - 0.62 * smooth(0.1, 0.6, self.fine);
+        s.deep = s.made.at.iter().enumerate().map(|(i, p)| {
+            let over = crowd.over(*p, grown::out(*p));
+            let below = smooth(-15.0, -45.0, round(*p).1) * smooth(0.95, 0.5, Vec2::new(p.x, p.z - MIDDLE.z).length());
+            Vec2::new(if i < under { beneath } else { 1.0 } * (-0.3 * over).exp() * (1.0 - 0.6 * below) * (0.5 + 0.5 * smooth(0.0, 0.12, Skull::get().off(*p))), 0.5)
+        }).collect();
+        // Every strip its own number.
+        for l in 0..s.locks.len() {
+            let l = &s.locks[l];
+            let own = hash(l.first as u32, 895);
+            s.deep[l.first..l.first + l.rows * l.round].iter_mut().for_each(|d| d.y = own);
+        }
+    }
+
     /// Hairs that lie loose over the rest, `strays` of all there may be.
     pub(super) fn stray(&self, hairs: &[Hair], crowd: &Crowd, high: &dyn Fn(f32, f32) -> f32, s: &mut Strips) {
         let over = |p: Vec3| crowd.over(p, grown::out(p));
@@ -269,10 +287,10 @@ impl Cut {
         }
         let part = |from: f32, to: f32| evenly(&whole[(from * 39.0) as usize..=((to * 39.0) as usize).clamp((from * 39.0) as usize + 2, 39)], SO);
         // Few of them stand well away.
-        let far = (0.015 + 0.04 * of(0) + 0.15 * of(1).powi(8)) * (0.6 + 0.4 * much) * (1.0 + 0.7 * self.wild);
+        let far = (0.01 + 0.03 * of(0) + 0.1 * of(1).powi(8)) * (0.6 + 0.4 * much) * (1.0 + 0.7 * self.wild);
         let (mut at, off): (Vec<Vec3>, f32) = match kind {
             0 => { let from = 0.45 * of(2); (part(from, (from + 0.45 + 0.4 * of(3)).min(1.0)), far) }
-            1 => (part(0.0, ((0.35 + 0.6 * of(2)) / long).min(1.0)), 0.05 + 0.1 * of(3)),
+            1 => (part(0.0, ((0.3 + 0.5 * of(2)) / long).min(1.0)), 0.02 + 0.06 * of(3)),
             2 => (part(0.62 + 0.2 * of(2), 1.0), far * 0.7),
             _ => (part(0.0, ((0.14 + 0.3 * of(2)) / long).min(1.0)), 0.02 + 0.03 * of(3)),
         };
