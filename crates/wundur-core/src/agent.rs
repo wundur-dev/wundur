@@ -404,6 +404,11 @@ pub trait Backend: Send + Sync {
     fn list_models(&self, _host: &dyn Host) -> Vec<ModelOption> {
         Vec::new()
     }
+    /// Whether the agent's own program tells the model when each message was sent. When not,
+    /// Wundur adds it to the message (see [`crate::message_time`]).
+    fn tells_time(&self) -> bool {
+        false
+    }
     /// The permission modes the window offers, as `(mode name, what it is called)`; the first
     /// is the default. Claude Code's by default.
     fn permission_modes(&self) -> Vec<(&'static str, &'static str)> {

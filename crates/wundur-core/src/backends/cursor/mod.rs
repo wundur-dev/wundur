@@ -99,6 +99,11 @@ impl Backend for CursorBackend {
         Box::new(acp::CursorAcpAgent::default())
     }
 
+    /// Cursor puts a `<timestamp>` before each message itself.
+    fn tells_time(&self) -> bool {
+        true
+    }
+
     fn permission_modes(&self) -> Vec<(&'static str, &'static str)> {
         MODES.to_vec()
     }
