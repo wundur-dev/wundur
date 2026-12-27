@@ -377,6 +377,7 @@ fn tools() -> Value {
                     "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
                     "fit": { "type": "boolean", "description": "Fit the animations to the body (default true); false writes them as they came." },
                     "speech": { "type": "boolean", "description": "Put the teeth, the tongue and the shapes for speech in it (default true). false for someone never seen talking up close: about 2,000 triangles, a mesh and some megabytes fewer." },
+                    "helpers": { "type": "boolean", "description": "Put the bones in it that keep shoulders, elbows, wrists, hips and knees full as they bend (Helper_*; default true, if the character's natural_joints is on). The animations in the file move them. false when the game plays animations that aren't in the file: those don't move them, and joints would bend worse." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view (default front, back, face); none for no picture." },
                     "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                     "replace": { "type": "boolean", "description": "Write over a file that isn't an exported character." },

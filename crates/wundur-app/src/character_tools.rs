@@ -192,7 +192,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false, helpers: flag(args, "helpers").unwrap_or(true) })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
@@ -202,6 +202,9 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
         } else {
             "The animations in the file are fitted to this body and what it wears, as the tab shows them: hands kept out of the body, feet on the floor. Change what it wears or its shape and export again.\n"
         });
+    }
+    if flag(args, "helpers") != Some(false) && doc.settings.of("natural_joints") > 0.0 {
+        out.push_str("It has 20 bones more than Mixamo's (Helper_*), which keep joints full where they bend. The animations in the file move them; one added in the engine doesn't, and joints then bend worse: put it in the character's own animations here, or export with helpers: false.\n");
     }
     not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
     if triangles.is_some_and(|t| total > t + t / 50) {

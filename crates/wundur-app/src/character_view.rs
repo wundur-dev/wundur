@@ -931,7 +931,7 @@ impl CharacterView {
             human.dress(&doc.wear);
             human.tattoo(&doc.tattoos, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, hair: false }).map(|e| (to, e))
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, hair: false, helpers: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;

@@ -673,15 +673,30 @@ impl Human {
 
     /// Skin ends a little way in under trousers that lie on it. Further in, one large triangle of
     /// it would lie straight across the fold cloth goes into where the hip bends. Each position
-    /// that is drawn up to there, with the one it goes towards and how far of the way.
+    /// that is drawn up to there, with the one it goes towards and how far of the way. Where joints
+    /// bend as flesh does the same goes for what lies on the shoulders, in from its neck.
     fn end_skin(&mut self) -> std::collections::HashMap<usize, (usize, f32)> {
-        const IN: f32 = 0.01;
         const CLOSE: f32 = 0.012;
         let mut up = std::collections::HashMap::<usize, (usize, f32)>::new();
-        let Some((p, g)) = self.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| Some((p, p.sewn.as_ref()?))) else { return up };
-        let gaps = p.gaps();
-        let near = g.sinks(&self.bare, &self.drawn_skin());
-        let deep: std::collections::HashMap<usize, f32> = near.iter().filter(|s| s.edge > IN && s.far < CLOSE && g.ends_skin(self.bare[s.v]) && !gaps.at(self.bare[s.v])).map(|s| (s.v, s.edge)).collect();
+        // How far in from the edge it is to end, and how far in each is that lies deeper.
+        let mut deep = std::collections::HashMap::<usize, (f32, f32)>::new();
+        let shoulders = self.settings.of("natural_joints") > 0.0;
+        let of = &self.body.joints[self.joint("mixamorig:LeftArm").unwrap_or(0)].head;
+        let chest = of.iter().map(|v| self.bare[*v].y).sum::<f32>() / of.len().max(1) as f32 - 0.08;
+        for (p, g) in self.worn.iter().filter_map(|p| Some((p, p.sewn.as_ref()?))) {
+            let bottom = p.slot() == "bottom";
+            if !bottom && !shoulders {
+                continue;
+            }
+            let into = if bottom { 0.01 } else { 0.025 };
+            let gaps = p.gaps();
+            let on = |v: usize| bottom || self.bare[v].y > chest && crate::tailor::on_arm(v) < 0.7;
+            for s in g.sinks(&self.bare, &self.drawn_skin()) {
+                if s.edge > into && s.far < CLOSE && on(s.v) && g.ends_skin(self.bare[s.v]) && !gaps.at(self.bare[s.v]) {
+                    deep.insert(s.v, (into, s.edge));
+                }
+            }
+        }
         if deep.is_empty() {
             return up;
         }
@@ -691,8 +706,8 @@ impl Human {
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0 {
             let t = t.map(|i| body.verts[i as usize] as usize);
             for (v, n) in t.iter().flat_map(|v| t.iter().map(move |n| (*v, *n))).filter(|(_, n)| !self.hidden[*n]) {
-                let Some(edge) = deep.get(&v) else { continue };
-                let k = ((edge - IN) / self.bare[v].distance(self.bare[n]).max(1e-6)).min(0.9);
+                let Some((into, edge)) = deep.get(&v) else { continue };
+                let k = ((edge - into) / self.bare[v].distance(self.bare[n]).max(1e-6)).min(0.9);
                 // The shortest way there.
                 if up.get(&v).is_none_or(|was| (k, was.0) > (was.1, n)) {
                     up.insert(v, (n, k));
@@ -1901,9 +1916,10 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let joints = crate::joints::Joints::own();
         self.helpers = joints.bones(&rest);
         let (first, things) = (rest.len() + hair, self.things());
+        let shoulders = joints.shoulders(&rest, first, &self.model.meshes[0].prims[0]);
         self.plain = self.model.meshes[0].prims[..things].iter_mut().map(|p| {
             let was = p.joints.clone().zip(p.weights.clone());
-            joints.hold(&rest, first, p);
+            joints.hold(&rest, first, p, &shoulders);
             was
         }).collect();
     }

@@ -116,12 +116,52 @@ impl Joints {
         all
     }
 
+    /// How what holds the skin on the shoulders is to change: evened out, as there the body's own is
+    /// held in steps, which stand out as an arm goes up, and then the shoulder's helper has its
+    /// share. Clothes are changed as the skin under them, or it would come through. The first of the
+    /// helpers is bone `first`.
+    pub fn shoulders(&self, rest: &[At], first: usize, skin: &Prim) -> Shoulders {
+        let (Some(normals), Some(joints), Some(weights)) = (&skin.normals, &skin.joints, &skin.weights) else { return Shoulders(vec![]) };
+        let at = &skin.positions;
+        let mut next = first;
+        let own = self.each().map(|(l, _, of)| { next += of.len(); (l, next - of.len()) }).filter(|(l, _)| l.arm);
+        Shoulders(own.map(|(l, own)| {
+            let root = rest[l.of[1]].0;
+            let long = root.distance(rest[l.of[2]].0);
+            let far = long * 0.2;
+            let near: Vec<usize> = (0..at.len()).filter(|i| at[*i].distance(root) < long * 0.75 + far).collect();
+            let of = near.iter().map(|&i| {
+                let was = held(&joints[i], weights[i]);
+                let from = at[i] - root;
+                let much = (1.0 - smooth(long * 0.45, long * 0.75, from.length())) * smooth(-0.2 * long, 0.1 * long, from.y);
+                let mut by: Vec<(usize, f32)> = was.iter().map(|(b, w)| (*b, w * (1.0 - much))).collect();
+                if much > 0.0 {
+                    let near: Vec<(f32, usize)> = near.iter().map(|&j| (near_by(at[i], normals[i], at[j], normals[j], far), j)).filter(|x| x.0 > 0.0).collect();
+                    let sum: f32 = near.iter().map(|x| x.0).sum();
+                    for (k, j) in near {
+                        held(&joints[j], weights[j]).into_iter().for_each(|(b, w)| add(&mut by, b, w * k * much / sum));
+                    }
+                }
+                // Under an arm and behind it skin is drawn straight from the arm to the ribs as that
+                // goes up or across: held by the helper too, a corner of it would stand out.
+                let share = smooth(-0.25 * long, 0.1 * long, from.y) * smooth(-0.2 * long, 0.07 * long, from.z);
+                between(&mut by, &[l.of[0], l.trunk[0], l.trunk[1], l.trunk[2]], l.of[1], own, share, false);
+                was.into_iter().for_each(|(b, w)| add(&mut by, b, -w));
+                (at[i], normals[i], by)
+            }).collect();
+            Shoulder { root, reach: long, of }
+        }).collect())
+    }
+
     /// Give them their share of what the body's own hold of `prim`, which rests so. The first of
-    /// them is bone `first`.
-    pub fn hold(&self, rest: &[At], first: usize, prim: &mut Prim) {
+    /// them is bone `first`. `shoulders`: from [`Joints::shoulders`].
+    pub fn hold(&self, rest: &[At], first: usize, prim: &mut Prim, shoulders: &Shoulders) {
         let (Some(joints), Some(weights)) = (prim.joints.as_mut(), prim.weights.as_mut()) else { return };
-        for ((p, bones), weights) in prim.positions.iter().zip(joints).zip(weights) {
-            let mut held: Vec<(usize, f32)> = bones.iter().zip(weights.to_array()).filter(|x| x.1 > 0.0).map(|(b, w)| (*b as usize, w)).collect();
+        for (i, ((p, bones), weights)) in prim.positions.iter().zip(joints).zip(weights).enumerate() {
+            let mut held = held(bones, *weights);
+            if let Some(n) = &prim.normals {
+                shoulders.change(*p, n[i], &mut held);
+            }
             let mut next = first;
             let mut changed = false;
             for (l, _, of) in self.each() {
@@ -132,17 +172,11 @@ impl Joints {
                     continue;
                 }
                 changed = true;
-                // What two hold between them the one there has: all of it in the middle.
-                let mut between = |upper: &[usize], lower: usize, to: usize| {
-                    let (a, b) = (upper.iter().map(|j| has(&held, *j)).sum::<f32>(), has(&held, lower));
-                    let less = a.min(b);
-                    if less > 0.0 {
-                        held.iter_mut().for_each(|h| if h.0 == lower { h.1 *= 1.0 - less / b } else if upper.contains(&h.0) { h.1 *= 1.0 - less / a });
-                        held.push((to, less * 2.0));
-                    }
-                };
-                between(&[l.of[0], l.trunk[0], l.trunk[1], l.trunk[2]], l.of[1], own);
-                between(&[l.of[1]], l.of[2], own + if l.arm { 3 } else { 2 });
+                // A shoulder's has its share by now.
+                if !l.arm {
+                    between(&mut held, &[l.of[0], l.trunk[0], l.trunk[1], l.trunk[2]], l.of[1], own, 1.0, true);
+                }
+                between(&mut held, &[l.of[1]], l.of[2], own + if l.arm { 3 } else { 2 }, 1.0, true);
                 // How far along a bone it lies.
                 let along = |k: usize| { let (a, b) = (rest[l.of[k]].0, rest[l.of[k + 1]].0 - rest[l.of[k]].0); ((*p - a).dot(b) / b.length_squared().max(1e-9)).clamp(0.0, 1.0) };
                 let mut share = |from: usize, to: [(usize, f32); 3]| {
@@ -174,6 +208,69 @@ impl Joints {
     }
 }
 
+/// Bones, and how much of something each has.
+type Share = Vec<(usize, f32)>;
+
+/// What [`Joints::shoulders`] found: round each shoulder the skin's corners, the way each faces, and
+/// how much more or less each bone is to hold it.
+pub(crate) struct Shoulders(Vec<Shoulder>);
+
+struct Shoulder {
+    root: Vec3,
+    reach: f32,
+    of: Vec<(Vec3, Vec3, Share)>,
+}
+
+impl Shoulders {
+    /// Change what holds a corner here as the skin there is changed.
+    fn change(&self, at: Vec3, normal: Vec3, held: &mut Vec<(usize, f32)>) {
+        for s in self.0.iter().filter(|s| s.root.distance(at) < s.reach) {
+            let (mut by, mut sum) = (vec![], 0.0);
+            for (p, n, of) in &s.of {
+                let k = near_by(at, normal, *p, *n, s.reach * 0.35);
+                if k > 0.0 {
+                    // The nearest counts most by far: on the skin itself, its own.
+                    let k = k / (at.distance_squared(*p) + 1e-6);
+                    of.iter().for_each(|(b, w)| add(&mut by, *b, w * k));
+                    sum += k;
+                }
+            }
+            by.into_iter().for_each(|(b, w)| add(held, b, w / sum));
+            held.retain(|h| h.1 > 1e-4);
+        }
+    }
+}
+
+/// What two hold between them the one there has: at a hinge all of it in the middle, and else half,
+/// which goes over from one to the next more gently.
+fn between(held: &mut Vec<(usize, f32)>, upper: &[usize], lower: usize, to: usize, much: f32, hinge: bool) {
+    let has = |on: &dyn Fn(usize) -> bool| held.iter().filter(|h| on(h.0)).map(|h| h.1).sum::<f32>();
+    let (a, b) = (has(&|j| upper.contains(&j)), has(&|j| j == lower));
+    let less = if hinge { a.min(b) } else { a * b / (a + b).max(1e-6) } * much;
+    if less > 0.0 {
+        held.iter_mut().for_each(|h| if h.0 == lower { h.1 *= 1.0 - less / b } else if upper.contains(&h.0) { h.1 *= 1.0 - less / a });
+        held.push((to, less * 2.0));
+    }
+}
+
+/// How much two corners have to do with one another: less the farther apart, and nothing where
+/// they face apart or are this far off.
+fn near_by(a: Vec3, facing: Vec3, b: Vec3, other: Vec3, far: f32) -> f32 {
+    (1.0 - a.distance_squared(b) / (far * far)).max(0.0).powi(2) * facing.dot(other).max(0.0)
+}
+
+fn add(to: &mut Vec<(usize, f32)>, bone: usize, by: f32) {
+    match to.iter_mut().find(|t| t.0 == bone) {
+        Some(t) => t.1 += by,
+        None => to.push((bone, by)),
+    }
+}
+
+/// The bones that hold a corner, and how much.
+fn held(bones: &[u16; 4], weights: Vec4) -> Vec<(usize, f32)> {
+    bones.iter().zip(weights.to_array()).filter(|x| x.1 > 0.0).map(|(b, w)| (*b as usize, w)).collect()
+}
+
 /// How far a turn is one about this way (radians, to either side).
 fn about(q: Quat, way: Vec3) -> f32 {
     let along = q.xyz().dot(way);
@@ -189,7 +286,7 @@ mod tests {
 
     fn both(s: Settings) -> [Human; 2] {
         [0.0, 1.0].map(|k| {
-            let mut h = Human::new(s.clone().with("natural_joints", k));
+            let mut h = Human::new(s.with("natural_joints", k));
             h.dress(&Wear::default().with("hair", "base_bob"));
             h
         })
@@ -266,5 +363,28 @@ mod tests {
             }
         });
         assert_eq!(h.helpers.len() + first, h.model.skins[0].joints.len());
+    }
+
+    /// A file has them, moved by its animations, or none at all; the character stays as it is.
+    #[test]
+    fn a_file_has_them_or_not() {
+        let [_, mut h] = both(Settings::default());
+        let clips = Clips::built_in();
+        let push = clips.list().iter().position(|c| c.0 == "Push").unwrap();
+        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![push], fit: false, speech: false, hair: false, helpers: true };
+        let with = crate::export::model(&mut h, &clips, None, &o);
+        let without = crate::export::model(&mut h, &clips, None, &crate::export::Options { helpers: false, ..o.clone() });
+        let count = |m: &wundur_render::gltf::Model| m.nodes.iter().filter(|n| n.name.starts_with("Helper_")).count();
+        assert_eq!((count(&with), count(&without), h.helpers.len()), (20, 0, 20));
+        assert_eq!(with.skins[0].joints.len(), without.skins[0].joints.len() + 20);
+        // In the file's own skeleton, which rests with its arms out, the skin goes where it does
+        // here: as near as without them (it is held in between, so not quite).
+        let [mut plain, _] = both(Settings::default());
+        let far = |h: &Human, m: &wundur_render::gltf::Model| {
+            let (here, there) = (h.posed(&h.helped(clips.pose(h, push, 0.5))), wundur_render::pose::pose(m, Some((0, 0.5))));
+            here.pos.iter().zip(&there.pos).take(h.model.meshes[0].prims[0].positions.len()).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max)
+        };
+        let was = crate::export::model(&mut plain, &clips, None, &o);
+        assert!(far(&h, &with) < far(&plain, &was) + 0.004, "{} after {}", far(&h, &with), far(&plain, &was));
     }
 }
