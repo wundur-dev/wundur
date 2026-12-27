@@ -13,10 +13,10 @@ const ONE: usize = 16;
 const LONG: usize = 128;
 const EACH: usize = LONG / ONE;
 /// Half as wide as a strip of a single hair is, of which the hair takes about a third.
-const THIN: f32 = 0.0085;
+pub(super) const THIN: f32 = 0.0085;
 
 /// Where it is on the picture: `k` below [`EACH`] times 4.
-fn at_one(k: usize, over: f32, t: f32) -> Vec2 {
+pub(super) fn at_one(k: usize, over: f32, t: f32) -> Vec2 {
     let (x, y) = corner(k);
     Vec2::new(x as f32 + 0.5 + over * (ONE as f32 - 1.0), (TALL + y) as f32 + 1.0 + t * (LONG as f32 - 2.0)) / N as f32
 }
@@ -33,7 +33,7 @@ const WISPS: usize = (DENSE - FINE_FROM) * TO_ONE;
 /// Of those, so many are close; the rest are few hairs with room between them.
 const CLOSE: usize = 5;
 
-fn at_wisp(k: usize, over: f32, t: f32) -> Vec2 {
+pub(super) fn at_wisp(k: usize, over: f32, t: f32) -> Vec2 {
     let x = FINE_FROM * WIDE + k / TO_ONE * WIDE + k % TO_ONE * WISP;
     Vec2::new(x as f32 + 1.0 + over * (WISP as f32 - 2.0), 2.0 + t * (TALL as f32 - 4.0)) / N as f32
 }
@@ -63,6 +63,11 @@ impl Cut {
             let (x, y) = corner(k);
             (0..LONG).for_each(|r| cap[(y + r) * CAP + x..][..ONE].copy_from_slice(&px[r * ONE..][..ONE]));
         }
+    }
+
+    /// About how many triangles it may take.
+    pub(super) fn budget(&self) -> usize {
+        (3000.0 + 1000.0 * self.fine + 26_000.0 * self.fine * self.fine) as usize
     }
 
     /// How many broad strips are on the picture.
@@ -103,7 +108,7 @@ impl Cut {
     /// Over the broad strips, narrower ones along hairs that are there, and over those narrower ones
     /// still, until it has as many triangles as `fine` asks for: 10,000 at a half, 30,000 at 1.
     pub(super) fn layer(&self, hairs: &[Hair], crowd: &Crowd, high: &dyn Fn(f32, f32) -> f32, lit: &dyn Fn(Vec3) -> f32, s: &mut Strips) {
-        let most = (3000.0 + 1000.0 * self.fine + 26_000.0 * self.fine * self.fine) as usize;
+        let most = self.budget();
         let has = s.made.indices.len() / 3;
         let known: Vec<usize> = (0..hairs.len()).filter(|i| {
             let h = &hairs[*i];

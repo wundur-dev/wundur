@@ -457,7 +457,8 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     if c.toned > 0.0 {
         c.fine = c.fine.max(0.2);
     }
-    c.fine = if to.curl > 0.25 || to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
+    // (Painted, locks laid by hand are lit by the lock, with fine strips at their edges and ends.)
+    c.fine = if c.laid.is_some() && c.toned > 0.0 { c.fine } else if to.curl > 0.25 || to.bind >= 1.0 || c.laid.is_some() || c.puffs { 0.0 } else { c.fine * (1.0 - to.bind) };
     c.of_kind(to.curl, to.coarse, to.wild)
 }
 
@@ -1524,5 +1525,34 @@ mod tests {
         // (The nape goes a little with the neck.)
         assert!(share("base_crop", 0.0) > 0.6 && share("base_side_part", 1.0) > 0.6);
         assert!(share("base_bob", 1.0) < 0.5);
+    }
+
+    /// Drawn in ink, hair can be of many strips with one line round it, and neither is there before
+    /// it is asked for; a file has what a game's own material needs only when that is asked for.
+    #[test]
+    fn inked_hair_can_be_of_many_strips_with_one_line_round_it() {
+        for id in [SWEPT, "base_bob"] {
+            let ink = Settings::default().with("cut_real", 1.0).with("ink", 0.6).with("painted", 0.6).with("outline", 0.3).with("cut_detail", 0.5);
+            let of = |s: Settings| {
+                let mut h = Human::new(s);
+                h.dress(&Wear::default().with("hair", id));
+                h.paint();
+                h
+            };
+            let count = |h: &Human, line: bool| h.model.meshes[0].prims.iter().filter(|p| p.material.is_some_and(|m| h.model.materials[m].lit == if line { wundur_render::gltf::Lit::Line } else { wundur_render::gltf::Lit::Toned })).map(|p| p.indices.len() / 3).sum::<usize>();
+            let plain = of(ink.with("cut_line", 1.0));
+            assert_eq!((count(&plain, true), count(&plain, false)), (0, 0), "{id}");
+            let mut toned = of(ink.with("cut_toned", 0.3));
+            assert_eq!(count(&toned, true), 0, "{id}");
+            assert!((9_000..11_000).contains(&count(&toned, false)), "{id}: {}", count(&toned, false));
+            assert!(count(&of(ink.with("cut_toned", 0.3).with("cut_line", 1.0)), true) > 5000, "{id}");
+            for hair in [false, true] {
+                let o = crate::export::Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, hair };
+                let m = crate::export::model(&mut toned, &crate::Clips::built_in(), None, &o);
+                let told: Vec<_> = m.meshes.iter().flat_map(|m| &m.prims).filter(|p| !p.told.is_empty()).collect();
+                assert_eq!(told.len(), usize::from(hair), "{id}");
+                assert!(told.iter().all(|p| p.told.len() == 4 && p.told.iter().all(|t| t.len() == p.positions.len() && t.iter().all(|v| v.is_finite()))), "{id}");
+            }
+        }
     }
 }

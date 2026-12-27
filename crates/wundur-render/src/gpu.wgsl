@@ -46,7 +46,7 @@ struct Mat {
 @group(1) @binding(9) var emi_t: texture_2d<f32>;
 @group(1) @binding(10) var emi_s: sampler;
 
-const LINE_BACK: f32 = 0.02;
+const LINE_BACK: f32 = 0.055;
 
 override FLAT: f32 = 0.0;
 
@@ -395,23 +395,23 @@ fn strands(picked: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: ve
 
 // The same, painted: a few clear tones, dark deep inside and light along the edge that is lit, with
 // each lock its own. `far`: how much of it, or as it would be otherwise.
-fn painted(c: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, own: f32, stroke: f32, deep: vec2<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+fn painted(c: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, own: f32, stroke: f32, end: f32, deep: vec2<f32>, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
   let got = reached(p, flat, spin_at(at), 0.004, 0.016);
   let l = F.light[0].xyz;
   let lot = deep.y - 0.5;
   // What single hairs do only frays the edge from one tone to the next.
-  let fray = clamp(own - 1.0, -0.6, 0.8) * 0.17 + clamp(stroke - 0.95, -0.4, 0.5) * 0.2;
+  let fray = clamp(own - 1.0, -0.6, 0.8) * 0.17 * end + clamp(stroke - 0.95, -0.4, 0.5) * 0.2 * end;
   let open = clamp(deep.x, 0.0, 1.0);
   let wrap = clamp((dot(flat, l) + 0.35) / 1.35, 0.0, 1.0);
-  let q = wrap * (0.6 + 0.4 * got.y) * (0.25 + 0.75 * open) + 0.13 * lot + fray;
+  let q = wrap * (0.6 + 0.4 * got.y) * (0.1 + 0.9 * open) + 0.13 * lot + fray;
   let e = 0.05;
-  var tone = 0.8 + 1.2 * smoothstep(0.13 - e, 0.13 + e, q) + 1.5 * smoothstep(0.32 - e, 0.32 + e, q) + 1.2 * smoothstep(0.62 - e, 0.62 + e, q);
+  var tone = 0.55 + 0.85 * smoothstep(0.13 - e, 0.13 + e, q) + 1.0 * smoothstep(0.32 - e, 0.32 + e, q) + 0.9 * smoothstep(0.62 - e, 0.62 + e, q);
   // One broad band across each lock where the lamp glints, and the edge the lamps behind reach.
   let u = normalize(t);
   let half = normalize(l + v);
   let along = dot(u, half) + 0.07 * lot;
   let band = exp(-along * along / 0.018) * smoothstep(0.2, 0.45, q) + fray * 0.9;
-  tone = tone + 2.2 * smoothstep(0.45, 0.85, band);
+  tone = tone + 1.4 * smoothstep(0.45, 0.85, band);
   var edge = 0.0;
   for (var i = 1; i < 3; i = i + 1) {
     let on = dot(flat, F.light[i].xyz);
@@ -419,9 +419,9 @@ fn painted(c: vec3<f32>, flat: vec3<f32>, t: vec3<f32>, v: vec3<f32>, own: f32, 
   }
   // Its darks go to ink, not to grey.
   let grey = vec3<f32>(dot(c, vec3<f32>(0.3, 0.6, 0.1)));
-  let c1 = mix(grey, c, 0.7);
+  let c1 = mix(grey, c, 0.45);
   let ink = c1 * vec3<f32>(0.75, 0.75, 0.95);
-  let body = mix(ink, c1, smoothstep(0.8, 3.0, tone)) * tone;
+  let body = mix(ink, c1, smoothstep(0.55, 2.4, tone)) * tone;
   return body * (F.light_col[0].rgb * 0.75 + around(flat) * F.sky.w * 0.6) + c * edge * 1.6 * (F.light_col[1].rgb + F.light_col[2].rgb) * 0.5;
 }
 
@@ -636,7 +636,7 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
         c = strands(M.base.rgb * picked, n, smooth_n, along, v, rough, own, in.uv1, in.clip, in.pos);
         if (M.pbr.w > 2.3) {
           let even = M.base.rgb * picked * 0.36 / max(picked.g, 0.02);
-          c = mix(c, painted(even, smooth_n, along, v, own, clamp(srgb_to_linear(far.rgb).g / 0.36, 0.0, 2.2), in.uv1, in.clip, in.pos), clamp(M.pbr.x, 0.0, 1.0));
+          c = mix(c, painted(even, smooth_n, along, v, own, clamp(srgb_to_linear(far.rgb).g / 0.36, 0.0, 2.2), mix(0.35, 1.0, smoothstep(0.5, 0.95, fract(in.uv0.y * 2.0))), in.uv1, in.clip, in.pos), clamp(M.pbr.x, 0.0, 1.0));
         }
       } else {
         c = hair(albedo, n, along, v, rough, in.col.r, in.clip, in.pos);

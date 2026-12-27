@@ -151,6 +151,9 @@ pub(crate) struct Strips {
     /// Where it is made finely: how much light gets to each place, down to none, and a number by lot.
     pub deep: Vec<Vec2>,
     pub runs: Vec<Run>,
+    /// For locks laid by hand, painted: from which place on, how far down its lock each is, how much
+    /// light gets there and which lock it is.
+    pub laid: (usize, Vec<Vec3>),
     /// From which of its places on it grows on the face and the body, not the scalp.
     pub skin: usize,
     /// Those that are of spikes: solid, and lit so.
@@ -179,7 +182,7 @@ struct Drawn {
 
 impl Strips {
     fn new() -> Strips {
-        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], deep: vec![], runs: vec![], skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
+        Strips { made: Made { at: vec![], verts: vec![], uv: vec![], indices: vec![] }, comes: vec![], open: vec![], deep: vec![], runs: vec![], laid: (0, vec![]), skin: 0, spikes: 0..0, bodies: 0..0, coils: 0..0, puffs: vec![], locks: vec![], on: vec![], drawn: None }
     }
 
     /// Something of each place of the whole picture.
@@ -473,7 +476,7 @@ impl Cut {
     }
 
     fn lock(&self, s: &Strips, r: &Run) -> f32 {
-        r.lock.unwrap_or_else(|| self.gathered(s.made.at[r.first + r.rows * 3 / 5 * 2]))
+        r.lock.or_else(|| Some(s.laid.1.get(r.first.checked_sub(s.laid.0)?)?.z)).unwrap_or_else(|| self.gathered(s.made.at[r.first + r.rows * 3 / 5 * 2]))
     }
 
     /// Whether a hair with its root there comes before the shoulder.
@@ -975,7 +978,7 @@ impl Cut {
         let h = HEADS.get(own, || own.laid());
         let head = h.drawn.as_ref().expect("it was drawn")[0].clone();
         let m = &h.made;
-        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), deep: h.deep.clone(), runs: h.runs.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
+        let mut s = Strips { made: Made { at: m.at.clone(), verts: m.verts.clone(), uv: m.uv.clone(), indices: m.indices.clone() }, comes: h.comes.clone(), open: h.open.clone(), deep: h.deep.clone(), runs: h.runs.clone(), laid: h.laid.clone(), skin: 0, spikes: h.spikes.clone(), bodies: h.bodies.clone(), coils: h.coils.clone(), puffs: h.puffs.clone(), locks: h.locks.clone(), on: vec![], drawn: Some([head, self.drawn_beard()]) };
         self.on_skin(&mut s);
         s
     }
@@ -1244,12 +1247,17 @@ impl Cut {
             self.curtain(all, &mut s);
         }
         let under = s.made.at.len();
-        if self.strays > 0.0 && !self.puffs {
+        let by_hand = self.laid.is_some() && self.toned > 0.0;
+        if self.strays > 0.0 && !self.puffs && !by_hand {
             let from = s.runs.len();
             self.stray(hairs, &crowd, &high, &mut s);
             s.runs[from..].iter_mut().for_each(|r| r.single = true);
         }
-        if self.fine > 0.0 {
+        if self.fine > 0.0 && by_hand {
+            s.deep = vec![Vec2::new(0.6, 0.5); s.made.at.len()];
+            let (from, of) = &s.laid;
+            s.deep[*from..].iter_mut().zip(of).for_each(|(d, l)| *d = Vec2::new(l.y, l.z));
+        } else if self.fine > 0.0 {
             self.layer(hairs, &crowd, &high, &lit, &mut s);
             self.deepen(&crowd, under, &mut s);
         }
@@ -1369,20 +1377,37 @@ impl Cut {
         let low = |i: usize| round(mids[i].iter().rev().find(|q| q.0.y > MIDDLE.y - 2.0).unwrap_or(&mids[i][0]).0).0;
         let shine = |l: &crate::locks::Laid, t: f32| (0.66 + 0.34 * smooth(0.0, 0.16, t)) * (0.85 + 0.75 * (-((t - l.light) / 0.13).powi(2)).exp()) * (1.0 - 0.25 * smooth(0.75, 1.0, t)) * if l.under { 0.6 } else { 1.0 };
         let from = s.made.at.len();
+        let lot = |i: usize| hash(i as u32, 897);
+        let mut told: Vec<Vec3> = vec![];
+        // How round a lock looks: light along its middle, dark down both sides.
+        let ridge = |turn: f32| 0.12 + 0.88 * smooth(0.05, 0.85, (turn * std::f32::consts::TAU).sin());
+        // With fine strips over them there is only as much of the locks as their shape needs: places
+        // where they bend, and one flat side towards the head.
+        let lean = self.fine > 0.0;
+        // The less it is painted, the less there is of the locks themselves, dark under loose hair.
+        let loose = if lean { 1.0 - self.toned } else { 0.0 };
+        let ridge = |turn: f32| ridge(turn) + (1.0 - ridge(turn)) * 0.75 * loose;
+        let core: Vec<Vec<usize>> = mids.iter().map(|m| fewest(&m.iter().map(|c| c.0).collect::<Vec<_>>(), 0.03)).collect();
+        let bends: Vec<Vec<usize>> = mids.iter().zip(&all).map(|(m, l)| {
+            let line: Vec<Vec3> = m.iter().map(|c| c.0).collect();
+            fewest(&line, if l.under { 0.03 } else if self.toned < 0.6 { 0.006 } else { 0.015 - 0.012 * self.fine })
+        }).collect();
         let rows: Vec<usize> = (0..=last).filter(|i| i % 2 == 0 || *i == last).collect();
-        let round_it: Vec<usize> = (0..=RING).step_by(2).collect();
+        let round_it: Vec<usize> = if lean { vec![0, 2, 3, 5, 7, RING] } else { (0..=RING).step_by(2).collect() };
         for (i, l) in all.iter().enumerate() {
             let first = s.made.at.len();
             let cell = TUFTS + i % (CELLS - TUFTS);
-            for &n in &rows {
+            let rows = if loose > 0.4 { &core[i] } else if lean { &bends[i] } else { &rows };
+            for &n in rows {
                 let t = n as f32 / last as f32;
                 for &c in &round_it {
                     let a = c as f32 / RING as f32 * std::f32::consts::TAU;
-                    let p = l.rings[n][c % RING];
+                    let p = l.rings[n][c % RING].lerp(mids[i][n].0, 0.15 * loose);
                     s.made.verts.push(s.made.at.len());
                     s.made.at.push(p);
                     s.made.uv.push(at_cell(cell, 0.5 - 0.42 * a.cos(), 0.03 + 0.74 * t));
                     s.comes.push(low(i));
+                    told.push(Vec3::new(t, shade(i, p) * ridge(c as f32 / RING as f32) * (1.0 - 0.7 * loose) * if l.under { 0.6 } else { 1.0 }, lot(i)));
                     s.open.push(shine(l, t) * shade(i, p) * (0.42 + 0.58 * smooth(-0.2, 0.8, a.sin())));
                 }
             }
@@ -1411,9 +1436,10 @@ impl Cut {
                 let first = s.made.at.len() as u32;
                 // On the rows of what it lies on, or it stands off it where that bends.
                 let begin = 2 + 2 * (of(2) * 3.0) as usize;
-                let steps: Vec<usize> = (begin..last).step_by(2).chain([last]).collect();
-                let cell = (k as usize * 5 + i) % DENSE;
-                let end = 0.06 + 0.22 * of(3);
+                let steps: Vec<usize> = if lean { std::iter::once(begin).chain(bends[i].iter().copied().filter(|n| *n > begin)).collect() } else { (begin..last).step_by(2).chain([last]).collect() };
+                let cell = (k as usize * 5 + i) % self.dense();
+                let end = (0.06 + 0.22 * of(3)) * if self.fine > 0.0 { 0.25 } else { 1.0 };
+                let apart = if self.fine > 0.0 { 0.3 } else { 1.0 };
                 for &n in &steps {
                     let t = n as f32 / last as f32;
                     let (c, half) = mids[i][n];
@@ -1424,7 +1450,7 @@ impl Cut {
                     let side = along.cross(o).normalize_or(Vec3::X);
                     // Off it a little, and apart towards its end.
                     let frays = smooth(0.6, 1.0, t);
-                    let q = p + o * (0.012 + 0.012 * of(4) + 0.04 * frays * of(5)) + side * (of(6) - 0.5) * 0.16 * frays + if n == last { along * end } else { Vec3::ZERO };
+                    let q = p + o * (0.012 + 0.012 * of(4) + 0.04 * frays * of(5)) + side * (of(6) - 0.5) * 0.16 * apart * frays + if n == last { along * end } else { Vec3::ZERO };
                     let w = (half * 0.62).max(0.05) * (0.5 + 0.5 * smooth(begin as f32, begin as f32 + 6.0, n as f32)) * (1.0 - 0.75 * smooth(0.78, 1.0, t));
                     for x in [-1.0f32, 1.0] {
                         s.made.verts.push(s.made.at.len());
@@ -1432,12 +1458,59 @@ impl Cut {
                         s.made.at.push(q + side * x * w - o * (w * w / (2.0 * half.max(0.08))).min(w * 0.25));
                         s.made.uv.push(at_cell(cell, x * 0.5 + 0.5, t));
                         s.comes.push(low(i));
+                        told.push(Vec3::new(t, shade(i, q) * ridge(turn + x * 0.06), lot(i)));
                         s.open.push((shine(l, t) * shade(i, q) * (0.62 + 0.5 * smooth(0.0, 0.8, (turn * std::f32::consts::TAU).sin()))).min(1.35) * (0.88 + 0.24 * of(7)));
                     }
                 }
                 s.ladder(first, steps.len());
             }
         }
+        // Painted, finer ones round them: along their edges and out past their ends.
+        let most = if self.fine > 0.0 { self.budget() } else { 0 };
+        let seen: Vec<usize> = (0..all.len()).filter(|i| !all[*i].under).collect();
+        let mut k = 0u32;
+        while !seen.is_empty() && s.made.indices.len() / 3 < most {
+            let i = seen[k as usize % seen.len()];
+            let l = &all[i];
+            let of = |s: u32| hash(k + 40_000, s);
+            // Most of them by one edge or the other.
+            let edge = 0.16 * of(1).powi(2);
+            let turn = if of(2) < 0.75 * (1.0 - loose) { if of(3) < 0.5 { edge } else { 0.5 - edge } } else { 0.5 * of(3) };
+            // Each a little its own way: beside where the lock is, off it, and in waves.
+            let (aside, off) = ((of(14) - 0.5) * 1.5 * loose, loose * (0.02 + 0.07 * of(15) + 0.12 * of(16).powi(6)));
+            let (bend, turned) = ((0.02 + 0.035 * of(17)) * loose, of(18) * 6.3);
+            let single = loose > 0.0 && self.has_ones() && of(19) < 0.3 * self.strays;
+            let begin = 2 + 2 * (of(4) * last as f32 * 0.3) as usize;
+            let steps: Vec<usize> = std::iter::once(begin).chain(bends[i].iter().copied().filter(|n| *n > begin)).collect();
+            let first = s.made.at.len() as u32;
+            let (end, flip) = ((0.02 + 0.09 * of(5)) * (1.0 + 2.0 * loose * of(20)), of(6) < 0.5);
+            for &n in &steps {
+                let t = n as f32 / last as f32;
+                let (c, half) = mids[i][n];
+                let x = turn.rem_euclid(1.0) * RING as f32;
+                let p = l.rings[n][x as usize % RING].lerp(l.rings[n][(x as usize + 1) % RING], x.fract());
+                let o = (p - c).normalize_or(grown::out(c));
+                let along = (mids[i][(n + 1).min(last)].0 - mids[i][n - 1].0).normalize_or(Vec3::NEG_Y);
+                let side = along.cross(o).normalize_or(Vec3::X);
+                let frays = smooth(0.55, 1.0, t);
+                let q = p + o * (0.02 + 0.02 * of(7) + 0.05 * frays * (of(8) - 0.2)) + side * (of(9) - 0.5) * 0.05 * frays + if n == last { along * end } else { Vec3::ZERO };
+                let spread = smooth(0.0, 0.5, t) * (1.0 - 0.45 * smooth(0.6, 1.0, t));
+                let q = q + side * (aside * half * spread + bend * ((t * 9.0 + turned).sin() - turned.sin()) * smooth(0.0, 0.4, t)) + o * off * if single { 1.6 } else { 1.0 } * smooth(0.0, 0.4, t);
+                let w = if single { fine::THIN } else { 0.03 + 0.035 * of(10) + 0.04 * loose } * smooth(-2.0 + 1.6 * loose, 5.0 + 3.0 * loose, n as f32 - begin as f32) * (1.0 - 0.7 * smooth(0.7, 1.0, t));
+                for x in [-1.0f32, 1.0] {
+                    s.made.verts.push(s.made.at.len());
+                    s.made.at.push(q + side * x * w - o * (w * w / (2.0 * half.max(0.08))).min(w * 0.25));
+                    s.made.uv.push(if single { fine::at_one((of(11) * 32.0) as usize % 32, 0.5 + x * 0.5, (n - begin) as f32 / (last - begin) as f32) } else { fine::at_wisp((of(11) * 12.0) as usize % 12, if flip { 0.5 - x * 0.5 } else { 0.5 + x * 0.5 }, (n - begin) as f32 / (last - begin) as f32) });
+                    s.comes.push(low(i));
+                    told.push(Vec3::new(t, shade(i, q) * ridge(turn).max(0.35 * of(13)), lot(i)));
+                    s.open.push((shine(l, t) * shade(i, q)).min(1.2) * (0.9 + 0.2 * of(12)));
+                }
+            }
+            s.ladder(first, steps.len());
+            s.runs.last_mut().unwrap().single = single;
+            k += 1;
+        }
+        s.laid = (from, told);
     }
 
     fn bodies(&self, s: &mut Strips) {
@@ -2462,16 +2535,18 @@ pub(crate) fn told(cut: &Cut) -> [Vec<Vec2>; 4] {
     let n = s.made.at.len();
     let ways = &s.drawn.as_ref().expect("strips have a picture")[0].ways;
     let mut to = [vec![Vec2::ZERO; n], vec![Vec2::splat(0.5); n], vec![Vec2::Y; n], vec![Vec2::new(1.0, 0.5); n]];
-    for i in 0..n {
-        to[0][i] = Vec2::new(0.5, s.deep.get(i).map_or(1.0, |d| d.x));
-        if i < CAPPED {
-            // From the crown to its edge.
-            to[0][i].x = 1.0 - (i / ACROSS) as f32 / DOWN as f32;
-            let q = (s.made.uv[i] * N as f32 - Vec2::new(0.0, TALL as f32)) / CAP as f32 * WAYS as f32;
-            let q = q.clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
-            to[2][i] = ways[q.y as usize * WAYS + q.x as usize].normalize_or(Vec2::Y);
-            to[3][i].x = 0.0;
-        }
+    to[0].iter_mut().enumerate().for_each(|(i, t)| *t = Vec2::new(0.5, s.deep.get(i).map_or(1.0, |d| d.x)));
+    for (i, uv) in s.made.uv.iter().enumerate().take(CAPPED) {
+        // From the crown to its edge.
+        to[0][i].x = 1.0 - (i / ACROSS) as f32 / DOWN as f32;
+        let q = (*uv * N as f32 - Vec2::new(0.0, TALL as f32)) / CAP as f32 * WAYS as f32;
+        let q = q.clamp(Vec2::ZERO, Vec2::splat(WAYS as f32 - 1.0));
+        to[2][i] = ways[q.y as usize * WAYS + q.x as usize].normalize_or(Vec2::Y);
+        to[3][i].x = 0.0;
+    }
+    for (i, l) in s.laid.1.iter().enumerate() {
+        to[0][s.laid.0 + i].x = l.x;
+        to[1][s.laid.0 + i] = Vec2::splat(l.z);
     }
     for run @ &Run { first, rows, single, .. } in &s.runs {
         let lots = Vec2::new(hash(first as u32, 895), cut.lock(&s, run));
