@@ -108,13 +108,13 @@ pub const PEOPLE: [Person; 12] = [
         wears: &[("top", "base_top", [186, 180, 166]), ("outer", "base_overshirt", [66, 80, 64]), ("bottom", "base_bottom", [62, 80, 108]), ("shoes", "base_boots", [92, 62, 42]), ("eyes", "green", [92, 104, 74])],
     },
     Person {
-        id: "amara", name: "Amara", says: "thirties, athletic, an afro", man: false, body: "athletic", hair: ("short-curls", [28, 22, 20]), from: [1.0, 0.0, 0.0],
+        id: "amara", name: "Amara", says: "thirties, athletic, short curls", man: false, body: "athletic", hair: ("short-curls", [28, 22, 20]), from: [1.0, 0.0, 0.0],
         sets: &[("age", 33.0), ("height", 0.565), ("tone", 0.96), ("skin_warmth", 0.15), ("oval", 0.45), ("cheekbones", 0.6), ("eye_size", 0.2), ("eye_tilt", 0.3), ("jaw_taper", 0.3), ("mouth_corners", 0.35), ("nose_width", -0.2), ("brow_arch", 0.2), ("brow_inner", 0.2)],
         wears: &[("top", "base_top", [122, 52, 40]), ("bottom", "base_bottom", [44, 46, 52]), ("shoes", "base_boots", [180, 174, 164])],
     },
     Person {
         id: "mei", name: "Mei", says: "twenties, long straight black hair", man: false, body: "average", hair: ("long", [24, 21, 22]), from: [0.0, 1.0, 0.0],
-        sets: &[("age", 26.0), ("height", 0.56), ("tone", 0.95), ("skin_warmth", 0.1), ("oval", 0.5), ("cheeks", 0.15), ("eye_size", 0.25), ("jaw_taper", 0.4), ("nose_width", -0.2), ("nose_bridge", 0.2), ("lower_lip", 0.25), ("mouth_corners", 0.3), ("brow_inner", 0.2), ("blush", 0.2), ("chin_width", -0.2)],
+        sets: &[("age", 26.0), ("height", 0.6), ("tone", 0.95), ("skin_warmth", 0.1), ("oval", 0.5), ("cheeks", 0.15), ("eye_size", 0.25), ("jaw_taper", 0.4), ("nose_width", -0.2), ("nose_bridge", 0.2), ("lower_lip", 0.25), ("mouth_corners", 0.3), ("brow_inner", 0.2), ("blush", 0.2), ("chin_width", -0.2)],
         wears: &[("whole", "base_dress", [38, 48, 70]), ("shoes", "base_boots", [48, 40, 38])],
     },
     Person {
@@ -133,18 +133,18 @@ pub const PEOPLE: [Person; 12] = [
         wears: &[("top", "base_top", [150, 108, 46]), ("outer", "base_jacket", [48, 52, 62]), ("bottom", "base_bottom", [40, 44, 54]), ("shoes", "base_boots", [52, 42, 38])],
     },
     Person {
-        id: "daniel", name: "Daniel", says: "thirties, a brown side part and stubble", man: true, body: "average", hair: ("side-part", [84, 56, 38]), from: [0.0, 0.0, 1.0],
-        sets: &[("age", 33.0), ("height", 0.53), ("tone", 0.94), ("beard", 0.32), ("jaw_width", 0.2), ("jaw", 0.25), ("cheekbones", 0.2), ("nose_length", 0.15), ("nose_bridge", 0.2), ("mouth_corners", 0.3), ("brow_inner", 0.25), ("brow_thick", 0.1), ("chin_width", 0.15)],
+        id: "daniel", name: "Daniel", says: "thirties, athletic, a brown side part and stubble", man: true, body: "athletic", hair: ("side-part", [84, 56, 38]), from: [0.0, 0.0, 1.0],
+        sets: &[("age", 33.0), ("height", 0.51), ("tone", 0.94), ("beard", 0.32), ("jaw_width", 0.2), ("jaw", 0.25), ("cheekbones", 0.2), ("nose_length", 0.15), ("nose_bridge", 0.2), ("mouth_corners", 0.3), ("brow_inner", 0.25), ("brow_thick", 0.1), ("chin_width", 0.15)],
         wears: &[("top", "base_top", [190, 186, 178]), ("outer", "base_overshirt", [46, 60, 82]), ("bottom", "base_bottom", [58, 60, 66]), ("shoes", "base_boots", [96, 66, 44]), ("eyes", "blue", [86, 104, 122])],
     },
     Person {
-        id: "kofi", name: "Kofi", says: "twenties, athletic, a curly fade", man: true, body: "athletic", hair: ("curly-fade", [26, 21, 20]), from: [1.0, 0.0, 0.0],
-        sets: &[("age", 27.0), ("height", 0.535), ("tone", 0.98), ("beard", 0.36), ("beard_edge", 0.8), ("jaw_width", 0.25), ("cheekbones", 0.4), ("nose_width", -0.1), ("mouth_corners", 0.3), ("brow_inner", 0.2), ("oval", 0.2)],
+        id: "kofi", name: "Kofi", says: "twenties, a curly fade and a short beard", man: true, body: "average", hair: ("curly-fade", [26, 21, 20]), from: [1.0, 0.0, 0.0],
+        sets: &[("age", 27.0), ("height", 0.475), ("tone", 0.98), ("beard", 0.36), ("beard_edge", 0.8), ("jaw_width", 0.25), ("cheekbones", 0.4), ("nose_width", -0.1), ("mouth_corners", 0.3), ("brow_inner", 0.2), ("oval", 0.2)],
         wears: &[("top", "base_top", [192, 189, 182]), ("bottom", "base_bottom", [98, 90, 72]), ("shoes", "base_boots", [184, 180, 172])],
     },
     Person {
         id: "kenji", name: "Kenji", says: "forties, slim, slicked-back hair going grey", man: true, body: "slim", hair: ("slick", [28, 25, 26]), from: [0.0, 1.0, 0.0],
-        sets: &[("age", 47.0), ("height", 0.555), ("grey_temples", 0.7), ("tone", 0.93), ("cheekbones", 0.4), ("jaw_width", 0.1), ("nose_bridge", 0.25), ("mouth_corners", 0.15), ("brow_inner", 0.15), ("wrinkles", 0.1), ("cheek_hollow", -0.25), ("beard", 0.2)],
+        sets: &[("age", 47.0), ("height", 0.6), ("grey_temples", 0.7), ("tone", 0.93), ("cheekbones", 0.4), ("jaw_width", 0.1), ("nose_bridge", 0.25), ("mouth_corners", 0.15), ("brow_inner", 0.15), ("wrinkles", 0.1), ("cheek_hollow", -0.25), ("beard", 0.2)],
         wears: &[("top", "base_top", [62, 64, 70]), ("outer", "base_jacket", [38, 40, 46]), ("bottom", "base_bottom", [50, 52, 58]), ("shoes", "base_boots", [34, 30, 30])],
     },
     Person {
