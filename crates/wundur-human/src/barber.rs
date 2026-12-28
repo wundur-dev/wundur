@@ -31,6 +31,10 @@ pub(crate) struct Grey {
     pub streak: f32,
     pub side: f32,
     pub width: f32,
+    /// How far what is grey at the sides keeps to the temples, 0 to 1.
+    pub narrow: f32,
+    /// How far some strands are grey and others not at all, 0 to 1.
+    pub salt: f32,
 }
 
 impl Grey {
@@ -44,14 +48,20 @@ impl Grey {
     }
 
     /// Where it is greyer than the rest, for telling whether that moved: how much doesn't count.
-    pub fn place(&self) -> (bool, Option<(f32, f32)>) {
-        (self.temples > 0.0, (self.streak > 0.0).then_some((self.side, self.width)))
+    pub fn place(&self) -> [Option<(f32, f32)>; 2] {
+        [(self.temples > 0.0).then_some((self.narrow, self.few())), (self.streak > 0.0).then_some((self.side, self.width))]
+    }
+
+    /// How many whole wisps are as grey as the temples elsewhere, of all, where it goes by strand.
+    pub fn few(&self) -> f32 {
+        0.45 * self.all * self.salt
     }
 
     /// How much of the sides hair at `p` is in: from over the temples down, to behind the ears.
-    pub fn beside(p: Vec3) -> f32 {
+    pub fn beside(&self, p: Vec3) -> f32 {
         let (az, el) = crate::hairdo::round(p);
-        smooth(62.0, 4.0, el) * smooth(30.0, 66.0, az.abs()) * smooth(160.0, 95.0, az.abs())
+        let to = |a: f32, b: f32| a + (b - a) * self.narrow;
+        smooth(to(62.0, 36.0), to(4.0, 8.0), el) * smooth(30.0, to(66.0, 52.0), az.abs()) * smooth(to(160.0, 125.0), to(95.0, 62.0), az.abs())
     }
 
     /// How much of the streak hair is in that is this far round the head from its front, in
@@ -69,7 +79,7 @@ impl Grey {
     /// strands come down.
     pub fn on_grown(&self, style: &crate::grown::Style, at: &[Vec3], comes: &[f32]) -> Vec<Vec2> {
         let to = Grey { side: crate::grown::streak(style, self.side * 78.0, self.half()) / 78.0, ..*self };
-        at.iter().zip(comes).map(|(p, az)| Vec2::new(if self.temples > 0.0 { Grey::beside(*p) } else { 0.0 }, if self.streak > 0.0 { to.streaked(*az) } else { 0.0 })).collect()
+        at.iter().zip(comes).map(|(p, az)| Vec2::new(if self.temples > 0.0 { self.beside(*p) } else { 0.0 }, if self.streak > 0.0 { to.streaked(*az) } else { 0.0 })).collect()
     }
 }
 
@@ -402,7 +412,7 @@ impl Locks {
 
     /// How much of the grey sides and of the streak each place is in.
     pub fn greying(&self, at: &[Vec3], grey: &Grey) -> Vec<Vec2> {
-        let beside = at.iter().map(|p| if grey.temples > 0.0 { Grey::beside(*p) } else { 0.0 });
+        let beside = at.iter().map(|p| if grey.temples > 0.0 { grey.beside(*p) } else { 0.0 });
         let streak = if grey.streak > 0.0 { self.passes(at).into_iter().map(|r| grey.streaked(r)).collect() } else { vec![0.0; at.len()] };
         beside.zip(streak).map(Vec2::from).collect()
     }
@@ -470,23 +480,34 @@ struct Copied {
 /// Pixels round what is copied, for it not to run into its neighbours far off.
 const ROOM: f32 = 3.0;
 
+/// What hangs together, by its triangles.
+fn joined(n: usize, indices: &[u32]) -> impl Iterator<Item = Vec<usize>> {
+    let mut up: Vec<u32> = (0..n as u32).collect();
+    for t in indices.as_chunks::<3>().0 {
+        for k in 1..3 {
+            let (a, b) = (top(&mut up, t[0]), top(&mut up, t[k]));
+            up[a.max(b) as usize] = a.min(b);
+        }
+    }
+    let mut of = std::collections::BTreeMap::<u32, Vec<usize>>::new();
+    (0..n).for_each(|i| of.entry(top(&mut up, i as u32)).or_default().push(i));
+    of.into_values()
+}
+
 impl Sheet {
+    /// Of hair whose strands are drawn one by one.
+    pub fn stranded(cut: &crate::groom::Cut, uv: &[Vec2], indices: &[u32], much: Vec<Vec2>, n: usize, few: f32) -> Sheet {
+        let (uv, much) = crate::groom::greyer::apart(cut, uv, joined(uv.len(), indices), much, few);
+        Sheet { wide: n, much, uv, pieces: vec![], scale: 1.0 }
+    }
+
     /// `own`: every lock has its own place on the picture already.
     pub fn new(uv: &[Vec2], indices: &[u32], much: Vec<Vec2>, n: usize, own: bool) -> Sheet {
         if own {
             return Sheet { wide: n, much, uv: uv.to_vec(), pieces: vec![], scale: 1.0 };
         }
-        let mut up: Vec<u32> = (0..uv.len() as u32).collect();
-        for t in indices.as_chunks::<3>().0 {
-            for k in 1..3 {
-                let (a, b) = (top(&mut up, t[0]), top(&mut up, t[k]));
-                up[a.max(b) as usize] = a.min(b);
-            }
-        }
-        let mut of = std::collections::BTreeMap::<u32, Vec<usize>>::new();
-        (0..uv.len()).for_each(|i| of.entry(top(&mut up, i as u32)).or_default().push(i));
         let on = |i: usize| uv[i].clamp(Vec2::splat(0.001), Vec2::splat(0.999)) * n as f32;
-        let mut parts: Vec<(Vec<usize>, Vec2, Vec2)> = of.into_values().filter(|l| l.iter().any(|i| much[*i].max_element() > 0.004)).map(|l| {
+        let mut parts: Vec<(Vec<usize>, Vec2, Vec2)> = joined(uv.len(), indices).filter(|l| l.iter().any(|i| much[*i].max_element() > 0.004)).map(|l| {
             let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), i| (a.min(on(*i)), b.max(on(*i))));
             (l, lo, hi - lo)
         }).collect();
@@ -542,9 +563,10 @@ fn top(up: &mut [u32], mut i: u32) -> u32 {
 pub(crate) fn greyed(px: &[u8], n: usize, color: Vec3, room: f32, grey: Grey, flow: &[(f32, f32)], part: Option<(&Sheet, &[u32])>) -> (Vec<u8>, usize) {
     // A strand's own hairs among its neighbours'.
     let turned: Vec<f32> = flow.iter().map(|(a, _)| if a.is_finite() { crate::hairdo::thread(*a * 1.4) * 0.55 + crate::hairdo::thread(*a * 3.7 + 90.0) * 0.45 } else { 0.5 }).collect();
-    let much = |of: f32, when: f32| smooth(when * 0.6, when * 0.6 + 0.4, of);
+    let sharp = 0.4 - 0.25 * grey.salt;
+    let much = |of: f32, when: f32| smooth(when * (1.0 - sharp), when * (1.0 - sharp) + sharp, of);
     // Some hairs before others, but all of it a little: a few white ones alone look like scratches.
-    let some = |of: f32, when: f32| of * 0.5 + much(of, when) * 0.5;
+    let some = |of: f32, when: f32| of * 0.5 * (1.0 - grey.salt) + much(of, when) * (0.5 + 0.5 * grey.salt);
     let to = (GREY * crate::wear::LIGHTEST * room).max(color);
     let ink = |i: usize, more: Vec2| {
         let t = turned[i];
@@ -739,12 +761,14 @@ mod tests {
     /// Grey temples leave the top as it was.
     #[test]
     fn temples_are_grey_at_the_sides() {
-        for id in ["short02", "culturalibre_hair_17", "base_crop", "base_bob", "base_waves"] {
-            let of = grey(id, &[], ("grey_temples", 1.0));
+        // Of strands too, which share their places on the picture.
+        for (id, real) in [("short02", 0.0), ("culturalibre_hair_17", 0.0), ("base_crop", 0.0), ("base_bob", 0.0), ("base_waves", 0.0), ("base_crop", 1.0), ("base_bob", 1.0)] {
+            let of = grey(id, &[("cut_real", real), ("cut_detail", 0.5)], ("grey_temples", 1.0));
             let top = of.iter().map(|p| p.0.y).fold(0.0, f32::max);
             let mean = |on: &dyn Fn(Vec3) -> bool| { let l: Vec<f32> = of.iter().filter(|p| on(p.0)).map(|p| p.1).collect(); l.iter().sum::<f32>() / l.len().max(1) as f32 };
             let (sides, up) = (mean(&|p| p.y < top - 0.09 && p.y > top - 0.16 && p.x.abs() > 0.06 && p.z > -0.02), mean(&|p| p.y > top - 0.03));
-            assert!(sides > 0.02 && sides > 5.0 * up, "{id}: {sides} at the sides, {up} on top");
+            // (A strand is as grey at its root, up by the parting, as further down.)
+            assert!(sides > 0.02 && sides > if real > 0.0 { 3.0 } else { 5.0 } * up, "{id} ({real}): {sides} at the sides, {up} on top");
         }
     }
 

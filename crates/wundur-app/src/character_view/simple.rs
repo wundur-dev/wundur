@@ -46,7 +46,7 @@ fn called(s: &'static Setting) -> std::borrow::Cow<'static, str> {
 /// The group of a type of the person's own.
 const OWN: &str = "Your type";
 
-const PICTURES: [(&str, &[u8]); 55] = [
+const PICTURES: [(&str, &[u8]); 56] = [
     ("person-nora", include_bytes!("../../assets/character/person-nora.png")),
     ("person-amara", include_bytes!("../../assets/character/person-amara.png")),
     ("person-mei", include_bytes!("../../assets/character/person-mei.png")),
@@ -60,6 +60,7 @@ const PICTURES: [(&str, &[u8]); 55] = [
     ("person-walter", include_bytes!("../../assets/character/person-walter.png")),
     ("person-jonas", include_bytes!("../../assets/character/person-jonas.png")),
     ("cut-crop", include_bytes!("../../assets/character/cut-crop.png")),
+    ("cut-textured", include_bytes!("../../assets/character/cut-textured.png")),
     ("cut-fade", include_bytes!("../../assets/character/cut-fade.png")),
     ("cut-buzz", include_bytes!("../../assets/character/cut-buzz.png")),
     ("cut-curly-fade", include_bytes!("../../assets/character/cut-curly-fade.png")),

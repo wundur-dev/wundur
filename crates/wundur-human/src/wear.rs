@@ -477,7 +477,7 @@ struct Barbered {
 
 impl Styled {
     pub fn of(s: &crate::Settings) -> Styled {
-        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s), swings: s.of("hair_swing") > 0.0 && s.of("lock_separation") > 0.0 }
+        Styled { hair: crate::hairdo::Shape::of(s), brows: crate::brows::Shape::of(s), iris: { let own = s.of("iris") * (1.0 + 0.5 * s.of("toon_likeness")); own + s.of("toon_iris") * (1.0 + own.min(0.0)).max(0.0) }, strands: s.of("strands"), trim: Trim::of(s), grey: Grey { all: s.of("hair_grey"), temples: s.of("grey_temples"), streak: s.of("grey_streak"), side: s.of("grey_streak_side"), width: s.of("grey_streak_width"), narrow: s.of("grey_narrow"), salt: s.of("grey_salt") }, fine: s.of("hair_strands"), ink: [s.of("hair_ink"), s.of("hair_ink_width")], grown: crate::grown::Asked::of(s), growths: crate::growths::Growths::of(s), wet: crate::wet::much(s), swings: s.of("hair_swing") > 0.0 && s.of("lock_separation") > 0.0 }
     }
 }
 
@@ -663,7 +663,11 @@ impl Piece {
             None => self.locks().greying(&self.as_made().0, grey),
         };
         let n = self.picture().levels[0].0 as usize;
-        self.barber.sheet = Some(barber::Sheet::new(&self.uv, &self.indices, self.verts.iter().map(|v| much[*v]).collect(), n, self.item.is_undercut() || self.item.is_grown()));
+        let much = self.verts.iter().map(|v| much[*v]).collect();
+        self.barber.sheet = Some(match self.barber.grown.as_ref().and_then(|g| g.groom.as_ref()) {
+            Some(cut) => barber::Sheet::stranded(cut, &self.uv, &self.indices, much, n, grey.few()),
+            None => barber::Sheet::new(&self.uv, &self.indices, much, n, self.item.is_undercut() || self.item.is_grown()),
+        });
     }
 
     /// Lay hair and brows as the sliders say; nothing is done when they are so already.
@@ -1452,6 +1456,11 @@ impl Piece {
         let mut wide = n;
         if grey.is_any() {
             let color = self.color.map_or(Vec3::splat(255.0), |c| Vec3::from(c.0.map(|c| c as f32)) * LIGHTEST) * self.room();
+            // One strand is grey and the next isn't, where they are drawn one by one.
+            let flow = match self.barber.grown.as_ref().and_then(|g| g.groom.as_ref()) {
+                Some(cut) if grey.salt > 0.0 || grey.is_part() => crate::groom::lots(cut).into_iter().map(|a| (a, 0.0)).collect(),
+                _ => flow,
+            };
             (px, wide) = barber::greyed(&px, n, color, self.room(), grey, &flow, self.barber.sheet.as_ref().map(|s| (s, self.indices.as_slice())));
         }
         Texture::new(image::RgbaImage::from_raw(wide as u32, wide as u32, px).unwrap())

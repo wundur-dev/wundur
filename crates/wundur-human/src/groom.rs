@@ -6,6 +6,7 @@
 
 mod combed;
 mod fine;
+pub(crate) mod greyer;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -59,6 +60,10 @@ pub(crate) struct Cut {
     pub taper: f32,
     /// How far tufts of it go their own ways and end where they like, 0 to 1.
     pub choppy: f32,
+    /// How far short hair gathers into small pointed tufts, each its own way, length and height, 0 to 1.
+    pub tufts: f32,
+    /// How near the ears short hair comes: cut well round them (-1) or down to them (1).
+    pub near_ears: f32,
     /// How far what is over the forehead is brushed up and back, 0 to 1.
     pub quiff: f32,
     /// How much gel is all over it, 0 to 1, and where it was combed and gelled by hand.
@@ -465,14 +470,18 @@ impl Cut {
         let tuft = 1.0 + self.choppy * 0.9 * (self.tuft(root).x - 0.55) * up;
         let long = (side + (top - side) * up) * (0.55 + 0.45 * first) * (1.0 - self.uneven * hash(k, 5)) * taper * tuft;
         // Nor does what grows higher up hang over that.
-        let most = if self.taper > 0.0 { 0.035 + (low - 0.25 * self.taper).max(0.0) * 0.0135 } else { 9.0 };
+        let most = if self.taper > 0.0 { 0.035 + (low - 0.25 * self.taper).max(0.0) * 0.0135 * (1.0 + 2.0 * self.near_ears.max(0.0)) } else { 9.0 };
         long + (long.min(most) - long) * smooth(62.0, 88.0, a)
     }
 
     /// By lot, the same for all that grow in one tuft: how long it is, which way and how far up it
     /// goes.
     fn tuft(&self, root: Vec3) -> Vec3 {
-        let q = (root - MIDDLE) * 4.6;
+        let k = Cut::nearest((root - MIDDLE) * 4.6);
+        Vec3::new(hash(k, 154), hash(k, 155), hash(k, 156))
+    }
+
+    fn nearest(q: Vec3) -> u32 {
         // The nearest of places strewn about: one to each cell.
         let c = q.floor();
         let mut best = (f32::MAX, 0u32);
@@ -485,7 +494,7 @@ impl Cut {
                 best = (far, k);
             }
         }
-        Vec3::new(hash(best.1, 154), hash(best.1, 155), hash(best.1, 156))
+        best.1
     }
 
     /// By lot, for all of a lock: those that hang by each other half way down.
@@ -497,6 +506,17 @@ impl Cut {
         r.lock.or_else(|| Some(s.laid.1.get(r.first.checked_sub(s.laid.0)?)?.z)).unwrap_or_else(|| self.gathered(s.made.at[r.first + r.rows * 3 / 5 * 2]))
     }
 
+    /// Whether it is so near an ear that this is cut there.
+    fn by_ear(&self, p: &Vec3) -> bool {
+        let ear = EAR.with_x(EAR.x * p.x.signum());
+        in_ear(&(ear + (*p - ear) * self.ear_room()))
+    }
+
+    /// How much closer than [`in_ear`] that is.
+    pub fn ear_room(&self) -> f32 {
+        1.32 + if self.near_ears > 0.0 { 0.14 } else { 0.32 } * self.near_ears
+    }
+
     /// Whether a hair with its root there comes before the shoulder.
     fn before(&self, root: Vec3, k: u32) -> bool {
         self.before > 0.0 && round(root).0.abs() < 20.0 + 70.0 * self.before + 8.0 * hash(k, 12)
@@ -504,7 +524,9 @@ impl Cut {
 
     /// How low hair grows that way round the head: up by the crown where that side is shaved.
     pub fn starts(&self, az: f32) -> f32 {
-        let (first, a) = (grown::first(az), az * self.shave.signum());
+        // Short hair grows down close behind the ear.
+        let behind = if self.level.is_none() { smooth(96.0, 108.0, az.abs()) * smooth(150.0, 122.0, az.abs()) } else { 0.0 };
+        let (first, a) = (grown::first(az) - (17.0 + 5.0 * self.near_ears) * behind, az * self.shave.signum());
         if self.shave == 0.0 || a <= 0.0 {
             return first;
         }
@@ -522,7 +544,7 @@ impl Cut {
             let az = (i as f32 * 137.507_77 + 40.0 * hash(k, 1) / (all as f32).sqrt()).rem_euclid(360.0) - 180.0;
             let el = y.asin().to_degrees() + 90.0 * (hash(k, 2) - 0.5) / (all as f32).sqrt();
             let line = self.starts(az) + 2.5 * (crate::hairdo::thread(az * 0.16) - 0.5);
-            if self.level.is_none() && in_ear(&grown::on_skull(az, el)) {
+            if self.level.is_none() && self.by_ear(&grown::on_skull(az, el)) {
                 return None;
             }
             let edge = if self.taper > 0.0 { self.edge + 0.45 * self.taper * smooth(100.0, 135.0, az.abs()) } else { self.edge };
@@ -736,7 +758,7 @@ impl Cut {
         let Some(level) = self.level else {
             // Cut round the ears.
             let by = 0.94 + 0.14 * hash(k, 25);
-            if let Some(i) = at.iter().position(|p| in_ear(&(EAR + (*p - EAR.with_x(EAR.x * p.x.signum())) * by * Vec3::new(p.x.signum(), 1.0, 1.0)))) {
+            if let Some(i) = at.iter().position(|p| in_ear(&(EAR + (*p - EAR.with_x(EAR.x * p.x.signum())) * by * self.ear_room() * Vec3::new(p.x.signum(), 1.0, 1.0)))) {
                 at.truncate(i.max(2));
             }
             return at;
@@ -860,6 +882,57 @@ impl Cut {
             // Cut where it ends.
             let n = ((POINTS as f32 * whole) as usize).clamp(3, POINTS);
             Hair { at: evenly(&all[..n], ((3.0 + far * 5.5) as usize).clamp(4, 16)), k: *k }
+        })
+    }
+
+    /// Worked through with the fingers: those that grow by each other come together to one point, and
+    /// each such tuft turns, stands up and ends where it likes.
+    fn tufted(&self, hairs: Vec<Hair>) -> Vec<Hair> {
+        if self.tufts <= 0.0 || self.level.is_some() {
+            return hairs;
+        }
+        let much = self.tufts * (1.0 - smooth(0.1, 0.5, self.curl));
+        let of: Vec<u32> = over(&hairs, |h| Cut::nearest((h.at[0] - MIDDLE) * 6.2));
+        let mut leads: std::collections::HashMap<u32, (Vec<Vec3>, f32)> = Default::default();
+        for (h, k) in hairs.iter().zip(&of) {
+            let lead = leads.entry(*k).or_insert_with(|| (vec![Vec3::ZERO; POINTS], 0.0));
+            lead.0.iter_mut().zip(evenly(&h.at, POINTS)).for_each(|(a, b)| *a += b);
+            lead.1 += 1.0;
+        }
+        leads.values_mut().for_each(|l| l.0.iter_mut().for_each(|p| *p /= l.1));
+        over(&(0..hairs.len()).collect::<Vec<_>>(), |&i| {
+            let (h, k) = (&hairs[i], of[i]);
+            let lead = &leads[&k].0;
+            let own = |s: u32| hash(k, 170 + s);
+            let n = grown::out(lead[0]);
+            let long = lead.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+            let el = round(lead[0]).1;
+            // At the sides it lies down.
+            let up = 0.25 + 0.75 * smooth(5.0, 50.0, el);
+            // Over the forehead it falls.
+            let brow = smooth(60.0, 35.0, round(lead[0]).0.abs()) * smooth(62.0, 45.0, el);
+            let turn = (own(0) - 0.5) * 1.9 * much * up;
+            let lift = (own(1).powi(2) * 0.75 - 0.1) * much * up * (1.0 - 0.7 * brow) * long;
+            let hook = ((own(2) - 0.5) * (0.55 + 0.6 * brow) - 1.1 * self.across * brow) * much * long;
+            // A few hairs go with no tuft.
+            let loose = if hash(h.k, 171) > 0.93 { 0.35 } else { 1.0 };
+            let at: Vec<Vec3> = evenly(&h.at, POINTS).iter().enumerate().map(|(j, p)| {
+                let t = j as f32 / (POINTS - 1) as f32;
+                let by = Vec3::new(hash(h.k, 172) - 0.5, hash(h.k, 173) - 0.5, hash(h.k, 174) - 0.5) * 0.05;
+                let p = p.lerp(lead[j] + by, 0.85 * much * loose * smooth(0.05, 0.95, t));
+                let mid = lead[0];
+                let q = mid + wundur_render::glam::Quat::from_axis_angle(n, turn * smooth(0.0, 0.7, t)) * (p - mid);
+                let q = p.lerp(q, smooth(0.0, 0.3, t));
+                let along = (lead[(j + 1).min(POINTS - 1)] - lead[j.max(1) - 1]).normalize_or(n);
+                let q = q + n * lift * t.powf(1.4) + along.cross(n).normalize_or_zero() * hook * t * t;
+                let off = Skull::get().off(q);
+                if j > 0 && off < 0.014 { q + grown::out(q) * (0.014 - off) } else if j > 0 { q } else { h.at[0] }
+            }).collect();
+            let whole = (1.0 - 0.5 * much * own(3).powf(1.5)) * (1.0 - 0.22 * much * hash(h.k, 175).powi(2)) * (1.0 - 0.4 * much * brow * own(4));
+            let end = ((POINTS as f32 * whole) as usize).clamp(3, POINTS);
+            // Not over the ears.
+            let end = at.iter().position(|p| self.by_ear(p)).unwrap_or(end).clamp(2, end);
+            Hair { at: evenly(&at[..end], h.at.len().max(6)), k: h.k }
         })
     }
 
@@ -1080,7 +1153,7 @@ impl Cut {
         let grown = HAIRS.get(Cut { tones: 0.0, ..*self }, || {
             let guides = self.hairs(1600, 1);
             let hairs = self.between(&guides, 36_000);
-            (guides, hairs)
+            (self.tufted(guides), self.tufted(hairs))
         });
         let (guides, hairs) = &*grown;
         let mut s = Strips::new();
@@ -1198,7 +1271,8 @@ impl Cut {
         // As close to each other, where some of it is in spikes.
         // Short curls stand up by themselves.
         let few = (1.0 - smooth(0.25, 0.75, self.curl) * f32::from(self.level.is_none())) * self.strips as f32;
-        let few_left = (few * (1.0 - gathers)) as usize;
+        // Tufts are made of finer ones, where it has those.
+        let few_left = (few * (1.0 - gathers) * (1.0 - smooth(0.0, 0.5, self.tufts) * smooth(0.0, 0.3, self.fine) * f32::from(self.level.is_none()))) as usize;
         let few = few_left * if self.level.is_some() { all.len() * 9 / 10 } else { lines.len() } / guides.len().max(1);
         while !lines.is_empty() && picked.len() < self.strips.min(few * 5 / 4).min(lines.len()).max(self.dense()) {
             picked.push(next);
@@ -1253,6 +1327,9 @@ impl Cut {
             if self.level.is_some() {
                 // Drawn, a lock comes to a point.
                 wide.iter_mut().enumerate().for_each(|(n, w)| *w *= 1.0 - 0.8 * self.drawn * smooth(0.62, 1.0, n as f32 / (POINTS - 1) as f32));
+            }
+            if self.level.is_none() && self.tufts > 0.0 {
+                wide.iter_mut().enumerate().for_each(|(n, w)| *w *= 1.0 - 0.75 * self.tufts * smooth(0.4, 1.0, n as f32 / (POINTS - 1) as f32));
             }
             let sides = across(p, (hash(*k, 64) - 0.5) * if self.toned > 0.0 { 0.1 } else if self.level.is_some() { 0.5 } else { 0.2 });
             let cell = if few { DENSE + j / 8 % 2 } else if shots.len() < self.dense() { shots.push((p.clone(), sides.clone(), wide.clone())); shots.len() - 1 } else {
@@ -2614,6 +2691,11 @@ pub(crate) fn picture(cut: &Cut) -> image::RgbaImage {
 pub(crate) fn height(cut: &Cut) -> Vec<f32> {
     // A beard is lit more as one shape.
     cut.strips().each_px(|i, p| (0.3 + 0.7 * p[2]) * p[1] * if i / N < TALL && i % N >= DENSE * WIDE { 0.4 } else { 1.0 })
+}
+
+/// A number by lot for each strand on it, all along it: how far in front it was drawn is its own.
+pub(crate) fn lots(cut: &Cut) -> Vec<f32> {
+    cut.strips().each_px(|i, p| fine::single(i).map_or(p[2] * if i / N >= TALL { 70.0 } else { 240.0 }, |k| 60.0 * hash(k as u32, 896)))
 }
 
 /// What a game's own material for hair is told of each place, beside its picture: how far from the root
