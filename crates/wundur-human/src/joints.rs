@@ -293,6 +293,15 @@ mod tests {
     }
 
     /// At rest nothing is moved by them, each corner is wholly held, and off again it is as it was.
+    /// Unity's component names the same bones, in the order it works them out.
+    #[test]
+    fn unitys_component_knows_every_bone_that_helps() {
+        for limb in [&ARM[..], &LEG[..]] {
+            let names = limb.iter().map(|h| format!("\"{}\" + s", h.name)).collect::<Vec<_>>().join(", ");
+            assert!(crate::export::UNITY_JOINTS.contains(&names), "{names}");
+        }
+    }
+
     #[test]
     fn at_rest_they_change_nothing() {
         let [plain, mut with] = both(Settings::default());

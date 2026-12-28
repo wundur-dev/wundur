@@ -19,3 +19,4 @@ Open this folder in Unity Hub (Add > Add project from disk) and press Play.
 - Scripts go in `Assets/Scripts/`, one `MonoBehaviour` per file, named as its class.
 - Keep each asset's `.meta` file with it (move and rename them together); Unity links assets by the GUIDs in them.
 - Sprites: Unity slices and packs them itself (Sprite Editor, Sprite Atlas).
+- People from Wundur's character builder: `character_export` with `unity_script: true` also writes `Assets/Wundur/WundurJoints.cs`. Put that component on the object with the character's `Animator`, or elbows and knees cave in with Mixamo's and Humanoid animations.

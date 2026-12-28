@@ -2223,7 +2223,8 @@ mod tests {
     fn every_item_is_whole_and_stays_on_the_body_in_any_shape() {
         let body = Body::get();
         assert!(items().len() >= 26);
-        let ends = SLIDERS.iter().enumerate().fold(Settings::default(), |s, (i, x)| s.with(x.id, if i % 2 == 0 { x.min } else { x.max })).with("outline", 0.0);
+        // Each slider at one end, by its own name: a new one leaves the others where they are.
+        let ends = SLIDERS.iter().fold(Settings::default(), |s, x| s.with(x.id, if x.id.bytes().map(u32::from).sum::<u32>() % 2 == 0 { x.min } else { x.max })).with("outline", 0.0);
         // Nor anything grown on it, which is drawn on its own.
         let ends = ["horn_long", "horn_middle", "tusk_long", "fang_long", "tail_long"].iter().fold(ends, |s, id| s.with(id, 0.0));
         for i in items().iter().filter(|i| !is_under(&i.slot)) {

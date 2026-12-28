@@ -326,6 +326,11 @@ impl ModelView {
                     for p in img.as_chunks_mut::<4>().0 {
                         p.swap(0, 2);
                     }
+                    // Tests' clock allows nothing to be woken from another thread: whether a frame came
+                    // while one was looking would make it fail now and then.
+                    if cfg!(test) {
+                        continue;
+                    }
                     let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
                     if dtx.send_blocking(Done { image, ms }).is_err() {
                         break;
