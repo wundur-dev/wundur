@@ -213,7 +213,7 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
         });
     }
     if helpers {
-        out.push_str("It has 20 bones more than Mixamo's (Helper_*), which keep joints full where they bend. The animations in the file move them; one from anywhere else doesn't, nor does one that Unity plays as Humanoid, and joints then bend worse. ");
+        out.push_str("It has 26 bones more than Mixamo's (Helper_*), which keep joints full where they bend. The animations in the file move them; one from anywhere else doesn't, nor does one that Unity plays as Humanoid, and joints then bend worse. ");
         match &script {
             Some(s) => {
                 let made = s.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(s, export::UNITY_JOINTS));
