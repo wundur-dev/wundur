@@ -33,7 +33,7 @@ pub struct Options {
     pub hair: bool,
     /// With the bones that help where limbs bend and turn (`Helper_*`), if the character has them.
     /// The animations in the file move them. One that is added in an engine doesn't, and without
-    /// their turns joints bend worse than with none of them.
+    /// their turns joints bend worse than with none of them ([`UNITY_JOINTS`] gives them).
     pub helpers: bool,
 }
 
@@ -56,6 +56,13 @@ const HAIR: f32 = 0.7;
 /// here, so it may not be called after the file: a character written again under another name
 /// would lose its animations.
 pub const SKELETON: &str = "Skeleton";
+
+/// A component for Unity that moves the bones that help ([`Options::helpers`]) in any animation,
+/// one that isn't in the file too: what [`crate::joints`] works out, worked out there. Checked
+/// by hand in Unity against the animations of a file, which it matches to a few degrees.
+pub const UNITY_JOINTS: &str = include_str!("../data/unity/WundurJoints.cs");
+/// What it must be called there.
+pub const UNITY_JOINTS_FILE: &str = "WundurJoints.cs";
 
 /// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
 /// another shape (`Blink`), and its skin, teeth and tongue the shapes of speaking

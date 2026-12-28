@@ -1315,7 +1315,7 @@ impl Human {
         want.mannequin = self.is_mannequin();
         want.crease = self.dip / DEEPEST;
         want.crease_up = if self.dip > 0.0 { self.settings.of("neckline_height") } else { 0.0 };
-        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut() || i.id == crate::grown::SWEPT)).map(|h| (h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("stubble"), crate::hairdo::Shape { strands: h.id == crate::grown::SWEPT, ..crate::hairdo::Shape::of(&self.settings) }));
+        want.scalp = self.wear.get("hair").filter(|h| crate::wear::item("hair", &h.id).is_some_and(|i| i.is_undercut() || i.id == crate::grown::SWEPT)).map(|h| (crate::hairdo::shadowed(h.color.map_or([74, 48, 33], |c| c.0), self.settings.of("scalp_dark")), self.settings.of("stubble"), crate::hairdo::Shape { strands: h.id == crate::grown::SWEPT, ..crate::hairdo::Shape::of(&self.settings) }));
         want.roots = self.wear.get("hair").and_then(|h| Some((h.color, crate::wear::item("hair", &h.id).filter(|i| i.is_grown() && i.id != crate::grown::SWEPT)?))).map(|(c, i)| crate::hairdo::Roots::of(&i.id, c.map_or([74, 48, 33], |c| c.0), &self.settings));
         // A beard is the hair's colour, or the brows' on a shaved head.
         let hair = ["hair", "brows"].iter().find_map(|s| self.wear.get(s)).and_then(|w| w.color).map_or([74, 48, 33], |c| c.0);
@@ -2069,7 +2069,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             all.into_iter().map(|t| t.join().unwrap()).collect()
         });
         if let Some(p) = prims.get_mut(things) {
-            p.shapes.extend(faces.iter().cloned());
+            // What of the line would come out in the wrong places goes back onto the skin.
+            let hidden = crate::mouth::unlined(body, &places, &rest);
+            let wide = self.settings.of("outline") * 0.004;
+            let back: Vec<Vec3> = hidden.iter().zip(&rest).map(|(k, n)| -*n * wide * *k).collect();
+            p.shapes.extend(faces.iter().cloned().map(|mut f| {
+                f.positions.iter_mut().zip(&back).for_each(|(p, b)| *p += *b);
+                f
+            }));
         }
         prims[0].shapes.extend(faces);
         if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::growths::HORNS) {

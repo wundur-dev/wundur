@@ -109,8 +109,79 @@ impl Mouth {
         let indices = (0..h.indices).map(|_| two() as u32).collect();
         let rows: Target = (0..h.rows).map(|_| (two(), [two(), two(), two()].map(|v| v as i16))).collect();
         let shapes = h.shapes.into_iter().map(|s| (s.name, rows[s.start..s.start + s.len].to_vec())).collect();
-        Mouth { scale: h.scale, places, verts, indices, shapes }
+        let mut m = Mouth { scale: h.scale, places, verts, indices, shapes };
+        m.close_teeth();
+        m
     }
+
+    /// Make each tooth a little wider, so that the dark behind them doesn't show between two as a
+    /// black speck.
+    fn close_teeth(&mut self) {
+        const WIDER: f32 = 0.1;
+        let base = &Body::get().base;
+        let scale = Vec3::from_array(std::array::from_fn(|k| (base[self.scale[k].0][k] - base[self.scale[k].1][k]).abs() / self.scale[k].2));
+        let at: Vec<Vec3> = self.places.iter().map(|(on, k, off)| base[on[0]] * k.x + base[on[1]] * k.y + base[on[2]] * k.z + *off * scale).collect();
+        // Which places hang together.
+        let mut of: Vec<usize> = (0..at.len()).collect();
+        fn top(of: &mut [usize], mut i: usize) -> usize {
+            while of[i] != i {
+                of[i] = of[of[i]];
+                i = of[i];
+            }
+            i
+        }
+        for t in self.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| self.verts[i as usize].0);
+            for x in [b, c] {
+                let (x, a) = (top(&mut of, x), top(&mut of, a));
+                of[x] = a;
+            }
+        }
+        let mut pieces = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        (0..at.len()).for_each(|i| pieces.entry(top(&mut of, i)).or_default().push(i));
+        for piece in pieces.values() {
+            let (lo, hi) = piece.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), i| (lo.min(at[*i]), hi.max(at[*i])));
+            // Not the gums or the tongue.
+            if (hi - lo).max_element() > 0.2 {
+                continue;
+            }
+            // Along the row they stand in, which bends as half an ellipse does.
+            let mid = (lo + hi) / 2.0;
+            let along = Vec3::new((mid.z - 0.97) / 0.23, 0.0, -mid.x / 0.05).normalize_or(Vec3::X);
+            piece.iter().for_each(|i| self.places[*i].2 += along * (at[*i] - mid).dot(along) * WIDER / scale);
+        }
+    }
+}
+
+/// How far a drawn outline is taken off each of the skin's vertices as it speaks (more than 1:
+/// into the skin). `places`: the body's position each is at; `rest`: the way it faces.
+/// All of it inside the mouth and in the fold under the nose, where a raised lip would bring it
+/// out as a line; most of it where the lips face each other, or it would lie over the teeth. The
+/// lips' own outline, seen from the side, stays.
+pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> {
+    static INSIDE: OnceLock<Vec<bool>> = OnceLock::new();
+    let inside = INSIDE.get_or_init(|| {
+        let skin = &body.parts[0];
+        let near: Vec<[Vec3; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.base[body.verts[i as usize] as usize])).filter(|t| t[0].x.abs() < 0.9 && (6.0..7.2).contains(&t[0].y)).collect();
+        // Something of the face lies before it.
+        body.base.iter().map(|p| p.x.abs() < 0.6 && (6.2..6.8).contains(&p.y) && p.z > 0.3 && crate::blink::surface(&near, *p, Vec3::Z) > 0.05).collect()
+    });
+    // Between the lips, at their middle.
+    const SEAM: f32 = 6.604;
+    places.iter().zip(rest).map(|(v, n)| {
+        let p = body.base[*v];
+        if inside[*v] {
+            return 1.3;
+        }
+        if p.z < 1.1 || p.x.abs() > 0.75 {
+            return 0.0;
+        }
+        // The fold comes down beside the lip, and ends where the nose begins, which keeps its line.
+        let low = 6.69 - 0.35 * (p.x.abs() - 0.1).max(0.0);
+        let fold = 1.3 * smooth(low, low + 0.04, p.y) * smooth(6.87, 6.82, p.y) * smooth(0.72, 0.5, p.x.abs());
+        let facing = if (6.5..6.67).contains(&p.y) { if p.y > SEAM { -n.y } else { n.y } } else { 0.0 };
+        fold.max(0.65 * smooth(0.4, 0.75, facing))
+    }).collect()
 }
 
 /// The body's positions at the corners of the mouth, under the nose, and at the chin's tip.
@@ -309,6 +380,39 @@ mod tests {
             let way = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
             inside.iter().filter(|t| crate::blink::surface(&skin, (t[0] + t[1] + t[2]) / 3.0, way) == 0.0).count()
         }).sum()
+    }
+
+    /// Each tooth reaches the next: seen from outside, along the row, none ends before another begins.
+    #[test]
+    fn teeth_meet() {
+        let mut h = Human::new(Settings::default());
+        h.learn_speech();
+        let p = &h.model.meshes[0].prims[1 + h.slots().position(|s| s == SLOT).unwrap()];
+        // The two in the middle, above: those that come to the middle from either side.
+        let m = Mouth::get();
+        let front: Vec<Vec3> = p.positions.iter().zip(&m.verts).filter(|(_, v)| m.places[v.0].0[0] >= 15060).map(|x| *x.0).collect();
+        let far = front.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        let near: Vec<f32> = front.iter().filter(|p| p.z > far - 0.004).map(|p| p.x).collect();
+        let (left, right) = (near.iter().copied().filter(|x| *x > -0.002).fold(f32::MAX, f32::min), near.iter().copied().filter(|x| *x < 0.002).fold(f32::MIN, f32::max));
+        assert!(!near.is_empty() && left <= right, "{left} {right}");
+    }
+
+    /// As it speaks, a drawn face's outline leaves the mouth and the fold under the nose, and
+    /// stays round the nose and the chin.
+    #[test]
+    fn the_outline_leaves_the_mouth_as_it_speaks() {
+        let mut h = Human::new(Settings::default().with("outline", 1.0));
+        h.learn_speech();
+        let (body, places, things) = (Body::get(), h.skin_places(), h.things());
+        let prims = &h.model.meshes[0].prims;
+        let shape = |i: usize| &prims[i].shapes.iter().find(|s| s.name == "viseme_FF").unwrap().positions;
+        // How far the line is off the skin, at rest and speaking.
+        let off = |k: usize| { let rest = prims[things].positions[k] - prims[0].positions[k]; (rest.length(), (rest + shape(things)[k] - shape(0)[k]).dot(rest.normalize_or_zero())) };
+        let at = |p: Vec3| (0..places.len()).min_by(|a, b| body.base[places[*a]].distance_squared(p).total_cmp(&body.base[places[*b]].distance_squared(p))).unwrap();
+        for (p, stays) in [(Vec3::new(0.0, 6.79, 1.56), false), (Vec3::new(0.0, 6.70, 1.508), false), (Vec3::new(0.0, 6.94, 1.68), true), (Vec3::new(0.0, 6.27, 1.483), true)] {
+            let (rest, now) = off(at(p));
+            assert!(rest > 0.003 && if stays { (now - rest).abs() < 1e-4 } else { now < 0.0 }, "{p} {rest} {now}");
+        }
     }
 
     /// Whatever the sliders say, next to nothing of the teeth shows at rest, the jaw opens the lips on them, and p, b

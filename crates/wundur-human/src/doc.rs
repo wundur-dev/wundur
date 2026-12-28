@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 330;
+const COUNT: usize = 331;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -187,6 +187,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Undercut", "stubble_fade", "Stubble edge soft", 0.0, 1.0, 0.0),
     scale("Undercut", "stubble", "Stubble darkness", 0.0, 1.0, 0.6),
     scale("Undercut", "stubble_dots", "Stubble dotted", 0.0, 1.0, 0.0),
+    // On the skin under any hair that is painted there, not only an undercut's.
+    scale("Undercut", "scalp_dark", "Scalp in the hair's colour / its shadow", 0.0, 1.0, 0.0),
     // Heritage and skin
     scale("Heritage and skin", "african", "African", 0.0, 1.0, 0.5),
     scale("Heritage and skin", "asian", "Asian", 0.0, 1.0, 0.5),

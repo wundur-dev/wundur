@@ -454,6 +454,16 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     Scalp::Covered(grown, grown * grown)
 }
 
+/// A hair's colour as it is on the scalp: its own, or as far as `dark` that of its roots, in the
+/// shade of the rest and duller. Bright hair is dyed, and the skin under it isn't.
+pub(crate) fn shadowed(color: [u8; 3], dark: f32) -> [u8; 3] {
+    let grey = color.iter().map(|c| *c as f32).sum::<f32>() / 3.0;
+    color.map(|c| {
+        let root = (grey + (c as f32 - grey) * 0.6) * 0.42;
+        (c as f32 + (root - c as f32) * dark) as u8
+    })
+}
+
 /// Stubble and the dark under the locks painted on the skin's picture, in the hair's colour.
 /// (`dark`: how much of the shaved skin it hides.)
 pub(crate) fn paint_scalp(px: &mut [u8], color: [u8; 3], dark: f32, shape: Shape) {
@@ -584,7 +594,7 @@ impl Roots {
     pub fn of(id: &'static str, color: [u8; 3], s: &crate::Settings) -> Roots {
         let to = crate::wear::Styled::of(s);
         // What grows on the face is no matter to the scalp.
-        Roots { id, color, asked: to.grown.no_beard(), sits: to.hair.sits, mirror: to.trim.mirror, grey: to.grey }
+        Roots { id, color: shadowed(color, s.of("scalp_dark")), asked: to.grown.no_beard(), sits: to.hair.sits, mirror: to.trim.mirror, grey: to.grey }
     }
 }
 
@@ -773,6 +783,26 @@ mod tests {
             far = far.max(e2.dot(q) / det);
         }
         far
+    }
+
+    #[test]
+    fn dyed_hair_has_darker_duller_roots_when_asked() {
+        let red = [200, 60, 50];
+        assert_eq!(shadowed(red, 0.0), red);
+        let root = shadowed(red, 1.0);
+        assert!(root[0] < 90 && root[0] - root[2] < (red[0] - red[2]) / 3, "{root:?}");
+        // On the skin of an undercut, and of hair that is grown.
+        for hair in ["base_undercut", "base_crop"] {
+            let look = |k: f32| {
+                let mut h = crate::Human::new(crate::Settings::default().with("scalp_dark", k));
+                let mut wear = crate::Wear::default().with("hair", hair);
+                wear.paint("hair", Some(crate::Color(red)));
+                h.dress(&wear);
+                h.paint();
+                h.model.images[0].as_ref().unwrap().levels[0].2.iter().map(|p| *p as u64).sum::<u64>()
+            };
+            assert!(look(1.0) < look(0.0), "{hair}");
+        }
     }
 
     /// The undercut is solid, moves with the head alone, stays out of the skin, and has its

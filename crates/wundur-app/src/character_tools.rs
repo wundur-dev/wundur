@@ -187,12 +187,21 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     if shots.contains(&Shot::Panel) {
         return Err("The pictures are of the file that is written, which the panel doesn't show: name angles.".into());
     }
+    let helpers = flag(args, "helpers").unwrap_or(true) && doc.settings.of("natural_joints") > 0.0;
+    let script = match flag(args, "unity_script") {
+        Some(true) if !helpers => return Err("unity_script is for the bones that help joints bend, which this export has none of: turn the character's natural_joints on (character_edit), and leave helpers on.".into()),
+        Some(true) => Some(unity_script_path(&to)),
+        _ => None,
+    };
+    if let Some(s) = script.as_ref().filter(|s| flag(args, "replace") != Some(true) && std::fs::read_to_string(s).is_ok_and(|t| t != export::UNITY_JOINTS)) {
+        return Err(format!("{} is there already and is different, changed or of another version: replace: true writes over it.", shown(cwd, s)));
+    }
     let clips = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?;
     let chosen = chosen_clips(&clips.list(), args.get("animations"))?;
     let mut human = Human::new(doc.settings);
     human.dress(&doc.wear);
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false, helpers: flag(args, "helpers").unwrap_or(true) })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false, helpers })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
@@ -203,8 +212,16 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
             "The animations in the file are fitted to this body and what it wears, as the tab shows them: hands kept out of the body, feet on the floor. Change what it wears or its shape and export again.\n"
         });
     }
-    if flag(args, "helpers") != Some(false) && doc.settings.of("natural_joints") > 0.0 {
-        out.push_str("It has 20 bones more than Mixamo's (Helper_*), which keep joints full where they bend. The animations in the file move them; one added in the engine doesn't, and joints then bend worse: put it in the character's own animations here, or export with helpers: false.\n");
+    if helpers {
+        out.push_str("It has 20 bones more than Mixamo's (Helper_*), which keep joints full where they bend. The animations in the file move them; one from anywhere else doesn't, nor does one that Unity plays as Humanoid, and joints then bend worse. ");
+        match &script {
+            Some(s) => {
+                let made = s.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(s, export::UNITY_JOINTS));
+                made.map_err(|e| format!("Wrote {}, but couldn't write {}: {e}", shown(cwd, &to), shown(cwd, s)))?;
+                out.push_str(&format!("For Unity, {} moves them in any animation: add the component WundurJoints to the character, on the object with its Animator (and to its prefab, if it is made by a script).\n", shown(cwd, s)));
+            }
+            None => out.push_str("For Unity, export with unity_script: true to get a component that moves them in any animation; for another engine put the animations in the file here, or export with helpers: false.\n"),
+        }
     }
     not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
     if triangles.is_some_and(|t| total > t + t / 50) {
@@ -224,6 +241,26 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let (file, names) = save_sheet(cwd, &path, "export", &sheet, &shots)?;
     out.push_str(&format!("Picture of the file, read back, {}: {names}.", shown(cwd, &file)));
     Ok((out, Some(file)))
+}
+
+/// Where Unity's component for an export's joints goes: where the project it is in has it
+/// already, else in its `Assets/Wundur`, or beside the export when that is in no project.
+fn unity_script_path(export: &Path) -> PathBuf {
+    fn find(dir: &Path) -> Option<PathBuf> {
+        let mut dirs = vec![];
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(e.path()),
+                Ok(t) if t.is_file() && e.file_name() == export::UNITY_JOINTS_FILE => return Some(e.path()),
+                _ => {}
+            }
+        }
+        dirs.iter().find_map(|d| find(d))
+    }
+    match export.ancestors().skip(1).find(|d| d.join("Assets").is_dir() && d.join("ProjectSettings/ProjectVersion.txt").is_file()) {
+        Some(project) => find(&project.join("Assets")).unwrap_or_else(|| project.join("Assets/Wundur").join(export::UNITY_JOINTS_FILE)),
+        None => export.with_file_name(export::UNITY_JOINTS_FILE),
+    }
 }
 
 /// Where a character is exported to unless told: beside it, by the same name.
@@ -1704,6 +1741,36 @@ mod tests {
         run(json!({ "views": "none" })).unwrap();
         std::fs::write(cwd.join("other.glb"), "something else").unwrap();
         assert!(run(json!({ "path": "other.glb" })).unwrap_err().contains("replace"));
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn unitys_component_goes_into_the_project_once_and_is_not_written_over_when_changed() {
+        let cwd = std::env::temp_dir().join(format!("wundur-character-unity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cwd);
+        std::fs::create_dir_all(cwd.join("Assets/People")).unwrap();
+        std::fs::create_dir_all(cwd.join("ProjectSettings")).unwrap();
+        let run = |joints: f32, args: Value| {
+            let doc = try_change(&CharacterDoc::default(), json!({ "settings": { "natural_joints": joints } })).unwrap();
+            export(&cwd, &args, Job::Tell { path: cwd.join("Assets/People/ada.character.json"), doc: Box::new(doc), panel: None, said: String::new() })
+        };
+        let ask = json!({ "unity_script": true, "views": "none", "speech": false, "texture": 256 });
+        assert!(run(0.0, ask.clone()).unwrap_err().contains("natural_joints"));
+        assert!(!cwd.join("Assets/People/ada.glb").exists());
+        // In no project, beside the file.
+        assert_eq!(unity_script_path(&cwd.join("Assets/People/ada.glb")), cwd.join("Assets/People/WundurJoints.cs"));
+        std::fs::write(cwd.join("ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.5.2f1").unwrap();
+        let at = cwd.join("Assets/Wundur/WundurJoints.cs");
+        assert!(run(1.0, ask.clone()).unwrap().0.contains("Assets/Wundur/WundurJoints.cs"));
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), export::UNITY_JOINTS);
+        // Moved by the person: found there, as two would not compile. Changed by them: left alone.
+        let moved = cwd.join("Assets/People/WundurJoints.cs");
+        std::fs::rename(&at, &moved).unwrap();
+        run(1.0, ask.clone()).unwrap();
+        assert!(!at.exists());
+        std::fs::write(&moved, "// mine").unwrap();
+        assert!(run(1.0, ask).unwrap_err().contains("replace"));
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "// mine");
         let _ = std::fs::remove_dir_all(&cwd);
     }
 

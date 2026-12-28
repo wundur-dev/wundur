@@ -18,10 +18,10 @@ pub struct Haircut {
 }
 
 /// Every slider a haircut places: as somebody new has it where the cut doesn't say.
-pub const PLACES: [&str; 40] = [
+pub const PLACES: [&str; 41] = [
     "cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_curl", "cut_coarse", "cut_frizz", "cut_ends", "cut_uneven", "cut_locks", "cut_before", "cut_shave", "cut_bind", "cut_twist", "cut_sweep",
     "cut_across", "cut_bangs", "cut_gel", "cut_spikes", "cut_strays", "cut_real",
-    "hair_size", "hair_up", "hair_left", "hair_crown", "hairline", "sweep", "lock_separation", "front_variety", "full_sides", "end_flick", "stubble", "stubble_fade", "stubble_dots", "cut_toned", "cut_tones", "cut_line",
+    "hair_size", "hair_up", "hair_left", "hair_crown", "hairline", "sweep", "lock_separation", "front_variety", "full_sides", "end_flick", "stubble", "stubble_fade", "stubble_dots", "scalp_dark", "cut_toned", "cut_tones", "cut_line",
 ];
 
 pub const HAIRCUTS: [Haircut; 16] = [
@@ -36,7 +36,7 @@ pub const HAIRCUTS: [Haircut; 16] = [
     Haircut { id: "swept", name: "Long on top", of: "base_side_part", sets: &[("cut_length", 1.0), ("cut_volume", 0.8), ("cut_lift", 1.0), ("cut_wave", 0.5)] },
     Haircut { id: "undercut", name: "Undercut", of: "base_swept", sets: &[
         ("cut_volume", 0.0), ("cut_lift", 0.0), ("cut_wave", 0.0), ("cut_uneven", 0.0), ("hair_size", -0.25), ("hair_up", -0.35), ("hair_left", -1.0), ("hair_crown", -0.85), ("hairline", -0.6), ("sweep", 1.0), ("lock_separation", 0.3),
-        ("front_variety", 1.0), ("full_sides", 1.0), ("end_flick", 0.7), ("stubble", 0.5), ("stubble_fade", 1.0), ("stubble_dots", 1.0),
+        ("front_variety", 1.0), ("full_sides", 1.0), ("end_flick", 0.7), ("stubble", 0.5), ("stubble_fade", 1.0), ("stubble_dots", 1.0), ("scalp_dark", 0.7),
         // Of loose strands with ink and paint too.
         ("cut_toned", 0.25), ("cut_tones", 0.3), ("cut_line", 0.7),
     ] },
