@@ -170,6 +170,8 @@ struct Head {
     /// The skin without the ears; and with what is worn on the head, and on the trunk.
     skin: Vec<[Vec3; 3]>,
     hat: Vec<[Vec3; 3]>,
+    /// Hair under what is pushed up on the head.
+    hair: Vec<[Vec3; 3]>,
     cloth: Vec<[Vec3; 3]>,
     /// Behind each ear, from the front of its top round to under the lobe: their left's, their right's.
     ears: [[Vec3; 5]; 2],
@@ -187,8 +189,10 @@ enum Cover {
     /// Cloth hanging at one side: what is behind it from `lo` to `hi` (from front to back and up) is no further
     /// out than it is.
     Side { side: f32, lo: Vec2, hi: Vec2, far: f32 },
+    /// An arm of glasses along one side: hair there that lies near it is under it.
+    Arm { side: f32, path: Vec<Vec3>, half: f32 },
     /// Lenses: from the head to where each lies in front of them, their middles, and how large they are.
-    Lenses { turn: Quat, from: Vec3, at: [Vec3; 2], half: Vec2 },
+    Lenses { turn: Quat, from: Vec3, at: [Vec3; 2], half: Vec2, deep: f32 },
 }
 
 /// Something on a face.
@@ -268,7 +272,7 @@ fn mix(a: f32, b: f32, k: f32) -> f32 {
 }
 
 impl Head {
-    fn new(pos: &[Vec3], mid: Vec3, size: f32, hat: Option<&Prim>, cloth: &[&Prim]) -> Head {
+    fn new(pos: &[Vec3], mid: Vec3, size: f32, hat: Option<&Prim>, hair: Option<&Prim>, cloth: &[&Prim]) -> Head {
         let body = Body::get();
         static AT: std::sync::OnceLock<[[usize; 5]; 2]> = std::sync::OnceLock::new();
         let ears = AT.get_or_init(|| [1.0, -1.0].map(|s| [Vec3::new(0.69, 7.41, 0.53), Vec3::new(0.67, 7.33, 0.22), Vec3::new(0.61, 7.17, 0.23), Vec3::new(0.56, 7.04, 0.32), Vec3::new(0.58, 6.95, 0.46)].map(|p| crate::growths::nearest(p * Vec3::new(s, 1.0, 1.0)))));
@@ -280,7 +284,8 @@ impl Head {
             let (lo, hi) = part(1).flatten().filter(|v| body.base[*v].x * s > 0.0).map(|v| to(pos[v])).fold((Vec3::MAX, Vec3::MIN), |r, p| (r.0.min(p), r.1.max(p)));
             ((lo + hi) * 0.5, hi.z)
         });
-        Head { skin, hat: hat.map(of).unwrap_or_default(), cloth: cloth.iter().flat_map(|p| of(p)).collect(), ears: ears.map(|e| e.map(|v| to(pos[v]))), eyes }
+        let hair = hair.map(of).unwrap_or_default().into_iter().filter(|t| t.iter().all(|p| p.y > 0.03 && p.z > -0.02)).collect();
+        Head { skin, hair, hat: hat.map(of).unwrap_or_default(), cloth: cloth.iter().flat_map(|p| of(p)).collect(), ears: ears.map(|e| e.map(|v| to(pos[v]))), eyes }
     }
 
     /// How far forward it reaches at `q`, seen from its front once turned so.
@@ -292,11 +297,12 @@ impl Head {
 }
 
 impl Gear {
-    /// `pos`: the body's positions, in metres; `hat` and `cloth`: what else is worn near it.
-    pub fn new(id: &str, c: &Cut, pos: &[Vec3], hat: Option<&Prim>, cloth: &[&Prim]) -> Option<Gear> {
+    /// `pos`: the body's positions, in metres; `hat`, `hair` and `cloth`: what else there is near it.
+    pub fn new(id: &str, c: &Cut, pos: &[Vec3], hat: Option<&Prim>, hair: Option<&Prim>, cloth: &[&Prim]) -> Option<Gear> {
         let id = KINDS.iter().find(|k| k.1 == id)?.1;
         let (mid, size) = crate::hats::skull(pos);
-        let head = Head::new(pos, mid, size, hat, cloth);
+        // Only glasses up on the head lie on hair, and a hat has it under it.
+        let head = Head::new(pos, mid, size, hat, hair.filter(|_| hat.is_none() && c.rise > 0.3 && !matches!(id, "base_mask" | "base_cup_mask" | "base_bandana" | "base_eyepatch")), cloth);
         let mut g = Gear { id, cut: *c, mid, size, sheets: vec![], lenses: None, covers: vec![], loose: None };
         match id {
             "base_bandana" => g.bandana(&head),
@@ -641,6 +647,21 @@ impl Gear {
                 }
             }
         }
+        if !head.hair.is_empty() {
+            // On the hair, which gives some way: over most of it, not over what stands up.
+            let d = turn * Vec3::Z;
+            let mut most: Vec<f32> = [1.0f32, -1.0].iter().flat_map(|s| (0..8).map(move |i| (*s, i))).filter_map(|(s, i)| {
+                let q = edge(s, i as f32 / 8.0 * TAU) + Vec2::new(s * middle, level);
+                let o = from + turn * q.extend(0.0);
+                let skin = head.front(turn, from, q)?;
+                let hair = head.hair.iter().filter_map(|t| through(o, d, t)).map(|h| h.0).filter(|z| *z < skin + 0.06).reduce(f32::max)?;
+                Some(skin + (hair - skin).max(0.0) * 0.8 + wrap(q.x))
+            }).collect();
+            most.sort_by(f32::total_cmp);
+            if let Some(z) = most.get(most.len() * 3 / 4) {
+                ahead = ahead.max(*z);
+            }
+        }
         if lift < 0.15 {
             let front = head.eyes[0].1.max(head.eyes[1].1) - from.z;
             ahead = ahead.max(front + 0.0115 + wrap(middle));
@@ -712,6 +733,7 @@ impl Gear {
                 let hits: Vec<Vec3> = (1..8).map(|i| corner.lerp(top, i as f32 / 8.0)).map(|p| { let wide = head.skin.iter().filter_map(|t| through(p.with_x(0.0), out, t)).map(|h| h.0).fold(0.0, f32::max); p.with_x(s * p.x.abs().max(wide + 0.0022)) }).collect();
                 path.extend(hits);
                 path.extend([top, ear[1] + Vec3::new(s * 0.002, 0.001, -0.0035), ear[2] + Vec3::new(s * 0.0018, 0.004, -0.005)]);
+                self.covers.push(Cover::Arm { side: s, path: path[..path.len() - 2].to_vec(), half: 0.0008 + rim * 0.13 });
                 let mut arm = cord(&curve(&path, 3), 0.0022 + rim * 0.95, 0.0016 + rim * 0.25, Vec3::new(0.0, top.y, from.z));
                 arm.part = Part::Frame;
                 self.sheets.push(arm);
@@ -746,7 +768,7 @@ impl Gear {
             }
         }
         self.lenses = Some((at, out));
-        self.covers.push(Cover::Lenses { turn, from, at: [1.0f32, -1.0].map(|s| { let q = Vec2::new(s * middle, level); q.extend(ahead - wrap(q.x)) }), half: half + rim });
+        self.covers.push(Cover::Lenses { turn, from, at: [1.0f32, -1.0].map(|s| { let q = Vec2::new(s * middle, level); q.extend(ahead - wrap(q.x)) }), half: half + rim, deep: if lift > 0.3 { 0.06 } else { 0.03 } });
     }
 
     fn world(&self, p: Vec3) -> Vec3 {
@@ -864,12 +886,29 @@ impl Gear {
                             q.x = side * mix(q.x * side, *far - 0.002, k);
                         }
                     }
-                    Cover::Lenses { turn, from, at, half } => {
+                    Cover::Arm { side, path, half } => {
+                        if beard(i) || q.x * side <= 0.0 {
+                            continue;
+                        }
+                        let at = q.with_x(0.0);
+                        let (near, x) = path.windows(2).map(|w| {
+                            let (a, b) = (w[0].with_x(0.0), w[1].with_x(0.0));
+                            let t = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-12)).clamp(0.0, 1.0);
+                            (a.lerp(b, t).distance(at), mix(w[0].x, w[1].x, t) * side)
+                        }).fold((f32::MAX, 0.0), |m, x| if x.0 < m.0 { x } else { m });
+                        // Hair that hangs over it stays there.
+                        let past = q.x * side - (x - half - 0.0012);
+                        let k = smooth(0.014, 0.002, near - half) * smooth(0.028, 0.018, past);
+                        if past > 0.0 && k > 0.0 {
+                            q.x -= side * past * k;
+                        }
+                    }
+                    Cover::Lenses { turn, from, at, half, deep } => {
                         let l = turn.inverse() * (q - *from);
                         for m in at {
                             let d = ((l.truncate() - m.truncate()) / *half).abs().max_element();
                             let past = l.z - (m.z - 0.005);
-                            if d < 1.25 && past > 0.0 && past < 0.03 {
+                            if d < 1.25 && past > 0.0 && past < *deep {
                                 q = *from + *turn * (l - Vec3::Z * past * smooth(1.25, 1.05, d));
                                 break;
                             }
@@ -915,7 +954,12 @@ impl Made for Gear {
     }
 
     fn wide(&self) -> usize {
-        if self.sheets.first().is_some_and(|s| s.part == Part::Cloth) { 1024 } else { 512 }
+        match self.id {
+            // It goes all round.
+            "base_bandana" => 2048,
+            _ if self.sheets.first().is_some_and(|s| s.part == Part::Cloth) => 1024,
+            _ => 512,
+        }
     }
 
     fn sewn(&self, s: &Sheet, h: &Here, f: &Finish) -> Sewn {
@@ -1027,6 +1071,15 @@ impl Made for Gear {
         s.part == Part::Strap && self.sheets.first().is_some_and(|s| s.part == Part::Cloth)
     }
 
+    fn printed(&self, s: &Sheet, h: &Here) -> Vec2 {
+        // Level, whichever way the edges go: measured from those it would turn at the middle of the face.
+        match self.id {
+            _ if s.part != Part::Cloth => h.flat,
+            "base_bandana" => Vec2::new(h.az * 0.088 * self.size, h.at.y),
+            _ => Vec2::new(h.flat.x, h.at.y),
+        }
+    }
+
     fn up(&self, h: &Here) -> f32 {
         (h.at.y / self.size / 0.2 + 1.0).clamp(0.0, 1.0)
     }
@@ -1045,5 +1098,90 @@ impl Made for Gear {
 
     fn ribs(&self) -> f32 {
         120.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CharacterDoc, Human, export, people};
+
+    fn wearing(person: &str, slot: &str, id: &str, set: &[(&str, f32)]) -> Human {
+        let mut d = people::person(person).unwrap().instead_of(&CharacterDoc::default());
+        // Soles lift all of it.
+        d.wear.put("shoes", None);
+        d.wear.put(slot, Some(id));
+        let mut c = d.wear.get(slot).unwrap().cut.unwrap();
+        set.iter().for_each(|(n, v)| assert!(c.set(n, *v)));
+        d.wear.recut(slot, c);
+        let mut h = Human::new(d.settings);
+        h.dress(&d.wear);
+        h
+    }
+
+    /// The face is under a mask, up or down: no skin that is drawn, and no beard, is out through it.
+    #[test]
+    fn nothing_comes_through_a_mask() {
+        for person in ["Daniel", "Omar", "Mei", "Walter"] {
+            for (id, rise) in [("base_mask", 0.0), ("base_mask", -0.5), ("base_mask", -1.0), ("base_cup_mask", 0.0), ("base_bandana", 0.0)] {
+                let h = wearing(person, MASK, id, &[("rise", rise)]);
+                let g = &h.gear[0].1;
+                // Right under the chin the throat is before its lowest edge.
+                let low = if rise == -1.0 { 0.2 } else { 0.06 };
+                let prims = &h.model.meshes[0].prims;
+                let hair = 1 + h.slots().position(|s| s == "hair").unwrap();
+                for (what, p) in [("skin", &prims[0]), ("hair", &prims[hair])] {
+                    let out = p.indices.iter().filter(|i| {
+                        let q = (p.positions[**i as usize] - g.mid) / g.size;
+                        g.covers.iter().any(|c| {
+                            let Cover::Cloth { round, .. } = c else { return false };
+                            let (az, _, far) = round.of(q);
+                            c.cloth(q).is_some_and(|(v, r, u)| (low..0.94).contains(&v) && u.abs() < 0.9 && az.abs() < 1.0 && far > r + 0.0004 && far < r + if what == "skin" { 0.02 } else { 0.0 })
+                        })
+                    }).count();
+                    assert!(out == 0, "{person} {id} {rise}: {out} of the {what}");
+                }
+            }
+        }
+    }
+
+    /// Glasses keep off the eyes, the lashes and the skin of any face.
+    #[test]
+    fn glasses_stand_off_the_face() {
+        for person in ["Daniel", "Kofi", "Mei", "Nora"] {
+            for id in ["base_glasses", "base_sunglasses", "base_goggles"] {
+                let h = wearing(person, EYEWEAR, id, &[]);
+                let of = |slot: &str| &h.model.meshes[0].prims[1 + h.slots().position(|s| s == slot).unwrap()];
+                let glass = of(LENSES);
+                // What is straight behind each place of the glass.
+                for p in &glass.positions {
+                    for q in of("lashes").positions.iter().chain(&of("eyes").positions).filter(|q| (**q - *p).truncate().length() < 0.003) {
+                        assert!(p.z > q.z + 0.001, "{person} {id}: {p} {q}");
+                    }
+                }
+                assert!(glass.indices.iter().all(|i| (*i as usize) < glass.positions.len()));
+            }
+        }
+    }
+
+    /// A file has each as a mesh of its own, the glass see-through, and it stays so with fewer triangles.
+    #[test]
+    fn a_file_has_them() {
+        let mut d = people::person("Mei").unwrap().instead_of(&CharacterDoc::default());
+        for (slot, id) in [("hat", "base_fedora"), (MASK, "base_mask"), (EYEWEAR, "base_sunglasses")] {
+            d.wear.put(slot, Some(id));
+        }
+        let mut h = Human::new(d.settings);
+        h.dress(&d.wear);
+        h.paint();
+        for most in [None, Some(15_000)] {
+            let m = export::model(&mut h, &crate::Clips::built_in(), None, &export::Options { triangles: most, texture: 256, clips: vec![], fit: false, speech: false, hair: false, helpers: true });
+            for name in ["Hat", "Mask", "Eyewear", LABEL] {
+                let i = m.nodes.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no {name}"));
+                let p = &m.meshes[m.nodes[i].mesh.unwrap()].prims[0];
+                assert!(p.indices.len() / 3 > 30, "{name}");
+                assert!(m.materials[p.material.unwrap()].alpha == if name == LABEL { Alpha::Blend } else { Alpha::Opaque }, "{name}");
+            }
+        }
     }
 }

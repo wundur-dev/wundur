@@ -358,7 +358,7 @@ impl CharacterView {
         if self.group(self.kind_group(), foremost.len(), &[], rows, cx) {
             sliders(&foremost, rows, cx);
         }
-        for (title, slots) in [(HAIR_AND_EYES, &["hair", "brows", "eyes"][..]), (CLOTHES, &["top", "bottom", "outer", "whole", "shoes"][..])] {
+        for (title, slots) in [(HAIR_AND_EYES, &["hair", "brows", "eyes"][..]), (CLOTHES, &["top", "bottom", "outer", "whole", "shoes", "hat", "mask", "eyewear"][..])] {
             if self.group(title, slots.len(), &[], rows, cx) {
                 for i in slots.iter().filter_map(|s| SLOTS.iter().position(|x| x.0 == *s)) {
                     rows.push(self.slot_row(i, cx).into_any_element());

@@ -384,7 +384,13 @@ pub fn finds(query: &str, s: &Slider) -> bool {
 /// Whether a search finds a slot (by its name, or "clothes" for any garment).
 pub fn finds_slot(query: &str, slot: &str) -> bool {
     let Some((_, label, _)) = SLOTS.iter().find(|s| s.0 == slot) else { return false };
-    let more = if slot_tab(slot) == Tab::Outfit { "clothes outfit wear" } else { "" };
+    let more = match slot {
+        "hat" => "clothes outfit wear cap beanie fedora cowboy bucket beret top headwear",
+        "mask" => "clothes outfit wear face bandana surgical respirator scarf",
+        "eyewear" => "clothes outfit wear glasses sunglasses goggles eyepatch shades spectacles",
+        _ if slot_tab(slot) == Tab::Outfit => "clothes outfit wear",
+        _ => "",
+    };
     let all = words(&format!("{label} {slot} {more}"));
     let query = words(query);
     let mut q = query.split_whitespace().peekable();

@@ -682,6 +682,22 @@ pub fn on_worn(place: &str) -> bool {
     crate::hats::PLACES.contains(&place) || crate::gear::PLACES.contains(&place)
 }
 
+/// From where to look at art on what is worn on the head (degrees round and up), and how far below the top of
+/// the head it is, in metres.
+pub fn on_head(place: &str) -> Option<(f32, f32, f32)> {
+    let round = if place.starts_with("left ") { 90.0 } else if place.starts_with("right ") { -90.0 } else if place == "hat back" { 180.0 } else { 0.0 };
+    if place.contains("mask") {
+        return Some((round * 0.5, 0.0, 0.17));
+    }
+    Some(match place {
+        "eyepatch" => (0.0, 3.0, 0.12),
+        "hat top" => (0.0, 60.0, 0.0),
+        "hat brim" => (0.0, 35.0, 0.03),
+        p if on_worn(p) => (round, 5.0, 0.02),
+        _ => return None,
+    })
+}
+
 /// A place by its name, however it is written.
 pub fn place(name: &str) -> Option<&'static str> {
     let want = name.trim().to_lowercase().replace(['_', '-'], " ");
@@ -832,6 +848,10 @@ impl Tattoo {
 
     /// Put its middle on a spot, told from the place nearest it.
     pub fn move_to(&mut self, spot: Spot) {
+        // What is on a hat isn't dragged over the skin.
+        if on_worn(&self.place) {
+            return;
+        }
         let (at, out) = (spot.at(), spot.out());
         let mut near: Vec<(f32, &Place)> = all().iter().map(|p| (p.spot.at().distance(at) * if p.spot.out().dot(out) < 0.0 { 2.0 } else { 1.0 }, p)).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1190,7 +1210,8 @@ mod tests {
 
     #[test]
     fn every_place_is_on_the_skin_seen_from_outside_and_both_sides_mirror() {
-        assert_eq!(places().count(), 28 + 20);
+        // And six on hats, four on what is over a face.
+        assert_eq!(places().count(), 28 + 20 + 10);
         for p in all() {
             let mut t = design("sun", &p.name);
             let (at, out) = (p.spot.at(), p.spot.out());
@@ -1239,20 +1260,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wundur-tattoo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (id, ..) in DESIGNS {
-            let r = read(&Art::Design((*id).into()), Lettering::default(), &dir).unwrap();
+            let r = read(&Art::Design((*id).into()), Lettering::default(), &dir, false).unwrap();
             // Bare skin round the lines, and none left at its edges.
             let (w, h, px) = &r.levels[0];
             let ink = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).count() as f32 / (w * h) as f32;
             assert!((0.02..0.7).contains(&ink), "{id}: {ink}");
         }
         for (_, _, l) in Lettering::ALL {
-            assert!(read(&Art::Text("Ångström & Co. 42".into()), l, &dir).is_ok(), "{l:?}");
+            assert!(read(&Art::Text("Ångström & Co. 42".into()), l, &dir, false).is_ok(), "{l:?}");
         }
         // Black on paper is ink, the paper isn't; what is see-through is kept as it is.
         let mut paper = image::RgbImage::from_pixel(80, 80, image::Rgb([244, 240, 232]));
         (20..60).for_each(|i| (30..50).for_each(|j| paper.put_pixel(i, j, image::Rgb([10, 10, 10]))));
         paper.save(dir.join("paper.png")).unwrap();
-        let r = read(&Art::Image("paper.png".into()), Lettering::default(), &dir).unwrap();
+        let r = read(&Art::Image("paper.png".into()), Lettering::default(), &dir, false).unwrap();
         assert_eq!((r.levels[0].0, r.levels[0].1), (44, 24));
         std::fs::write(dir.join("sly.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="paper.png" width="9" height="9"/></svg>"#).unwrap();
         let mut h = Human::new(Settings::default());

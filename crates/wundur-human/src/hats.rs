@@ -280,7 +280,7 @@ impl Hat {
         let whole = Form::of(&tris.iter().map(|t| t.0).collect::<Vec<_>>(), size);
         let bare = Form::of(&tris.iter().filter(|t| !t.1).map(|t| t.0).collect::<Vec<_>>(), size);
 
-        let edge = (match id { "base_beanie" => -0.02, "base_bucket" => -0.002, "base_beret" => 0.006, _ => -0.004 } + 0.02 * c.rise) * size;
+        let edge = (match id { "base_beanie" => -0.02, "base_bucket" => -0.002, "base_beret" => 0.006, _ => -0.012 } + 0.02 * c.rise) * size;
         let room = (0.0055 + 0.004 * c.fit + 0.004 * c.fit.max(0.0)) * size;
         // As round as a band is that is pulled tight, and nowhere in the head.
         let far: Vec<f32> = (0..ROUND).map(|i| { let a = i as f32 / ROUND as f32 * TAU; (0..5).map(|k| bare.at(a, edge + k as f32 * 0.008 * size, size)).fold(0.0, f32::max) }).collect();
@@ -335,16 +335,16 @@ impl Hat {
         match id {
             _ if dome => {
                 let slouch = if id == "base_beanie" { (c.slouch + 1.0) * 0.5 } else { 0.0 };
-                let tall = skull + room + (if id == "base_cap" { 0.012 + 0.02 * c.crown } else { 0.006 + 0.03 * c.crown.max(-0.4) + 0.05 * slouch }) * s;
+                let tall = skull + room + (if id == "base_cap" { 0.001 + 0.02 * c.crown } else { 0.006 + 0.03 * c.crown.max(-0.4) + 0.05 * slouch }) * s;
                 let rows = 26;
                 for r in 0..=rows {
                     let t = r as f32 / rows as f32 * PI * 0.5;
                     crown.row(|k| {
                         let l = col(k);
                         let az = l + front;
-                        let (out, up) = if id == "base_cap" { (t.cos().max(0.0).powf(0.64), t.sin().powf(0.97)) } else { (t.cos().max(0.0).powf(0.86), t.sin()) };
+                        let (out, up) = if id == "base_cap" { (t.cos().max(0.0).powf(0.72), t.sin().powf(0.97)) } else { (t.cos().max(0.0).powf(0.86), t.sin()) };
                         // The front panels of a cap stand up before they go back.
-                        let stiff = if id == "base_cap" { bump(l, 0.85) * (0.35 + 0.25 * c.crown) } else { 0.0 };
+                        let stiff = if id == "base_cap" { bump(l, 0.85) * (0.3 + 0.25 * c.crown) } else { 0.0 };
                         let out = out + (t.cos().max(0.0).powf(0.42) - out) * stiff;
                         let mut p = place(az, self.band(az) * out, edge + tall * up);
                         if slouch > 0.0 {
@@ -396,7 +396,7 @@ impl Hat {
                 }
             }
             _ => {
-                let (high, narrow) = match id { "base_bucket" => (-0.006, 0.2), "base_top_hat" => (0.062, -0.02), "base_cowboy" => (0.034, 0.12), _ => (0.022, 0.13) };
+                let (high, narrow) = match id { "base_bucket" => (-0.006, 0.2), "base_top_hat" => (0.062, -0.02), "base_cowboy" => (0.02, 0.12), _ => (0.012, 0.13) };
                 let tall = (skull + (0.008 + high + if id == "base_top_hat" { 0.045 } else { 0.03 } * c.crown) * s).max(skull - 0.002 * s);
                 let narrow = narrow + 0.11 * c.taper;
                 let hard = match id { "base_top_hat" => 0.004, "base_bucket" => 0.02, _ => 0.02 } * s;
@@ -648,8 +648,10 @@ impl Hat {
                 continue;
             }
             let skin = self.whole.at(az, if over > 0.0 { self.edge } else { y }, s);
-            let room = (self.band(az) - 0.0022 * s - skin).max(0.0012 * s);
             let out = far - skin;
+            // An ear is pressed in here (`press_ears`), and the hair over it with it.
+            let skin = skin - (skin - (self.band(az) - 0.0036 * s)).max(0.0) * smooth(-0.03 * s, 0.0, over);
+            let room = (self.band(az) - 0.0022 * s - skin).max(0.0012 * s);
             // The more of it there is the less room each has, and none passes another.
             let held = if out > 0.0 { room * out / (out + room) } else { out };
             let falls = (0.022 + 0.9 * (out - room).max(0.0) / s) * s;
@@ -666,7 +668,7 @@ impl Hat {
                 }
                 far = lo;
             }
-            if k > 0.0 || far < skin + out {
+            if k > 0.0 || far < self.round(*p).1 {
                 *p = self.back(az, far, self.edge + over.min(0.0015 * s));
             }
             if let (Some(j), Some(w)) = (&mut joints, &mut weights) {
@@ -680,16 +682,23 @@ impl Hat {
         hair.indices = hair.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| gone[*i as usize])).flatten().copied().collect();
     }
 
-    /// Ears it lies over go in under it. Long ones stand out through it, as they would.
+    /// Ears it lies over go in under it, folded down there if they are tall. Ones that go far out to the
+    /// sides stand out through it, as they would.
     pub fn press_ears(&self, pos: &mut [Vec3]) {
         let (base, s) = (&Body::get().base, self.size);
         for (p, _) in pos.iter_mut().zip(base).filter(|x| x.1.y > 6.6 && x.1.x.abs() > 0.5) {
             let (az, far, y) = self.round(*p);
             let over = y - self.edge;
             let k = smooth(-0.03 * s, 0.0, over);
-            let past = far - (self.band(az) - 0.0022 * s);
+            // Further in than the hair that lies over them (`press`).
+            let past = far - (self.band(az) - 0.0052 * s);
             if k > 0.0 && past > 0.0 && past < 0.03 * s {
                 *p = self.back(az, far - past * k, y);
+            }
+            // The crown is narrower than the band further up.
+            if over > 0.0 && past < 0.03 * s {
+                let (az, far, _) = self.round(*p);
+                *p = self.back(az, far, self.edge + over / (1.0 + over / (0.028 * s)));
             }
         }
     }
@@ -728,6 +737,10 @@ pub(crate) trait Made: Sync {
     fn seen(&self, p: Vec3) -> Vec2;
     /// Whether a part is all in the trim's colour when one is chosen.
     fn is_trim(&self, s: &Sheet) -> bool;
+    /// Where on its cloth's own pattern a place is, right and up.
+    fn printed(&self, _: &Sheet, h: &Here) -> Vec2 {
+        h.flat
+    }
     /// How high a place is on it, from its edge up: 0 to 1.
     fn up(&self, h: &Here) -> f32;
     /// How much a place wears: what is handled and what stands out most.
@@ -1037,18 +1050,19 @@ pub(crate) fn pictures(it: &dyn Made, f: &Finish, color: Color, art: &[Drawn], p
         let o = it.sewn(s, &h, f);
         let small = matches!(s.part, Part::Knob);
         let two = f.pattern == Pattern::TwoTone;
+        let on = it.printed(s, &h);
         let base = match f.pattern {
             _ if small => first,
             Pattern::Solid => first,
             Pattern::TwoTone => if matches!(s.part, Part::Crown(_)) { first } else { other },
-            Pattern::Stripes => first.lerp(other, bar(h.flat.y, 0.05 * size, 0.0105 * size, texel)),
-            Pattern::Pinstripes => first.lerp(other, bar(h.flat.x, 0.028 * size, 0.0011 * size.max(0.7), texel) * 0.85),
+            Pattern::Stripes => first.lerp(other, bar(on.y, 0.05 * size, 0.0105 * size, texel)),
+            Pattern::Pinstripes => first.lerp(other, bar(on.x, 0.028 * size, 0.0011 * size.max(0.7), texel) * 0.85),
             Pattern::Plaid => {
                 let every = 0.11 * size;
                 let band = |x: f32| bar(x, every, every * 0.2, texel);
                 let line = |x: f32| bar(x + every / 2.0, every, every * 0.022, texel).max(bar(x, every, every * 0.016, texel));
-                let c = first.lerp(other, (band(h.flat.x) + band(h.flat.y)) * 0.42);
-                c.lerp(other.lerp(Vec3::splat(255.0), 0.25), (line(h.flat.x) + line(h.flat.y)) * 0.4)
+                let c = first.lerp(other, (band(on.x) + band(on.y)) * 0.42);
+                c.lerp(other.lerp(Vec3::splat(255.0), 0.25), (line(on.x) + line(on.y)) * 0.4)
             }
             Pattern::Camo => {
                 let p = h.at * Vec3::new(1.0, 1.5, 1.0) / (0.085 * size);
@@ -1204,4 +1218,135 @@ pub(crate) fn pictures(it: &dyn Made, f: &Finish, color: Color, art: &[Drawn], p
         }
     });
     [px, relief, touch].map(|p| Texture::new(image::RgbaImage::from_raw(n as u32, n as u32, p).expect("a whole picture")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CharacterDoc, Human, people, wear};
+
+    fn dressed(d: &CharacterDoc) -> Human {
+        let mut h = Human::new(d.settings);
+        h.dress(&d.wear);
+        h
+    }
+
+    fn at(h: &Human, slot: &str) -> usize {
+        1 + h.slots().position(|s| s == slot).expect("it is worn")
+    }
+
+    /// Whatever the cut and the hat, no hair is outside a hat above its edge.
+    #[test]
+    fn hair_stays_under_a_hat() {
+        for (person, cut) in [("Nora", None), ("Amara", Some("Afro")), ("Daniel", Some("Undercut")), ("Mei", Some("Bob with a fringe"))] {
+            let mut d = people::person(person).unwrap().instead_of(&CharacterDoc::default());
+            if let Some(c) = cut {
+                d = people::haircut(c).unwrap().on(&d);
+            }
+            // Soles lift all of it.
+            d.wear.put("shoes", None);
+            for (id, ..) in KINDS {
+                d.wear.put(SLOT, Some(id));
+                let h = dressed(&d);
+                let hair = &h.model.meshes[0].prims[at(&h, "hair")];
+                let hat = h.hat.as_ref().unwrap();
+                for i in &hair.indices {
+                    let (az, far, y) = hat.round(hair.positions[*i as usize]);
+                    assert!(y <= hat.edge + 0.002 * hat.size && (y < hat.edge || far < hat.band(az)), "{person} {cut:?} {id}: {} up, {} out", y - hat.edge, far - hat.band(az));
+                }
+            }
+        }
+    }
+
+    /// Without one, nothing is other than it was; and taken off again.
+    #[test]
+    fn a_hat_comes_off() {
+        let mut d = people::person("Nora").unwrap().instead_of(&CharacterDoc::default());
+        let bare = dressed(&d);
+        let mut h = dressed(&d);
+        d.wear.put(SLOT, Some("base_beanie"));
+        h.dress(&d.wear);
+        d.wear.put(SLOT, None);
+        h.dress(&d.wear);
+        let i = at(&bare, "hair");
+        assert!(bare.model.meshes[0].prims[i].positions == h.model.meshes[0].prims[i].positions && bare.model.meshes[0].prims[i].indices == h.model.meshes[0].prims[i].indices);
+        assert!(bare.model.meshes[0].prims[0].positions == h.model.meshes[0].prims[0].positions);
+    }
+
+    /// Every slider and switch of what is worn on the head does something, at both its ends, and nothing is
+    /// torn or lost at any.
+    #[test]
+    fn every_control_changes_it() {
+        let made = |slot: &str, id: &str, set: &dyn Fn(&mut Cut)| {
+            let mut w = crate::Wear::default().with(slot, id);
+            let mut c = w.get(slot).unwrap().cut.unwrap();
+            set(&mut c);
+            w.recut(slot, c);
+            assert_eq!(w.get(slot).unwrap().cut, Some(c), "{id}");
+            let mut h = Human::new(Default::default());
+            h.dress(&w);
+            let mut p = h.model.meshes[0].prims[at(&h, slot)].positions.clone();
+            if slot == crate::gear::EYEWEAR && crate::gear::has_lenses(id) {
+                p.extend(&h.model.meshes[0].prims[at(&h, crate::gear::LENSES)].positions);
+            }
+            assert!(p.iter().all(|p| p.is_finite() && p.x.abs() < 0.35 && p.y > 1.1 && p.y < 2.1 && p.z.abs() < 0.4), "{id}");
+            p
+        };
+        for i in wear::items().iter().filter(|i| crate::doc::is_on_head(&i.slot)) {
+            let usual = made(&i.slot, &i.id, &|_| {});
+            for (name, _) in Cut::controls(&i.id) {
+                let ends = [-1.0, 1.0].map(|v| made(&i.slot, &i.id, &|c| { c.set(name, v); }));
+                // How dark glass is is its material's.
+                assert!(*name == "tint" || ends[0] != ends[1] && (ends[0] != usual || ends[1] != usual), "{} {name}", i.id);
+            }
+            for (name, _) in Cut::switches(&i.id).iter().filter(|s| !matches!(s.0, "metal" | "valve" | "swap" | "button" | "band")) {
+                assert!(made(&i.slot, &i.id, &|c| { let on = !c.has(name); c.switch(name, on); }) != usual, "{} {name}", i.id);
+            }
+        }
+    }
+
+    /// Its colour, its trim, its cloth and art on it are all in its picture, and a picture's own white with it.
+    #[test]
+    fn it_is_coloured_and_drawn_on() {
+        let dir = std::env::temp_dir().join(format!("wundur-hat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::from_fn(200, 200, |x, y| { let r = Vec2::new(x as f32 - 100.0, y as f32 - 100.0).length(); image::Rgb(if (60.0..90.0).contains(&r) { [200, 30, 30] } else { [255; 3] }) }).save(dir.join("badge.png")).unwrap();
+        let mut d = CharacterDoc::default();
+        d.wear.put(SLOT, Some("base_cap"));
+        d.wear.paint(SLOT, Some(Color([20, 40, 160])));
+        let mut h = dressed(&d);
+        let mut look = |d: &CharacterDoc| {
+            h.dress(&d.wear);
+            assert!(h.tattoo(&d.tattoos, &dir).is_empty());
+            h.paint();
+            let i = at(&h, SLOT);
+            h.model.images[crate::body::PICTURES + 3 * (i - 1)].as_ref().unwrap().levels[0].2.clone()
+        };
+        let plain = look(&d);
+        let (mut trimmed, mut felt, mut badge) = (d.clone(), d.clone(), d.clone());
+        let finish = d.wear.get(SLOT).unwrap().finish.unwrap();
+        trimmed.wear.refinish(SLOT, Finish { trim: Some(Color([220, 30, 30])), ..finish });
+        felt.wear.refinish(SLOT, Finish { material: Fabric::Felt, ..finish });
+        badge.tattoos = vec![serde_json::from_str(r#"{"image":"badge.png","place":"hat front","size":0.06}"#).unwrap()];
+        let count = |px: &[u8], of: fn(&[u8; 4]) -> bool| px.as_chunks::<4>().0.iter().filter(|p| of(p)).count();
+        let (red, white): (fn(&[u8; 4]) -> bool, fn(&[u8; 4]) -> bool) = (|p| p[0] > 120 && p[2] < 80, |p| p[0] > 215 && p[1] > 215 && p[2] > 215);
+        assert!(count(&plain, red) == 0 && count(&look(&trimmed), red) > 100_000);
+        assert!(look(&felt) != plain);
+        let on = look(&badge);
+        assert!(count(&on, red) > 2_000 && count(&on, white) > count(&plain, white) + 2_000, "{} {}", count(&on, red), count(&on, white));
+        assert!(look(&d) == plain);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// All that is set on one is in the file and comes back.
+    #[test]
+    fn a_file_keeps_it() {
+        let text = r##"{"format":"wundur-character","version":1,"wear":{"hat":{"id":"base_cap","color":"#102030","trim":"#aa2020","turn":1.0,"button":false},"mask":{"id":"base_mask","hang":true,"swap":true,"rise":-0.5},"eyewear":{"id":"base_goggles","tint":0.5,"metal":false,"rise":1.0}}}"##;
+        let d: CharacterDoc = serde_json::from_str(text).unwrap();
+        let w = |s: &str| d.wear.get(s).unwrap();
+        assert!(w("hat").cut.unwrap().turn == 1.0 && !w("hat").cut.unwrap().button && w("hat").finish.unwrap().trim == Some(Color([170, 32, 32])));
+        assert!(w("mask").cut.unwrap().hang && w("mask").cut.unwrap().swap && !w("eyewear").cut.unwrap().metal);
+        let back = serde_json::to_value(&d).unwrap();
+        assert_eq!(back["wear"], serde_json::from_str::<serde_json::Value>(text).unwrap()["wear"]);
+    }
 }

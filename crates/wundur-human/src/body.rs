@@ -476,9 +476,9 @@ pub struct Human {
     /// What the pictures of horns and a tail were drawn for.
     grown: Option<crate::growths::Drawn>,
     /// The hat, on the head as it is.
-    hat: Option<crate::hats::Hat>,
+    pub(crate) hat: Option<crate::hats::Hat>,
     /// What is worn on the face, each with which of `worn` it is.
-    gear: Vec<(usize, crate::gear::Gear)>,
+    pub(crate) gear: Vec<(usize, crate::gear::Gear)>,
     /// A tail's bones, as it hangs at rest.
     pub(crate) tail: Vec<crate::swing::Bone>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
@@ -1175,7 +1175,7 @@ impl Human {
             let of = |slot: &str| self.worn.iter().position(|p| p.slot() == slot).map(|i| &prims[i]);
             let cloth: Vec<&Prim> = ["top", "whole", "outer"].iter().filter_map(|s| of(s)).collect();
             let hat = of(crate::hats::SLOT);
-            on.iter().filter_map(|(i, cut)| Some((*i, crate::gear::Gear::new(self.worn[*i].id(), cut, &head, hat, &cloth)?))).collect()
+            on.iter().filter_map(|(i, cut)| Some((*i, crate::gear::Gear::new(self.worn[*i].id(), cut, &head, hat, of("hair"), &cloth)?))).collect()
         };
         let hair = self.worn.iter().position(|p| p.slot() == "hair");
         for (i, g) in &made {

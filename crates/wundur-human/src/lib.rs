@@ -68,4 +68,4 @@ pub use body::Human;
 pub use clips::Clips;
 pub use handles::{HANDLES, Handle};
 pub use tattoo::Tattoo;
-pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_under, own_colors};
+pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};

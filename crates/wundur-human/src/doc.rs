@@ -1177,6 +1177,39 @@ pub struct Finish {
     pub scatter: f32,
 }
 
+impl Worn {
+    /// Its colour: the one chosen, or what it is without.
+    pub fn shade(&self) -> Color {
+        let m = self.finish.unwrap_or_default().material;
+        self.color.unwrap_or_else(|| if crate::hats::is_hat(&self.id) { crate::hats::usual_color(&self.id) } else if crate::gear::is_gear(&self.id) { crate::gear::usual_color(&self.id) } else { crate::fabric::usual_color(m, self.slot) })
+    }
+
+    /// What its second colour, `trim` in a file, is of: a hat's band or peak, a mask's binding, lenses.
+    pub fn trim_name(&self) -> Option<&'static str> {
+        Some(match self.id.as_str() {
+            "base_cap" => "Peak",
+            "base_beanie" => "Turn-up and bobble",
+            "base_fedora" | "base_cowboy" | "base_top_hat" => "Band",
+            "base_bucket" => return None,
+            "base_beret" | "base_eyepatch" => "Binding",
+            "base_mask" => "Binding and cords",
+            "base_cup_mask" => "Cords and valve",
+            id if crate::gear::has_lenses(id) => "Lenses",
+            _ => return None,
+        })
+    }
+
+    /// Whether it is of cloth at all, to choose which and to have a pattern: glasses aren't.
+    pub fn has_cloth(&self) -> bool {
+        !matches!(self.id.as_str(), "base_glasses" | "base_sunglasses")
+    }
+
+    /// Whether a pattern shows on it.
+    pub fn has_pattern(&self) -> bool {
+        self.has_cloth() && self.id != "base_goggles"
+    }
+}
+
 impl Finish {
     /// What it is made of unless the file says.
     pub fn usual(id: &str) -> Finish {

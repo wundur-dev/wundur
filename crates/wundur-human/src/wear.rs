@@ -2276,8 +2276,8 @@ mod tests {
                 h.dress(&Wear::none().with(&i.slot, &i.id));
                 let prims = &h.model.meshes[0].prims;
                 let n = if i.slot == "eyes" { 1 } else { 2 };
-                // The mouth comes last.
-                assert_eq!(prims.len(), n + 2, "{}", i.id);
+                // The mouth comes last, and the glass of glasses before it.
+                assert_eq!(prims.len(), n + 2 + crate::gear::has_lenses(&i.id) as usize, "{}", i.id);
                 let top = h.height();
                 let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {
@@ -2289,6 +2289,8 @@ mod tests {
                     // The longest dress, on a very tall man.
                     "whole" => (-0.025, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),
+                    // A mask that hangs, or a bandana's tip, down to the chest.
+                    "hat" | "mask" | "eyewear" => (top * 0.7, top + 0.2, 0.3),
                     s => panic!("slot {s}"),
                 };
                 assert!(hi.y < highest && lo.y > lowest && lo.x > -wide && hi.x < wide, "{}: {lo} to {hi} on {top}", i.id);
