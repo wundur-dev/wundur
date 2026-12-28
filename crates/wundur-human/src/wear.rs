@@ -83,7 +83,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("bottom", "base_skirt", "Skirt"), own("whole", "base_dress", "Dress"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(items).collect()
+        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("bottom", "base_skirt", "Skirt"), own("whole", "base_dress", "Dress"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(crate::hats::KINDS.map(|(id, name, _)| own("hat", id, name))).chain(items).collect()
     })
 }
 
@@ -1228,6 +1228,10 @@ impl Piece {
         Some(rig.bones(&at))
     }
 
+    pub(crate) fn id(&self) -> &'static str {
+        &self.item.id
+    }
+
     pub(crate) fn is_undercut(&self) -> bool {
         self.item.is_undercut()
     }
@@ -1797,6 +1801,14 @@ impl Piece {
         prim.weights = Some(self.verts.iter().map(|v| g.weights[*v]).collect());
         prim.indices = self.indices.clone();
         self.sewn = Some(g);
+    }
+
+    /// Of a hat, laid on the head: its mesh.
+    pub(crate) fn shape(&mut self, prim: &Prim) {
+        self.verts = (0..prim.positions.len()).collect();
+        self.uv = prim.uv0.clone().unwrap_or_default();
+        self.indices.clone_from(&prim.indices);
+        self.places = self.verts.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
     }
 
     /// Lay it on the body: `pos` its positions, `unit` the length there of one of the packed
