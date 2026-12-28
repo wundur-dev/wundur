@@ -133,7 +133,8 @@ Added 2026-12-20: 46 hair styles, 12 brows and 4 lashes, in `data/wear.bin`
   or further out. `hair_strands` draws finer strands on smooth hair.
   `hair_ink` draws ink strokes along the strands of any hair, a few together and thin at both
   ends, and `hair_ink_width` makes them finer or bolder; on nearly black hair they hardly show. `hair_grey` greys all of it,
-  the beard too; `grey_temples` greys only the sides, with the top as it was; `grey_streak` is a
+  the beard too; `grey_temples` greys only the sides, with the top as it was, `grey_narrow` keeps that to the
+  temples and `grey_salt` greys strand by strand; `grey_streak` is a
   streak, with `grey_streak_side` and `grey_streak_width`, by where round the head each strand
   comes down, wherever it is parted. Locks share a picture, so one that is partly grey gets a
   piece of its own beside it, painted smoothly: the picture is twice as wide in the export. On

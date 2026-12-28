@@ -59,10 +59,10 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Face, "Horns", &["horn_long", "horn_middle", "horn_thick", "horn_curl", "horn_side", "horn_rise", "horn_place", "horn_apart", "horn_ridges", "horn_blunt", "horn_light", "horn_hue", "horn_vivid", "horn_tip"], true),
     section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain", "tusk_lip", "tusk_worn", "tusk_uneven"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
-    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
+    section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_narrow", "grey_salt", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots", "scalp_dark"], false),
     section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -102,7 +102,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 257] = [
+const ALIASES: [(&str, &str); 261] = [
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -144,6 +144,10 @@ const ALIASES: [(&str, &str); 257] = [
     ("cut_coarse", "thick thin fine limp stiff wiry heavy type texture"),
     ("cut_frizz", "frizzy flyaway messy wild smooth type texture"),
     ("cut_ends", "flick tips curl under"),
+    ("cut_tufts", "choppy textured messy piecey spiky points crop"),
+    ("cut_sides", "short sides long ears temples taper"),
+    ("grey_narrow", "gray silver salt pepper sideburns"),
+    ("grey_salt", "gray salt and pepper strands silver scattered"),
     ("cut_uneven", "messy choppy layered hem"),
     ("cut_before", "long front back shoulders chest"),
     ("cut_shave", "undercut shaved sidecut buzzed stubble one side"),

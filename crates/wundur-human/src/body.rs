@@ -2665,6 +2665,8 @@ mod tests {
                         "front_variety" | "full_sides" | "hair_length" => s.with("lock_separation", 0.5),
                         "eye_light_size" | "eye_light_side" => s.with("eye_light", 0.8),
                         "grey_streak_side" | "grey_streak_width" => s.with("grey_streak", 0.8),
+                        "grey_narrow" => s.with("grey_temples", 0.8),
+                        "grey_salt" => s.with("hair_grey", 0.5),
                         "hair_ink_width" => s.with("hair_ink", 0.8),
                         _ => s,
                     };

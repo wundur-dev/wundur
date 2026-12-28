@@ -9,9 +9,9 @@ use super::*;
 
 /// One hair by itself is this wide on the picture, with room round it, and so tall. They are in the
 /// corners round the cap, where it shows nothing.
-const ONE: usize = 16;
-const LONG: usize = 128;
-const EACH: usize = LONG / ONE;
+pub(super) const ONE: usize = 16;
+pub(super) const LONG: usize = 128;
+pub(super) const EACH: usize = LONG / ONE;
 /// A curl is bent in so many places.
 const CURLY: usize = 72;
 /// Half as wide as a strip of a single hair is, of which the hair takes about a third.
@@ -23,17 +23,26 @@ pub(super) fn at_one(k: usize, over: f32, t: f32) -> Vec2 {
     Vec2::new(x as f32 + 0.5 + over * (ONE as f32 - 1.0), (TALL + y) as f32 + 1.0 + t * (LONG as f32 - 2.0)) / N as f32
 }
 
-fn corner(k: usize) -> (usize, usize) {
+pub(super) fn corner(k: usize) -> (usize, usize) {
     let (far, c) = (CAP - LONG, k / EACH);
     ((c % 2) * far + k % EACH * ONE, (c / 2) * far)
 }
 
+/// Which single hair a pixel of the picture is of.
+pub(super) fn single(i: usize) -> Option<usize> {
+    let far = CAP - LONG;
+    let (x, y) = (i % N, (i / N).checked_sub(TALL)?);
+    let (c, r) = (usize::from(x >= far), usize::from(y >= far));
+    let (x, y) = (x - c * far, y - r * far);
+    (x < LONG && y < LONG).then(|| (r * 2 + c) * EACH + x / ONE)
+}
+
 /// Wisps on the picture: so many to one of its broad strips' places, of which they take the last few.
 const TO_ONE: usize = 3;
-const WISP: usize = WIDE / TO_ONE;
-const WISPS: usize = (DENSE - FINE_FROM) * TO_ONE;
+pub(super) const WISP: usize = WIDE / TO_ONE;
+pub(super) const WISPS: usize = (DENSE - FINE_FROM) * TO_ONE;
 /// Of those, so many are close; the rest are few hairs with room between them.
-const CLOSE: usize = 5;
+pub(super) const CLOSE: usize = 5;
 
 pub(super) fn at_wisp(k: usize, over: f32, t: f32) -> Vec2 {
     let x = FINE_FROM * WIDE + k / TO_ONE * WIDE + k % TO_ONE * WISP;
@@ -112,12 +121,13 @@ impl Cut {
     /// still, until it has as many triangles as `fine` asks for: 10,000 at a half, 30,000 at 1.
     pub(super) fn layer(&self, hairs: &[Hair], crowd: &Crowd, high: &dyn Fn(f32, f32) -> f32, lit: &dyn Fn(Vec3) -> f32, s: &mut Strips) {
         let most = self.budget();
+        let tufts = if self.level.is_none() { self.tufts } else { 0.0 };
         let has = s.made.indices.len() / 3;
         let known: Vec<usize> = (0..hairs.len()).filter(|i| {
             let h = &hairs[*i];
             let long = h.at.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
             // Under all the rest it is not seen.
-            long > 0.3 && self.done(h.at[0]).spiky <= SPIKY && crowd.over(h.at[h.at.len() * 2 / 3], grown::out(h.at[h.at.len() * 2 / 3])) < 9.0
+            long > 0.3 - 0.14 * tufts && self.done(h.at[0]).spiky <= SPIKY && crowd.over(h.at[h.at.len() * 2 / 3], grown::out(h.at[h.at.len() * 2 / 3])) < 9.0
         }).collect();
         if known.is_empty() {
             return;
@@ -214,11 +224,15 @@ impl Cut {
                 line[i] + (along.cross(out) * side + out * (ahead + 0.6)) * much * 0.8
             }).collect();
         }
+        let tufts = if self.level.is_none() { self.tufts } else { 0.0 };
         let rows = p.len();
         let wide = self.wide * (1.0 - 0.3 * self.fine) * if upper { 0.05 + 0.035 * of(2) } else { 0.085 + 0.05 * of(2) };
+        let wide = wide * (1.0 - 0.35 * tufts);
         let sides = across(&p, (of(3) - 0.5) * if self.toned > 0.0 { 0.2 } else if upper { 0.9 } else { 0.5 });
-        let close = !upper || of(4) < 0.35;
+        let close = !upper || of(4) < 0.35 - 0.2 * tufts;
         let cell = if close { (of(5) * CLOSE as f32) as usize % CLOSE } else { CLOSE + (of(5) * (WISPS - CLOSE) as f32) as usize % (WISPS - CLOSE) };
+        // A few hairs with room between them are not to look like a comb.
+        let wide = if close { wide } else { wide * (1.0 - 0.35 * tufts) };
         let kept = fewest(&p, if self.curl > 0.1 { 0.016 } else if upper { 0.011 } else { 0.018 });
         let first = s.made.at.len() as u32;
         let comes = round(*p.iter().rev().find(|q| q.y > MIDDLE.y - 2.0).unwrap_or(&p[0])).0;
@@ -227,7 +241,7 @@ impl Cut {
             let t = n as f32 / (rows - 1) as f32;
             let light = lit(p[n]).max(0.95 * smooth(-25.0, 15.0, round(p[n]).1)).max(0.72);
             for x in [-1.0f32, 1.0] {
-                let q = p[n] + sides[n] * x * wide * (0.35 + 0.65 * smooth(0.0, 0.25, t)) * (1.0 + self.toned * (0.3 - 0.65 * smooth(0.6, 1.0, t)));
+                let q = p[n] + sides[n] * x * wide * (0.35 - 0.27 * tufts + (0.65 + 0.27 * tufts) * smooth(0.0, 0.25 + 0.15 * tufts, t)) * (1.0 + self.toned * (0.3 - 0.65 * smooth(0.6, 1.0, t))) * (1.0 - 0.7 * tufts * smooth(0.35, 1.0, t));
                 // None of it in the head.
                 let off = Skull::get().off(q);
                 let q = if off < 0.012 && round(q).1 > -30.0 { q + grown::out(q) * (0.012 - off) } else { q };

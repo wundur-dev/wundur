@@ -568,7 +568,7 @@ pub(crate) fn paint_roots(px: &mut [u8], r: &Roots) {
             k + (dotted(on, k, dark, sheet::N, false) - k) * dots
         } else { k };
         if k > 0.0 {
-            let old = 1.0 - (1.0 - r.grey.all) * (1.0 - r.grey.temples * Grey::beside(*at));
+            let old = 1.0 - (1.0 - r.grey.all) * (1.0 - r.grey.temples * r.grey.beside(*at));
             let p = sheet::texel(*i) * 4;
             (0..3).for_each(|c| {
                 let own = r.color[c] as f32;
