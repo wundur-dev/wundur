@@ -52,11 +52,11 @@ const STEP: f32 = 0.01;
 const ROUND: usize = 72;
 
 /// How far the head reaches at each height, every way round.
-struct Form(Vec<f32>);
+pub(crate) struct Form(Vec<f32>);
 
 impl Form {
     /// From triangles in the hat's frame.
-    fn of(tris: &[[Vec3; 3]], size: f32) -> Form {
+    pub fn of(tris: &[[Vec3; 3]], size: f32) -> Form {
         let rows: Vec<usize> = (0..LEVELS).collect();
         let far = crate::wear::over(&rows, |row| {
             let y = (LOW + *row as f32 * STEP) * size;
@@ -97,7 +97,7 @@ impl Form {
         Form(far.into_iter().flatten().collect())
     }
 
-    fn at(&self, az: f32, y: f32, size: f32) -> f32 {
+    pub fn at(&self, az: f32, y: f32, size: f32) -> f32 {
         let a = (az / TAU).rem_euclid(1.0) * WAYS as f32;
         let h = ((y / size - LOW) / STEP).clamp(0.0, LEVELS as f32 - 1.001);
         let (i, j) = (a as usize, h as usize);
@@ -109,7 +109,7 @@ impl Form {
 
 /// What a part of a hat is.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Part {
+pub(crate) enum Part {
     /// Round the head and over it: the first of its rows that lie flat on top.
     Crown(usize),
     /// What stands out, from above and from below.
@@ -119,21 +119,26 @@ enum Part {
     Fold,
     /// The button of a cap, a beret's stalk, a bobble.
     Knob,
+    /// Of what is worn on the face ([`crate::gear`]): cloth, a
+    /// strap or a cord, and what is hard.
+    Cloth,
+    Strap,
+    Frame,
 }
 
 /// A part's mesh: rows of places, and where it is on the picture.
-struct Sheet {
-    part: Part,
-    cols: usize,
-    at: Vec<Vec3>,
+pub(crate) struct Sheet {
+    pub part: Part,
+    pub cols: usize,
+    pub at: Vec<Vec3>,
     /// Of each place: how far round it lies (radians), and where it is on the cloth it was cut
     /// from (metres).
-    az: Vec<f32>,
-    flat: Vec<Vec2>,
+    pub az: Vec<f32>,
+    pub flat: Vec<Vec2>,
     /// Left, top, width and height, from 0 to 1.
-    on: [f32; 4],
+    pub on: [f32; 4],
     /// Whether it closes round.
-    closed: bool,
+    pub closed: bool,
 }
 
 /// Where each part has room on the picture.
@@ -144,15 +149,15 @@ const FOLD: [f32; 4] = [0.0, 0.886, 0.8, 0.108];
 const KNOB: [f32; 4] = [0.815, 0.886, 0.18, 0.108];
 
 impl Sheet {
-    fn new(part: Part, cols: usize, on: [f32; 4], closed: bool) -> Sheet {
+    pub fn new(part: Part, cols: usize, on: [f32; 4], closed: bool) -> Sheet {
         Sheet { part, cols, at: vec![], az: vec![], flat: vec![], on, closed }
     }
 
-    fn rows(&self) -> usize {
+    pub fn rows(&self) -> usize {
         self.at.len() / (self.cols + 1)
     }
 
-    fn row(&mut self, of: impl Fn(f32) -> (Vec3, f32)) {
+    pub fn row(&mut self, of: impl Fn(f32) -> (Vec3, f32)) {
         for c in 0..=self.cols {
             let (p, az) = of(c as f32 / self.cols as f32);
             self.at.push(p);
@@ -161,12 +166,12 @@ impl Sheet {
     }
 
     /// The first of its rows that lie flat, seen from above.
-    fn top(&self) -> usize {
-        match self.part { Part::Crown(top) => top, Part::Fold | Part::Knob => usize::MAX, _ => 0 }
+    pub fn top(&self) -> usize {
+        match self.part { Part::Crown(top) => top, Part::Above | Part::Below => 0, _ => usize::MAX }
     }
 
     /// Lay it out: along each row from its front, and from row to row.
-    fn lay_out(&mut self) {
+    pub fn lay_out(&mut self) {
         let (row, front) = (self.cols + 1, self.cols / 2);
         self.flat = vec![Vec2::ZERO; self.at.len()];
         let mut high = vec![0.0f32; row];
@@ -184,13 +189,13 @@ impl Sheet {
         }
     }
 
-    fn uv(&self) -> impl Iterator<Item = Vec2> + '_ {
+    pub fn uv(&self) -> impl Iterator<Item = Vec2> + '_ {
         let ([x, y, w, h], rows, row) = (self.on, self.rows() as f32 - 1.0, self.cols + 1);
         // The picture's rows go down.
         (0..self.at.len()).map(move |i| Vec2::new(x + w * (i % row) as f32 / self.cols as f32, y + h * (1.0 - (i / row) as f32 / rows)))
     }
 
-    fn tris(&self) -> impl Iterator<Item = [u32; 3]> + '_ {
+    pub fn tris(&self) -> impl Iterator<Item = [u32; 3]> + '_ {
         let row = self.cols + 1;
         (0..self.rows() - 1).flat_map(move |r| (0..self.cols).flat_map(move |c| {
             let a = r * row + c;
@@ -198,7 +203,7 @@ impl Sheet {
         })).filter(|t| { let [a, b, c] = t.map(|i| self.at[i as usize]); (b - a).cross(c - a).length() > 1e-10 })
     }
 
-    fn normals(&self) -> Vec<Vec3> {
+    pub fn normals(&self) -> Vec<Vec3> {
         let (row, rows) = (self.cols + 1, self.rows());
         let mut out = vec![Vec3::ZERO; self.at.len()];
         for t in self.tris() {
@@ -222,6 +227,16 @@ impl Sheet {
     }
 }
 
+/// The middle of the skull, and how large the head is beside the packed one.
+pub(crate) fn skull(pos: &[Vec3]) -> (Vec3, f32) {
+    static AT: std::sync::OnceLock<[usize; 4]> = std::sync::OnceLock::new();
+    let base = &Body::get().base;
+    let marks = AT.get_or_init(|| [Vec3::new(0.75, 7.6, 0.55), Vec3::new(-0.75, 7.6, 0.55), Vec3::new(0.0, 6.8, 1.55), Vec3::new(0.0, 8.5, 0.55)].map(crate::growths::nearest));
+    let at = |i: usize| pos[marks[i]];
+    let size = at(2).distance(at(3)) / (base[marks[2]].distance(base[marks[3]]) * 0.1);
+    ((at(0) + at(1)) * 0.5 - Vec3::Y * 0.005 * size, size)
+}
+
 /// A hat on a head.
 pub(crate) struct Hat {
     id: &'static str,
@@ -239,12 +254,12 @@ pub(crate) struct Hat {
 }
 
 /// One within `half` of 0, falling to nothing at twice that.
-fn bump(x: f32, half: f32) -> f32 {
+pub(crate) fn bump(x: f32, half: f32) -> f32 {
     (-(x / half).powi(2)).exp()
 }
 
 /// The way from one direction to another, the short way round.
-fn off(a: f32, b: f32) -> f32 {
+pub(crate) fn off(a: f32, b: f32) -> f32 {
     (a - b + PI).rem_euclid(TAU) - PI
 }
 
@@ -253,11 +268,7 @@ impl Hat {
     pub fn new(id: &str, c: &Cut, pos: &[Vec3]) -> Option<Hat> {
         let id = KINDS.iter().find(|k| k.0 == id)?.0;
         let body = Body::get();
-        static AT: std::sync::OnceLock<[usize; 4]> = std::sync::OnceLock::new();
-        let marks = AT.get_or_init(|| [Vec3::new(0.75, 7.6, 0.55), Vec3::new(-0.75, 7.6, 0.55), Vec3::new(0.0, 6.8, 1.55), Vec3::new(0.0, 8.5, 0.55)].map(|p| crate::growths::nearest(p)));
-        let at = |i: usize| pos[marks[i]];
-        let size = at(2).distance(at(3)) / (body.base[marks[2]].distance(body.base[marks[3]]) * 0.1);
-        let mid = (at(0) + at(1)) * 0.5 - Vec3::Y * 0.005 * size;
+        let (mid, size) = skull(pos);
         // Lower behind than in front, as hats are worn.
         let usual = if id == "base_beanie" { 0.25 } else { 0.21 };
         let turn = Quat::from_rotation_z(-c.lean * 0.3) * Quat::from_rotation_x(-(usual - 0.35 * c.tilt));
@@ -682,17 +693,129 @@ impl Hat {
             }
         }
     }
+}
+
+/// Where a drawing's middle is.
+pub(crate) struct Spot {
+    pub on: usize,
+    pub above: bool,
+    pub col: usize,
+    pub at: Vec2,
+}
+
+/// Something drawn on a hat: where, and its colour (how much of it there is last) at a place that far
+/// from its middle, right and up in metres, seen no finer than so much.
+pub(crate) struct Drawn<'a> {
+    pub place: &'a str,
+    /// How far from the place, right and up.
+    pub to: Vec2,
+    pub reach: f32,
+    pub at: Box<dyn Fn(Vec2, f32) -> [f32; 4] + Sync + 'a>,
+    /// Whether it takes a light colour where the cloth is dark.
+    pub plain: bool,
+}
+
+/// What Wundur makes that is worn on the head, in sheets, and paints.
+pub(crate) trait Made: Sync {
+    fn sheets(&self) -> &[Sheet];
+    /// How wide its picture is.
+    fn wide(&self) -> usize;
+    /// What is sewn on a place, or how it is made there.
+    fn sewn(&self, s: &Sheet, h: &Here, f: &Finish) -> Sewn;
+    /// Where a place for art is.
+    fn spot(&self, place: &str) -> Option<Spot>;
+    /// Where something is as one sees it from above, standing before it.
+    fn seen(&self, p: Vec3) -> Vec2;
+    /// Whether a part is all in the trim's colour when one is chosen.
+    fn is_trim(&self, s: &Sheet) -> bool;
+    /// How high a place is on it, from its edge up: 0 to 1.
+    fn up(&self, h: &Here) -> f32;
+    /// How much a place wears: what is handled and what stands out most.
+    fn wears(&self, s: &Sheet, h: &Here) -> f32;
+    /// How much grime gathers there.
+    fn grime(&self, h: &Here) -> f32;
+    /// How light its trim is beside it, unless a colour is chosen.
+    fn edging(&self) -> f32 {
+        0.42
+    }
+    /// Ribs of knitting round it.
+    fn ribs(&self) -> f32;
 
     /// What its picture depends on beside its finish and what is drawn on it.
-    pub fn laid(&self) -> u64 {
+    fn laid(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
-        self.sheets.iter().flat_map(|s| &s.at).for_each(|p| p.to_array().map(f32::to_bits).hash(&mut h));
+        self.sheets().iter().flat_map(|s| &s.at).for_each(|p| p.to_array().map(f32::to_bits).hash(&mut h));
         h.finish()
     }
+}
 
-    /// Where a place for art is: on which part, whether it is seen from above, how far round its
-    /// middle is, and how high up.
+/// What is known of a place on a part.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Here {
+    pub at: Vec3,
+    pub az: f32,
+    /// On the cloth, from its front and from its edge; or if it `lies`, as seen from above.
+    pub flat: Vec2,
+    pub lies: bool,
+    /// Which row it is by, and how far to the next.
+    pub row: (usize, f32),
+    /// Metres to a texel, across and down.
+    pub wide: Vec2,
+}
+
+impl Sheet {
+    fn here(&self, x: f32, y: f32, n: usize) -> Here {
+        let (row, rows) = (self.cols + 1, self.rows());
+        let c = (x * self.cols as f32).clamp(0.0, self.cols as f32 - 1e-3);
+        let r = ((1.0 - y) * (rows - 1) as f32).clamp(0.0, rows as f32 - 1.0 - 1e-3);
+        let (i, j) = (c as usize, r as usize);
+        let a = j * row + i;
+        let (u, v) = (c.fract(), r.fract());
+        let k = [(1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v];
+        let of = [a, a + 1, a + row, a + row + 1];
+        let mix = |f: &dyn Fn(usize) -> Vec3| (0..4).map(|c| f(of[c]) * k[c]).sum::<Vec3>();
+        let p = |c: usize| self.at[of[c]];
+        let across = p(1).lerp(p(3), v).distance(p(0).lerp(p(2), v)) * self.cols as f32 / (self.on[2] * n as f32);
+        let down = p(2).lerp(p(3), u).distance(p(0).lerp(p(1), u)) * (rows - 1) as f32 / (self.on[3] * n as f32);
+        let flat = mix(&|i| self.flat[i].extend(0.0));
+        Here { at: mix(&|i| self.at[i]), az: mix(&|i| Vec3::X * self.az[i]).x, flat: flat.truncate(), lies: j >= self.top(), row: (j, v), wide: Vec2::new(across.max(4e-5), down.max(4e-5)) }
+    }
+}
+
+/// How much of a line there is this far from its middle, for a texel so wide.
+pub(crate) fn line(off: f32, half: f32, texel: f32) -> f32 {
+    ((half - off.abs()) / texel + 0.5).clamp(0.0, 1.0)
+}
+
+/// Stitches along a line, `along` it and so far `off` it: how much thread there is.
+pub(crate) fn stitches(off: f32, along: f32, texel: f32) -> f32 {
+    let long = 0.0034;
+    line(off, 0.00042, texel) * line((along / long).rem_euclid(1.0) - 0.5, 0.36, texel / long)
+}
+
+/// What is sewn on a place: how much of the thread's colour, how much darker, of the trim's colour,
+/// and how high it stands (metres).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Sewn {
+    pub thread: f32,
+    pub dark: f32,
+    pub trim: f32,
+    pub high: f32,
+    pub metal: f32,
+    /// Hard and smooth, of no cloth: 1 dull to 2 like a mirror's metal.
+    pub hard: f32,
+}
+
+impl Made for Hat {
+    fn sheets(&self) -> &[Sheet] {
+        &self.sheets
+    }
+
+    fn wide(&self) -> usize {
+        2048
+    }
+
     fn spot(&self, place: &str) -> Option<Spot> {
         let find = |part: fn(&Part) -> bool| self.sheets.iter().position(|s| part(&s.part));
         let side = |az: f32| {
@@ -723,92 +846,31 @@ impl Hat {
         }
     }
 
-    /// Where something is as one sees it from above, standing before the hat.
     fn seen(&self, p: Vec3) -> Vec2 {
         let p = Quat::from_rotation_y(-self.front()) * p;
         Vec2::new(p.x, -p.z)
     }
-}
 
-/// Where a drawing's middle is.
-struct Spot {
-    on: usize,
-    above: bool,
-    col: usize,
-    at: Vec2,
-}
-
-/// Something drawn on a hat: where, and its colour (how much of it there is last) at a place that far
-/// from its middle, right and up in metres, seen no finer than so much.
-pub(crate) struct Drawn<'a> {
-    pub place: &'a str,
-    /// How far from the place, right and up.
-    pub to: Vec2,
-    pub reach: f32,
-    pub at: Box<dyn Fn(Vec2, f32) -> [f32; 4] + Sync + 'a>,
-    /// Whether it takes a light colour where the cloth is dark.
-    pub plain: bool,
-}
-
-/// How wide its picture is.
-const N: usize = 2048;
-
-/// What is known of a place on a part.
-#[derive(Clone, Copy, Default)]
-struct Here {
-    at: Vec3,
-    az: f32,
-    /// On the cloth, from its front and from its edge; or if it `lies`, as seen from above.
-    flat: Vec2,
-    lies: bool,
-    /// Which row it is by, and how far to the next.
-    row: (usize, f32),
-    /// Metres to a texel, across and down.
-    wide: Vec2,
-}
-
-impl Sheet {
-    fn here(&self, x: f32, y: f32) -> Here {
-        let (row, rows) = (self.cols + 1, self.rows());
-        let c = (x * self.cols as f32).clamp(0.0, self.cols as f32 - 1e-3);
-        let r = ((1.0 - y) * (rows - 1) as f32).clamp(0.0, rows as f32 - 1.0 - 1e-3);
-        let (i, j) = (c as usize, r as usize);
-        let a = j * row + i;
-        let (u, v) = (c.fract(), r.fract());
-        let k = [(1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v];
-        let of = [a, a + 1, a + row, a + row + 1];
-        let mix = |f: &dyn Fn(usize) -> Vec3| (0..4).map(|n| f(of[n]) * k[n]).sum::<Vec3>();
-        let p = |n: usize| self.at[of[n]];
-        let across = p(1).lerp(p(3), v).distance(p(0).lerp(p(2), v)) * self.cols as f32 / (self.on[2] * N as f32);
-        let down = p(2).lerp(p(3), u).distance(p(0).lerp(p(1), u)) * (rows - 1) as f32 / (self.on[3] * N as f32);
-        let flat = mix(&|n| self.flat[n].extend(0.0));
-        Here { at: mix(&|n| self.at[n]), az: mix(&|n| Vec3::X * self.az[n]).x, flat: flat.truncate(), lies: j >= self.top(), row: (j, v), wide: Vec2::new(across.max(4e-5), down.max(4e-5)) }
+    fn is_trim(&self, s: &Sheet) -> bool {
+        match s.part { Part::Above | Part::Below => self.id == "base_cap", Part::Fold | Part::Knob => true, _ => false }
     }
-}
 
-/// How much of a line there is this far from its middle, for a texel so wide.
-fn line(off: f32, half: f32, texel: f32) -> f32 {
-    ((half - off.abs()) / texel + 0.5).clamp(0.0, 1.0)
-}
+    fn up(&self, h: &Here) -> f32 {
+        ((h.at.y - self.edge) / (0.13 * self.size)).clamp(0.0, 1.0)
+    }
 
-/// Stitches along a line, `along` it and so far `off` it: how much thread there is.
-fn stitches(off: f32, along: f32, texel: f32) -> f32 {
-    let long = 0.0034;
-    line(off, 0.00042, texel) * line((along / long).rem_euclid(1.0) - 0.5, 0.36, texel / long)
-}
+    fn wears(&self, s: &Sheet, h: &Here) -> f32 {
+        match s.part { Part::Above | Part::Below => bump(self.rim(s, h), 0.012), Part::Crown(_) => 0.35 + 0.65 * smooth(0.5, 1.0, (h.at.y - self.edge) / (0.12 * self.size)), _ => 0.5 }
+    }
 
-/// What is sewn on a place: how much of the thread's colour, how much darker, of the trim's colour,
-/// and how high it stands (metres).
-#[derive(Clone, Copy, Default)]
-struct Sewn {
-    thread: f32,
-    dark: f32,
-    trim: f32,
-    high: f32,
-    metal: f32,
-}
+    fn grime(&self, h: &Here) -> f32 {
+        bump((h.at.y - self.edge).max(0.0), 0.022)
+    }
 
-impl Hat {
+    fn ribs(&self) -> f32 {
+        if self.id == "base_beanie" { 78.0 } else { 120.0 }
+    }
+
     fn sewn(&self, s: &Sheet, h: &Here, f: &Finish) -> Sewn {
         let (id, k, c) = (self.id, self.size, &self.cut);
         let texel = h.wide.max_element();
@@ -921,6 +983,9 @@ impl Hat {
         o
     }
 
+}
+
+impl Hat {
     /// How far in from the brim's edge a place is.
     fn rim(&self, s: &Sheet, h: &Here) -> f32 {
         let (row, rows) = (s.cols + 1, s.rows());
@@ -931,206 +996,212 @@ impl Hat {
         // Of a peak: from the nearest of its edge.
         (0..s.cols).map(|c| { let (a, b) = (s.at[r * row + c], s.at[r * row + c + 1]); let k = ((h.at - a).dot(b - a) / (b - a).length_squared().max(1e-12)).clamp(0.0, 1.0); a.lerp(b, k).distance(h.at) }).fold(f32::MAX, f32::min)
     }
+}
 
-    /// Its picture, its relief and how rough it is.
-    pub fn pictures(&self, f: &Finish, color: Color, art: &[Drawn], painted: f32) -> [Texture; 3] {
-        let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
-        let first = vec(color);
-        let other = vec(fabric::second(f, color));
-        let trim = f.trim.map(vec);
-        let grey = first.dot(Vec3::new(0.3, 0.59, 0.11));
-        let thread = if grey > 90.0 { first * 0.72 } else { first.lerp(Vec3::splat(215.0), 0.35) };
-        let weave = fabric::Weave::of(f.material);
-        let shows = weave.shows * (1.0 + 0.8 * f.texture) * (1.0 - 0.85 * painted);
-        let deep = weave.deep * (1.0 + 1.3 * f.texture);
-        let size = 2f32.powf(f.scale * 1.4) * 0.6;
-        let ribs = f.material == Fabric::Knit;
-        let spots: Vec<(Spot, &Drawn)> = art.iter().filter_map(|a| Some((self.spot(a.place)?, a))).collect();
-        let bar = |x: f32, every: f32, half: f32, texel: f32| line(x - (x / every).round() * every, half, texel);
-        let mut px = vec![0u8; N * N * 4];
-        let mut touch = vec![0u8; N * N * 4];
-        let mut high = vec![0.0f32; N * N];
-        let mut slope = vec![[0.0f32; 4]; N * N];
-        // A few texels past each part, so that nothing else shows at its edge.
-        const OVER: f32 = 4.0;
-        let paint = |x: usize, y: usize| -> Option<([u8; 4], u8, f32, [f32; 4])> {
-            let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let (i, s) = self.sheets.iter().enumerate().find(|(_, s)| {
-                let [l, t, w, h] = s.on.map(|v| v * N as f32);
-                q.x > l - OVER && q.x < l + w + OVER && q.y > t - OVER && q.y < t + h + OVER
-            })?;
-            let u = (q.x / N as f32 - s.on[0]) / s.on[2];
-            let mut h = s.here(if s.closed { u.rem_euclid(1.0) } else { u }, (q.y / N as f32 - s.on[1]) / s.on[3]);
-            if h.lies {
-                h.flat = self.seen(h.at);
+/// A thing's picture, its relief and how rough it is.
+pub(crate) fn pictures(it: &dyn Made, f: &Finish, color: Color, art: &[Drawn], painted: f32) -> [Texture; 3] {
+    let n = it.wide();
+    let vec = |c: Color| Vec3::from(c.0.map(|c| c as f32));
+    let first = vec(color);
+    let other = vec(fabric::second(f, color));
+    let trim = f.trim.map(vec);
+    let grey = first.dot(Vec3::new(0.3, 0.59, 0.11));
+    let thread = if grey > 90.0 { first * 0.72 } else { first.lerp(Vec3::splat(215.0), 0.35) };
+    let weave = fabric::Weave::of(f.material);
+    let shows = weave.shows * (1.0 + 0.8 * f.texture) * (1.0 - 0.85 * painted);
+    let deep = weave.deep * (1.0 + 1.3 * f.texture);
+    let size = 2f32.powf(f.scale * 1.4) * 0.6;
+    let ribs = f.material == Fabric::Knit;
+    // A bobble is wool whatever the hat is of.
+    let ribs_on = it.ribs() == 78.0;
+    let spots: Vec<(Spot, &Drawn)> = art.iter().filter_map(|a| Some((it.spot(a.place)?, a))).collect();
+    let bar = |x: f32, every: f32, half: f32, texel: f32| line(x - (x / every).round() * every, half, texel);
+    let mut px = vec![0u8; n * n * 4];
+    let mut touch = vec![0u8; n * n * 4];
+    let mut high = vec![0.0f32; n * n];
+    let mut slope = vec![[0.0f32; 4]; n * n];
+    // A few texels past each part, so that nothing else shows at its edge.
+    const OVER: f32 = 4.0;
+    let paint = |x: usize, y: usize| -> Option<([u8; 4], [u8; 2], f32, [f32; 4])> {
+        let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        let (i, s) = it.sheets().iter().enumerate().find(|(_, s)| {
+            let [l, t, w, h] = s.on.map(|v| v * n as f32);
+            q.x > l - OVER && q.x < l + w + OVER && q.y > t - OVER && q.y < t + h + OVER
+        })?;
+        let u = (q.x / n as f32 - s.on[0]) / s.on[2];
+        let mut h = s.here(if s.closed { u.rem_euclid(1.0) } else { u }, (q.y / n as f32 - s.on[1]) / s.on[3], n);
+        if h.lies {
+            h.flat = it.seen(h.at);
+        }
+        let texel = h.wide.max_element();
+        let o = it.sewn(s, &h, f);
+        let small = matches!(s.part, Part::Knob);
+        let two = f.pattern == Pattern::TwoTone;
+        let base = match f.pattern {
+            _ if small => first,
+            Pattern::Solid => first,
+            Pattern::TwoTone => if matches!(s.part, Part::Crown(_)) { first } else { other },
+            Pattern::Stripes => first.lerp(other, bar(h.flat.y, 0.05 * size, 0.0105 * size, texel)),
+            Pattern::Pinstripes => first.lerp(other, bar(h.flat.x, 0.028 * size, 0.0011 * size.max(0.7), texel) * 0.85),
+            Pattern::Plaid => {
+                let every = 0.11 * size;
+                let band = |x: f32| bar(x, every, every * 0.2, texel);
+                let line = |x: f32| bar(x + every / 2.0, every, every * 0.022, texel).max(bar(x, every, every * 0.016, texel));
+                let c = first.lerp(other, (band(h.flat.x) + band(h.flat.y)) * 0.42);
+                c.lerp(other.lerp(Vec3::splat(255.0), 0.25), (line(h.flat.x) + line(h.flat.y)) * 0.4)
             }
-            let texel = h.wide.max_element();
-            let o = self.sewn(s, &h, f);
-            let small = matches!(s.part, Part::Knob);
-            let two = f.pattern == Pattern::TwoTone;
-            let base = match f.pattern {
-                _ if small => first,
-                Pattern::Solid => first,
-                Pattern::TwoTone => if matches!(s.part, Part::Crown(_)) { first } else { other },
-                Pattern::Stripes => first.lerp(other, bar(h.flat.y, 0.05 * size, 0.0105 * size, texel)),
-                Pattern::Pinstripes => first.lerp(other, bar(h.flat.x, 0.028 * size, 0.0011 * size.max(0.7), texel) * 0.85),
-                Pattern::Plaid => {
-                    let every = 0.11 * size;
-                    let band = |x: f32| bar(x, every, every * 0.2, texel);
-                    let line = |x: f32| bar(x + every / 2.0, every, every * 0.022, texel).max(bar(x, every, every * 0.016, texel));
-                    let c = first.lerp(other, (band(h.flat.x) + band(h.flat.y)) * 0.42);
-                    c.lerp(other.lerp(Vec3::splat(255.0), 0.25), (line(h.flat.x) + line(h.flat.y)) * 0.4)
-                }
-                Pattern::Camo => {
-                    let p = h.at * Vec3::new(1.0, 1.5, 1.0) / (0.085 * size);
-                    let bent = p + Vec3::new(noise(p * 1.7 + 3.0), noise(p * 1.7 + 31.0), 0.0) * 0.9;
-                    let patch = |by: f32, more: f32| ((cloudy(bent + by) - more) * 0.085 * size / texel * 0.6 + 0.5).clamp(0.0, 1.0);
-                    let c = first.lerp(first * 0.62, patch(0.0, 0.53)).lerp(other, patch(50.0, 0.57));
-                    c.lerp(first.min(other) * 0.34, patch(90.0, 0.63))
-                }
-            };
-            // The trim is in its own colour, or the pattern's other, or a shade off the hat's.
-            let edging = trim.unwrap_or(if two { other } else if grey > 60.0 { first * 0.42 } else { first.lerp(Vec3::splat(120.0), 0.22) });
-            let whole = trim.is_some() && match s.part { Part::Above | Part::Below => self.id == "base_cap", Part::Fold | Part::Knob => true, _ => false };
-            let mut c = if whole { edging } else { base.lerp(edging, o.trim) };
-            // A fine weave on cloth; ribbons have their own.
-            let t = weave.at(h.flat, h.lies.then_some(h.az));
-            let shown = shows * (1.0 - o.trim);
-            let mut rough = weave.rough + t[3] * 0.3 - 0.4 * f.shine - 0.3 * o.trim;
-            let mut up = o.high;
-            let pom = small && self.id == "base_beanie";
-            if pom {
-                let fluff = noise(h.at * 1500.0) * 0.6 + noise(h.at * 620.0) * 0.4;
-                c *= 0.62 + 0.62 * fluff;
-                up += fluff * 0.0022;
-            } else if ribs {
-                // Knitted in ribs, fewer as it narrows, each of stitches one in the next.
-                let round = if self.id == "base_beanie" { 78.0 } else { 120.0 };
-                let across = h.az / TAU * round;
-                let r = (across.rem_euclid(1.0) - 0.5).abs() * 2.0;
-                let left = 1.0 - smooth(0.6, 1.0, (h.at.y - self.edge) / (0.115 * self.size)) * 0.6;
-                let row = h.flat.y / 0.0034 + (across.rem_euclid(1.0) - 0.5).abs() * 1.4;
-                let knot = (row.fract() - 0.5).abs() * 2.0;
-                up += (1.0 - r * r) * 0.0019 * left - 0.0005 * smooth(0.55, 1.0, knot);
-                c *= 1.0 - 0.42 * smooth(0.55, 1.0, r) * left - 0.12 * smooth(0.5, 1.0, knot) * (1.0 - 0.7 * painted);
+            Pattern::Camo => {
+                let p = h.at * Vec3::new(1.0, 1.5, 1.0) / (0.085 * size);
+                let bent = p + Vec3::new(noise(p * 1.7 + 3.0), noise(p * 1.7 + 31.0), 0.0) * 0.9;
+                let patch = |by: f32, more: f32| ((cloudy(bent + by) - more) * 0.085 * size / texel * 0.6 + 0.5).clamp(0.0, 1.0);
+                let c = first.lerp(first * 0.62, patch(0.0, 0.53)).lerp(other, patch(50.0, 0.57));
+                c.lerp(first.min(other) * 0.34, patch(90.0, 0.63))
             }
-            if f.worn > 0.0 {
-                let p = h.at;
-                let (broad, fine) = (cloudy(p * 22.0), noise(p * 420.0));
-                let edge = match s.part { Part::Above | Part::Below => bump(self.rim(s, &h), 0.012), Part::Crown(_) => 0.35 + 0.65 * smooth(0.5, 1.0, (p.y - self.edge) / (0.12 * self.size)), _ => 0.5 };
-                let fade = (f.worn * (0.2 + 0.9 * edge) * (0.35 + 1.1 * broad) * (0.8 + 0.4 * fine) * weave.fades).min(0.85);
-                let g = Vec3::splat(c.dot(Vec3::new(0.3, 0.59, 0.11)));
-                c = c.lerp(c.lerp(g, 0.3).lerp(Vec3::new(214.0, 212.0, 206.0), 0.6), fade);
-                // Sweat and grime at the band.
-                let grime = f.worn * bump((p.y - self.edge).max(0.0), 0.022) * ((broad - 0.28) * 2.4).clamp(0.0, 1.0) * 0.8;
-                c *= Vec3::ONE.lerp(Vec3::new(0.52, 0.43, 0.34), grime);
-            }
-            c *= 1.0 + (t[0] * shown).clamp(-0.8, 0.8);
-            if f.texture > 0.0 {
-                c *= 1.0 + f.texture * (0.24 * (cloudy(h.at * 13.0) - 0.5) + 0.14 * (noise(h.at * 95.0) - 0.5));
-            }
-            c = (c * (1.0 - o.dark.min(0.9))).lerp(thread, o.thread * 0.85);
-            if o.metal > 0.0 {
-                c = c.lerp(Vec3::splat(150.0), o.metal);
-                rough += (0.35 - rough) * o.metal;
-            }
-            for (spot, a) in spots.iter().filter(|x| x.0.on == i) {
-                let from = if spot.above {
-                    // The top is what is over the band, and nothing of its sides.
-                    if matches!(s.part, Part::Crown(_)) && !h.lies && h.at.y < self.edge + 0.05 * self.size {
-                        continue;
-                    }
-                    self.seen(h.at) - spot.at
-                } else {
-                    if h.lies {
-                        continue;
-                    }
-                    // Its middle line, which behind is where the cloth's two ends meet.
-                    let (row, (j, v)) = (s.cols + 1, h.row);
-                    let col = if spot.col < s.cols { spot.col } else if h.az < 0.0 { 0 } else { s.cols };
-                    let middle = |j: usize| s.flat[j * row + col].x;
-                    Vec2::new(h.flat.x - (middle(j) + (middle(j + 1) - middle(j)) * v), h.flat.y) - spot.at
-                };
-                let from = from - a.to;
-                if from.length() > a.reach {
-                    continue;
-                }
-                let k = (a.at)(from, texel);
-                if k[3] <= 0.004 {
-                    continue;
-                }
-                let own = if a.plain && grey < 105.0 { Vec3::new(232.0, 228.0, 216.0) } else { Vec3::new(k[0], k[1], k[2]) * 255.0 };
-                // Printed or sewn on: some of the weave still shows.
-                c = c.lerp(own * (1.0 + t[0] * shown * 0.35), k[3]);
-                up += 0.00055 * k[3];
-                rough += (0.6 - rough) * k[3] * 0.5;
-            }
-            if f.stain > 0.0 {
-                let p = h.at + Vec3::new(3.1, 5.3, 4.7) * f.scatter + 11.0;
-                let size = 0.09 * 2f32.powf(f.stain_size * 1.6);
-                let much = f.stain * fabric::there(f.stain_place, ((h.at.y - self.edge) / (0.13 * self.size)).clamp(0.0, 1.0));
-                let least = 0.8 - 0.62 * much;
-                let soak = |by: f32| ((cloudy(p / size) + 0.05 * (noise(p * 160.0) - 0.5) - least + by) / 0.07).clamp(0.0, 1.0);
-                let pool = soak(0.0);
-                let drops = ((noise(p * 105.0) * 0.65 + noise(p * 47.0 + 5.0) * 0.35 - 0.7) / 0.04).clamp(0.0, 1.0) * soak(0.09);
-                let on = if much > 0.0 { pool.max(drops) } else { 0.0 };
-                let rim = pool * (1.0 - soak(-0.07)) * (1.0 - f.stain_wet);
-                c = c.lerp(vec(f.stain_color.unwrap_or(fabric::STAIN)) * (1.0 - 0.22 * rim) * (1.0 - 0.2 * f.stain_wet), on * (0.93 - 0.2 * (1.0 - f.stain_wet) * noise(p * 31.0)));
-                rough += (0.97 - 0.72 * f.stain_wet - rough) * on;
-            }
-            // Less light gets in under a brim's root and into the crown.
-            if matches!(s.part, Part::Below) {
-                c *= 0.8;
-            }
-            let dull = painted * 0.45;
-            let rough = rough.max(if f.shine > 0.0 { 0.12 } else { 0.3 }) * (1.0 - dull) + 0.95 * dull;
-            let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-            let own = if pom || o.trim > 0.5 { 0.15 } else if ribs { 0.3 } else { 1.0 };
-            Some(([byte(c.x), byte(c.y), byte(c.z), 255], byte(rough * 255.0), up, [t[1] * deep * own, t[2] * deep * own, h.wide.x, h.wide.y]))
         };
-        let rows = N.div_ceil(16);
-        std::thread::scope(|sc| {
-            for (part, (((px, touch), high), slope)) in px.chunks_mut(rows * N * 4).zip(touch.chunks_mut(rows * N * 4)).zip(high.chunks_mut(rows * N)).zip(slope.chunks_mut(rows * N)).enumerate() {
-                let paint = &paint;
-                sc.spawn(move || {
-                    for i in 0..high.len() {
-                        let (p, t) = (&mut px[i * 4..i * 4 + 4], &mut touch[i * 4..i * 4 + 4]);
-                        match paint(i % N, part * rows + i / N) {
-                            Some((c, r, h, s)) => {
-                                p.copy_from_slice(&c);
-                                t.copy_from_slice(&[255, r, 0, 255]);
-                                (high[i], slope[i]) = (h, s);
-                            }
-                            None => {
-                                p.copy_from_slice(&[color.0[0], color.0[1], color.0[2], 255]);
-                                t.copy_from_slice(&[255, 230, 0, 255]);
-                            }
+        // The trim is in its own colour, or the pattern's other, or a shade off the hat's.
+        let edging = trim.unwrap_or(if two { other } else if grey > 60.0 { first * it.edging() } else { first.lerp(Vec3::splat(120.0), 0.22) });
+        let whole = trim.is_some() && it.is_trim(s);
+        let mut c = if whole { edging } else { base.lerp(edging, o.trim) };
+        // A fine weave on cloth; ribbons have their own.
+        let t = weave.at(h.flat, h.lies.then_some(h.az));
+        let shown = shows * (1.0 - o.trim) * (1.0 - o.hard.min(1.0));
+        let mut rough = weave.rough + t[3] * 0.3 - 0.4 * f.shine - 0.3 * o.trim;
+        let mut up = o.high;
+        let pom = small && ribs_on;
+        if pom {
+            let fluff = noise(h.at * 1500.0) * 0.6 + noise(h.at * 620.0) * 0.4;
+            c *= 0.62 + 0.62 * fluff;
+            up += fluff * 0.0022;
+        } else if ribs && o.hard == 0.0 {
+            // Knitted in ribs, fewer as it narrows, each of stitches one in the next.
+            let round = it.ribs();
+            let across = h.az / TAU * round;
+            let r = (across.rem_euclid(1.0) - 0.5).abs() * 2.0;
+            let left = 1.0 - smooth(0.6, 1.0, it.up(&h) * 1.13) * 0.6;
+            let row = h.flat.y / 0.0034 + (across.rem_euclid(1.0) - 0.5).abs() * 1.4;
+            let knot = (row.fract() - 0.5).abs() * 2.0;
+            up += (1.0 - r * r) * 0.0019 * left - 0.0005 * smooth(0.55, 1.0, knot);
+            c *= 1.0 - 0.42 * smooth(0.55, 1.0, r) * left - 0.12 * smooth(0.5, 1.0, knot) * (1.0 - 0.7 * painted);
+        }
+        if f.worn > 0.0 {
+            let p = h.at;
+            let (broad, fine) = (cloudy(p * 22.0), noise(p * 420.0));
+            let edge = it.wears(s, &h);
+            let fade = (f.worn * (0.2 + 0.9 * edge) * (0.35 + 1.1 * broad) * (0.8 + 0.4 * fine) * weave.fades).min(0.85);
+            let g = Vec3::splat(c.dot(Vec3::new(0.3, 0.59, 0.11)));
+            c = c.lerp(c.lerp(g, 0.3).lerp(Vec3::new(214.0, 212.0, 206.0), 0.6), fade);
+            // Sweat and grime at the band.
+            let grime = f.worn * it.grime(&h) * ((broad - 0.28) * 2.4).clamp(0.0, 1.0) * 0.8;
+            c *= Vec3::ONE.lerp(Vec3::new(0.52, 0.43, 0.34), grime);
+        }
+        c *= 1.0 + (t[0] * shown).clamp(-0.8, 0.8);
+        if f.texture > 0.0 && o.hard == 0.0 {
+            c *= 1.0 + f.texture * (0.24 * (cloudy(h.at * 13.0) - 0.5) + 0.14 * (noise(h.at * 95.0) - 0.5));
+        }
+        c = (c * (1.0 - o.dark.min(0.9))).lerp(thread, o.thread * 0.85);
+        if o.hard > 0.0 {
+            rough = 0.32 - 0.28 * f.shine + 0.3 * f.worn * noise(h.at * 240.0);
+        }
+        if o.metal > 0.0 {
+            c = c.lerp(Vec3::splat(150.0), o.metal);
+            rough += (0.35 - rough) * o.metal;
+        }
+        for (spot, a) in spots.iter().filter(|x| x.0.on == i) {
+            let from = if spot.above {
+                // The top is what is over the band, and nothing of its sides.
+                if matches!(s.part, Part::Crown(_)) && !h.lies && it.up(&h) < 0.385 {
+                    continue;
+                }
+                it.seen(h.at) - spot.at
+            } else {
+                if h.lies {
+                    continue;
+                }
+                // Its middle line, which behind is where the cloth's two ends meet.
+                let (row, (j, v)) = (s.cols + 1, h.row);
+                let col = if spot.col < s.cols { spot.col } else if h.az < 0.0 { 0 } else { s.cols };
+                let middle = |j: usize| s.flat[j * row + col].x;
+                Vec2::new(h.flat.x - (middle(j) + (middle(j + 1) - middle(j)) * v), h.flat.y) - spot.at
+            };
+            let from = from - a.to;
+            if from.length() > a.reach {
+                continue;
+            }
+            let k = (a.at)(from, texel);
+            if k[3] <= 0.004 {
+                continue;
+            }
+            let own = if a.plain && grey < 105.0 { Vec3::new(232.0, 228.0, 216.0) } else { Vec3::new(k[0], k[1], k[2]) * 255.0 };
+            // Printed or sewn on: some of the weave still shows.
+            c = c.lerp(own * (1.0 + t[0] * shown * 0.35), k[3]);
+            up += 0.00055 * k[3];
+            rough += (0.6 - rough) * k[3] * 0.5;
+        }
+        if f.stain > 0.0 {
+            let p = h.at + Vec3::new(3.1, 5.3, 4.7) * f.scatter + 11.0;
+            let size = 0.09 * 2f32.powf(f.stain_size * 1.6);
+            let much = f.stain * fabric::there(f.stain_place, it.up(&h));
+            let least = 0.8 - 0.62 * much;
+            let soak = |by: f32| ((cloudy(p / size) + 0.05 * (noise(p * 160.0) - 0.5) - least + by) / 0.07).clamp(0.0, 1.0);
+            let pool = soak(0.0);
+            let drops = ((noise(p * 105.0) * 0.65 + noise(p * 47.0 + 5.0) * 0.35 - 0.7) / 0.04).clamp(0.0, 1.0) * soak(0.09);
+            let on = if much > 0.0 { pool.max(drops) } else { 0.0 };
+            let rim = pool * (1.0 - soak(-0.07)) * (1.0 - f.stain_wet);
+            c = c.lerp(vec(f.stain_color.unwrap_or(fabric::STAIN)) * (1.0 - 0.22 * rim) * (1.0 - 0.2 * f.stain_wet), on * (0.93 - 0.2 * (1.0 - f.stain_wet) * noise(p * 31.0)));
+            rough += (0.97 - 0.72 * f.stain_wet - rough) * on;
+        }
+        // Less light gets in under a brim's root and into the crown.
+        if matches!(s.part, Part::Below) {
+            c *= 0.8;
+        }
+        let dull = painted * 0.45;
+        let rough = rough.max(if f.shine > 0.0 { 0.12 } else { 0.3 }) * (1.0 - dull) + 0.95 * dull;
+        let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        let own = if pom || o.trim > 0.5 { 0.15 } else if ribs { 0.3 } else { 1.0 };
+        Some(([byte(c.x), byte(c.y), byte(c.z), 255], [byte(rough * 255.0), if o.hard > 1.0 { 255 } else { 0 }], up, [t[1] * deep * own * (1.0 - o.hard.min(1.0)), t[2] * deep * own * (1.0 - o.hard.min(1.0)), h.wide.x, h.wide.y]))
+    };
+    let rows = n.div_ceil(16);
+    std::thread::scope(|sc| {
+        for (part, (((px, touch), high), slope)) in px.chunks_mut(rows * n * 4).zip(touch.chunks_mut(rows * n * 4)).zip(high.chunks_mut(rows * n)).zip(slope.chunks_mut(rows * n)).enumerate() {
+            let paint = &paint;
+            sc.spawn(move || {
+                for i in 0..high.len() {
+                    let (p, t) = (&mut px[i * 4..i * 4 + 4], &mut touch[i * 4..i * 4 + 4]);
+                    match paint(i % n, part * rows + i / n) {
+                        Some((c, r, h, s)) => {
+                            p.copy_from_slice(&c);
+                            t.copy_from_slice(&[255, r[0], r[1], 255]);
+                            (high[i], slope[i]) = (h, s);
+                        }
+                        None => {
+                            p.copy_from_slice(&[color.0[0], color.0[1], color.0[2], 255]);
+                            t.copy_from_slice(&[255, 230, 0, 255]);
                         }
                     }
-                });
-            }
-        });
-        let mut relief = vec![0u8; N * N * 4];
-        std::thread::scope(|sc| {
-            for (part, px) in relief.chunks_mut(rows * N * 4).enumerate() {
-                let (high, slope) = (&high, &slope);
-                sc.spawn(move || {
-                    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                        let i = part * rows * N + i;
-                        let s = slope[i];
-                        let mut v = Vec3::new(s[0], s[1], 1.0);
-                        if s[2] > 0.0 {
-                            let of = |j: usize| if slope[j.min(N * N - 1)][2] > 0.0 { high[j.min(N * N - 1)] } else { high[i] };
-                            v.x -= ((of(i + 1) - of(i.saturating_sub(1))) / (2.0 * s[2])).clamp(-1.4, 1.4);
-                            v.y += ((of(i + N) - of(i.saturating_sub(N))) / (2.0 * s[3])).clamp(-1.4, 1.4);
-                        }
-                        let v = v.normalize();
-                        let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
-                        *p = [byte(v.x), byte(v.y), byte(v.z), 255];
+                }
+            });
+        }
+    });
+    let mut relief = vec![0u8; n * n * 4];
+    std::thread::scope(|sc| {
+        for (part, px) in relief.chunks_mut(rows * n * 4).enumerate() {
+            let (high, slope) = (&high, &slope);
+            sc.spawn(move || {
+                for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let i = part * rows * n + i;
+                    let s = slope[i];
+                    let mut v = Vec3::new(s[0], s[1], 1.0);
+                    if s[2] > 0.0 {
+                        let of = |j: usize| if slope[j.min(n * n - 1)][2] > 0.0 { high[j.min(n * n - 1)] } else { high[i] };
+                        v.x -= ((of(i + 1) - of(i.saturating_sub(1))) / (2.0 * s[2])).clamp(-1.4, 1.4);
+                        v.y += ((of(i + n) - of(i.saturating_sub(n))) / (2.0 * s[3])).clamp(-1.4, 1.4);
                     }
-                });
-            }
-        });
-        [px, relief, touch].map(|p| Texture::new(image::RgbaImage::from_raw(N as u32, N as u32, p).expect("a whole picture")))
-    }
+                    let v = v.normalize();
+                    let byte = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+                    *p = [byte(v.x), byte(v.y), byte(v.z), 255];
+                }
+            });
+        }
+    });
+    [px, relief, touch].map(|p| Texture::new(image::RgbaImage::from_raw(n as u32, n as u32, p).expect("a whole picture")))
 }

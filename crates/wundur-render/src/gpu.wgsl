@@ -704,6 +704,23 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
   if (shading > 0.5 && shading < 1.5) {
     return vec4<f32>(linear_to_srgb(toon(albedo, n, v, ndv, rough, metal, ao) + emissive), 1.0);
   }
+  if (M.pbr.w > 4.5) {
+    // Its own colour, and over that a little of the room and of each lamp.
+    let r = reflect(-v, n);
+    let f = 0.03 + 0.6 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 5.0);
+    var g = around(r) * f * 0.6;
+    for (var i = 0; i < 3; i = i + 1) {
+      let d = max(dot(r, F.light[i].xyz), 0.0);
+      g = g + F.light_col[i].rgb * (0.045 * smoothstep(0.985, 0.995, d) + 0.004 * pow(d, 12.0));
+    }
+    let own = albedo * around(n) * 0.6;
+    let t = M.base.a;
+    let c = own * t + g;
+    let s = linear_to_srgb(select(aces(c), neutral(c), F.key.w > 0.5));
+    let shine = clamp(max(g.r, max(g.g, g.b)), 0.0, 1.0);
+    let a = select(t + (1.0 - t) * shine, 0.0, clay);
+    return vec4<f32>(s / max(a, 1e-3) * select(1.0, a, a > 0.6), a);
+  }
   if (M.pbr.w > 3.5) {
     // As much of it is there as glints.
     let c = clear(n, v, in.clip, in.pos) * M.base.a / 0.12;

@@ -617,7 +617,7 @@ impl<'de> Deserialize<'de> for Color {
 
 /// Where something is worn: its id, its label, and what is there unless the file says ("" for
 /// nothing).
-pub const SLOTS: [(&str, &str, &str); 12] = [
+pub const SLOTS: [(&str, &str, &str); 14] = [
     ("eyes", "Eyes", "brown"),
     ("brows", "Brows", "eyebrow001"),
     ("lashes", "Lashes", "eyelashes01"),
@@ -630,11 +630,19 @@ pub const SLOTS: [(&str, &str, &str); 12] = [
     ("whole", "Whole body", ""),
     ("shoes", "Shoes", ""),
     ("hat", "Hat", ""),
+    ("mask", "Mask", ""),
+    ("eyewear", "Eyewear", ""),
 ];
 
 /// Whether a slot is for clothes: those come in colours of their own.
 pub fn is_clothes(slot: &str) -> bool {
-    matches!(slot, "top" | "bottom" | "outer" | "whole" | "shoes" | "hat") || is_under(slot)
+    matches!(slot, "top" | "bottom" | "outer" | "whole" | "shoes") || is_on_head(slot) || is_under(slot)
+}
+
+/// Whether a slot is for what is worn on the head ([`crate::hats`], [`crate::gear`]): it is laid there, over
+/// nothing else, and art goes on it.
+pub fn is_on_head(slot: &str) -> bool {
+    matches!(slot, "hat" | "mask" | "eyewear")
 }
 
 /// Whether a slot is for what goes under the clothes, which is painted on the skin ([`crate::under`]).
@@ -817,6 +825,18 @@ pub struct Cut {
     pub tilt: f32,
     pub lean: f32,
     pub turn: f32,
+    /// Of glasses ([`crate::gear`]): square to round lenses, how thick their frame is, and how dark the glass.
+    pub round: f32,
+    pub thick: f32,
+    pub tint: f32,
+    /// Of a mask: it hangs from one ear.
+    pub hang: bool,
+    /// On the other side than usual.
+    pub swap: bool,
+    /// A valve to breathe out by.
+    pub valve: bool,
+    /// A frame of metal.
+    pub metal: bool,
     /// A ribbon or a cord round it.
     pub band: bool,
     /// A bobble on top.
@@ -860,7 +880,10 @@ impl Cut {
             "base_cap" | "base_bucket" => Some(Cut { button: true, ..Default::default() }),
             "base_beanie" => Some(Cut { cuff: true, slouch: -1.0, ..Default::default() }),
             "base_fedora" | "base_cowboy" | "base_top_hat" => Some(Cut { band: true, ..Default::default() }),
-            "base_beret" => Some(Cut::default()),
+            "base_beret" | "base_mask" | "base_cup_mask" | "base_bandana" | "base_eyepatch" => Some(Cut::default()),
+            "base_glasses" => Some(Cut { tint: -1.0, thick: -0.3, ..Default::default() }),
+            "base_sunglasses" => Some(Cut { tint: 0.75, taper: 0.4, round: -0.2, size: 0.3, ..Default::default() }),
+            "base_goggles" => Some(Cut { tint: -0.1, round: 0.8, metal: true, ..Default::default() }),
             _ => None,
         }
     }
@@ -881,6 +904,12 @@ impl Cut {
             "base_top_hat" => &[("fit", "Close / roomy"), ("rise", "Sits low / high"), ("tilt", "Over the brow / pushed back"), ("lean", "Leans right / left"), ("turn", "Turned round the head"), ("crown", "Low / high crown"), ("taper", "Flared / narrow crown"), ("brim", "Narrow / wide brim"), ("curl", "Sides down / rolled up"), ("dip", "Brim up / down in front")],
             "base_bucket" => &[("fit", "Close / roomy"), ("rise", "Sits low / high"), ("tilt", "Over the brow / pushed back"), ("lean", "Leans right / left"), ("turn", "Turned round the head"), ("crown", "Low / high crown"), ("taper", "Straight / narrow crown"), ("brim", "Narrow / wide brim"), ("curl", "Brim hangs / stands out")],
             "base_beret" => &[("fit", "Close / roomy"), ("rise", "Sits low / high"), ("tilt", "Over the brow / pushed back"), ("lean", "Leans right / left"), ("turn", "Turned round the head"), ("size", "Small / large"), ("slouch", "Firm / soft")],
+            "base_mask" => &[("rise", "Under the chin / high on the nose"), ("fit", "Taut / loose"), ("size", "Small / large"), ("lean", "Crooked, right / left")],
+            "base_cup_mask" => &[("rise", "Under the chin / high on the nose"), ("fit", "Taut / loose"), ("size", "Small / large"), ("crown", "Flat / pointed"), ("lean", "Crooked, right / left")],
+            "base_bandana" => &[("rise", "Round the neck / high on the nose"), ("fit", "Taut / loose"), ("length", "Short / long")],
+            "base_glasses" | "base_sunglasses" => &[("rise", "Down the nose / up on the head"), ("size", "Small / large"), ("round", "Square / round"), ("taper", "Even / teardrop"), ("lean", "Drooping / cat-eye"), ("thick", "Thin / thick frame"), ("tint", "Clear / dark lenses")],
+            "base_goggles" => &[("rise", "Down the nose / up on the head"), ("size", "Small / large"), ("round", "Square / round"), ("thick", "Thin / thick rims"), ("tint", "Clear / dark lenses")],
+            "base_eyepatch" => &[("rise", "Over the eye / flipped up"), ("size", "Small / large"), ("round", "Square / round")],
             _ => &[],
         }
     }
@@ -901,6 +930,10 @@ impl Cut {
             "base_bucket" => &[("button", "Eyelets")],
             "base_beanie" => &[("cuff", "Turned up"), ("pom", "Bobble")],
             "base_fedora" | "base_cowboy" | "base_top_hat" => &[("band", "Band")],
+            "base_mask" => &[("hang", "Hangs from one ear"), ("swap", "From the other ear")],
+            "base_cup_mask" => &[("hang", "Hangs from one ear"), ("swap", "From the other ear"), ("valve", "Valve")],
+            "base_glasses" | "base_sunglasses" | "base_goggles" => &[("metal", "Metal frame")],
+            "base_eyepatch" => &[("swap", "Over the other eye")],
             _ => &[],
         }
     }
@@ -942,6 +975,10 @@ impl Cut {
             "cargo" => self.cargo,
             "laces" => self.laces,
             "band" => self.band,
+            "hang" => self.hang,
+            "swap" => self.swap,
+            "valve" => self.valve,
+            "metal" => self.metal,
             "pom" => self.pom,
             "button" => self.button,
             "collar" => self.collar,
@@ -964,6 +1001,10 @@ impl Cut {
             "cargo" => self.cargo = on,
             "laces" => self.laces = on,
             "band" => self.band = on,
+            "hang" => self.hang = on,
+            "swap" => self.swap = on,
+            "valve" => self.valve = on,
+            "metal" => self.metal = on,
             "pom" => self.pom = on,
             "button" => self.button = on,
             _ => return false,
@@ -989,6 +1030,9 @@ impl Cut {
             "dip" => self.dip,
             "slit" => self.slit,
             "crown" => self.crown,
+            "round" => self.round,
+            "thick" => self.thick,
+            "tint" => self.tint,
             "brim" => self.brim,
             "curl" => self.curl,
             "taper" => self.taper,
@@ -1019,6 +1063,9 @@ impl Cut {
             "dip" => &mut self.dip,
             "slit" => &mut self.slit,
             "crown" => &mut self.crown,
+            "round" => &mut self.round,
+            "thick" => &mut self.thick,
+            "tint" => &mut self.tint,
             "brim" => &mut self.brim,
             "curl" => &mut self.curl,
             "taper" => &mut self.taper,
@@ -1135,7 +1182,7 @@ impl Finish {
     pub fn usual(id: &str) -> Finish {
         let material = match id {
             "base_jacket" => Fabric::Shell,
-            "base_boots" => Fabric::Leather,
+            "base_boots" | "base_goggles" | "base_eyepatch" => Fabric::Leather,
             "base_beanie" => Fabric::Knit,
             "base_fedora" | "base_cowboy" | "base_beret" | "base_top_hat" => Fabric::Felt,
             "base_overshirt" => Fabric::Canvas,
@@ -1277,6 +1324,20 @@ struct Put {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turn: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    round: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thick: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tint: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hang: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swap: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    valve: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     band: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pom: Option<bool>,
@@ -1370,7 +1431,7 @@ impl Put {
             "base_dress" => (self.folds, self.flow) = (Some(0.0), Some(1.0)),
             "base_boots" => (self.sole, self.laces, self.shine) = (Some(-0.4), Some(true), Some(-0.4)),
             id if Cut::folds(id) => self.folds = Some(0.0),
-            id if crate::hats::is_hat(id) => (self.seams, self.texture) = (Some(1.0), Some(0.3)),
+            id if crate::hats::is_hat(id) || crate::gear::is_gear(id) => (self.seams, self.texture) = (Some(1.0), Some(0.3)),
             _ => {}
         }
         if Cut::folds(&self.id) {
@@ -1399,13 +1460,13 @@ impl Put {
         if let Sits::Cut(fit) = self.fit {
             c.set("fit", fit);
         }
-        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("drape", self.drape), ("flow", self.flow), ("sole", self.sole), ("toe", self.toe), ("waist", self.waist), ("pleats", self.pleats), ("dip", self.dip), ("slit", self.slit), ("crown", self.crown), ("brim", self.brim), ("curl", self.curl), ("taper", self.taper), ("pinch", self.pinch), ("slouch", self.slouch), ("tilt", self.tilt), ("lean", self.lean), ("turn", self.turn)] {
+        for (name, v) in [("length", self.length), ("sleeve", self.sleeve), ("rise", self.rise), ("leg", self.leg), ("size", self.size), ("folds", self.folds), ("drape", self.drape), ("flow", self.flow), ("sole", self.sole), ("toe", self.toe), ("waist", self.waist), ("pleats", self.pleats), ("dip", self.dip), ("slit", self.slit), ("crown", self.crown), ("brim", self.brim), ("curl", self.curl), ("taper", self.taper), ("pinch", self.pinch), ("slouch", self.slouch), ("tilt", self.tilt), ("lean", self.lean), ("turn", self.turn), ("round", self.round), ("thick", self.thick), ("tint", self.tint)] {
             if let Some(v) = v {
                 c.set(name, v);
             }
         }
         c.neck = self.neck.unwrap_or(c.neck);
-        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood), ("pockets", self.pockets), ("cargo", self.cargo), ("laces", self.laces), ("band", self.band), ("pom", self.pom), ("button", self.button)] {
+        for (name, on) in [("collar", self.collar), ("cuff", self.cuff), ("tucked", self.tucked), ("boots", self.boots), ("open", self.open), ("hood", self.hood), ("pockets", self.pockets), ("cargo", self.cargo), ("laces", self.laces), ("band", self.band), ("pom", self.pom), ("button", self.button), ("hang", self.hang), ("swap", self.swap), ("valve", self.valve), ("metal", self.metal)] {
             // Only what there is on this.
             if let Some(on) = on.filter(|_| Cut::switches(&self.id).iter().any(|s| s.0 == name)) {
                 c.switch(name, on);
@@ -1534,6 +1595,8 @@ impl Wear {
         let has = |name: &str| Cut::switches(&p.id).iter().any(|s| s.0 == name && cut.has(name) != usual.has(name)).then(|| cut.has(name));
         (p.collar, p.cuff, p.tucked, p.boots, p.open, p.hood, p.pockets, p.cargo, p.laces) = (has("collar"), has("cuff"), has("tucked"), has("boots"), has("open"), has("hood"), has("pockets"), has("cargo"), has("laces"));
         (p.band, p.pom, p.button) = (has("band"), has("pom"), has("button"));
+        (p.round, p.thick, p.tint) = (of("round"), of("thick"), of("tint"));
+        (p.hang, p.swap, p.valve, p.metal) = (has("hang"), has("swap"), has("valve"), has("metal"));
         p.front = Some(cut.front).filter(|f| *f != usual.front && Cut::has_front(&p.id));
     }
 

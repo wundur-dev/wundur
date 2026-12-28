@@ -32,6 +32,7 @@ mod drape;
 mod groom;
 mod grown;
 mod growths;
+pub mod gear;
 pub mod hats;
 mod gait;
 mod wet;

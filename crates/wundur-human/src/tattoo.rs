@@ -264,7 +264,7 @@ impl Tattoo {
 
     /// What it is read for: letters, however they are written, and a picture for a hat or for skin.
     fn key(&self) -> (Art, Lettering, bool) {
-        (self.art.clone(), if matches!(self.art, Art::Text(_)) { self.lettering } else { Lettering::default() }, matches!(self.art, Art::Image(_)) && on_hat(&self.place))
+        (self.art.clone(), if matches!(self.art, Art::Text(_)) { self.lettering } else { Lettering::default() }, matches!(self.art, Art::Image(_)) && on_worn(&self.place))
     }
 
     /// What it is, in a few words.
@@ -673,12 +673,13 @@ fn all() -> &'static [Place] {
 
 /// Every place one can be put.
 pub fn places() -> impl Iterator<Item = &'static str> {
-    all().iter().map(|p| p.name.as_str()).chain(crate::hats::PLACES)
+    all().iter().map(|p| p.name.as_str()).chain(crate::hats::PLACES).chain(crate::gear::PLACES)
 }
 
-/// Whether a place is on a hat: what is there is drawn on that, and nobody sees it without one.
-pub fn on_hat(place: &str) -> bool {
-    crate::hats::PLACES.contains(&place)
+/// Whether a place is on a hat, a mask or an eyepatch: what is there is drawn on that, and nobody sees it
+/// without one.
+pub fn on_worn(place: &str) -> bool {
+    crate::hats::PLACES.contains(&place) || crate::gear::PLACES.contains(&place)
 }
 
 /// A place by its name, however it is written.
@@ -1053,8 +1054,8 @@ impl Inks {
             if let Err(e) = &self.arts[&k].1 {
                 wrong.push(format!("The tattoo {} isn't drawn: {e}.", t.name()));
             }
-            if t.is_wound() && on_hat(&t.place) {
-                wrong.push(format!("{} isn't drawn: a hat has no wounds.", t.name()));
+            if t.is_wound() && on_worn(&t.place) {
+                wrong.push(format!("{} isn't drawn: a hat or a mask has no wounds.", t.name()));
             }
             if place(&t.place).is_none() {
                 wrong.push(format!("The tattoo {} isn't drawn: there is no place \"{}\".", t.name(), t.place));
@@ -1088,9 +1089,9 @@ impl Inks {
         &self.all
     }
 
-    /// What of them is drawn on a hat.
-    pub fn for_hat(&self) -> Vec<crate::hats::Drawn<'_>> {
-        self.all.iter().filter(|t| on_hat(&t.place)).filter_map(|t| {
+    /// What of them is drawn on a hat or a mask.
+    pub fn for_worn(&self) -> Vec<crate::hats::Drawn<'_>> {
+        self.all.iter().filter(|t| on_worn(&t.place)).filter_map(|t| {
             let k = t.key();
             let Some((_, Ok(art))) = self.arts.get(&k) else { return None };
             if t.is_wound() {
@@ -1113,10 +1114,10 @@ impl Inks {
     }
 
     /// What of it that depends on, as a number: another when anything there is other.
-    pub fn on_hat(&self) -> u64 {
+    pub fn on_worn(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
-        for t in self.all.iter().filter(|t| on_hat(&t.place)) {
+        for t in self.all.iter().filter(|t| on_worn(&t.place)) {
             format!("{t:?}").hash(&mut h);
             self.arts.iter().filter(|a| a.0.0 == t.art).for_each(|a| (a.1.0, a.1.1.is_ok()).hash(&mut h));
         }

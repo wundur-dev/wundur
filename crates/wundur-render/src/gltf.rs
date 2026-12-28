@@ -123,6 +123,8 @@ pub enum Lit {
     Eye,
     /// Seen through, but for what glints on it.
     Clear,
+    /// Glass: seen through as far as its colour lets one, with what glints on it over that.
+    Glass,
     /// Hair of many strips: as [`Lit::Hair`], but light goes round, through and back out of each
     /// hair, and there is less of it the deeper they lie. The second texture coordinates say how much
     /// gets there, and a number by lot for each strip.
