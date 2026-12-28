@@ -123,7 +123,7 @@ const INSTRUCTIONS: &str = "Wundur Studio is the app this session runs in: a win
 - Commands for the person to run themselves: put them in a code block with run after the language on its opening fence (```sh run), one command per line, in order. Wundur shows a Run button on it that types them into a terminal in this folder; nothing runs until they press it, and they can copy the commands instead. Leave run off code you only show, and off commands you run yourself. Chain lines that depend on each other with &&.\n\
 - A file path in backticks (`src/main.rs:12`) becomes a link that opens the file, at that line.\n\
 Its tools:\n\
-- read_skill: instructions that come with Wundur for whole jobs; when one fits, read it before you start. character-from-picture: make a character that looks like a picture, theirs or one you propose. game-craft: any work on a game; keeps the person's story theirs from session to session.\n\
+- read_skill: instructions that come with Wundur for whole jobs; when one fits, read it before you start. character-builder: before making or changing any human with the character_ tools. character-from-picture: one that looks like a picture, theirs or one you propose. game-craft: any work on a game; keeps the person's story theirs from session to session.\n\
 - add_tasks: whenever the person has to do something themselves (sign up or sign in somewhere, accept an agreement, add a secret or a DNS record, test on a device, decide something), hand it to them as task cards with add_tasks instead of listing the steps in your reply. One card per step, in order, with the command to run and the page to open when there is one. Never put secret values in a card. The cards are numbered within their list: mention one by list and number (\"step 2 of API service chores\"), not by its id. See what is still open with list_tasks, and tick a step off with complete_task once you have checked it is done.\n\
 - notify: tell the person when long work finishes, needs their decision, or went wrong (one notice per thing, not progress updates).\n\
 - ask_for_review: ask another agent for a read-only second opinion on work in this folder.\n\
@@ -258,14 +258,14 @@ fn tools() -> Value {
         },
         {
             "name": "character_new",
-            "description": "Make a human for a game, realistic or drawn like a comic: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult's, a woman's as it starts, with a standard Mixamo-named skeleton. For a man set masculine to 1 and give him his own hair (base_crop, base_side_part, short01 to short04, or base_undercut); beard and the beard_ sliders paint stubble up to a short beard in the hair's colour, chest_hair and limb_hair the rest; sliders shape body, face, heritage, skin and style (painted, painted_clothes, ink, outline, bold: 0.6, 0.6, 0.6, 0.3, 0.6 looks like a comic; the paint_ sliders at about 0.7 with painted at 1 paint the face by hand, as in an animated film; stylized, 0 to 1, gives it the proportions of a stylized game or film, larger head and eyes, smaller nose, tapered jaw, and the toon_ sliders each of those alone), and hair, brows, lashes and clothes come from a wardrobe. base_crop, base_side_part, base_bob and base_waves are light hair (2,000 to 3,000 triangles; the waves have bones that swing) with shape sliders of their own, the cut_ ones: length, volume, parting, fringe, lift, fade, wave, ends, uneven, locks, strands. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. To make one from an idea or to look like a picture, read_skill character-from-picture first. Answers with the facts and pictures.",
+            "description": "Make a human for a game, realistic or drawn like a comic: a .character.json in the project, opened in the person's character tab, where they watch it change as you work and can move the sliders themselves. Free and local. The body is an adult's, a woman's as it starts, with a standard Mixamo-named skeleton. For a man set masculine to 1 and give him his own hair (base_crop, base_side_part, short01 to short04, or base_undercut); beard and the beard_ sliders paint stubble up to a short beard in the hair's colour, chest_hair and limb_hair the rest; sliders shape body, face, heritage, skin and style (painted, painted_clothes, ink, outline, bold: 0.6, 0.6, 0.6, 0.3, 0.6 looks like a comic; the paint_ sliders at about 0.7 with painted at 1 paint the face by hand, as in an animated film; stylized, 0 to 1, gives it the proportions of a stylized game or film, larger head and eyes, smaller nose, tapered jaw, and the toon_ sliders each of those alone), and hair, brows, lashes and clothes come from a wardrobe. base_crop, base_side_part, base_bob and base_waves are light hair (2,000 to 3,000 triangles; the waves have bones that swing) with shape sliders of their own, the cut_ ones: length, volume, parting, fringe, lift, fade, wave, ends, uneven, locks, strands. See character_options for every slider and item, then go on with character_edit. character_export writes it as a rigged GLB. Read_skill character-builder before the first one: how to get a good one quickly, and what goes wrong; character-from-picture as well to match a picture. Answers with the facts and pictures.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "The character's name (\"Ada\" makes ada.character.json in the project; \"characters/Ada\" in a folder), or a .character.json path." },
                     "type": { "description": "Start from a type: \"Human\", \"Elf\", \"Orc\", \"Demon\", \"Undead\", or one saved beside the character (troll.type.json). { \"name\": \"Orc\", \"much\": 0.3 } is a human with a hint of orc. It only sets sliders, which settings can then change, and another takes its place cleanly; null for none. It leaves sex, age, hair and clothes." },
                     "person": { "type": "string", "enum": ["Nora", "Amara", "Mei", "Lucia", "Ingrid", "Priya", "Daniel", "Kofi", "Kenji", "Omar", "Walter", "Jonas"], "description": "A ready-made person to start from, whole: face, body, skin, hair and clothes. The quickest way to somebody who looks real: take the nearest (character_options says who each is), then change what should differ with haircut, settings and wear, which go on top. It replaces who was there, but keeps the style they are drawn in." },
-                    "haircut": { "type": "string", "enum": ["Crop", "Fade", "Buzz cut", "Curly fade", "Short curls", "Afro", "Side part", "Slicked back", "Long on top", "Undercut", "Bob", "Bob with a fringe", "Curly bob", "Long", "Long waves", "Long curls"], "description": "A ready-made haircut, in the colour the hair has. Settings and wear go on top." },
+                    "haircut": { "type": "string", "enum": ["Crop", "Textured crop", "Fade", "Buzz cut", "Curly fade", "Short curls", "Afro", "Side part", "Slicked back", "Long on top", "Undercut", "Bob", "Bob with a fringe", "Curly bob", "Long", "Long waves", "Long curls"], "description": "A ready-made haircut, in the colour the hair has. Settings and wear go on top." },
                     "body": { "type": "string", "enum": ["Slim", "Average", "Athletic", "Strong", "Curvy", "Broad", "Full", "Heavy"], "description": "A ready-made body, a woman's or a man's by masculine: the quickest way to a build that looks right. It sets only the sliders of the build; settings go on top. Face, skin, age and height stay. A new character has Average." },
                     "style": { "type": "string", "description": "How they are drawn: Realistic, Painted, Comic, Noir, Animated film, Saturday cartoon, or a look saved beside the character. Sets every style slider; settings go on top." },
                     "settings": { "type": "object", "description": "Sliders by id, like { \"age\": 40, \"waist\": -0.3 }; those left out have their usual value." },
@@ -288,7 +288,7 @@ fn tools() -> Value {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "type": { "description": "Start from a type: \"Human\", \"Elf\", \"Orc\", \"Demon\", \"Undead\", or one saved beside the character (troll.type.json). { \"name\": \"Orc\", \"much\": 0.3 } is a human with a hint of orc. It only sets sliders, which settings can then change, and another takes its place cleanly; null for none. It leaves sex, age, hair and clothes." },
                     "person": { "type": "string", "enum": ["Nora", "Amara", "Mei", "Lucia", "Ingrid", "Priya", "Daniel", "Kofi", "Kenji", "Omar", "Walter", "Jonas"], "description": "A ready-made person to start from, whole: face, body, skin, hair and clothes. The quickest way to somebody who looks real: take the nearest (character_options says who each is), then change what should differ with haircut, settings and wear, which go on top. It replaces who was there, but keeps the style they are drawn in." },
-                    "haircut": { "type": "string", "enum": ["Crop", "Fade", "Buzz cut", "Curly fade", "Short curls", "Afro", "Side part", "Slicked back", "Long on top", "Undercut", "Bob", "Bob with a fringe", "Curly bob", "Long", "Long waves", "Long curls"], "description": "A ready-made haircut, in the colour the hair has. Settings and wear go on top." },
+                    "haircut": { "type": "string", "enum": ["Crop", "Textured crop", "Fade", "Buzz cut", "Curly fade", "Short curls", "Afro", "Side part", "Slicked back", "Long on top", "Undercut", "Bob", "Bob with a fringe", "Curly bob", "Long", "Long waves", "Long curls"], "description": "A ready-made haircut, in the colour the hair has. Settings and wear go on top." },
                     "body": { "type": "string", "enum": ["Slim", "Average", "Athletic", "Strong", "Curvy", "Broad", "Full", "Heavy"], "description": "A ready-made body, a woman's or a man's by masculine: the quickest way to a build that looks right. It sets only the sliders of the build; settings go on top. Face, skin, age and height stay. A new character has Average." },
                     "style": { "type": "string", "description": "How they are drawn: Realistic, Painted, Comic, Noir, Animated film, Saturday cartoon, or a look saved beside the character. Sets every style slider; settings go on top." },
                     "another": { "type": "integer", "description": "Become someone else of the same type, sex, style and clothes, with another face, build, age, hair and colouring: a number, the same number always the same person. For a crowd, one file each." },
@@ -379,7 +379,7 @@ fn tools() -> Value {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "path": { "type": "string", "description": "Where to write the .glb (default: beside the character, by its name)." },
                     "triangles": { "type": "integer", "description": "At most about this many triangles (default: all, around 25,000 to 45,000). 15,000 to 25,000 still looks right close up; under 10,000 is for the distance, and skin may come through cloth." },
-                    "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048)." },
+                    "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048); the skin's are twice as wide as this, face and body side by side." },
                     "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
                     "fit": { "type": "boolean", "description": "Fit the animations to the body (default true); false writes them as they came." },
                     "speech": { "type": "boolean", "description": "Put the teeth, the tongue and the shapes for speech in it (default true). false for someone never seen talking up close: about 2,000 triangles, a mesh and some megabytes fewer." },
@@ -667,7 +667,8 @@ mod tests {
         let cut: Vec<&str> = wundur_human::wear::items().iter().filter(|i| i.is_cut()).map(|i| i.id.as_str()).collect();
         known.extend(cut.iter().flat_map(|id| wundur_human::Cut::controls(id).iter().chain(wundur_human::Cut::switches(id))).map(|s| s.0.to_string()));
         known.extend(wundur_human::Finish::NUMBERS.iter().map(|n| n.0.to_string()));
-        for t in tools().as_array().unwrap().iter().chain(pack["tools"].as_array().unwrap()) {
+        known.insert("null".into());
+        for t in tools().as_array().unwrap().iter().chain(pack["tools"].as_array().unwrap()).chain([&shipped_skills::tool()]) {
             known.insert(t["name"].as_str().unwrap().into());
             known.extend(t["inputSchema"]["properties"].as_object().into_iter().flat_map(|p| p.keys().cloned()));
         }
@@ -675,9 +676,23 @@ mod tests {
             for (file, text) in s.files {
                 for word in text.split('`').skip(1).step_by(2) {
                     let is_name = word.starts_with(|c: char| c.is_ascii_lowercase()) && !word.ends_with("__") && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-                    assert!(!is_name || known.contains(word), "{}/{file}: there is no `{word}`", s.name);
+                    // `cut_` is every slider that begins so.
+                    let is_there = known.contains(word) || word.ends_with('_') && known.iter().any(|k| k.starts_with(word));
+                    assert!(!is_name || is_there, "{}/{file}: there is no `{word}`", s.name);
                 }
             }
+        }
+    }
+
+    /// What an agent isn't offered here it can't ask for.
+    #[test]
+    fn every_person_haircut_and_body_is_offered() {
+        let tools = tools();
+        for tool in ["character_new", "character_edit"] {
+            let of = &tools.as_array().unwrap().iter().find(|t| t["name"] == tool).unwrap()["inputSchema"]["properties"];
+            assert_eq!(of["person"]["enum"], json!(wundur_human::people::PEOPLE.map(|p| p.name)), "{tool}");
+            assert_eq!(of["haircut"]["enum"], json!(wundur_human::people::HAIRCUTS.map(|h| h.name)), "{tool}");
+            assert_eq!(of["body"]["enum"], json!(wundur_human::bodies::FIGURES.map(|b| b.name)), "{tool}");
         }
     }
 

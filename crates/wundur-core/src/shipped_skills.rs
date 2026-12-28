@@ -100,6 +100,23 @@ mod tests {
         }
     }
 
+    /// A page an agent is sent to and can't open is worse than none; one nobody names is never read.
+    #[test]
+    fn every_page_named_is_there_and_every_page_is_named() {
+        let skills = all();
+        let builder = skills.iter().find(|s| s.name == "character-builder").unwrap();
+        assert!(builder.files.len() > 4);
+        for s in &skills {
+            for (file, text) in s.files {
+                let named = text.split('`').skip(1).step_by(2).filter(|w| w.ends_with(".md") && w.chars().all(|c| c.is_ascii_lowercase() || c == '-' || c == '.'));
+                for page in named {
+                    assert!(s.files.iter().chain(builder.files).any(|f| f.0 == page), "{} {file} names {page}", s.name);
+                }
+                assert!(*file == "SKILL.md" || read(&json!({ "skill": s.name })).unwrap().contains(&format!("`{file}`")), "{} {file}", s.name);
+            }
+        }
+    }
+
     /// The page `game-craft` keeps, and the note in every starter project that sends agents to it.
     #[test]
     fn a_new_game_is_pointed_at_its_record() {

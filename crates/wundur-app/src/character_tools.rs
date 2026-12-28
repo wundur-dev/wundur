@@ -143,11 +143,27 @@ pub fn call(session: Entity<AgentSession>, tool: String, args: Value, reply: Opt
     .detach();
 }
 
+/// The names in a list with commas between them. Some names have a comma of their own
+/// ("Sitting, talking"): what is one whole name is never read as two.
+fn names_in<'a>(list: &[(String, f32)], given: &'a str) -> Vec<&'a str> {
+    let bare = |s: &'a str| s.trim().trim_matches(['"', '\'']).trim();
+    let mut names = Vec::new();
+    let mut rest = given;
+    while !rest.is_empty() {
+        let ends = rest.match_indices(',').map(|c| c.0).chain([rest.len()]).collect::<Vec<_>>();
+        let whole = ends[1..].iter().rev().find(|&&e| list.iter().any(|c| c.0.eq_ignore_ascii_case(bare(&rest[..e]))));
+        let end = *whole.unwrap_or(&ends[0]);
+        names.push(bare(&rest[..end]));
+        rest = rest.get(end + 1..).unwrap_or("");
+    }
+    names
+}
+
 /// The animations to go with an export: none, all, or those named.
 fn chosen_clips(list: &[(String, f32)], v: Option<&Value>) -> Result<Vec<usize>, String> {
     let names: Vec<&str> = match v {
         None | Some(Value::Null) => vec![],
-        Some(Value::String(s)) => s.split(',').collect(),
+        Some(Value::String(s)) => names_in(list, s),
         Some(Value::Array(a)) => a.iter().map(|x| x.as_str().ok_or("animations are names.")).collect::<Result<_, _>>()?,
         _ => return Err("animations is all, none, or names with commas between them.".into()),
     };
@@ -1382,7 +1398,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.push_str(&format!("\nHandles that shape the face on top of the sliders, in character_edit's shape: {{ \"chin\": [out, up, forward] }}, in millimetres up to {}, on both sides alike\n", handles::FAR));
         out.extend(HANDLES.iter().map(|h| format!("{}: {}{}\n", h.id, h.label, if h.paired() { "" } else { " (on the middle: out is always 0)" })));
         let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").take(STYLES[0].1.len()).map(|s| s.id).collect();
-        out.push_str(&format!("\nLooks to start from ({})\n", ids.join(", ")));
+        out.push_str(&format!("\nOnly these five, at simple strengths ({}); a style sets them and the painting too, so prefer style\n", ids.join(", ")));
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
         out.push_str(&crate::character_cast::told());
     }
@@ -1861,6 +1877,18 @@ mod tests {
             assert!(e.contains(says), "{e}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn animations_with_a_comma_in_their_name_are_one() {
+        let list = ["Idle", "Idle, relaxed", "Walk", "Sitting", "Sitting, talking", "Talking"].map(|n| (n.to_string(), 1.0));
+        let names = |v: Value| chosen_clips(&list, Some(&v)).map(|c| c.into_iter().map(|i| list[i].0.as_str()).collect::<Vec<_>>());
+        assert_eq!(names(json!("Idle, Walk, sitting, talking")).unwrap(), ["Idle", "Walk", "Sitting, talking"]);
+        assert_eq!(names(json!("\"Sitting, talking\", 'Idle, relaxed',Walk,")).unwrap(), ["Sitting, talking", "Idle, relaxed", "Walk"]);
+        assert_eq!(names(json!("Talking, Sitting")).unwrap(), ["Talking", "Sitting"]);
+        assert_eq!(names(json!(["Sitting, talking"])).unwrap(), ["Sitting, talking"]);
+        assert_eq!((names(json!("none")).unwrap().len(), names(json!("all")).unwrap().len(), names(json!("")).unwrap().len()), (0, 6, 0));
+        assert!(names(json!("Idle, fly")).unwrap_err().contains("\"fly\""));
     }
 
     #[test]
