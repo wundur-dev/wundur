@@ -210,7 +210,7 @@ pub(crate) struct Gear {
 
 /// Round each lens and out from its middle.
 const ROUND: usize = 48;
-const OUT: usize = 5;
+const OUT: usize = 2;
 
 /// The lenses' triangles and places on a picture they don't have.
 pub(crate) fn lens_mesh() -> (Vec<Vec2>, Vec<u32>) {
@@ -301,6 +301,8 @@ impl Gear {
     pub fn new(id: &str, c: &Cut, pos: &[Vec3], hat: Option<&Prim>, hair: Option<&Prim>, cloth: &[&Prim]) -> Option<Gear> {
         let id = KINDS.iter().find(|k| k.1 == id)?.1;
         let (mid, size) = crate::hats::skull(pos);
+        // An eyepatch is put on before the hat: its band goes under it.
+        let hat = hat.filter(|_| id != "base_eyepatch");
         // Only glasses up on the head lie on hair, and a hat has it under it.
         let head = Head::new(pos, mid, size, hat, hair.filter(|_| hat.is_none() && c.rise > 0.3 && !matches!(id, "base_mask" | "base_cup_mask" | "base_bandana" | "base_eyepatch")), cloth);
         let mut g = Gear { id, cut: *c, mid, size, sheets: vec![], lenses: None, covers: vec![], loose: None };
@@ -1161,6 +1163,22 @@ mod tests {
                 }
                 assert!(glass.indices.iter().all(|i| (*i as usize) < glass.positions.len()));
             }
+        }
+    }
+
+    /// An eyepatch's band is under a hat, and nowhere out through it.
+    #[test]
+    fn a_band_goes_under_a_hat() {
+        let mut d = people::person("Lucia").unwrap().instead_of(&CharacterDoc::default());
+        d.wear.put("shoes", None);
+        d.wear.put(EYEWEAR, Some("base_eyepatch"));
+        for (hat, ..) in crate::hats::KINDS {
+            d.wear.put("hat", Some(hat));
+            let mut h = Human::new(d.settings);
+            h.dress(&d.wear);
+            let p = &h.model.meshes[0].prims[1 + h.slots().position(|s| s == EYEWEAR).unwrap()];
+            let top = h.model.meshes[0].prims[1 + h.slots().position(|s| s == "hat").unwrap()].positions.iter().map(|p| p.y).fold(0.0, f32::max);
+            assert!(p.indices.len() > 300 && p.indices.iter().all(|i| p.positions[*i as usize].y < top - 0.05 && p.positions[*i as usize].z > 0.0), "{hat}");
         }
     }
 

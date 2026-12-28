@@ -682,6 +682,12 @@ impl Hat {
         hair.indices = hair.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| gone[*i as usize])).flatten().copied().collect();
     }
 
+    /// What goes up into it isn't drawn there.
+    pub fn hide(&self, thing: &mut Prim) {
+        let gone: Vec<bool> = thing.positions.iter().map(|p| self.round(*p).2 > self.edge + 0.006 * self.size).collect();
+        thing.indices = thing.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| gone[*i as usize])).flatten().copied().collect();
+    }
+
     /// Ears it lies over go in under it, folded down there if they are tall. Ones that go far out to the
     /// sides stand out through it, as they would.
     pub fn press_ears(&self, pos: &mut [Vec3]) {
@@ -1011,6 +1017,9 @@ impl Hat {
     }
 }
 
+/// One of a picture's dots: its colour, how rough and how much metal, how high, and how it slopes with its size.
+type Dot = ([u8; 4], [u8; 2], f32, [f32; 4]);
+
 /// A thing's picture, its relief and how rough it is.
 pub(crate) fn pictures(it: &dyn Made, f: &Finish, color: Color, art: &[Drawn], painted: f32) -> [Texture; 3] {
     let n = it.wide();
@@ -1035,7 +1044,7 @@ pub(crate) fn pictures(it: &dyn Made, f: &Finish, color: Color, art: &[Drawn], p
     let mut slope = vec![[0.0f32; 4]; n * n];
     // A few texels past each part, so that nothing else shows at its edge.
     const OVER: f32 = 4.0;
-    let paint = |x: usize, y: usize| -> Option<([u8; 4], [u8; 2], f32, [f32; 4])> {
+    let paint = |x: usize, y: usize| -> Option<Dot> {
         let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
         let (i, s) = it.sheets().iter().enumerate().find(|(_, s)| {
             let [l, t, w, h] = s.on.map(|v| v * n as f32);
@@ -1329,13 +1338,30 @@ mod tests {
         felt.wear.refinish(SLOT, Finish { material: Fabric::Felt, ..finish });
         badge.tattoos = vec![serde_json::from_str(r#"{"image":"badge.png","place":"hat front","size":0.06}"#).unwrap()];
         let count = |px: &[u8], of: fn(&[u8; 4]) -> bool| px.as_chunks::<4>().0.iter().filter(|p| of(p)).count();
-        let (red, white): (fn(&[u8; 4]) -> bool, fn(&[u8; 4]) -> bool) = (|p| p[0] > 120 && p[2] < 80, |p| p[0] > 215 && p[1] > 215 && p[2] > 215);
+        let red: fn(&[u8; 4]) -> bool = |p| p[0] > 120 && p[2] < 80;
+        let white: fn(&[u8; 4]) -> bool = |p| p[0] > 215 && p[1] > 215 && p[2] > 215;
         assert!(count(&plain, red) == 0 && count(&look(&trimmed), red) > 100_000);
         assert!(look(&felt) != plain);
         let on = look(&badge);
         assert!(count(&on, red) > 2_000 && count(&on, white) > count(&plain, white) + 2_000, "{} {}", count(&on, red), count(&on, white));
         assert!(look(&d) == plain);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Inked, a hat has lines at its edges and none where its cloth's ends meet behind.
+    #[test]
+    fn a_hat_has_no_hem_where_it_closes() {
+        for (slot, id) in [(SLOT, "base_beanie"), (SLOT, "base_cowboy"), (crate::gear::MASK, "base_bandana")] {
+            let mut h = Human::new(Default::default());
+            h.dress(&crate::Wear::default().with(slot, id));
+            let p = &h.model.meshes[0].prims[at(&h, slot)];
+            let mut first = std::collections::HashMap::new();
+            let one: Vec<usize> = p.positions.iter().enumerate().map(|(i, p)| *first.entry((*p * 2e4).round().as_ivec3()).or_insert(i)).collect();
+            let apart = crate::paint::hems(&(0..one.len()).collect::<Vec<_>>(), &p.indices).len();
+            // Only edges that go round are left, none that goes up it.
+            let hems = crate::paint::hems(&one, &p.indices);
+            assert!(hems.len() < apart && hems.iter().all(|e| (p.positions[e[0] as usize].y - p.positions[e[1] as usize].y).abs() < 0.012), "{id}: {} of {apart}", hems.len());
+        }
     }
 
     /// All that is set on one is in the file and comes back.

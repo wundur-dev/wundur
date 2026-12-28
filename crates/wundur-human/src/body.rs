@@ -1180,6 +1180,9 @@ impl Human {
         let hair = self.worn.iter().position(|p| p.slot() == "hair");
         for (i, g) in &made {
             g.lay(&mut self.model.meshes[0].prims[OWN + i]);
+            if let Some(hat) = self.hat.as_ref().filter(|_| self.worn[*i].id() == "base_eyepatch") {
+                hat.hide(&mut self.model.meshes[0].prims[OWN + i]);
+            }
             self.worn[*i].shape(&self.model.meshes[0].prims[OWN + i]);
             if self.worn[*i].slot() == crate::gear::EYEWEAR && let Some(k) = self.worn.iter().position(|p| p.slot() == crate::gear::LENSES) {
                 self.worn[k].cut = self.worn[*i].cut;

@@ -1814,7 +1814,9 @@ impl Piece {
 
     /// Of a hat, laid on the head: its mesh.
     pub(crate) fn shape(&mut self, prim: &Prim) {
-        self.verts = (0..prim.positions.len()).collect();
+        // Where a sheet closes on itself its places are there twice, and are one: it has no hem there.
+        let mut first = std::collections::HashMap::new();
+        self.verts = prim.positions.iter().enumerate().map(|(i, p)| *first.entry((*p * 2e4).round().as_ivec3()).or_insert(i)).collect();
         self.uv = prim.uv0.clone().unwrap_or_default();
         self.indices.clone_from(&prim.indices);
         self.places = self.verts.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();

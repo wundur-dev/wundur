@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn every_slot_has_a_tab() {
         let tabs: Vec<Tab> = SLOTS.iter().map(|s| slot_tab(s.0)).collect();
-        assert_eq!(tabs.iter().filter(|t| **t == Tab::Outfit).count(), 7);
+        assert_eq!(tabs.iter().filter(|t| **t == Tab::Outfit).count(), 10);
         assert!(tabs.contains(&Tab::Hair) && tabs.contains(&Tab::Face));
     }
 
