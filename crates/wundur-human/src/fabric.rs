@@ -24,6 +24,45 @@ const TILE: usize = N / TILES;
 /// A texel in metres.
 const TEXEL: f32 = PICTURE / N as f32;
 
+/// A weave as fine as it was scanned, for what has a picture of its own to show it on: a hat.
+pub(crate) struct Weave {
+    of: Option<&'static [[f32; 4]]>,
+    pub rough: f32,
+    pub deep: f32,
+    pub shows: f32,
+    pub fades: f32,
+}
+
+impl Weave {
+    /// The scan's width, and how much cloth that is.
+    const WIDE: usize = 1024;
+    const LONG: f32 = 0.25;
+
+    pub fn of(f: Fabric) -> Weave {
+        static READ: [OnceLock<Vec<[f32; 4]>>; 8] = [const { OnceLock::new() }; 8];
+        let k = kind(f);
+        // A cap is of finer cloth than a coat.
+        let of = READ[f as usize].get_or_init(|| scan(f, Self::WIDE));
+        Weave { of: Some(of), rough: k.rough, deep: k.deep * 0.8, shows: k.shows, fades: k.fades }
+    }
+
+    /// What it is at a place on the cloth (metres), where the cloth is turned by so much on the picture.
+    pub fn at(&self, p: Vec2, turned: Option<f32>) -> [f32; 4] {
+        let Some(px) = self.of else { return [0.0; 4] };
+        let n = Self::WIDE as i32;
+        let q = Vec2::new(p.x, -p.y) / Self::LONG * n as f32;
+        let (f, k) = (q.floor(), q - q.floor());
+        let get = |x: i32, y: i32| px[((f.y as i32 + y).rem_euclid(n) * n + (f.x as i32 + x).rem_euclid(n)) as usize];
+        let (a, b, c, d) = (get(0, 0), get(1, 0), get(0, 1), get(1, 1));
+        let mut t: [f32; 4] = std::array::from_fn(|i| (a[i] * (1.0 - k.x) + b[i] * k.x) * (1.0 - k.y) + (c[i] * (1.0 - k.x) + d[i] * k.x) * k.y);
+        if let Some(a) = turned {
+            let v = Vec2::from_angle(-a).rotate(Vec2::new(t[1], t[2]));
+            (t[1], t[2]) = (v.x, v.y);
+        }
+        t
+    }
+}
+
 /// What stains it unless a colour is chosen: mud.
 pub const STAIN: Color = Color([78, 57, 38]);
 
@@ -44,17 +83,31 @@ struct Kind {
 fn kind(f: Fabric) -> &'static Kind {
     macro_rules! kinds {
         ($($name:literal $rough:literal $deep:literal $shows:literal $undyed:literal $fades:literal $top:expr, $bottom:expr;)*) => {
-            [$(Kind { packed: include_bytes!(concat!("../data/fabric-", $name, ".jpg")), rough: $rough, deep: $deep, shows: $shows, undyed: $undyed, fades: $fades, top: $top, bottom: $bottom }),*]
+            [$(Kind { packed: packed($name), rough: $rough, deep: $deep, shows: $shows, undyed: $undyed, fades: $fades, top: $top, bottom: $bottom }),*]
         };
     }
+    const fn packed(name: &str) -> &'static [u8] {
+        match name.as_bytes()[0] {
+            b'c' if name.as_bytes()[1] == b'o' => include_bytes!("../data/fabric-cotton.jpg"),
+            b'c' => include_bytes!("../data/fabric-canvas.jpg"),
+            b'd' => include_bytes!("../data/fabric-denim.jpg"),
+            b'k' => include_bytes!("../data/fabric-knit.jpg"),
+            b'l' => include_bytes!("../data/fabric-leather.jpg"),
+            b's' if name.as_bytes()[1] == b'h' => include_bytes!("../data/fabric-shell.jpg"),
+            // Those that are drawn.
+            _ => &[],
+        }
+    }
     // In `Fabric::ALL`'s order: rough, deep, shows, undyed, fades, then its usual colour above and below.
-    static KINDS: [Kind; 6] = kinds! {
+    static KINDS: [Kind; 8] = kinds! {
         "cotton" 0.94 2.2 2.0 0.0 0.7 [214, 212, 206], [62, 66, 72];
         "denim" 0.88 1.6 1.0 0.55 1.0 [74, 96, 130], [50, 68, 98];
         "knit" 0.96 1.8 1.1 0.0 0.5 [176, 164, 146], [92, 90, 92];
         "leather" 0.5 1.3 1.0 0.0 0.45 [70, 44, 32], [44, 36, 34];
         "canvas" 0.92 1.7 1.8 0.0 0.8 [158, 144, 112], [112, 102, 78];
         "shell" 0.56 1.0 1.0 0.0 0.3 [62, 84, 92], [44, 50, 56];
+        "felt" 0.97 1.0 1.0 0.0 0.5 [112, 98, 86], [74, 72, 74];
+        "straw" 0.74 1.5 1.0 0.0 0.6 [204, 176, 122], [176, 148, 100];
     };
     &KINDS[f as usize]
 }
@@ -78,22 +131,73 @@ pub fn second(finish: &Finish, first: Color) -> Color {
 /// The scan, at the size it has on a garment: lighter or darker, its normal across and up, and
 /// rougher or smoother, each from -1 to 1.
 fn tile(f: Fabric) -> &'static [[f32; 4]] {
-    static READ: [OnceLock<Vec<[f32; 4]>>; 6] = [const { OnceLock::new() }; 6];
+    static READ: [OnceLock<Vec<[f32; 4]>>; 8] = [const { OnceLock::new() }; 8];
     READ[f as usize].get_or_init(|| {
-        let img = image::load_from_memory(kind(f).packed).expect("a packed weave").into_luma8();
-        let n = img.width() as usize;
-        let k = n / TILE;
-        let px = img.as_raw();
-        (0..TILE * TILE)
-            .map(|i| {
-                std::array::from_fn(|map| {
-                    let sum: u32 = (0..k * k).map(|j| px[(map * n + i / TILE * k + j / k) * n + i % TILE * k + j % k] as u32).sum();
-                    let v = (sum as f32 / (k * k) as f32 - 128.0) / 127.0;
-                    if f == Fabric::Shell { v + ripstop(i % TILE, i / TILE, map) } else { v }
-                })
-            })
-            .collect()
+        let mut px = scan(f, TILE);
+        if f == Fabric::Shell {
+            px.iter_mut().enumerate().for_each(|(i, p)| p.iter_mut().enumerate().for_each(|(map, v)| *v += ripstop(i % TILE, i / TILE, map)));
+        }
+        px
     })
+}
+
+/// A scan made so wide.
+fn scan(f: Fabric, wide: usize) -> Vec<[f32; 4]> {
+    if kind(f).packed.is_empty() {
+        return drawn(f, wide);
+    }
+    let img = image::load_from_memory(kind(f).packed).expect("a packed weave").into_luma8();
+    let n = img.width() as usize;
+    let k = n / wide;
+    let px = img.as_raw();
+    (0..wide * wide)
+        .map(|i| {
+            std::array::from_fn(|map| {
+                let sum: u32 = (0..k * k).map(|j| px[(map * n + i / wide * k + j / k) * n + i % wide * k + j % k] as u32).sum();
+                (sum as f32 / (k * k) as f32 - 128.0) / 127.0
+            })
+        })
+        .collect()
+}
+
+/// Felt and straw, which nobody wove: matted hair every way, and flat blades over and under
+/// each other.
+fn drawn(f: Fabric, wide: usize) -> Vec<[f32; 4]> {
+    // Soft noise that comes round after `every`.
+    let soft = |x: f32, y: f32, every: i32, z: i32| {
+        let (i, j) = (x.floor(), y.floor());
+        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (u, v) = (ease(x - i), ease(y - j));
+        let at = |a: i32, b: i32| hash((i as i32 + a).rem_euclid(every), (j as i32 + b).rem_euclid(every), z);
+        let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
+        mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
+    };
+    // How high each place is, how light, and how rough.
+    let of: Vec<[f32; 3]> = (0..wide * wide).map(|i| {
+        let (x, y) = ((i % wide) as f32 / wide as f32, (i / wide) as f32 / wide as f32);
+        if f == Fabric::Felt {
+            let (a, b, c) = (soft(x * 24.0, y * 24.0, 24, 1), soft(x * 90.0, y * 90.0, 90, 2), soft(x * 220.0, y * 220.0, 220, 3));
+            return [0.35 * b + 0.65 * c, (a - 0.5) * 0.12 + (b - 0.5) * 0.1 + (c - 0.5) * 0.1, 0.0];
+        }
+        const BLADES: f32 = 56.0;
+        let (u, v) = (x * BLADES, y * BLADES);
+        let (i, j) = (u.floor(), v.floor());
+        let (a, b) = (u - i - 0.5, v - j - 0.5);
+        let over = (i as i32 + j as i32) % 2 == 0;
+        // Along the one on top, and across it.
+        let (along, across, blade, run) = if over { (a, b, j, x) } else { (b, a, i, y) };
+        let shade = hash(blade as i32, if over { 7 } else { 8 }, 5) - 0.5;
+        let fibre = soft(if over { run * 30.0 } else { x * BLADES * 7.0 }, if over { y * BLADES * 7.0 } else { run * 30.0 }, if over { 30 } else { (BLADES * 7.0) as i32 }.max(30), 4) - 0.5;
+        let round = (1.0 - (2.0 * across).powi(4)) * (0.55 + 0.45 * (along * std::f32::consts::PI).cos());
+        [round * 4.0, 0.22 * shade + 0.16 * fibre + 0.34 * (round - 0.62), 0.0]
+    }).collect();
+    let mean = of.iter().map(|p| p[1]).sum::<f32>() / of.len() as f32;
+    let at = |x: usize, y: usize| of[y % wide * wide + x % wide][0];
+    let steep = wide as f32 / 1024.0 * if f == Fabric::Felt { 0.22 } else { 0.3 };
+    (0..wide * wide).map(|i| {
+        let (x, y) = (i % wide, i / wide);
+        [of[i][1] - mean, (at(x + wide - 1, y) - at(x + 1, y)) * steep, (at(x, y + 1) - at(x, y + wide - 1)) * steep, 0.0]
+    }).collect()
 }
 
 /// The thicker threads that cross a shell's cloth every 8 mm, so that a tear stops there.
@@ -141,7 +245,7 @@ fn relief(f: &Finish, folds: Option<&Folds>, sewn: Option<&[Made]>) -> Texture {
 
 /// How stiff a fabric's folds are, 0 to 1: many small ones, or few broad ones.
 pub(crate) fn stiff(f: Fabric) -> f32 {
-    match f { Fabric::Cotton => 0.4, Fabric::Denim => 0.7, Fabric::Knit => 0.5, Fabric::Leather => 0.95, Fabric::Canvas => 0.75, Fabric::Shell => 0.5 }
+    match f { Fabric::Cotton => 0.4, Fabric::Denim => 0.7, Fabric::Knit => 0.5, Fabric::Leather => 0.95, Fabric::Canvas => 0.75, Fabric::Shell => 0.5, Fabric::Felt => 0.8, Fabric::Straw => 0.95 }
 }
 
 /// A garment's folds on its picture: at each texel which way they face (across and up), and how
@@ -289,7 +393,7 @@ fn hash(x: i32, y: i32, z: i32) -> f32 {
 }
 
 /// Soft noise from 0 to 1, a unit across.
-fn noise(p: Vec3) -> f32 {
+pub(crate) fn noise(p: Vec3) -> f32 {
     let f = p.floor();
     let t = p - f;
     let t = t * t * (Vec3::splat(3.0) - 2.0 * t);
@@ -299,7 +403,7 @@ fn noise(p: Vec3) -> f32 {
     mix(mix(along(0, 0), along(1, 0), t.y), mix(along(0, 1), along(1, 1), t.y), t.z)
 }
 
-fn cloudy(p: Vec3) -> f32 {
+pub(crate) fn cloudy(p: Vec3) -> f32 {
     noise(p) * 0.55 + noise(p * 2.1 + 7.0) * 0.28 + noise(p * 4.3 + 19.0) * 0.17
 }
 
@@ -309,7 +413,7 @@ pub(crate) fn is_torn(f: &Finish, slot: &str) -> bool {
 }
 
 /// How much of something there is at a height (0 to 1), when it is to be low (-1) or high (1).
-fn there(place: f32, up: f32) -> f32 {
+pub(crate) fn there(place: f32, up: f32) -> f32 {
     let far = if place < 0.0 { up } else { 1.0 - up };
     let t = ((far - 0.15) / 0.6).clamp(0.0, 1.0);
     1.0 - place.abs() * t * t * (3.0 - 2.0 * t)
@@ -490,7 +594,7 @@ pub(crate) fn finish(f: &Finish, color: Color, (slot, id): (&str, &str), sheet: 
     };
     let torn = is_torn(f, slot);
     // Leather and a coated shell tear clean; the rest frays.
-    let (frays, frays_pale) = match f.material { Fabric::Leather => (0.0, 0.35), Fabric::Shell => (0.25, 0.3), Fabric::Denim => (1.0, 0.95), _ => (0.8, 0.5) };
+    let (frays, frays_pale) = match f.material { Fabric::Leather => (0.0, 0.35), Fabric::Shell => (0.25, 0.3), Fabric::Felt => (0.2, 0.3), Fabric::Denim => (1.0, 0.95), _ => (0.8, 0.5) };
     let dyed = |x: usize, y: usize, at: Option<&At>| -> ([u8; 4], [u8; 4]) {
         let t = tile[y % TILE * TILE + x % TILE];
         let mut c = print(x, y, at);

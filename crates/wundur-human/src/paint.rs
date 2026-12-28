@@ -107,6 +107,9 @@ pub fn hems(verts: &[usize], indices: &[u32]) -> Vec<[u32; 3]> {
         for i in 0..3 {
             let (a, b) = (t[i], t[(i + 1) % 3]);
             let (x, y) = (verts[a as usize], verts[b as usize]);
+            if x == y {
+                continue;
+            }
             edges.entry((x.min(y), x.max(y))).or_insert((0, [a, b, t[(i + 2) % 3]])).0 += 1;
         }
     }

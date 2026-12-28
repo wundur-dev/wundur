@@ -213,7 +213,7 @@ fn out_of(pos: &[Vec3], from: Vec3, way: Vec3) -> Option<(Vec3, Vec3, usize)> {
 }
 
 /// The body's position nearest a place on the packed body.
-fn nearest(p: Vec3) -> usize {
+pub(crate) fn nearest(p: Vec3) -> usize {
     let body = Body::get();
     let skin = &body.parts[0];
     body.indices[skin.start..skin.start + skin.len].iter().map(|i| body.verts[*i as usize] as usize).min_by(|a, b| body.base[*a].distance_squared(p).total_cmp(&body.base[*b].distance_squared(p))).expect("skin")

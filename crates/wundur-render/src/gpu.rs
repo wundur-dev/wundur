@@ -419,6 +419,7 @@ impl Gpu {
                         Lit::Toned => 2.4,
                         Lit::Eye => 3.0,
                         Lit::Clear => 4.0,
+                        Lit::Glass => 5.0,
                     },
                 ],
                 slots: [SlotU::default(); 5],

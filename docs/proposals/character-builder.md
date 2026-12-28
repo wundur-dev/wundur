@@ -368,6 +368,19 @@ slot. `tailor.rs` cuts them for the body as it is each time it changes; no mesh 
     `measure_jackets` prints it for heavy and slim bodies and over every top there is. Community tops
     show a few millimetres in places; a polo's own collar and a hooded sweater's hood do more.
 - With everything on, a garment is up to 5,300 triangles (a long overshirt with buttons).
+- `hat`, `mask` and `eyewear` (added 2026-12-28): worn on the head, all three at once.
+  - Seven hats (`hats.rs`) are worked out round the skull as it is: a smooth band, a crown over it, a
+    brim, a peak or a turn-up. Hair above the band's edge isn't drawn, hair just under it is pressed
+    between the skin and the band and goes with the head, and below that it is as it was cut. So any cut
+    goes with any hat. In a file the hair is cut the same way: taking the hat off in a game needs the
+    character exported without it as well.
+  - Masks, a bandana, glasses, goggles and an eyepatch (`gear.rs`) are laid over the face as cloth drawn
+    tight over it would lie. The skin well inside a mask isn't drawn, so lips don't come through as
+    they speak. Beards go under a mask and come out below it; hair that falls over the face lies over it.
+  - Lenses are a mesh of their own (`Lenses`), with a see-through material, in a file too.
+  - Art on them is in `tattoos`, at places of their own; a picture keeps the white inside it.
+  - They go with the head bone (a bandana's tip and a hanging mask partly with the chest). Nothing on them
+    swings by itself yet.
 - `shoes`: `base_boots` (added 2026-12-21), flat ankle boots cut round the feet as they are: rings
   round the foot by height (each takes in all of the foot above it, to the ankle, as a last does), a
   box over the toes, a shaft that goes up as a tube, and a flat rubber sole under a welt. Sliders:

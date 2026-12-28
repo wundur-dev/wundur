@@ -262,6 +262,11 @@ impl Tattoo {
         How { size: self.size, much: (self.strength / usual_strength()).min(1.0), depth: self.depth, blood: self.blood, sore: self.sore, healed: self.age, seed: (self.vary * 100.0).round(), color: self.color.map(|c| c.0.map(|v| v as f32 / 255.0)) }
     }
 
+    /// What it is read for: letters, however they are written, and a picture for a hat or for skin.
+    fn key(&self) -> (Art, Lettering, bool) {
+        (self.art.clone(), if matches!(self.art, Art::Text(_)) { self.lettering } else { Lettering::default() }, matches!(self.art, Art::Image(_)) && on_worn(&self.place))
+    }
+
     /// What it is, in a few words.
     pub fn name(&self) -> String {
         match &self.art {
@@ -370,7 +375,35 @@ fn off_paper(img: &mut image::RgbaImage, paper: [f32; 3]) {
     }
 }
 
-fn read(art: &Art, how: Lettering, dir: &Path) -> Result<Ready, String> {
+/// The paper round a picture taken away, and none in it: what is white in a badge is meant.
+fn off_edges(img: &mut image::RgbaImage, paper: [f32; 3]) {
+    let (w, h) = img.dimensions();
+    let is = |p: &image::Rgba<u8>| (0..3).all(|i| (p[i] as f32 - paper[i]).abs() < 26.0);
+    let mut clear = vec![false; (w * h) as usize];
+    let mut next: Vec<(u32, u32)> = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).flat_map(|y| [(0, y), (w - 1, y)])).collect();
+    while let Some((x, y)) = next.pop() {
+        let i = (y * w + x) as usize;
+        if clear[i] || !is(img.get_pixel(x, y)) {
+            continue;
+        }
+        clear[i] = true;
+        next.extend([(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)].into_iter().filter(|(x, y)| *x < w && *y < h));
+    }
+    // What is mixed with the paper at its edge is let go of that.
+    let mut bare = img.clone();
+    off_paper(&mut bare, paper);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let near = |r: u32| (y.saturating_sub(r)..=(y + r).min(h - 1)).any(|b| (x.saturating_sub(r)..=(x + r).min(w - 1)).any(|a| clear[(b * w + a) as usize]));
+        if clear[(y * w + x) as usize] {
+            *p = image::Rgba([0; 4]);
+        } else if near(1) {
+            *p = *bare.get_pixel(x, y);
+        }
+    }
+}
+
+/// `whole`: a picture is printed as it is, white and all, and not inked.
+fn read(art: &Art, how: Lettering, dir: &Path, whole: bool) -> Result<Ready, String> {
     let mut img = match art {
         Art::Design(id) => {
             let d = DESIGNS.iter().find(|d| d.0 == id).ok_or_else(|| format!("there is no design \"{id}\""))?;
@@ -389,7 +422,8 @@ fn read(art: &Art, how: Lettering, dir: &Path) -> Result<Ready, String> {
             let (w, h) = img.dimensions();
             let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| img.get_pixel(x, y).0);
             if img.pixels().all(|p| p[3] > 250) && corners.iter().all(|c| c[..3].iter().all(|v| *v > 185)) {
-                off_paper(&mut img, std::array::from_fn(|i| corners.iter().map(|c| c[i] as f32).fold(255.0, f32::min)));
+                let paper = std::array::from_fn(|i| corners.iter().map(|c| c[i] as f32).fold(255.0, f32::min));
+                if whole { off_edges(&mut img, paper) } else { off_paper(&mut img, paper) }
             }
             img
         }
@@ -639,7 +673,29 @@ fn all() -> &'static [Place] {
 
 /// Every place one can be put.
 pub fn places() -> impl Iterator<Item = &'static str> {
-    all().iter().map(|p| p.name.as_str())
+    all().iter().map(|p| p.name.as_str()).chain(crate::hats::PLACES).chain(crate::gear::PLACES)
+}
+
+/// Whether a place is on a hat, a mask or an eyepatch: what is there is drawn on that, and nobody sees it
+/// without one.
+pub fn on_worn(place: &str) -> bool {
+    crate::hats::PLACES.contains(&place) || crate::gear::PLACES.contains(&place)
+}
+
+/// From where to look at art on what is worn on the head (degrees round and up), and how far below the top of
+/// the head it is, in metres.
+pub fn on_head(place: &str) -> Option<(f32, f32, f32)> {
+    let round = if place.starts_with("left ") { 90.0 } else if place.starts_with("right ") { -90.0 } else if place == "hat back" { 180.0 } else { 0.0 };
+    if place.contains("mask") {
+        return Some((round * 0.5, 0.0, 0.17));
+    }
+    Some(match place {
+        "eyepatch" => (0.0, 3.0, 0.12),
+        "hat top" => (0.0, 60.0, 0.0),
+        "hat brim" => (0.0, 35.0, 0.03),
+        p if on_worn(p) => (round, 5.0, 0.02),
+        _ => return None,
+    })
 }
 
 /// A place by its name, however it is written.
@@ -792,6 +848,10 @@ impl Tattoo {
 
     /// Put its middle on a spot, told from the place nearest it.
     pub fn move_to(&mut self, spot: Spot) {
+        // What is on a hat isn't dragged over the skin.
+        if on_worn(&self.place) {
+            return;
+        }
         let (at, out) = (spot.at(), spot.out());
         let mut near: Vec<(f32, &Place)> = all().iter().map(|p| (p.spot.at().distance(at) * if p.spot.out().dot(out) < 0.0 { 2.0 } else { 1.0 }, p)).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -987,7 +1047,7 @@ type Known = (Option<SystemTime>, Result<Arc<Ready>, String>);
 pub(crate) struct Inks {
     all: Vec<Tattoo>,
     dir: PathBuf,
-    arts: HashMap<(Art, Lettering), Known>,
+    arts: HashMap<(Art, Lettering, bool), Known>,
     laid: Vec<(Spot, f32, Arc<Laid>)>,
     /// What the wounds that were painted last are to the light.
     felt: Vec<Pressed>,
@@ -1002,24 +1062,26 @@ impl Inks {
             self.arts.retain(|k, _| !matches!(k.0, Art::Image(_)));
             self.dir = dir.into();
         }
-        let key = |t: &Tattoo| (t.art.clone(), if matches!(t.art, Art::Text(_)) { t.lettering } else { Lettering::default() });
         let mut wrong = vec![];
         for t in &all {
             // A picture may be drawn over while it is here.
             let when = if let Art::Image(f) = &t.art { std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok() } else { None };
-            let k = key(t);
+            let k = t.key();
             if self.arts.get(&k).is_none_or(|a| a.0 != when) {
-                self.arts.insert(k.clone(), (when, read(&t.art, t.lettering, dir).map(Arc::new)));
+                self.arts.insert(k.clone(), (when, read(&t.art, t.lettering, dir, k.2).map(Arc::new)));
                 changed = true;
             }
             if let Err(e) = &self.arts[&k].1 {
                 wrong.push(format!("The tattoo {} isn't drawn: {e}.", t.name()));
             }
+            if t.is_wound() && on_worn(&t.place) {
+                wrong.push(format!("{} isn't drawn: a hat or a mask has no wounds.", t.name()));
+            }
             if place(&t.place).is_none() {
                 wrong.push(format!("The tattoo {} isn't drawn: there is no place \"{}\".", t.name(), t.place));
             }
         }
-        self.arts.retain(|k, _| all.iter().any(|t| key(t) == *k));
+        self.arts.retain(|k, _| all.iter().any(|t| t.key() == *k));
         self.all = all;
         (changed, wrong)
     }
@@ -1029,7 +1091,7 @@ impl Inks {
         let mut kept = vec![];
         self.felt.clear();
         for t in &self.all {
-            let k = (t.art.clone(), if matches!(t.art, Art::Text(_)) { t.lettering } else { Lettering::default() });
+            let k = t.key();
             let (Some((_, Ok(art))), Some(spot)) = (self.arts.get(&k), t.spot()) else { continue };
             let far = if let Art::Wound(id) = &t.art { Wound::reach(id, &t.how()) * if t.bend == 0.0 { 1.0 } else { 1.2 } } else { reach(t, art.extent(t.size)) };
             let had = self.laid.iter().find(|l| l.0 == spot && l.1 >= far && l.1 < far * 1.5 + 0.02).cloned();
@@ -1045,6 +1107,41 @@ impl Inks {
 
     pub fn all(&self) -> &[Tattoo] {
         &self.all
+    }
+
+    /// What of them is drawn on a hat or a mask.
+    pub fn for_worn(&self) -> Vec<crate::hats::Drawn<'_>> {
+        self.all.iter().filter(|t| on_worn(&t.place)).filter_map(|t| {
+            let k = t.key();
+            let Some((_, Ok(art))) = self.arts.get(&k) else { return None };
+            if t.is_wound() {
+                return None;
+            }
+            let extent = art.extent(t.size);
+            let fine = art.levels[0].0.max(art.levels[0].1) as f32 / t.size;
+            let tint = t.color.map(|c| c.0.map(|v| v as f32 / 255.0));
+            // As strong as usual is all of it: it is printed, not inked under a skin.
+            let much = (t.strength / usual_strength()).min(1.0) * (1.0 - 0.45 * t.age);
+            let to = Vec2::new(t.right, t.up);
+            let at = move |p: Vec2, texel: f32| {
+                let p = on_drawing(t, extent.x, p);
+                let c = art.at(Vec2::new(p.x / extent.x + 0.5, 0.5 - p.y / extent.y), (fine * texel).max(1.0).log2());
+                let own: [f32; 3] = std::array::from_fn(|k| tint.map_or(c[k] / c[3].max(1e-4), |t| t[k]).clamp(0.0, 1.0));
+                [own[0], own[1], own[2], c[3] * much]
+            };
+            Some(crate::hats::Drawn { place: &t.place, to, reach: reach(t, extent), at: Box::new(at), plain: tint.is_none() && !matches!(t.art, Art::Image(_)) })
+        }).collect()
+    }
+
+    /// What of it that depends on, as a number: another when anything there is other.
+    pub fn on_worn(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for t in self.all.iter().filter(|t| on_worn(&t.place)) {
+            format!("{t:?}").hash(&mut h);
+            self.arts.iter().filter(|a| a.0.0 == t.art).for_each(|a| (a.1.0, a.1.1.is_ok()).hash(&mut h));
+        }
+        h.finish()
     }
 
     /// Whether the light falls otherwise on the skin for what was painted.
@@ -1113,7 +1210,8 @@ mod tests {
 
     #[test]
     fn every_place_is_on_the_skin_seen_from_outside_and_both_sides_mirror() {
-        assert_eq!(places().count(), 28 + 20);
+        // And six on hats, four on what is over a face.
+        assert_eq!(places().count(), 28 + 20 + 10);
         for p in all() {
             let mut t = design("sun", &p.name);
             let (at, out) = (p.spot.at(), p.spot.out());
@@ -1162,20 +1260,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wundur-tattoo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (id, ..) in DESIGNS {
-            let r = read(&Art::Design((*id).into()), Lettering::default(), &dir).unwrap();
+            let r = read(&Art::Design((*id).into()), Lettering::default(), &dir, false).unwrap();
             // Bare skin round the lines, and none left at its edges.
             let (w, h, px) = &r.levels[0];
             let ink = px.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).count() as f32 / (w * h) as f32;
             assert!((0.02..0.7).contains(&ink), "{id}: {ink}");
         }
         for (_, _, l) in Lettering::ALL {
-            assert!(read(&Art::Text("Ångström & Co. 42".into()), l, &dir).is_ok(), "{l:?}");
+            assert!(read(&Art::Text("Ångström & Co. 42".into()), l, &dir, false).is_ok(), "{l:?}");
         }
         // Black on paper is ink, the paper isn't; what is see-through is kept as it is.
         let mut paper = image::RgbImage::from_pixel(80, 80, image::Rgb([244, 240, 232]));
         (20..60).for_each(|i| (30..50).for_each(|j| paper.put_pixel(i, j, image::Rgb([10, 10, 10]))));
         paper.save(dir.join("paper.png")).unwrap();
-        let r = read(&Art::Image("paper.png".into()), Lettering::default(), &dir).unwrap();
+        let r = read(&Art::Image("paper.png".into()), Lettering::default(), &dir, false).unwrap();
         assert_eq!((r.levels[0].0, r.levels[0].1), (44, 24));
         std::fs::write(dir.join("sly.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="paper.png" width="9" height="9"/></svg>"#).unwrap();
         let mut h = Human::new(Settings::default());

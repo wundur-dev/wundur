@@ -24,7 +24,7 @@ use wundur_human::body::limited;
 use wundur_human::mouth;
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
-use wundur_human::{bodies, people, CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_under, own_colors};
+use wundur_human::{bodies, people, CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_human::tattoo::{self, Spot, Tattoo};
 use wundur_render::pose::Scene;
@@ -154,6 +154,8 @@ type Shape = (Settings, Vec<(&'static str, String, Fit, Option<Cut>)>);
 const SECOND: usize = 100;
 /// The same of what stains it.
 const STAINS: usize = 200;
+/// And from here on those of what is worn on the head: a band, lenses.
+const TRIMS: usize = 300;
 
 /// What clothes get stained with: mud, dust, soot, grease, blood dried and fresh, moss, paint.
 const FILTH: [[u8; 3]; 8] = [[78, 57, 38], [168, 146, 112], [30, 28, 27], [62, 52, 28], [74, 18, 14], [122, 12, 10], [74, 88, 40], [226, 224, 216]];
@@ -162,7 +164,7 @@ const FILTH: [[u8; 3]; 8] = [[78, 57, 38], [168, 146, 112], [30, 28, 27], [62, 5
 const COLORS: &str = "colors";
 
 /// Every control of how something sits, whoever cut it.
-const SITS: [&str; 31] = ["size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "flow", "drape", "sole", "toe", "seams", "texture", "shine", "pattern_scale", "worn", "stain", "stain_size", "stain_place", "stain_wet", "ragged", "holes", "hole_size", "hole_place", "scatter"];
+const SITS: [&str; 43] = ["crown", "brim", "curl", "taper", "pinch", "slouch", "tilt", "lean", "turn", "round", "thick", "tint", "size", "fit", "loose", "length", "raise", "sleeve", "waist", "rise", "leg", "pleats", "dip", "slit", "folds", "flow", "drape", "sole", "toe", "seams", "texture", "shine", "pattern_scale", "worn", "stain", "stain_size", "stain_place", "stain_wet", "ragged", "holes", "hole_size", "hole_place", "scatter"];
 
 /// The least a control of how something sits goes to.
 fn least(name: &str) -> f32 {
@@ -171,7 +173,7 @@ fn least(name: &str) -> f32 {
 
 /// Whether what is in a slot can have sliders for how it sits: shoes when Wundur cuts them.
 fn sits_in(slot: &str) -> bool {
-    has_fit(slot) || slot == "shoes"
+    has_fit(slot) || slot == "shoes" || is_on_head(slot)
 }
 
 fn sits(wear: &Wear, slot: &str, name: &str) -> f32 {
@@ -525,7 +527,7 @@ impl CharacterView {
             .collect();
         let seconds = (SLOTS.iter().enumerate())
             .filter(|(_, s)| !is_under(s.0) && wundur_human::wear::items().iter().any(|i| i.slot == s.0 && i.is_cut()))
-            .flat_map(|(i, _)| [SECOND + i, STAINS + i])
+            .flat_map(|(i, s)| [Some(SECOND + i), Some(STAINS + i), is_on_head(s.0).then_some(TRIMS + i)].into_iter().flatten())
             .map(|i| {
                 let state = cx.new(|cx| ColorPickerState::new(window, cx));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &ColorPickerEvent, window, cx| {
@@ -758,9 +760,13 @@ impl CharacterView {
 
     /// A pattern's other colour or a stain's, being chosen (`which`: as in `painting`).
     fn paint_second(&mut self, which: usize, color: Color, window: &mut Window, cx: &mut Context<Self>) {
-        let (name, stain) = (SLOTS[which % 100].0, which >= STAINS);
+        let name = SLOTS[which % 100].0;
         let Some(mut f) = self.doc.wear.get(name).and_then(|w| w.finish) else { return };
-        let of = if stain { &mut f.stain_color } else { &mut f.second };
+        let of = match which {
+            w if w >= TRIMS => &mut f.trim,
+            w if w >= STAINS => &mut f.stain_color,
+            _ => &mut f.second,
+        };
         if of.replace(color) == Some(color) {
             return;
         }
@@ -829,7 +835,11 @@ impl CharacterView {
         for (i, state) in self.seconds.iter().filter(|x| Some(x.0) != but) {
             let Some(w) = self.doc.wear.get(SLOTS[*i % 100].0) else { continue };
             let Some(f) = w.finish else { continue };
-            let c = if *i >= STAINS { f.stain_color.unwrap_or(fabric::STAIN) } else { fabric::second(&f, w.color.unwrap_or_else(|| fabric::usual_color(f.material, w.slot))) };
+            let c = match *i {
+                i if i >= TRIMS => f.trim.unwrap_or_else(|| w.shade()),
+                i if i >= STAINS => f.stain_color.unwrap_or(fabric::STAIN),
+                _ => fabric::second(&f, w.shade()),
+            };
             if state.read(cx).value().map(chosen) != Some(c) {
                 state.update(cx, |s, cx| s.set_value(shown(c), window, cx));
             }
@@ -2266,16 +2276,27 @@ impl CharacterView {
 
     /// What something Wundur made is made of: its cloth, its pattern, and how worn it is.
     fn finish_rows(&self, slot: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(f) = self.doc.wear.get(slot).and_then(|w| w.finish) else { return vec![] };
+        let Some(w) = self.doc.wear.get(slot) else { return vec![] };
+        let Some(f) = w.finish else { return vec![] };
         let row = |label: &'static str| div().flex_none().px(px(6.)).flex().flex_wrap().items_center().gap_1().child(div().flex_none().map(|d| if self.narrow { d.w_full() } else { d.w(px(112.)) }).child(label));
         let fabrics = Fabric::ALL.iter().map(|(id, label, m)| {
             Button::new(format!("cv-fabric-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.material == *m).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.material = *m, window, cx)))
         });
-        let mut rows = vec![self.heading("Material", cx), row("Fabric").children(fabrics).into_any_element()];
+        let mut rows = vec![self.heading("Material", cx)];
+        if w.has_cloth() {
+            rows.push(row("Fabric").children(fabrics).into_any_element());
+        }
+        if let Some(name) = w.trim_name() && let Some((_, state)) = self.seconds.iter().find(|s| s.0 >= TRIMS && SLOTS[s.0 - TRIMS].0 == slot) {
+            let picker = ColorPicker::new(state).xsmall().featured_colors(CLOTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label(format!("{name}: colour"));
+            let back = f.trim.is_some().then(|| Button::new(format!("cv-trim-{slot}")).ghost().xsmall().label("As usual").on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.trim = None, window, cx))));
+            rows.push(row(name).child(picker).children(back).into_any_element());
+        }
         let patterns = Pattern::ALL.iter().map(|(id, label, p)| {
             Button::new(format!("cv-pattern-{slot}-{id}")).ghost().xsmall().label(*label).selected(f.pattern == *p).on_click(cx.listener(move |v, _, window, cx| v.refinish(slot, |f| f.pattern = *p, window, cx)))
         });
-        rows.push(row("Pattern").children(patterns).into_any_element());
+        if w.has_pattern() {
+            rows.push(row("Pattern").children(patterns).into_any_element());
+        }
         // A boot's sole has the pattern's other colour, whatever the pattern.
         let soled = slot == "shoes";
         if (f.pattern != Pattern::Solid || soled)
@@ -2286,8 +2307,8 @@ impl CharacterView {
         }
         for (name, label, _) in Finish::NUMBERS {
             // Sleeves are as large as they are.
-            let sized = f.pattern != Pattern::Solid && !(f.pattern == Pattern::TwoTone && slot != "bottom");
-            if name == "pattern_scale" && !sized || slot == "shoes" && matches!(name, "seams" | "ragged" | "holes") {
+            let sized = f.pattern != Pattern::Solid && w.has_pattern() && !(f.pattern == Pattern::TwoTone && slot != "bottom");
+            if name == "pattern_scale" && !sized || slot == "shoes" && matches!(name, "seams" | "ragged" | "holes") || is_on_head(slot) && matches!(name, "ragged" | "holes") || !w.has_cloth() && matches!(name, "seams" | "texture") {
                 continue;
             }
             // How stains and holes are, once there are any.
@@ -2304,7 +2325,7 @@ impl CharacterView {
             }
             if name == "stain"
                 && f.stain > 0.0
-                && let Some((_, state)) = self.seconds.iter().find(|s| s.0 >= STAINS && SLOTS[s.0 - STAINS].0 == slot)
+                && let Some((_, state)) = self.seconds.iter().find(|s| (STAINS..TRIMS).contains(&s.0) && SLOTS[s.0 - STAINS].0 == slot)
             {
                 let picker = ColorPicker::new(state).xsmall().featured_colors(FILTH.iter().map(|c| shown(Color(*c))).collect()).accessibility_label("The stains' colour");
                 rows.push(row("Stain colour").child(picker).into_any_element());

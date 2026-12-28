@@ -83,7 +83,7 @@ pub fn items() -> &'static [Item] {
         }
         // Wundur's own first: cut for the body, they need no mesh here.
         let own = |slot: &str, id: &str, name: &str| Item { slot: slot.into(), id: id.into(), name: name.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 };
-        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("bottom", "base_skirt", "Skirt"), own("whole", "base_dress", "Dress"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(items).collect()
+        [own("hair", "base_undercut", "Undercut")].into_iter().chain(crate::grown::KINDS.map(|(id, name)| own("hair", id, name))).chain([own("brows", "base_brows", "Drawn"), own("top", "base_top", "T-shirt"), own("bottom", "base_bottom", "Trousers"), own("bottom", "base_skirt", "Skirt"), own("whole", "base_dress", "Dress"), own("outer", "base_jacket", "Jacket"), own("outer", "base_overshirt", "Overshirt"), own("outer", "base_hoodie", "Hoodie"), own("under_top", "base_under_top", "Plain"), own("under_bottom", "base_under_bottom", "Plain"), own("shoes", "base_boots", "Ankle boots")]).chain(crate::hats::KINDS.map(|(id, name, _)| own("hat", id, name))).chain(crate::gear::KINDS.map(|(slot, id, name, _)| own(slot, id, name))).chain(items).collect()
     })
 }
 
@@ -886,6 +886,11 @@ impl Piece {
         self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(self.places.len(), |c| c.strips().skin)
     }
 
+    /// Whether a corner of it is of a hair that grows on the face or the body.
+    pub(crate) fn is_beard(&self, corner: usize) -> bool {
+        self.verts.get(corner).is_some_and(|v| *v >= self.on_scalp())
+    }
+
     /// Hair on skin nobody sees isn't drawn (`hidden`: the body's positions).
     pub(crate) fn shave(&self, hidden: &[bool], prim: &mut Prim) {
         let scalp = self.on_scalp();
@@ -1228,6 +1233,10 @@ impl Piece {
         Some(rig.bones(&at))
     }
 
+    pub(crate) fn id(&self) -> &'static str {
+        &self.item.id
+    }
+
     pub(crate) fn is_undercut(&self) -> bool {
         self.item.is_undercut()
     }
@@ -1353,6 +1362,9 @@ impl Piece {
         if self.slot() == crate::wet::SLOT {
             return crate::wet::material(self.styled.wet);
         }
+        if self.slot() == crate::gear::LENSES {
+            return crate::gear::glass(&self.cut.unwrap_or_default(), self.color);
+        }
         let clothes = is_clothes(&self.item.slot);
         // What Wundur makes has its colour in its picture.
         let grey = self.barber.grey.is_any();
@@ -1373,7 +1385,8 @@ impl Piece {
             occlusion_tex: (self.slot() == crate::mouth::SLOT).then(|| TexRef { image: Some(image + 2), ..tex.clone() }),
             base_tex: Some(tex),
             roughness: self.roughness(),
-            metallic: self.toned(),
+            // Its picture says where it is metal.
+            metallic: if self.slot() == crate::gear::EYEWEAR { 1.0 } else { self.toned() },
             alpha: match self.slot() {
                 // Fading out all the way, without a step.
                 "brows" if self.styled.brows.soft > 0.0 || self.item.is_made() && self.styled.brows.hairs > 0.0 => Alpha::Soft(0.995),
@@ -1799,6 +1812,16 @@ impl Piece {
         self.sewn = Some(g);
     }
 
+    /// Of a hat, laid on the head: its mesh.
+    pub(crate) fn shape(&mut self, prim: &Prim) {
+        // Where a sheet closes on itself its places are there twice, and are one: it has no hem there.
+        let mut first = std::collections::HashMap::new();
+        self.verts = prim.positions.iter().enumerate().map(|(i, p)| *first.entry((*p * 2e4).round().as_ivec3()).or_insert(i)).collect();
+        self.uv = prim.uv0.clone().unwrap_or_default();
+        self.indices.clone_from(&prim.indices);
+        self.places = self.verts.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
+    }
+
     /// Lay it on the body: `pos` its positions, `unit` the length there of one of the packed
     /// body's.
     pub(crate) fn fit(&self, pos: &[Vec3], unit: f32, under: &Under, prim: &mut Prim) {
@@ -2041,6 +2064,15 @@ fn water(to: &Styled) -> Piece {
     Piece { item, places, verts: (0..uv.len()).collect(), uv, indices, group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: *to, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
 }
 
+/// The glass of what is worn over the eyes: where it is is worked out for each face.
+fn lenses(of: &crate::doc::Worn) -> Piece {
+    static ITEM: OnceLock<Item> = OnceLock::new();
+    let item = ITEM.get_or_init(|| Item { slot: crate::gear::LENSES.into(), id: crate::gear::LENSES.into(), name: crate::gear::LABEL.into(), author: "Wundur".into(), licence: "CC0".into(), source: String::new(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 });
+    let (uv, indices) = crate::gear::lens_mesh();
+    let places = uv.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
+    Piece { item, places, verts: (0..uv.len()).collect(), uv, indices, group: 3, hides: vec![], near: vec![], color: of.finish.and_then(|f| f.trim), sits: Fit::default(), trunk: vec![], made: vec![], cut: of.cut, sewn: None, finish: None, styled: Default::default(), first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }
+}
+
 /// What is worn as hair, by itself.
 pub(crate) fn hair(wear: &Wear, to: &Styled) -> Option<Piece> {
     let w = wear.get("hair")?;
@@ -2054,7 +2086,7 @@ pub(crate) fn pieces(wear: &Wear, to: &Styled) -> Vec<Piece> {
         let mut p = Piece::styled(item(w.slot, &w.id)?, w.color, w.fit, to);
         (p.cut, p.finish) = (w.cut, w.finish);
         Some(p)
-    }).chain(to.growths.slots().map(|s| growth(s, &to.growths))).chain((to.wet > 0.0 && wear.get("eyes").is_some()).then(|| water(to))).chain([mouth()]).collect()
+    }).chain(to.growths.slots().map(|s| growth(s, &to.growths))).chain(wear.get(crate::gear::EYEWEAR).filter(|w| crate::gear::has_lenses(&w.id)).map(|w| lenses(&w))).chain((to.wet > 0.0 && wear.get("eyes").is_some()).then(|| water(to))).chain([mouth()]).collect()
 }
 
 #[cfg(test)]
@@ -2246,8 +2278,8 @@ mod tests {
                 h.dress(&Wear::none().with(&i.slot, &i.id));
                 let prims = &h.model.meshes[0].prims;
                 let n = if i.slot == "eyes" { 1 } else { 2 };
-                // The mouth comes last.
-                assert_eq!(prims.len(), n + 2, "{}", i.id);
+                // The mouth comes last, and the glass of glasses before it.
+                assert_eq!(prims.len(), n + 2 + crate::gear::has_lenses(&i.id) as usize, "{}", i.id);
                 let top = h.height();
                 let (lo, hi) = prims[n].positions.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 let (lowest, highest, wide) = match i.slot.as_str() {
@@ -2259,6 +2291,8 @@ mod tests {
                     // The longest dress, on a very tall man.
                     "whole" => (-0.025, top * 0.92, 1.0),
                     "shoes" => (-0.01, top * 0.5, 0.6),
+                    // A mask that hangs, or a bandana's tip, down to the chest.
+                    "hat" | "mask" | "eyewear" => (top * 0.7, top + 0.2, 0.3),
                     s => panic!("slot {s}"),
                 };
                 assert!(hi.y < highest && lo.y > lowest && lo.x > -wide && hi.x < wide, "{}: {lo} to {hi} on {top}", i.id);

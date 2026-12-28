@@ -161,6 +161,11 @@ impl CharacterView {
     }
 
     fn face_ink(&mut self, cx: &mut Context<Self>) {
+        if let Some((yaw, pitch, down)) = self.picked_ink().and_then(|t| tattoo::on_head(&t.place)) {
+            (self.part, self.from) = (Part::Body, (yaw, pitch));
+            self.orbit = Some(Orbit { yaw, pitch, distance: 0.6, target: Vec3::new(0.0, self.height - down, 0.03) });
+            return self.request(cx);
+        }
         let Some(spot) = self.picked_ink().and_then(Tattoo::spot) else { return };
         let (yaw, pitch) = spot.seen_from();
         // Near enough to place it by, and nearer if they were.
@@ -382,10 +387,10 @@ impl CharacterView {
                 rows.push(row("Picture").child(pick).into_any_element());
             }
         }
-        let (me, now) = (cx.entity().downgrade(), t.place.clone());
+        let (me, now, hurt) = (cx.entity().downgrade(), t.place.clone(), t.is_wound());
         let place = Button::new("cv-ink-place").ghost().xsmall().label(t.place.clone()).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
             menu = menu.scrollable(true);
-            for p in tattoo::places() {
+            for p in tattoo::places().filter(|p| !hurt || !tattoo::on_worn(p)) {
                 let me = me.clone();
                 menu = menu.item(PopupMenuItem::new(p).checked(p == now).on_click(move |_, window, cx| {
                     let _ = me.update(cx, |v, cx| v.place_ink(p, window, cx));

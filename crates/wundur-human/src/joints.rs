@@ -4,9 +4,10 @@
 //! from the body's own in every pose. In a file they are bones like any other (`Helper_*`), and
 //! each animation has their turns in it.
 //!
-//! At a shoulder, an elbow, a hip and a knee one is turned half as far as the joint is bent, and
-//! has what lies in the middle of it. Along a forearm three share what the hand turns, and along an
-//! upper arm and a thigh others hold back what is by the trunk as the limb turns.
+//! At a shoulder, an elbow, a wrist, a hip, a knee and an ankle one is turned half as far as the
+//! joint is bent, and has what lies in the middle of it. Along a forearm three share what the hand
+//! turns, a shin's end goes with the foot, and along an upper arm and a thigh others hold back what
+//! is by the trunk as the limb turns.
 
 use wundur_render::glam::{Mat3, Quat, Vec3, Vec4};
 use wundur_render::gltf::Prim;
@@ -34,7 +35,7 @@ struct Helper {
 }
 
 /// Of an arm, by place in [`Limb::of`]; then of a leg.
-const ARM: [Helper; 7] = [
+const ARM: [Helper; 8] = [
     Helper { name: "Shoulder", parent: 0, by: 1, along: 0.0 },
     Helper { name: "Arm_1", parent: 1, by: 1, along: 0.0 },
     Helper { name: "Arm_2", parent: 1, by: 1, along: 0.4 },
@@ -42,11 +43,14 @@ const ARM: [Helper; 7] = [
     Helper { name: "Forearm_1", parent: 2, by: 2, along: 0.0 },
     Helper { name: "Forearm_2", parent: 2, by: 2, along: 0.5 },
     Helper { name: "Forearm_3", parent: 2, by: 2, along: 0.95 },
+    Helper { name: "Wrist", parent: 2, by: 2, along: 1.0 },
 ];
-const LEG: [Helper; 3] = [
+const LEG: [Helper; 5] = [
     Helper { name: "Hip", parent: 0, by: 1, along: 0.0 },
     Helper { name: "Thigh", parent: 1, by: 1, along: 0.0 },
     Helper { name: "Knee", parent: 1, by: 2, along: 0.0 },
+    Helper { name: "Shin", parent: 2, by: 2, along: 0.8 },
+    Helper { name: "Ankle", parent: 2, by: 2, along: 1.0 },
 ];
 
 /// A bone's place and turn in the world.
@@ -88,7 +92,7 @@ impl Joints {
 
     /// How far each is turned in the world from its rest, with the body's own in these places.
     pub fn turned(&self, rest: &[At], now: &[At]) -> Vec<Quat> {
-        let mut all = Vec::with_capacity(20);
+        let mut all = Vec::with_capacity(26);
         for (l, _, _) in self.each() {
             let d = l.of.map(|j| (now[j].1 * rest[j].1.inverse()).normalize());
             let way = |k: usize| (rest[l.of[k + 1]].0 - rest[l.of[k]].0).normalize_or(Vec3::NEG_Y);
@@ -107,11 +111,16 @@ impl Joints {
                 all.push(d[0] * root * Quat::from_axis_angle(way(1), turn * 0.5));
             }
             all.push(d[1] * half(mid));
+            // What the hand or the foot turns, and then how it is bent.
+            let on = (d[2].inverse() * d[3]).normalize();
+            let turn = about(on, way(2));
             if l.arm {
-                // What the hand turns begins at the elbow.
-                let whole = over + about((d[2].inverse() * d[3]).normalize(), way(2));
-                all.extend([0.0, 0.5, 1.0].map(|k| d[1] * mid * Quat::from_axis_angle(way(2), whole * k)));
+                // It begins at the elbow.
+                all.extend([0.0, 0.5, 1.0].map(|k| d[1] * mid * Quat::from_axis_angle(way(2), (over + turn) * k)));
+            } else {
+                all.push(d[2] * Quat::from_axis_angle(way(2), turn));
             }
+            all.push(d[2] * Quat::from_axis_angle(way(2), turn) * half((Quat::from_axis_angle(way(2), -turn) * on).normalize()));
         }
         all
     }
@@ -177,6 +186,7 @@ impl Joints {
                     between(&mut held, &[l.of[0], l.trunk[0], l.trunk[1], l.trunk[2]], l.of[1], own, 1.0, true);
                 }
                 between(&mut held, &[l.of[1]], l.of[2], own + if l.arm { 3 } else { 2 }, 1.0, true);
+                between(&mut held, &[l.of[2]], l.of[3], own + of.len() - 1, 1.0, true);
                 // How far along a bone it lies.
                 let along = |k: usize| { let (a, b) = (rest[l.of[k]].0, rest[l.of[k + 1]].0 - rest[l.of[k]].0); ((*p - a).dot(b) / b.length_squared().max(1e-9)).clamp(0.0, 1.0) };
                 let mut share = |from: usize, to: [(usize, f32); 3]| {
@@ -194,6 +204,8 @@ impl Joints {
                 } else {
                     let x = smooth(0.0, 0.8, along(1));
                     share(l.of[1], [(own + 1, 1.0 - x), (l.of[1], x), (0, 0.0)]);
+                    let x = smooth(0.1, 0.95, along(2));
+                    share(l.of[2], [(l.of[2], 1.0 - x), (own + 3, x), (0, 0.0)]);
                 }
             }
             if !changed {
@@ -306,7 +318,7 @@ mod tests {
     fn at_rest_they_change_nothing() {
         let [plain, mut with] = both(Settings::default());
         let (a, b) = (plain.pose(None), with.pose(None));
-        assert_eq!(with.model.nodes.len(), plain.model.nodes.len() + 20);
+        assert_eq!(with.model.nodes.len(), plain.model.nodes.len() + 26);
         assert!(a.pos.len() == b.pos.len() && a.pos.iter().zip(&b.pos).all(|(a, b)| a.distance(*b) < 1e-5));
         for p in &with.model.meshes[0].prims {
             assert!(p.weights.as_ref().unwrap().iter().all(|w| (w.element_sum() - 1.0).abs() < 1e-3 && w.min_element() >= 0.0));
@@ -342,6 +354,10 @@ mod tests {
                 ("mixamorig:LeftLeg", "mixamorig:LeftLeg", Quat::from_rotation_x(-1.9)),
                 ("mixamorig:RightForeArm", "mixamorig:RightForeArm", Quat::from_rotation_x(1.9)),
                 ("mixamorig:LeftHand", "mixamorig:LeftHand", Quat::from_rotation_y(1.5)),
+                ("mixamorig:LeftHand", "mixamorig:LeftHand", Quat::from_rotation_x(1.3)),
+                ("mixamorig:RightHand", "mixamorig:RightHand", Quat::from_rotation_x(-1.3)),
+                ("mixamorig:LeftFoot", "mixamorig:LeftFoot", Quat::from_rotation_x(0.8)),
+                ("mixamorig:RightFoot", "mixamorig:RightFoot", Quat::from_rotation_y(0.8)),
             ] {
                 let (a, b) = (thin(&plain, bone, near, q), thin(&with, bone, near, q));
                 assert!(b > a + 0.03, "{bone}: {b} after {a}");
@@ -384,8 +400,8 @@ mod tests {
         let with = crate::export::model(&mut h, &clips, None, &o);
         let without = crate::export::model(&mut h, &clips, None, &crate::export::Options { helpers: false, ..o.clone() });
         let count = |m: &wundur_render::gltf::Model| m.nodes.iter().filter(|n| n.name.starts_with("Helper_")).count();
-        assert_eq!((count(&with), count(&without), h.helpers.len()), (20, 0, 20));
-        assert_eq!(with.skins[0].joints.len(), without.skins[0].joints.len() + 20);
+        assert_eq!((count(&with), count(&without), h.helpers.len()), (26, 0, 26));
+        assert_eq!(with.skins[0].joints.len(), without.skins[0].joints.len() + 26);
         // In the file's own skeleton, which rests with its arms out, the skin goes where it does
         // here: as near as without them (it is held in between, so not quite).
         let [mut plain, _] = both(Settings::default());
