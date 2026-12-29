@@ -1,7 +1,7 @@
 {
   "id": "wundur/game-assets",
   "name": "Game assets",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Images, sound, music, voices and 3D models for games, with your own keys.",
   "homepage": "https://github.com/wundur-dev/wundur",
   "services": [
@@ -128,18 +128,20 @@
       "name": "voice_id",
       "label": "Default voice",
       "placeholder": "a voice id (list_voices shows them)",
-      "default": "JBFqnCBsd6RMkjVDRZzb",
+      "default": "6WwXjDDEMyNmFG95zycZ",
       "service": "audio"
     },
     {
       "name": "voice_model",
       "label": "Voice model",
       "choices": [
+        "eleven_v4",
+        "eleven_v4_turbo",
         "eleven_v3",
         "eleven_multilingual_v2",
         "eleven_flash_v2_5"
       ],
-      "default": "eleven_v3",
+      "default": "eleven_v4",
       "service": "audio",
       "advanced": true,
       "custom": true
@@ -370,7 +372,7 @@
     },
     {
       "name": "voice_line",
-      "description": "Speak a line with an ElevenLabs voice and save it as an MP3 in the project, for dialogue and narration. Audio tags in brackets set delivery, e.g. \"[whispers] Over here.\" Use list_voices to pick a voice.",
+      "description": "Speak a line with an ElevenLabs voice and save it as an MP3 in the project, for dialogue and narration. Audio tags in brackets set delivery and pauses, e.g. \"[whispers] Over here.\" or \"[laughs] You again?\"; punctuation, capitals and ellipses shape it too. A word it says wrong can be written as IPA between slashes. SSML (<break>, <phoneme>) does not work. Speaks 90+ languages: write the line in the one you want. Use list_voices to pick a voice.",
       "script": "eleven.js",
       "params": [
         {
@@ -398,7 +400,7 @@
     },
     {
       "name": "list_voices",
-      "description": "List the ElevenLabs voices this account can use (id, name, accent, age, use), for voice_line.",
+      "description": "List ElevenLabs voices for voice_line (id, name, accent, age, use): the account's own, then ElevenLabs' lasting ones. Marks the old default voices, which end on 31 December 2026, with what replaces each: do not cast those.",
       "script": "voices.js",
       "params": [],
       "needs": [

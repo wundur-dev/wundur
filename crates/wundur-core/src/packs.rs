@@ -1047,6 +1047,48 @@ mod tests {
     }
 
     #[test]
+    fn a_voice_line_is_spoken_by_v4_unless_settings_say_otherwise() {
+        let cwd = scratch("voice");
+        let (port, seen) = stand_in(2, |_, _, _| (200, "audio/mpeg", b"ID3 hello".to_vec()));
+        let url = ("elevenlabs_url", format!("http://127.0.0.1:{port}/v1"));
+        let pack = game_assets();
+        let values = pack.values(None);
+        let defaults = [url.clone(), ("voice_id", values["voice_id"].clone()), ("voice_model", values["voice_model"].clone())];
+        let out = run_game_tool("voice_line", json!({ "text": "[whispers] Over here." }), &defaults, &cwd);
+        assert!(!out.failed, "{}", out.text);
+        assert_eq!(std::fs::read(&out.files[0]).unwrap(), b"ID3 hello");
+        let out = run_game_tool("voice_line", json!({ "text": "Hi", "voice": "abc" }), &[url, ("voice_model", "eleven_v3".into())], &cwd);
+        assert!(!out.failed, "{}", out.text);
+        let seen = seen.join().unwrap();
+        assert!(seen[0].starts_with("POST /v1/text-to-speech/6WwXjDDEMyNmFG95zycZ?output_format=mp3_44100_128 "), "{}", seen[0]);
+        assert!(seen[0].contains("\"model_id\":\"eleven_v4\""), "{}", seen[0]);
+        assert!(seen[1].starts_with("POST /v1/text-to-speech/abc?") && seen[1].contains("\"model_id\":\"eleven_v3\""), "{}", seen[1]);
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn list_voices_reads_every_page_and_marks_the_voices_that_end() {
+        let cwd = scratch("voices");
+        let (port, seen) = stand_in(2, |_, line, _| {
+            let body = if line.contains("next_page_token") {
+                json!({ "voices": [{ "voice_id": "mine", "name": "My clone", "category": "cloned", "labels": { "accent": "irish" } }], "has_more": false, "next_page_token": null })
+            } else {
+                json!({ "voices": [{ "voice_id": "JBFqnCBsd6RMkjVDRZzb", "name": "George", "category": "premade" }], "has_more": true, "next_page_token": "a b" })
+            };
+            (200, "application/json", body.to_string().into_bytes())
+        });
+        let out = run_game_tool("list_voices", json!({}), &[("elevenlabs_url", format!("http://127.0.0.1:{port}/v1"))], &cwd);
+        assert!(!out.failed, "{}", out.text);
+        let seen = seen.join().unwrap();
+        assert!(seen[0].starts_with("GET /v2/voices?page_size=100 "), "{}", seen[0]);
+        assert!(seen[1].starts_with("GET /v2/voices?page_size=100&next_page_token=a%20b "), "{}", seen[1]);
+        assert!(out.text.starts_with("On this account:\nmine  My clone (irish)\n"), "{}", out.text);
+        assert!(out.text.contains("\n6WwXjDDEMyNmFG95zycZ  Eldrin"), "{}", out.text);
+        assert!(out.text.ends_with("JBFqnCBsd6RMkjVDRZzb  George -> Eldrin - Crisp British Baritone, 6WwXjDDEMyNmFG95zycZ"), "{}", out.text);
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
     fn a_tripo_model_is_uploaded_waited_for_and_downloaded() {
         let cwd = scratch("tripo");
         std::fs::write(cwd.join("knight.png"), b"\x89PNG knight").unwrap();

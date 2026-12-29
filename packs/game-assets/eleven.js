@@ -10,7 +10,7 @@ export default async function (args, kx) {
     const voice = args.voice || kx.setting("voice_id");
     if (!voice) return kx.fail("No voice: give one (list_voices shows them) or set a default voice in Settings > Tools > Packs.");
     url = `${api}/text-to-speech/${encodeURIComponent(voice)}?output_format=${format}`;
-    body = { text: args.text, model_id: kx.setting("voice_model") || "eleven_v3" };
+    body = { text: args.text, model_id: kx.setting("voice_model") || "eleven_v4" };
     what = args.name || args.text;
     about = "voice line";
   } else if (kx.tool === "music") {
@@ -36,7 +36,8 @@ export default async function (args, kx) {
       const d = res.json().detail;
       why = typeof d === "string" ? d : (d && d.message) || why;
     } catch (_) {}
-    return kx.fail(`ElevenLabs said ${res.status}: ${why}`);
+    const hint = kx.tool === "voice_line" ? " If it is about the voice: the old default voices end on 31 December 2026; list_voices shows what replaces them." : "";
+    return kx.fail(`ElevenLabs said ${res.status}: ${why}${hint}`);
   }
   const file = kx.writeFile(`${kx.setting("output_folder")}/${kx.slug(what)}.mp3`, res.bytes());
   return { text: `Saved ${file} (${about}).`, files: [file] };

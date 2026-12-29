@@ -12,7 +12,7 @@ appear once its key is set in Settings > Tools > Packs; everything is saved in
 **Sound: ElevenLabs**
 
 - `sound_effect`: a sound effect from a description, up to 30 seconds, optionally looping.
-- `voice_line`: a line spoken by a voice; `list_voices` shows the voices the account has.
+- `voice_line`: a line spoken by a voice, with Eleven v4 (Settings has v4 Turbo, at half the price, and the older models). `list_voices` shows the voices the account has and ElevenLabs' lasting ones. ElevenLabs' old default voices (George, Will, Matilda…) end on 31 December 2026; the list says what replaces each.
 - `music`: a track from a description. ElevenLabs' terms limit music in games to plans that include it: check yours before shipping.
 
 **3D models: Tripo**
