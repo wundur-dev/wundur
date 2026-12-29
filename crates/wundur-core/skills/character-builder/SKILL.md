@@ -76,7 +76,6 @@ In the order it pays off:
 | You see | Do this |
 |---|---|
 | Very dark skin turns orange or red | A thin brown over it: `skin_color` 0.3, `skin_hue` 30, `skin_vivid` 0.2, `skin_light` -0.1 (on a realistic one `skin_color` 0.2 and `skin_light` 0). `skin_warmth` doesn't cure it |
-| Black dashes all over grey or fair hair in a drawn style | They are the live view's outline: **a file doesn't have them**, so export and look before doing anything. When the tab itself must look clean: `cut_toned` 0.25, on beards and straight or short hair, not on a curly bob |
 | A long beard is only painted on | It needs `cut_real` 1 |
 | A brown patch along the jaw of a drawn, shaved face | `paint_cheek_shade` 0 and `paint_jaw_shade` 0 |
 | Scratches on the cheeks and forehead | `paint_hatch` 0.15 or less |

@@ -17,7 +17,7 @@ Start from a `haircut` and change its Hair shape sliders (`cut_`). Those cuts ar
 ## What the sliders do that you might not expect
 
 - **`cut_real` 1** is single strands, what a new character has. 0 is smooth drawn shapes, good in a cartoon. **A beard that hangs (`beard_length`) needs it on**; at 0 only a painted short one is left.
-- **`cut_toned`** redraws the hair in many painted strips. At 0.25 it takes away the black dashes that the live view's outline leaves on pale hair, and makes a beard fuller. A file has no such dashes, and there it costs some 3,000 triangles: for a game use it on beards, and look at the file first. On a curly bob it leaves dark loops and a hole at the crown. Above 0.6 it is rough.
+- **`cut_toned`** redraws the hair in many painted strips. At 0.25 it makes a beard fuller. In a file it costs some 3,000 triangles: for a game use it on beards. On a curly bob it leaves dark loops and a hole at the crown. Above 0.6 it is rough.
 - **`cut_spikes`** is nearer a switch than a scale: 0.2 is a tufty crop, from 0.35 it is spikes.
 - **`cut_curl` with `cut_wave`** on a bob fight each other and leave a ragged crown. Use one.
 - **`cut_uneven`, `cut_strays`, `cut_volume`** a little above 0 keep hair from looking like a helmet. All three high look unwashed, which is sometimes wanted.

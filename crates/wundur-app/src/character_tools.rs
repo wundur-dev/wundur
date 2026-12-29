@@ -16,7 +16,7 @@ use wundur_human::mouth;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::doc::Picture;
-use wundur_human::{HANDLES, handles, likeness};
+use wundur_human::{HANDLES, creases, handles, likeness};
 use wundur_human::tattoo::{self, Art, Lettering, Tattoo};
 use wundur_human::wound;
 use wundur_human::{bodies, people, CharacterDoc, export, Clips, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, Human, SLIDERS, SLOTS, STYLES, Settings, has_fit, is_clothes, is_on_head, is_under};
@@ -439,7 +439,11 @@ fn begin(session: &Entity<AgentSession>, cwd: &Path, tool: &str, args: &Value, c
         if path.exists() && flag(args, "replace") != Some(true) {
             return Err(format!("{} is already there: change it with character_edit, or pass replace: true to start it again.", shown(cwd, &path)));
         }
-        let doc = changed(&CharacterDoc::default(), args, cwd, &path)?;
+        let mut start = CharacterDoc::default();
+        // Which wrinkles they get is by their name: a cast hasn't all the same.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        start.settings.set("line_pattern", (name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into())) % 101) as f32);
+        let doc = changed(&start, args, cwd, &path)?;
         // One in a tab is replaced there, where it can be undone.
         if there.is_empty() {
             if let Some(dir) = path.parent() {
@@ -646,6 +650,21 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
         let to: [f32; 3] = to.and_then(|v| v.try_into().ok()).filter(|v: &[f32; 3]| v.iter().all(|x| x.abs() <= handles::FAR)).ok_or_else(|| format!("{name} needs [out, up, forward], each from -{0} to {0} millimetres (null: where the sliders have it).", handles::FAR))?;
         doc.settings.put(h.id, to);
     }
+    if args.get("creases").is_some_and(Value::is_null) {
+        *doc.settings.creases_mut() = Default::default();
+    }
+    for (name, value) in object(args, "creases")? {
+        let line = creases::find(&name).ok_or_else(|| format!("There is no wrinkle \"{name}\". They are: {}.", wrinkle_names()))?;
+        if value.is_null() {
+            doc.settings.creases_mut().clear(line);
+            continue;
+        }
+        for (what, v) in value.as_object().ok_or_else(|| format!("{name} must be an object, like {{ \"depth\": 0.5, \"width\": -0.3 }} (null: as it would be)."))? {
+            let w = creases::WHATS.iter().find(|w| w.id == what).ok_or_else(|| format!("A wrinkle has no \"{what}\". It has: {}.", creases::WHATS.map(|w| w.id).join(", ")))?;
+            let v = if v.is_null() { Some(0.0) } else { number(v) }.filter(|v| v.abs() <= w.far).ok_or_else(|| format!("{name}'s {what} goes from -{0} to {0} (0: as it would be).", w.far))?;
+            doc.settings.creases_mut().set(&name, what, v);
+        }
+    }
     if let Some(given) = args.get("picture") {
         doc.picture = if given.is_null() { None } else { Some(serde_json::from_value::<Picture>(given.clone()).map_err(|e| format!("picture: {e}"))?) };
     }
@@ -767,6 +786,11 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
         }
     }
     Ok(doc)
+}
+
+/// Every wrinkle's name: forehead_1 to forehead_6, and so on.
+fn wrinkle_names() -> String {
+    creases::GROUPS.iter().map(|g| format!("{0}_1 to {0}_{1}", g.id, g.len)).collect::<Vec<_>>().join(", ")
 }
 
 /// The tattoos with what a call asks for: a list is all of them, an object changes those it
@@ -1064,6 +1088,14 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
         if a != b {
             let say = |v: [f32; 3]| format!("[{}]", v.map(value).join(", "));
             out.push(if a == [0.0; 3] { format!("shape {} {}", h.id, say(b)) } else { format!("shape {} {} → {}", h.id, say(a), say(b)) });
+        }
+    }
+    for l in (0..creases::LINES).filter(|_| old.settings.creases() != new.settings.creases()) {
+        for w in &creases::WHATS {
+            let (a, b) = (old.settings.creases().of(l, w.id), new.settings.creases().of(l, w.id));
+            if a != b {
+                out.push(format!("wrinkle {} {} {} → {}", creases::id(l), w.id, value(a), value(b)));
+            }
         }
     }
     for (slot, ..) in SLOTS {
@@ -1397,6 +1429,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
     if matches!(what, "all" | "sliders") {
         out.push_str(&format!("\nHandles that shape the face on top of the sliders, in character_edit's shape: {{ \"chin\": [out, up, forward] }}, in millimetres up to {}, on both sides alike\n", handles::FAR));
         out.extend(HANDLES.iter().map(|h| format!("{}: {}{}\n", h.id, h.label, if h.paired() { "" } else { " (on the middle: out is always 0)" })));
+        out.push_str(&format!("\nAny one wrinkle by itself, in character_edit's creases: {{ \"forehead_2\": {{ \"depth\": 0.5, \"width\": -0.3 }} }}. The groups' sliders do all of a group; these go on top, and bring a line out at any age (depth -1: gone). {}\nLines: {}. own_1 to own_6 are there only when given a depth: move them anywhere.\n", creases::WHATS.iter().map(|w| format!("{} -{1} to {1}: {2}", w.id, w.far, w.label)).collect::<Vec<_>>().join("; "), wrinkle_names()));
         let ids: Vec<&str> = SLIDERS.iter().filter(|s| s.group == "Style").take(STYLES[0].1.len()).map(|s| s.id).collect();
         out.push_str(&format!("\nOnly these five, at simple strengths ({}); a style sets them and the painting too, so prefer style\n", ids.join(", ")));
         out.extend(STYLES.iter().map(|(n, v)| format!("{n}: {}\n", v.map(value).join(", "))));
@@ -1843,6 +1876,11 @@ mod tests {
     #[test]
     fn a_face_is_shaped_by_hand_and_told() {
         let d = CharacterDoc::default();
+        let c = try_change(&d, json!({ "creases": { "forehead_2": { "depth": 0.5, "up": -3 }, "own_1": { "depth": 0.6 } } })).unwrap();
+        assert_eq!((c.settings.creases().of(1, "up"), try_change(&c, json!({ "creases": { "forehead_2": null, "own_1": null } })).unwrap() == d, try_change(&c, json!({ "creases": null })).unwrap() == d), (-3.0, true, true));
+        for (given, says) in [(json!({ "creases": { "chin_1": {} } }), "There is no wrinkle"), (json!({ "creases": { "crow_1": { "color": 1 } } }), "has no \"color\""), (json!({ "creases": { "crow_1": { "depth": 2 } } }), "goes from -1 to 1")] {
+            assert!(try_change(&d, given).unwrap_err().contains(says));
+        }
         let a = try_change(&d, json!({ "shape": { "chin": [0, 1.8, 0] } })).unwrap();
         assert_eq!(differences(&d, &a), ["shape chin [0, 1.8, 0]"]);
         assert_eq!(try_change(&a, json!({ "shape": { "chin": null } })).unwrap(), d);

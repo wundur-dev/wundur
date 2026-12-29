@@ -143,6 +143,12 @@ pub fn id(line: usize) -> String {
     format!("{}_{}", g.id, line - g.from + 1)
 }
 
+/// What a line is called to people: "Forehead line 2".
+pub fn name(line: usize) -> String {
+    let g = group(line);
+    format!("{} {}", g.one, line - g.from + 1)
+}
+
 pub fn find(id: &str) -> Option<usize> {
     let (g, n) = id.rsplit_once('_')?;
     let (g, n) = (GROUPS.iter().find(|x| x.id == g)?, n.parse::<usize>().ok()?);
@@ -211,6 +217,11 @@ impl Edits {
     /// Have a line as it would be again.
     pub fn clear(&mut self, line: usize) {
         self.0[line] = [0.0; WHATS.len()];
+    }
+
+    /// The first line of one's own that isn't there yet.
+    pub fn spare(&self) -> Option<usize> {
+        (LINES - 6..LINES).find(|l| self.of(*l, "depth") <= 0.0)
     }
 
     pub fn is_changed(&self, line: usize) -> bool {
@@ -431,6 +442,13 @@ impl Creases {
         self.drawn().iter().map(|d| (far(d), d.line)).filter(|d| d.0 < 4.0 / TEXEL).min_by(|a, b| a.0.total_cmp(&b.0)).map(|d| d.1)
     }
 
+    /// The middle of a line on the whole of the skin's picture (0 to 1). None round the neck.
+    pub fn middle(&self, line: usize) -> Option<Vec2> {
+        let d = self.run(line, false).or_else(|| paired(line).then(|| self.run(line, true)).flatten())?;
+        let p = d.at[d.at.len() / 2] / N as f32;
+        Some(Vec2::new(p.x * 0.5 + 0.5, p.y))
+    }
+
     /// Work out what they do to the skin's pictures.
     pub fn press(&self) -> Pressed {
         let lines = self.drawn();
@@ -468,7 +486,7 @@ impl Creases {
             let seed = self.pattern as f32 * 5.0 + 60.0 + i as f32 * 2.3;
             let luck = |k: f32| chance(seed, k);
             let high = y + (y - 5.74) * w.apart * 0.5 + 0.035 * luck(1.0) + own(i, "up") * 0.01;
-            (much > 0.004).then(|| [high, g.deep * strong * much * (1.0 + 0.25 * luck(2.0)) * (1.0 - 0.5 * self.painted), g.wide * scaled(w.wide, 2.2) * scaled(own(i, "width"), 2.4) * 0.01, round * (1.0 + 0.15 * luck(3.0)) * scaled(w.long, 1.7) * scaled(own(i, "length"), 2.2), seed, much * strong, own(i, "turn").to_radians().tan() * 0.6, 0.1 * own(i, "bend") + own(i, "out") * 0.0])
+            (much > 0.004).then(|| [high, g.deep * strong * much * (1.0 + 0.25 * luck(2.0)) * (1.0 - 0.5 * self.painted), g.wide * scaled(w.wide, 2.2) * scaled(own(i, "width"), 2.4) * 0.01, round * (1.0 + 0.15 * luck(3.0)) * scaled(w.long, 1.7) * scaled(own(i, "length"), 2.2), seed, much * strong, own(i, "turn").to_radians().tan() * 0.6, 0.1 * own(i, "bend")])
         }).collect();
         if rings.is_empty() {
             return vec![];
@@ -495,7 +513,7 @@ impl Creases {
             }
             f
         };
-        crate::painting::laid_by_place(&|p| at(p)[1] > 0.0).into_iter().map(|(head, lo, hi, texel, place)| piece(lo, hi, head, texel, &|p| place(p).map_or([0.0; 3], &at))).collect()
+        crate::painting::laid_by_place(&|p| at(p)[1] > 0.0).into_iter().map(|(head, lo, hi, texel, place)| piece(lo, hi, head, texel, &|p| place(p).map_or([0.0; 3], at))).collect()
     }
 }
 
@@ -580,5 +598,90 @@ impl Pressed {
                 *to = (*to as f32 * (1.0 - (0.45 * p.px[i][1] * skin(at)).min(0.6))) as u8;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CharacterDoc;
+
+    fn old(age: f32) -> Settings {
+        Settings::default().with("natural_age", 1.0).with("age", age)
+    }
+
+    #[test]
+    fn they_come_with_age_and_only_where_that_is_wanted() {
+        assert!(Creases::of(&Settings::default().with("age", 90.0).with("wrinkles", 1.0)).is_none());
+        assert!(Creases::of(&old(28.0)).is_none());
+        let count = |s: &Settings| Creases::of(s).map_or(0, |c| c.drawn().len());
+        let n = [45.0, 60.0, 75.0, 90.0].map(|a| count(&old(a)));
+        assert!(n[0] > 0 && n.windows(2).all(|w| w[0] < w[1]), "{n:?}");
+        // A group's own slider brings its lines out on someone young, and takes them from someone old.
+        assert!(count(&old(25.0).with("crow_lines_depth", 0.7)) > 2);
+        let no = Creases::of(&GROUPS.iter().filter(|g| g.id != "own").fold(old(90.0), |s, g| s.with(&format!("{}_lines_depth", g.id), -1.0)));
+        assert!(no.is_none());
+    }
+
+    #[test]
+    fn every_line_has_a_name_and_a_place() {
+        for l in 0..LINES {
+            assert_eq!(find(&id(l)), Some(l));
+        }
+        assert!(find("forehead_0").is_none() && find("forehead_7").is_none() && find("chin_1").is_none());
+        assert_eq!(GROUPS.iter().map(|g| g.len).sum::<usize>(), LINES);
+        // Where one is, it is the nearest, on both sides.
+        let c = Creases::of(&old(90.0).with("line_pattern", 8.0)).unwrap();
+        for l in ["forehead_1", "frown_1", "crow_1", "fold_1", "mouth_1"].map(|n| find(n).unwrap()) {
+            let at = c.middle(l).unwrap();
+            assert_eq!(c.nearest(at), Some(l), "{}", id(l));
+            if paired(l) {
+                assert_eq!(c.nearest(Vec2::new(1.5 - at.x, at.y)).map(|x| group(x).id), Some(group(l).id));
+            }
+        }
+    }
+
+    #[test]
+    fn one_line_is_changed_alone_and_kept_in_the_file() {
+        let mut s = old(80.0);
+        let l = find("forehead_1").unwrap();
+        let before = Creases::of(&s).unwrap().run(l, false).unwrap();
+        for (what, v) in [("depth", 0.5), ("width", 1.0), ("up", 5.0), ("turn", 400.0)] {
+            assert!(s.creases_mut().set("forehead_1", what, v));
+        }
+        assert!(!s.creases_mut().set("forehead_1", "color", 1.0) && !s.creases_mut().set("nose_1", "depth", 1.0));
+        assert_eq!(s.creases().of(l, "turn"), 90.0);
+        s.creases_mut().set("forehead_1", "turn", 0.0);
+        let now = Creases::of(&s).unwrap().run(l, false).unwrap();
+        assert!(now.deep > before.deep * 1.2 && now.wide > before.wide * 2.0 && now.at[14].y < before.at[14].y - 4.0);
+        let other = find("forehead_2").unwrap();
+        assert_eq!(Creases::of(&s).unwrap().run(other, false).unwrap().at, Creases::of(&old(80.0)).unwrap().run(other, false).unwrap().at);
+        let doc = CharacterDoc { settings: s, ..CharacterDoc::default() };
+        let text = serde_json::to_string(&doc).unwrap();
+        assert!(text.contains(r#""creases":{"forehead_1":{"depth":0.5,"up":5.0,"width":1.0}}"#), "{text}");
+        assert_eq!(CharacterDoc::parse(&text).unwrap(), doc);
+        assert!(!serde_json::to_string(&CharacterDoc::default()).unwrap().contains("creases"));
+        // Gone, and on one side alone.
+        s.creases_mut().set("forehead_1", "depth", -1.0);
+        s.creases_mut().set("fold_1", "side", 1.0);
+        let c = Creases::of(&s).unwrap();
+        assert!(c.run(l, false).is_none() && c.run(find("fold_1").unwrap(), true).is_none() && c.run(find("fold_1").unwrap(), false).is_some());
+    }
+
+    #[test]
+    fn people_have_different_ones() {
+        let at = |p: f32| Creases::of(&old(80.0).with("line_pattern", p)).unwrap().run(0, false).unwrap().at;
+        assert!(at(1.0) == at(1.0) && at(1.0).iter().zip(at(2.0)).any(|(a, b)| a.distance(b) > 4.0));
+    }
+
+    #[test]
+    fn they_are_dark_and_pressed_in() {
+        let p = Creases::of(&old(90.0)).unwrap().press();
+        let (mut color, mut relief) = (vec![200u8; N * N * 8], [128, 128, 255, 255].repeat(N * N * 2));
+        p.color(&mut color, 0.0, |_| 1.0);
+        p.relief(&mut relief, |_| 1.0);
+        let dark = color.as_chunks::<4>().0.iter().filter(|c| c[1] < 170).count();
+        let steep = relief.as_chunks::<4>().0.iter().filter(|c| c[2] < 230).count();
+        assert!(dark > 3000 && steep > 3000 && dark < N * N / 20, "{dark} {steep}");
     }
 }

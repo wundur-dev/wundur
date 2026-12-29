@@ -938,6 +938,44 @@ impl Human {
         }
     }
 
+    /// The wrinkle a ray meets on the skin as it is drawn, or passes close to.
+    pub fn crease_under(&self, scene: &Scene, eye: Vec3, dir: Vec3) -> Option<usize> {
+        let (prim, creases) = (&self.model.meshes[0].prims[0], crate::creases::Creases::of(&self.settings)?);
+        let uv = prim.uv0.as_ref()?;
+        let mut best: Option<(f32, Vec2)> = None;
+        for t in prim.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| scene.pos[i as usize]);
+            let (u, v) = (b - a, c - a);
+            let h = dir.cross(v);
+            let det = u.dot(h);
+            if det <= 1e-12 {
+                continue;
+            }
+            let s = eye - a;
+            let k = s.dot(h) / det;
+            let q = s.cross(u);
+            let l = dir.dot(q) / det;
+            let far = v.dot(q) / det;
+            if k >= 0.0 && l >= 0.0 && k + l <= 1.0 && far > 0.0 && best.is_none_or(|b| far < b.0) {
+                let [a, b, c] = t.map(|i| uv[i as usize]);
+                best = Some((far, a + (b - a) * k + (c - a) * l));
+            }
+        }
+        creases.nearest(best?.1)
+    }
+
+    /// Where the middle of a wrinkle is on the skin as it is drawn, while there is one.
+    pub fn crease_at(&self, scene: &Scene, line: usize) -> Option<Vec3> {
+        let prim = &self.model.meshes[0].prims[0];
+        let (uv, at) = (prim.uv0.as_ref()?, crate::creases::Creases::of(&self.settings)?.middle(line)?);
+        prim.indices.as_chunks::<3>().0.iter().find_map(|t| {
+            let p = t.map(|i| uv[i as usize]);
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - at).perp_dot(p[(k + 2) % 3] - at) / area);
+            (area.abs() > 1e-12 && k.iter().all(|k| *k >= 0.0)).then(|| (0..3).map(|i| scene.pos[t[i] as usize] * k[i]).sum())
+        })
+    }
+
     /// How light their hair is, 0 to 1, with what of it is grey.
     fn hair_light(&self) -> f32 {
         let c = self.wear.get("hair").and_then(|h| h.color).map_or([74, 48, 33], |c| c.0);
@@ -1893,6 +1931,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             crate::toon::shape(&mut pos, &used);
         }
         crate::aged::shape(&mut pos, &used);
+        crate::neck::shape(&mut pos, &used);
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];
@@ -2761,6 +2800,13 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
+                if sl.group == "Ageing" || crate::neck::IDS.contains(&sl.id) || crate::creases::GROUPS.iter().any(|g| sl.id.starts_with(&format!("{}_lines_", g.id))) {
+                    // What years do, on someone who has some: to the shape, or on the skin.
+                    let on = d.with("age", 70.0).with("natural_age", if sl.id == "natural_age" { 0.0 } else { 1.0 });
+                    let shaped = |s: Settings| { let mut p = Body::get().base.clone(); crate::aged::shape(&mut p, &s); crate::neck::shape(&mut p, &s); p };
+                    assert!(shaped(on.with(sl.id, at)) != shaped(on) || Look::of(&on.with(sl.id, at), [None; 2]) != Look::of(&on, [None; 2]), "{} at {at}", sl.id);
+                    continue;
+                }
                 if matches!(sl.group, "Hair shape" | "Horns" | "Tusks and fangs" | "Tail") {
                     // Tried on the hair it is for, and once there is one: `grown`, `growths`.
                     continue;
@@ -3060,7 +3106,8 @@ mod tests {
         for sl in &SLIDERS {
             for v in [sl.min, sl.max] {
                 let s = d.with(sl.id, v);
-                assert!(limited(&s).settings == s && held(&s).is_empty(), "{} {v}", sl.id);
+                // (A gaunt face has hollow cheeks too.)
+                assert!(limited(&s).settings == crate::aged::on(&s) && held(&s).is_empty(), "{} {v}", sl.id);
             }
         }
         let s = d.with("waist", -1.0).with("hips", 1.0).with("head", 1.0);

@@ -10,7 +10,6 @@ What they turn on: painted skin and clothes, ink, an outline, bolder eyes and li
 |---|---|
 | A shaved or young face from the side: a hard brown patch on the jaw | `paint_cheek_shade` 0 and `paint_jaw_shade` 0. Either alone leaves part of it |
 | Scratches on forehead and cheeks | `paint_hatch` 0.15, or 0 |
-| Grey, white, fair hair or beard: black dashes | Nothing, when it is for a game: the file has none. For the tab, `cut_toned` 0.25 (`hair_ink` 0 doesn't do it; `cut_real` 0 does, in big smooth shapes, but takes a long beard away) |
 | Very dark skin: orange or red | the thin brown in `body-and-face.md` |
 | Smudges at jaw or temple | `soft_face` 0.7 |
 | Brows gone or like chalk | `base_brows`, and a colour of their own |
@@ -35,7 +34,7 @@ In a game, keep the painted shade low (`paint_cheek_shade`, `paint_jaw_shade`, `
 
 ## The same hand for a whole cast
 
-Settle one face, save it with `character_look` (`from`), change it with `settings`, give it with `to`. In a look, a slider set to `null` is left to each character. Do that for what depends on the face: `cut_toned` for the grey-haired, `paint_jaw_shade` for the bearded. Then look at each: a look tuned on a rough old man is too much on a young woman.
+Settle one face, save it with `character_look` (`from`), change it with `settings`, give it with `to`. In a look, a slider set to `null` is left to each character. Do that for what depends on the face: `paint_jaw_shade` for the bearded. Then look at each: a look tuned on a rough old man is too much on a young woman.
 
 ## In the file
 

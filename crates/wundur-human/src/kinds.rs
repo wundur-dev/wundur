@@ -42,7 +42,7 @@ pub const KINDS: [Kind; 5] = [
         id: "human",
         name: "Human",
         sets: &[],
-        shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_tilt", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "wrinkles", "freckles", "beard"],
+        shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_tilt", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "natural_age", "wrinkles", "freckles", "beard"],
         varies: &[],
     },
     Kind {
@@ -448,6 +448,7 @@ impl CharacterDoc {
         out.settings.set("skin_warmth", 0.5 * r.bell());
         let age = 20.0 + 42.0 * r.next() * r.next().max(0.35);
         out.settings.set("age", age.round());
+        out.settings.set("line_pattern", (age * 977.0 % 100.0).round());
         for (id, spread) in [("height", 0.12), ("muscle", 0.2), ("weight", 0.18), ("proportions", 0.15)] {
             out.settings.set(id, 0.5 + spread * r.bell());
         }

@@ -63,7 +63,7 @@ fn hung(p: Vec3) -> Hang {
     // The cheek slides down over the jaw beside the chin, where it is held.
     out[0] = Vec3::new(0.026, -0.082, 0.03) * spot([0.41, 6.45, 1.12], [0.17, 0.17, 0.26])
         + Vec3::new(0.02, -0.045, 0.01) * spot([0.5, 6.7, 1.0], [0.16, 0.2, 0.25])
-        + Vec3::new(-0.014, 0.012, -0.018) * spot([0.23, 6.28, 1.27], [0.085, 0.11, 0.16]);
+        + Vec3::new(-0.014, 0.012, -0.018) * spot([0.23, 6.281, 1.27], [0.085, 0.11, 0.16]);
     // A bag, and the hollow under it.
     let inner = smooth(0.1, 0.2, q.x);
     out[1] = (Vec3::new(0.004, -0.02, 0.055) * spot([0.3, 7.145, 1.42], [0.15, 0.05, 0.2]) + Vec3::new(0.0, 0.0, -0.05) * spot([0.29, 7.035, 1.38], [0.17, 0.042, 0.2])) * inner;
@@ -164,7 +164,9 @@ fn marked(p: Vec3, head: bool) -> [f32; 3] {
     let sun = if head {
         (smooth(0.38, 0.6, q.x) * smooth(6.5, 6.85, p.y) + 0.45 * smooth(7.6, 7.95, p.y) + 0.12).min(1.0) * smooth(-0.2, 0.3, p.z)
     } else {
-        0.05 + 0.95 * smooth(5.2, 6.3, q.x)
+        // And what an open collar leaves bare.
+        let open = smooth(4.7, 5.2, p.y) * smooth(1.1, 0.5, q.x) * smooth(0.3, 0.7, p.z);
+        0.05 + 0.95 * smooth(5.2, 6.3, q.x).max(0.55 * open)
     };
     // Spots of several sizes, their edges uneven, few of them large.
     let mut spot = 0.0f32;
@@ -211,4 +213,27 @@ pub(crate) fn color(px: &mut [u8], spots: f32, worn: f32, skin: impl Fn(usize) -
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_face_hangs_with_age_only_when_age_is_as_it_happens() {
+        let far = |s: &Settings| {
+            let mut pos = Body::get().base.clone();
+            shape(&mut pos, s);
+            pos.iter().zip(&Body::get().base).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max)
+        };
+        let s = Settings::default().with("age", 90.0);
+        assert!(far(&s) == 0.0 && on(&s) == s);
+        let (now, young) = (s.with("natural_age", 1.0), s.with("natural_age", 1.0).with("age", 30.0));
+        assert!(far(&now) > 0.05 && far(&now) < 0.2, "{}", far(&now));
+        assert!(far(&young) == 0.0 && on(&young) == young);
+        // Its sliders work at any age, and take away.
+        assert!(far(&young.with("jowls", 0.8)) > 0.03);
+        assert_eq!(far(&HANGS.iter().fold(now, |s, id| s.with(id, -1.0))), 0.0);
+        assert!(on(&now).of("upper_lip") < -0.3 && on(&now).of("ear_size") > 0.3);
+    }
 }

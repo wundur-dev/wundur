@@ -64,6 +64,9 @@ pub const UNITY_JOINTS: &str = include_str!("../data/unity/WundurJoints.cs");
 /// What it must be called there.
 pub const UNITY_JOINTS_FILE: &str = "WundurJoints.cs";
 
+/// How much deeper skin under clothes lies in a file of fewer triangles, in metres.
+const SUNK: f32 = 0.01;
+
 /// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
 /// another shape (`Blink`), and its skin, teeth and tongue the shapes of speaking
 /// ([`crate::mouth::SOUNDS`]), at rest not taken on at all.
@@ -106,6 +109,15 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
     let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT | crate::wet::SLOT | crate::gear::LENSES) || few.contains(&slot);
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
+        // With fewer triangles, skin that curves in under cloth is cut across, and would come out
+        // through it: what is left of it under there goes deeper first. (Not the head's, under
+        // hair or a hat: the lids shut over the eyes by a hair's breadth.)
+        let skin = &mut prims[0];
+        if let Some(out) = &skin.normals {
+            for (i, p) in skin.positions.iter_mut().enumerate().filter(|x| !crate::sheet::on_head(x.0) && human.hidden.get(crate::data::Body::get().verts[x.0] as usize) == Some(&true)) {
+                *p -= out[i].normalize_or_zero() * SUNK;
+            }
+        }
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
         let closed = human.settings().of("lock_separation") > 0.0 && human.wears_undercut();
@@ -119,9 +131,9 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         if o.speech && let Some(teeth) = prims.last_mut() {
             glb::simplify(teeth, (most / 20).max(1000), true, &[]);
         }
-        // The lids and the lips stay whole, to shut and to speak: all make way for them, not the
+        // The lids, with the skin round them that hardly moves, and the lips stay whole, to shut and to speak: all make way for them, not the
         // rest of the face alone.
-        let mut whole: Vec<bool> = prims[0].shapes.iter().find(|s| s.name == crate::BLINK).map_or_else(Vec::new, |s| s.positions.iter().map(|d| d.length() > 0.0015).collect());
+        let mut whole: Vec<bool> = prims[0].shapes.iter().find(|s| s.name == crate::BLINK).map_or_else(Vec::new, |s| s.positions.iter().map(|d| d.length() > 0.0003).collect());
         whole.resize(prims[0].positions.len(), false);
         if o.speech {
             crate::mouth::lips(crate::data::Body::get(), &human.skin_places()).into_iter().zip(&mut whole).for_each(|(l, w)| *w |= l);
@@ -547,6 +559,22 @@ mod tests {
 
     /// Its eyes shut and its mouth speaks in the file as in the tab, also with few triangles, and
     /// its bones have the same path whatever the file is called. Without speech there is none of it.
+    /// Heavy old lids in a file of few triangles, where the skin round them once let the eye through.
+    #[test]
+    fn old_eyes_shut_in_a_light_file() {
+        let to = std::env::temp_dir().join(format!("wundur-human-old-{}", std::process::id())).join("Old.glb");
+        let mut doc = crate::people::person("Daniel").unwrap().instead_of(&CharacterDoc::default());
+        doc.settings.set("age", 90.0);
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: Some(9_000), texture: 64, clips: vec![], fit: true, speech: false, hair: false, helpers: true }).unwrap();
+        let m = wundur_render::gltf::load(&to).unwrap();
+        let prim = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
+        let seen = |much| crate::blink::tests::seen(prim("Body"), prim("Eyes"), much);
+        assert!(seen(0.0) > 50 && seen(1.0) == 0, "{} {}", seen(0.0), seen(1.0));
+        let _ = std::fs::remove_dir_all(to.parent().unwrap());
+    }
+
     #[test]
     fn the_file_can_blink_and_speak() {
         let dir = std::env::temp_dir().join(format!("wundur-human-blink-{}", std::process::id()));

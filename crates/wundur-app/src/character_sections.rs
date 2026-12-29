@@ -41,14 +41,14 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 33] = [
+pub const SECTIONS: [Section; 42] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "definition", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
     section(Tab::Body, "Hands and feet", &["hand_size", "foot_size"], true),
     section(Tab::Body, "Body hair", &["chest_hair", "limb_hair"], true),
     section(Tab::Body, "Tail", &["tail_long", "tail_thick", "tail_taper", "tail_lift", "tail_curl", "tail_side", "tail_fur", "tail_tuft", "tail_spade", "tail_spikes", "tail_stripes", "tail_color", "tail_hue", "tail_vivid", "tail_light", "tail_swing"], true),
-    section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_slope", "shoulder_roll", "upper_back"], true),
+    section(Tab::Body, "Neck and posture", &["neck_length", "neck_width", "collarbones", "neck_cords", "neck_hollows", "under_chin", "adams_apple", "neck_angle", "head_forward", "shoulder_slope", "shoulder_roll", "upper_back"], true),
     section(Tab::Face, "Head shape and age", &["head", "face_age", "oval", "round", "head_width", "head_height", "skull_width", "temple_width", "forehead_height", "forehead_forward"], false),
     section(Tab::Face, "Eyes", &["eye_spacing", "eye_height", "eye_size", "eye_width", "eye_open", "lid_heavy", "lid_uneven", "eye_tilt", "eye_inner", "eye_fold", "iris", "eye_wet", "eye_ring", "iris_light", "lid_shadow", "eye_light", "eye_light_size", "eye_light_side", "eye_cloudy", "eye_yellow", "eye_bloodshot"], false),
     section(Tab::Face, "Brows", &["brow_lift", "brow_apart", "brow_thick", "brow_long", "brow_inner", "brow_outer", "brow_arch", "brow_soft", "brow_taper", "brow_hairs", "brow_angle", "brow_height", "brow_ridge"], true),
@@ -66,8 +66,17 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
+    section(Tab::Skin, "Ageing", &["natural_age", "wrinkles", "line_pattern", "jowls", "eye_bags", "cheek_folds", "loose_neck", "gaunt", "age_spots", "worn_skin"], false),
+    section(Tab::Skin, "Forehead lines", &["forehead_lines_depth", "forehead_lines_width", "forehead_lines_length", "forehead_lines_many", "forehead_lines_apart", "forehead_lines_wavy", "forehead_lines_broken", "forehead_lines_height", "forehead_lines_arch"], true),
+    section(Tab::Skin, "Frown lines", &["frown_lines_depth", "frown_lines_width", "frown_lines_length", "frown_lines_many", "frown_lines_apart"], true),
+    section(Tab::Skin, "Crow's feet", &["crow_lines_depth", "crow_lines_width", "crow_lines_length", "crow_lines_many", "crow_lines_apart", "crow_lines_wavy", "crow_lines_broken"], true),
+    section(Tab::Skin, "Lines under the eyes", &["under_eye_lines_depth", "under_eye_lines_width", "under_eye_lines_length", "under_eye_lines_many", "under_eye_lines_apart", "under_eye_lines_wavy", "under_eye_lines_broken"], true),
+    section(Tab::Skin, "Nose to mouth lines", &["fold_lines_depth", "fold_lines_width", "fold_lines_length"], true),
+    section(Tab::Skin, "Mouth corner lines", &["mouth_lines_depth", "mouth_lines_width", "mouth_lines_length"], true),
+    section(Tab::Skin, "Lip lines", &["lip_lines_depth", "lip_lines_width", "lip_lines_length", "lip_lines_many", "lip_lines_apart", "lip_lines_wavy", "lip_lines_broken"], true),
+    section(Tab::Skin, "Neck lines", &["neck_lines_depth", "neck_lines_width", "neck_lines_length", "neck_lines_many", "neck_lines_apart", "neck_lines_wavy", "neck_lines_broken"], true),
     section(Tab::Skin, "Any colour", &["skin_color", "skin_hue", "skin_vivid", "skin_light", "drained"], false),
-    section(Tab::Skin, "Surface details", &["wrinkles", "freckles", "freckle_shade", "moles", "pores", "blush", "tired", "skin_even", "skin_natural", "skin_deep"], false),
+    section(Tab::Skin, "Surface details", &["freckles", "freckle_shade", "moles", "pores", "blush", "tired", "skin_even", "skin_natural", "skin_deep"], false),
     section(Tab::Skin, "Heritage", &["african", "asian", "caucasian"], false),
     section(Tab::Skin, "Painted face", &["paint_all", "paint_lids", "paint_crease", "paint_lash", "paint_under_eye", "paint_nose_light", "paint_nose_shade", "paint_nostrils", "paint_lips", "paint_upper_lip", "paint_lip_light", "paint_lip_line", "paint_lip_shadow"], false),
     section(Tab::Skin, "Painted colour and shade", &["paint_rosy", "paint_golden", "paint_brow_shade", "paint_hair_shade", "paint_cheek_shade", "paint_jaw_shade", "paint_brush", "paint_body"], false),
@@ -76,6 +85,9 @@ pub const SECTIONS: [Section; 33] = [
     section(Tab::Style, "Stylized shapes", &["stylized", "toon_head", "toon_eyes", "toon_nose", "toon_jaw", "toon_neck", "toon_hands", "toon_figure", "toon_legs", "toon_smooth"], false),
     section(Tab::Style, "Cartoon shapes", &["toon_face", "toon_corner", "toon_plain", "toon_mouth", "toon_round", "toon_iris", "toon_brows", "toon_hair", "toon_build", "toon_shoulders", "toon_taper", "toon_posture", "toon_proportions", "toon_likeness"], false),
 ];
+
+/// The first group of wrinkles: any one of them alone comes before it.
+pub const FIRST_WRINKLES: &str = "Forehead lines";
 
 /// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
 pub fn is_for(title: &str, hair: Option<&str>) -> bool {
@@ -102,7 +114,64 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 261] = [
+const ALIASES: [(&str, &str); 321] = [
+    ("natural_age", "old aging realistic elderly"),
+    ("jowls", "sag sagging old"),
+    ("eye_bags", "puffy tired old"),
+    ("cheek_folds", "nasolabial smile sag old"),
+    ("loose_neck", "wattle turkey sag old"),
+    ("gaunt", "hollow sunken old"),
+    ("age_spots", "liver spots sun old"),
+    ("worn_skin", "blotchy pale veins old"),
+    ("line_pattern", "wrinkles random seed other"),
+    ("forehead_lines_depth", "wrinkles creases old"),
+    ("forehead_lines_width", "wrinkles creases old"),
+    ("forehead_lines_length", "wrinkles creases old"),
+    ("forehead_lines_many", "wrinkles creases old"),
+    ("forehead_lines_apart", "wrinkles creases old"),
+    ("forehead_lines_wavy", "wrinkles creases old"),
+    ("forehead_lines_broken", "wrinkles creases old"),
+    ("forehead_lines_height", "wrinkles creases old"),
+    ("forehead_lines_arch", "wrinkles creases old"),
+    ("frown_lines_depth", "wrinkles creases eleven brows old"),
+    ("frown_lines_width", "wrinkles creases eleven brows old"),
+    ("frown_lines_length", "wrinkles creases eleven brows old"),
+    ("frown_lines_many", "wrinkles creases eleven brows old"),
+    ("frown_lines_apart", "wrinkles creases eleven brows old"),
+    ("crow_lines_depth", "wrinkles creases eyes old"),
+    ("crow_lines_width", "wrinkles creases eyes old"),
+    ("crow_lines_length", "wrinkles creases eyes old"),
+    ("crow_lines_many", "wrinkles creases eyes old"),
+    ("crow_lines_apart", "wrinkles creases eyes old"),
+    ("crow_lines_wavy", "wrinkles creases eyes old"),
+    ("crow_lines_broken", "wrinkles creases eyes old"),
+    ("under_eye_lines_depth", "wrinkles creases eyes old"),
+    ("under_eye_lines_width", "wrinkles creases eyes old"),
+    ("under_eye_lines_length", "wrinkles creases eyes old"),
+    ("under_eye_lines_many", "wrinkles creases eyes old"),
+    ("under_eye_lines_apart", "wrinkles creases eyes old"),
+    ("under_eye_lines_wavy", "wrinkles creases eyes old"),
+    ("under_eye_lines_broken", "wrinkles creases eyes old"),
+    ("fold_lines_depth", "wrinkles creases nasolabial smile old"),
+    ("fold_lines_width", "wrinkles creases nasolabial smile old"),
+    ("fold_lines_length", "wrinkles creases nasolabial smile old"),
+    ("mouth_lines_depth", "wrinkles creases marionette old"),
+    ("mouth_lines_width", "wrinkles creases marionette old"),
+    ("mouth_lines_length", "wrinkles creases marionette old"),
+    ("lip_lines_depth", "wrinkles creases smoker old"),
+    ("lip_lines_width", "wrinkles creases smoker old"),
+    ("lip_lines_length", "wrinkles creases smoker old"),
+    ("lip_lines_many", "wrinkles creases smoker old"),
+    ("lip_lines_apart", "wrinkles creases smoker old"),
+    ("lip_lines_wavy", "wrinkles creases smoker old"),
+    ("lip_lines_broken", "wrinkles creases smoker old"),
+    ("neck_lines_depth", "wrinkles creases rings old"),
+    ("neck_lines_width", "wrinkles creases rings old"),
+    ("neck_lines_length", "wrinkles creases rings old"),
+    ("neck_lines_many", "wrinkles creases rings old"),
+    ("neck_lines_apart", "wrinkles creases rings old"),
+    ("neck_lines_wavy", "wrinkles creases rings old"),
+    ("neck_lines_broken", "wrinkles creases rings old"),
     ("masculine", "man male men woman female sex gender feminine"),
     ("chest_muscle", "pecs pectorals strong"),
     ("lats", "wings strong wide v shape"),
@@ -111,6 +180,9 @@ const ALIASES: [(&str, &str); 261] = [
     ("hand_size", "fingers big small"),
     ("foot_size", "feet big small"),
     ("adams_apple", "throat larynx voice"),
+    ("collarbones", "clavicle chest bones shoulders bony thin"),
+    ("neck_cords", "muscles sternomastoid tendons strain"),
+    ("neck_hollows", "collarbones notch chest bony thin"),
     ("brow_ridge", "eyebrows bone heavy forehead"),
     ("nose_hump", "roman hooked aquiline bridge"),
     ("beard", "stubble facial five o'clock shadow shave goatee"),
@@ -448,7 +520,7 @@ mod tests {
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
-        assert!(ids("NOSE").len() == 16, "{:?}", ids("NOSE"));
+        assert!(ids("NOSE").len() == 20, "{:?}", ids("NOSE"));
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
