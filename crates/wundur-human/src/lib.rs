@@ -6,6 +6,7 @@
 //! - [`body`]: a [`Human`](body::Human): the settings turned into a model to draw.
 //! - [`wear`]: hair, brows, lashes and clothes, refitted to the shape, and who made them.
 //! - [`contact`]: hands and feet put right for this body: out of it, and on what they touch.
+//! - [`aged`], [`creases`]: what years do to a face, and every wrinkle on it.
 //! - `blink`: the eyes shut, as another shape of the same face.
 //! - [`export`]: a character as a GLB for a game engine.
 //! - [`tattoo`]: drawings, letters and pictures inked on the skin.
@@ -13,6 +14,7 @@
 //!
 //! Metres, +Y up, facing +Z (its left is +X), the soles at Y 0.
 
+pub mod aged;
 mod blink;
 mod barber;
 mod beard;
@@ -23,6 +25,7 @@ mod brows;
 pub mod clips;
 pub mod comb;
 pub mod contact;
+pub mod creases;
 pub mod data;
 pub mod doc;
 pub mod export;

@@ -39,6 +39,25 @@ fn cells(p: Vec3, seed: u32) -> [f32; 2] {
     near.map(f32::sqrt)
 }
 
+/// How near the nearest of them is, and a number of its own (0 to 1).
+pub(crate) fn cell(p: Vec3, seed: u32) -> (f32, f32) {
+    let c = p.floor();
+    let mut near = (9.0f32, 0.0);
+    for i in 0..27 {
+        let q = c + Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - 1.0;
+        let k = q.as_ivec3();
+        let mut h = (k.x as u32).wrapping_mul(0x8da6_b343) ^ (k.y as u32).wrapping_mul(0xd816_3841) ^ (k.z as u32).wrapping_mul(0xcb1a_b31f) ^ seed.wrapping_mul(0x9e37_79b1);
+        h = (h ^ (h >> 13)).wrapping_mul(0x85eb_ca6b);
+        h ^= h >> 16;
+        let at = q + Vec3::new((h & 255) as f32, (h >> 8 & 255) as f32, (h >> 16 & 255) as f32) / 255.0;
+        let d = at.distance_squared(p);
+        if d < near.0 {
+            near = (d, (h >> 24) as f32 / 255.0);
+        }
+    }
+    (near.0.sqrt(), near.1)
+}
+
 /// Color, roughness and height (millimetres) at a place on the packed body (decimetres).
 fn at(p: Vec3, head: bool) -> ([f32; 3], f32, f32) {
     let side = Vec3::new(p.x.abs(), p.y, p.z);

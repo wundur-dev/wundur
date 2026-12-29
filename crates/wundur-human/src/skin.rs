@@ -75,6 +75,11 @@ pub struct Look {
     pub roots: Option<crate::hairdo::Roots>,
     /// A beard and body hair.
     pub beard: Option<crate::beard::Beard>,
+    /// Wrinkles that are lines of their own.
+    pub creases: Option<crate::creases::Creases>,
+    /// How spotted old skin is, and how thin and worn.
+    pub spots: f32,
+    pub worn: f32,
 }
 
 impl Look {
@@ -83,7 +88,7 @@ impl Look {
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
         let shows = crate::muscles::Shows::of(s);
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), even: s.of("skin_even"), abs: (s.of("abs") + shows.abs).min(1.0), shows, ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), even: s.of("skin_even"), abs: (s.of("abs") + shows.abs).min(1.0), shows, ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None, creases: crate::creases::Creases::of(s), spots: crate::aged::much(s, "age_spots"), worn: crate::aged::much(s, "worn_skin") }
     }
 
     /// Whether the light catches both alike.
@@ -93,7 +98,7 @@ impl Look {
 
     /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        self.mannequin == other.mannequin && self.natural == other.natural && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
+        self.creases == other.creases && self.worn == other.worn && self.mannequin == other.mannequin && self.natural == other.natural && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
     }
 }
 

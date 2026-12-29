@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 335;
+const COUNT: usize = 392;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -435,6 +435,65 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Body shape", "definition", "Muscles smooth / defined", 0.0, 1.0, 0.0),
     scale("Skin details", "skin_even", "Legs, knees and feet red or pale / as the rest", 0.0, 1.0, 0.0),
     scale("Skin details", "skin_deep", "Light stays on the skin / goes into it", 0.0, 1.0, 0.0),
+    // What years do to a face (`aged`): on in what is made new. The rest add to it or take away.
+    scale("Ageing", "natural_age", "Age is one old picture / as it happens", 0.0, 1.0, 0.0),
+    scale("Ageing", "jowls", "Jaw firm / jowls", -1.0, 1.0, 0.0),
+    scale("Ageing", "eye_bags", "Under the eyes flat / bags", -1.0, 1.0, 0.0),
+    scale("Ageing", "cheek_folds", "Cheeks firm / folded by the nose", -1.0, 1.0, 0.0),
+    scale("Ageing", "loose_neck", "Neck firm / loose", -1.0, 1.0, 0.0),
+    scale("Ageing", "gaunt", "Face full / gaunt", -1.0, 1.0, 0.0),
+    scale("Ageing", "age_spots", "Skin clear / age spots", -1.0, 1.0, 0.0),
+    scale("Ageing", "worn_skin", "Skin fresh / thin and worn", -1.0, 1.0, 0.0),
+    scale("Ageing", "line_pattern", "Which wrinkles", 0.0, 100.0, 0.0),
+    // Every wrinkle is a line of its own (`creases`).
+    scale("Forehead lines", "forehead_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_wavy", "Straight / wavy", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_broken", "Whole / broken", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_height", "Lower / higher", -1.0, 1.0, 0.0),
+    scale("Forehead lines", "forehead_lines_arch", "Sag / arch", -1.0, 1.0, 0.0),
+    scale("Frown lines", "frown_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Frown lines", "frown_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Frown lines", "frown_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Frown lines", "frown_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Frown lines", "frown_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_wavy", "Straight / wavy", -1.0, 1.0, 0.0),
+    scale("Crow's feet", "crow_lines_broken", "Whole / broken", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_wavy", "Straight / wavy", -1.0, 1.0, 0.0),
+    scale("Lines under the eyes", "under_eye_lines_broken", "Whole / broken", -1.0, 1.0, 0.0),
+    scale("Nose to mouth lines", "fold_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Nose to mouth lines", "fold_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Nose to mouth lines", "fold_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Mouth corner lines", "mouth_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Mouth corner lines", "mouth_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Mouth corner lines", "mouth_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_wavy", "Straight / wavy", -1.0, 1.0, 0.0),
+    scale("Lip lines", "lip_lines_broken", "Whole / broken", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_depth", "Smooth / deep", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_width", "Fine / wide", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_length", "Short / long", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_many", "Fewer / more", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_apart", "Close / far apart", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_wavy", "Straight / wavy", -1.0, 1.0, 0.0),
+    scale("Neck lines", "neck_lines_broken", "Whole / broken", -1.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -443,13 +502,14 @@ pub fn slider(id: &str) -> Option<&'static Slider> {
 
 /// Every slider's value, in `SLIDERS`' order, and how far each of [`HANDLES`] was moved (out, up
 /// and forward, millimetres). In a file, an object by slider id, and the handles in its `shape`.
-/// Last, how the hair was styled by hand: a list of strokes in its `combed`.
+/// Then how the hair was styled by hand: a list of strokes in its `combed`. Last, what was changed
+/// on single wrinkles, in its `creases`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Settings([f32; COUNT], [[f32; 3]; crate::handles::COUNT], Combed);
+pub struct Settings([f32; COUNT], [[f32; 3]; crate::handles::COUNT], Combed, crate::creases::Edits);
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings(std::array::from_fn(|i| SLIDERS[i].usual), [[0.0; 3]; crate::handles::COUNT], Combed::default())
+        Settings(std::array::from_fn(|i| SLIDERS[i].usual), [[0.0; 3]; crate::handles::COUNT], Combed::default(), crate::creases::Edits::default())
     }
 }
 
@@ -493,6 +553,15 @@ impl Settings {
         true
     }
 
+    /// What was changed on single wrinkles.
+    pub fn creases(&self) -> &crate::creases::Edits {
+        &self.3
+    }
+
+    pub fn creases_mut(&mut self) -> &mut crate::creases::Edits {
+        &mut self.3
+    }
+
     /// How the hair was styled by hand.
     pub fn combed(&self) -> Combed {
         self.2
@@ -523,7 +592,8 @@ impl Settings {
 
     /// How lined the skin is, 0 to 1: it comes with age, and the slider adds or takes away.
     pub fn lined(&self) -> f32 {
-        (((self.of("age") - 35.0) / 45.0).clamp(0.0, 1.0) + self.of("wrinkles")).clamp(0.0, 1.0)
+        // Where wrinkles are lines of their own, less is left of the picture: how fine skin crumples.
+        (((self.of("age") - 35.0) / 45.0).clamp(0.0, 1.0) + self.of("wrinkles")).clamp(0.0, 1.0) * (1.0 - 0.45 * self.of("natural_age"))
     }
 }
 
@@ -541,6 +611,9 @@ impl Serialize for Settings {
         if !self.2.is_none() {
             map.serialize_entry("combed", self.2.strokes())?;
         }
+        if !self.3.is_none() {
+            map.serialize_entry("creases", &self.3.told())?;
+        }
         map.end()
     }
 }
@@ -553,6 +626,7 @@ impl<'de> Deserialize<'de> for Settings {
         enum Set {
             To(f32),
             Shape(BTreeMap<String, [f32; 3]>),
+            Creases(BTreeMap<String, BTreeMap<String, f32>>),
             Combed(Vec<Stroke>),
         }
         let all = BTreeMap::<String, Set>::deserialize(from)?;
@@ -567,6 +641,11 @@ impl<'de> Deserialize<'de> for Settings {
                 }
                 Set::Shape(of) => of.iter().filter(|_| id == "shape").for_each(|(id, to)| {
                     out.put(id, *to);
+                }),
+                Set::Creases(of) => of.iter().filter(|_| id == "creases").for_each(|(line, to)| {
+                    to.iter().for_each(|(what, v)| {
+                        out.3.set(line, what, *v);
+                    });
                 }),
                 Set::Combed(of) => {
                     if id == "combed" {

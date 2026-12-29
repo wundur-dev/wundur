@@ -188,6 +188,8 @@ impl Person {
         for (id, v) in ["african", "asian", "caucasian"].into_iter().zip(self.from) {
             s.set(id, v);
         }
+        // Nobody has another's wrinkles.
+        s.set("line_pattern", PEOPLE.iter().position(|p| p.id == self.id).map_or(0.0, |i| (i * 7 + 1) as f32));
         for (id, v) in self.sets {
             s.set(id, *v);
         }
