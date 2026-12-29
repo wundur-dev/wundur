@@ -119,7 +119,7 @@ enum Ask {
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>>, mark: Option<Box<inking::Mark>>, crease: Option<Box<wrinkling::Mark>>, wrong: Vec<String> },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Box<Motion>>, face: Option<Box<FaceAt>>, mark: Option<Box<inking::Mark>>, crease: Option<Box<wrinkling::Mark>>, wrong: Vec<String> },
     Under(Option<Spot>),
     Crease(Option<usize>),
     Clips(Result<Vec<(String, f32)>, String>),
@@ -460,7 +460,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             camera.fov = 2.0 * (wide / LONG).atan();
             camera.eye = camera.target + (camera.eye - camera.target) * LONG;
         }
-        let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera });
+        let motion = clip.map(|(_, i, _)| Box::new(Motion { clip: i, fitted, held: human.held(&scene), camera }));
         let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils(), scalp: human.scalp() }));
         let mark = f.inked.and_then(|i| f.tattoos.get(i)?.spot()).map(|spot| {
             let at = spot.posed(&scene);
@@ -1205,7 +1205,7 @@ impl CharacterView {
         match a {
             Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face, mark, crease, wrong } => {
                 self.wrinkles.mark = crease;
-                self.motion = motion;
+                self.motion = motion.map(|m| *m);
                 self.matching.face = face;
                 self.combed();
                 (self.inking.mark, self.inking.wrong) = (mark, wrong);

@@ -2,12 +2,12 @@
 
 ## Before you export
 
-- **Budget.** Ask what the game can carry, or choose: a few people seen close up 30,000 triangles and more, most games 15,000 to 20,000, a crowd 12,000. As they are made people have 35,000 to 60,000. Hair, beard, eyes and mouth give up only so many: someone with a long beard, wet eyes and speech stops at about 19,000, someone plain at about 12,000. The answer says when it can go no lower.
+- **Budget.** Ask what the game can carry, or choose: a few people seen close up 30,000 triangles and more, most games 15,000 to 20,000, a crowd 9,000. As they are made people have 35,000 to 60,000. 9,000 is whole from every side at normal size; the nose, the mouth and the edges of a jacket turn angular close up. Less than about 6,000 is hardly possible, 8,500 with speech, and `base_undercut` in separate locks (`lock_separation`) stays near 20,000. The answer says when it can go no lower.
 - **Take out what nobody will see**, so the body and clothes get those triangles:
 
 | Setting | Saves | When |
 |---|---|---|
-| `eye_wet` 0 (character_edit) | 2,288, a mesh nothing can reduce | anyone not seen in close-up; every drawn style |
+| `eye_wet` 0 (character_edit) | 200 to 400, and a see-through mesh for each | anyone not seen in close-up; every drawn style |
 | `speech` false (character_export) | 1,000 to 2,000 and some MB | anyone who never talks up close |
 | `cut_toned` 0 | up to about 3,000 of hair | hair that is fine without it |
 
@@ -49,4 +49,4 @@ One skeleton with Mixamo's names, in a T-pose, and 26 more bones (`Helper_...`) 
 
 ## A crowd
 
-Export each once at 12,000 to 15,000, texture 512, `speech` false. Ten people from three outfits, recoloured, with other hair and heights, pass for a crowd. The person in front gets the triangles.
+Export each once at 9,000 to 12,000, texture 512, `speech` false. Ten people from three outfits, recoloured, with other hair and heights, pass for a crowd. The person in front gets the triangles.

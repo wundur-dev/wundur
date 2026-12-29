@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use wundur_render::glam::{IVec3, Mat4, Quat, Vec3, Vec4};
+use wundur_render::glam::{IVec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use wundur_render::gltf::{Alpha, Animation, Channel, Interp, Mesh, Model, Node, Path3, Prim, Skin, Texture};
 use wundur_render::glb;
 
@@ -64,8 +64,160 @@ pub const UNITY_JOINTS: &str = include_str!("../data/unity/WundurJoints.cs");
 /// What it must be called there.
 pub const UNITY_JOINTS_FILE: &str = "WundurJoints.cs";
 
-/// How much deeper skin under clothes lies in a file of fewer triangles, in metres.
+/// How much deeper skin and clothes under other clothes lie in a file of fewer triangles, in metres.
 const SUNK: f32 = 0.01;
+
+/// How wide the picture of what is under hair is.
+const UNDER: usize = 1024;
+
+/// Where a line from `p` along `way` goes through a triangle: how far off, and how far across it
+/// towards its second and third corner.
+fn hit([a, b, c]: [Vec3; 3], p: Vec3, way: Vec3) -> Option<(f32, f32, f32)> {
+    let (u, v) = (b - a, c - a);
+    let h = way.cross(v);
+    let d = u.dot(h);
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let from = p - a;
+    let x = from.dot(h) / d;
+    let q = from.cross(u);
+    let y = way.dot(q) / d;
+    let far = v.dot(q) / d;
+    (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && far > 0.0).then_some((far, x, y))
+}
+
+/// How far it is from `p` along `way` (of length one) to a triangle, if that is less than `most`.
+fn ahead(tris: &[[Vec3; 3]], p: Vec3, way: Vec3, most: f32) -> Option<f32> {
+    let mut near = most;
+    for [a, b, c] in tris {
+        if a.distance_squared(p).min(b.distance_squared(p)).min(c.distance_squared(p)) > 0.01 {
+            continue;
+        }
+        if let Some((far, ..)) = hit([*a, *b, *c], p, way).filter(|h| h.0 < near) {
+            near = far;
+        }
+    }
+    (near < most).then_some(near)
+}
+
+/// How each vertex of clothes that lie under other clothes goes deeper, though not into the skin
+/// or the clothes under them: a shirt just inside the edge of a jacket comes through it
+/// otherwise. All at one place go the same way, or it would come apart there.
+fn deeper(own: &Prim, over: &[[Vec3; 3]], under: &[[Vec3; 3]]) -> Vec<Vec3> {
+    let mut by = vec![Vec3::ZERO; own.positions.len()];
+    let Some(normals) = &own.normals else { return by };
+    let place = |i: usize| (own.positions[i] * 1e5).round().as_ivec3();
+    let mut out = HashMap::<_, Vec3>::new();
+    own.indices.iter().for_each(|i| *out.entry(place(*i as usize)).or_default() += normals[*i as usize]);
+    let mut known = HashMap::<_, Vec3>::new();
+    for i in own.indices.iter().map(|i| *i as usize) {
+        by[i] = *known.entry(place(i)).or_insert_with(|| {
+            let (p, way) = (own.positions[i], out[&place(i)].normalize_or_zero());
+            if way == Vec3::ZERO || ahead(over, p + way * 5e-4, way, 0.04).is_none() {
+                return Vec3::ZERO;
+            }
+            let room = ahead(under, p - way * 5e-4, -way, SUNK + 0.004).map_or(SUNK, |far| (far - 0.004).max(0.0));
+            -way * room
+        });
+    }
+    by
+}
+
+/// Where on the skin's picture hair lies over it, [`UNDER`] wide and half as high: 1 where nothing
+/// is seen of the skin, down to 0 at the hairline and wherever there is none.
+fn under_hair(skin: &Prim, laid: &[Vec2], hair: &Prim, picture: &Texture) -> Vec<f32> {
+    let mut out = vec![0.0f32; UNDER * UNDER / 2];
+    let (Some(normals), Some(uv)) = (&skin.normals, &hair.uv0) else { return out };
+    let (w, h, px) = &picture.levels[0];
+    let opaque = |at: Vec2| {
+        let on = |v: f32, n: u32| ((v.rem_euclid(1.0) * n as f32) as u32).min(n - 1) as usize;
+        px[(on(at.y, *h) * *w as usize + on(at.x, *w)) * 4 + 3] > 100
+    };
+    let body = crate::data::Body::get();
+    let mut known = HashMap::new();
+    let mut much = |i: usize| -> f32 {
+        *known.entry(body.verts[i]).or_insert_with(|| {
+            let from = body.base[usize::from(body.verts[i])];
+            let (az, el) = crate::hairdo::round(from);
+            // Not the forehead under a fringe, nor the ears and the neck under long hair.
+            let grows = crate::hairdo::smooth(1.0, 7.0, el - crate::grown::first(az));
+            if !crate::sheet::on_head(i) || from.y < 6.6 || grows == 0.0 || crate::hairdo::Skull::get().off(from).abs() > 0.12 {
+                return 0.0;
+            }
+            let (p, out) = (skin.positions[i], normals[i].normalize_or_zero());
+            let near: Vec<[usize; 3]> = hair.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().any(|i| hair.positions[*i].distance_squared(p) < 0.0036)).collect();
+            let (a, b) = out.any_orthonormal_pair();
+            let ways = [Vec3::ZERO, a, -a, b, -b].map(|d| (out + d * 0.5).normalize());
+            let hidden = ways.iter().filter(|way| near.iter().any(|t| {
+                hit(t.map(|i| hair.positions[i]), p - **way * 0.002, **way).is_some_and(|(far, x, y)| far < 0.05 && opaque(uv[t[0]] * (1.0 - x - y) + uv[t[1]] * x + uv[t[2]] * y))
+            })).count();
+            grows * crate::hairdo::smooth(0.3, 0.9, hidden as f32 / ways.len() as f32)
+        })
+    };
+    for t in skin.indices.as_chunks::<3>().0 {
+        let k = t.map(|i| much(i as usize));
+        if k == [0.0; 3] {
+            continue;
+        }
+        let [a, b, c] = t.map(|i| laid[i as usize] * Vec2::new(UNDER as f32, UNDER as f32 / 2.0));
+        let area = (b - a).perp_dot(c - a);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        // A little past its edges, or the seams between the picture's pieces show.
+        let (lo, hi) = (a.min(b).min(c) - 1.5, a.max(b).max(c) + 1.5);
+        for y in lo.y.max(0.0) as usize..=(hi.y as usize).min(UNDER / 2 - 1) {
+            for x in lo.x.max(0.0) as usize..=(hi.x as usize).min(UNDER - 1) {
+                let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let on = [(c - b).perp_dot(at - b), (a - c).perp_dot(at - c), (b - a).perp_dot(at - a)].map(|v| v / area);
+                let past = |v: f32, long: f32| v * area.abs() / long.max(1e-3) > -1.5;
+                if past(on[0], b.distance(c)) && past(on[1], c.distance(a)) && past(on[2], a.distance(b)) {
+                    let on = on.map(|v| v.max(0.0));
+                    let here = (on[0] * k[0] + on[1] * k[1] + on[2] * k[2]) / (on[0] + on[1] + on[2]);
+                    let o = &mut out[y * UNDER + x];
+                    *o = o.max(here);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The skin's places with the middle of the face drawn larger, and what is round it less so.
+fn face_larger(skin: &[Vec3]) -> Vec<Vec3> {
+    /// Between the nose and the mouth on the packed body.
+    const FACE: Vec3 = Vec3::new(0.0, 7.1, 1.4);
+    const LARGER: f32 = 1.5;
+    let body = crate::data::Body::get();
+    let much: Vec<f32> = (0..skin.len()).map(|i| crate::hairdo::smooth(1.1, 0.4, body.base[usize::from(body.verts[i])].distance(FACE))).collect();
+    let middle = skin.iter().zip(&much).fold(Vec4::ZERO, |s, (p, k)| s + p.extend(1.0) * *k);
+    let middle = middle.truncate() / middle.w.max(1e-6);
+    skin.iter().zip(&much).map(|(p, k)| *p + (*p - middle) * *k * LARGER).collect()
+}
+
+/// The skin's picture with what hair lies over in that hair's colour, in its own shade.
+fn as_hair(skin: &Texture, under: &[f32], hair: &Texture) -> Texture {
+    let (mut sum, mut n) = ([0.0f64; 3], 0.0);
+    for p in hair.levels[0].2.as_chunks::<4>().0.iter().filter(|p| p[3] > 100) {
+        (0..3).for_each(|c| sum[c] += f64::from(p[c]));
+        n += 1.0;
+    }
+    let color = sum.map(|c| (c / f64::max(n, 1.0) * 0.85) as f32);
+    let (w, h, mut px) = skin.levels[0].clone();
+    let scale = UNDER as f32 / w as f32;
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        // Between the four round it.
+        let (x, y) = (((x + 0.5) * scale - 0.5).max(0.0), ((y + 0.5) * scale - 0.5).max(0.0));
+        let at = |x: usize, y: usize| under[y.min(UNDER / 2 - 1) * UNDER + x.min(UNDER - 1)];
+        let (l, t) = (x as usize, y as usize);
+        let across = |y: usize| at(l, y) + (at(l + 1, y) - at(l, y)) * x.fract();
+        let k = 0.95 * (across(t) + (across(t + 1) - across(t)) * y.fract());
+        (0..3).for_each(|c| p[c] = (f32::from(p[c]) + (color[c] - f32::from(p[c])) * k) as u8);
+    }
+    Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
+}
 
 /// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
 /// another shape (`Blink`), and its skin, teeth and tongue the shapes of speaking
@@ -105,10 +257,19 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
     let laid = prims[0].uv0.replace(own);
     prims[0].uv1 = laid;
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
-    // So do clothes made of few triangles already: with fewer, skin comes through them.
-    let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < 2100).map(|x| x.0.0).collect();
+    // So do clothes made of few triangles already, for how many there are to be: with fewer they
+    // lose their shape.
+    let enough = o.triangles.map_or(0, |most| most / 9).min(2100);
+    let few: Vec<&str> = names.iter().zip(&prims).filter(|(n, p)| is_clothes(n.0) && p.indices.len() / 3 < enough).map(|x| x.0.0).collect();
     let small = |slot: &str| matches!(slot, "eyes" | "brows" | "lashes" | crate::mouth::SLOT | crate::wet::SLOT | crate::gear::LENSES) || few.contains(&slot);
+    let mut under = None;
     if let Some(most) = o.triangles.filter(|most| *most < prims.iter().map(|p| p.indices.len() / 3).sum()) {
+        // Thinned out, hair no longer covers all the skin under it, which then takes its colour.
+        let hair = names.iter().position(|n| n.0 == "hair");
+        let picture = hair.and_then(|i| from.materials[i].base_tex.as_ref()).and_then(|t| from.images[t.image?].as_ref());
+        if let (Some(i), Some(picture), Some(laid)) = (hair, picture, &prims[0].uv1) {
+            under = Some((i, under_hair(&prims[0], laid, &prims[i], picture)));
+        }
         // With fewer triangles, skin that curves in under cloth is cut across, and would come out
         // through it: what is left of it under there goes deeper first. (Not the head's, under
         // hair or a hat: the lids shut over the eyes by a hair's breadth.)
@@ -118,21 +279,40 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
                 *p -= out[i].normalize_or_zero() * SUNK;
             }
         }
+        let tris = |p: &Prim| -> Vec<[Vec3; 3]> { p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| p.positions[i as usize])).collect() };
+        let cloth = |i: &usize| is_clothes(names[*i].0) && !crate::doc::is_on_head(names[*i].0);
+        let all: Vec<Vec<[Vec3; 3]>> = prims.iter().map(tris).collect();
+        let mut covered = vec![];
+        for i in (0..things).filter(cloth) {
+            let over: Vec<[Vec3; 3]> = (0..things).filter(cloth).filter(|j| *j != i).flat_map(|j| all[j].iter().copied()).collect();
+            let by = deeper(&prims[i], &over, &[&all[0][..], &over].concat());
+            prims[i].positions.iter_mut().zip(&by).for_each(|(p, d)| *p += *d);
+            covered.push((i, by));
+        }
         // The undercut's separate locks are closed and far enough apart to keep both sides and
         // their own light.
         let closed = human.settings().of("lock_separation") > 0.0 && human.wears_undercut();
         // Grown hair is few triangles as it is, and one closed mass: it stays whole and keeps its
         // own light, unless there is hardly room for the rest.
         let grown = human.wears_grown();
-        for (p, _) in prims.iter_mut().zip(&names).filter(|x| x.1.0 == "hair" && !closed && !grown) {
-            one_sided(p);
+        if let Some(i) = hair.filter(|_| !closed && !grown) {
+            let (skin, rest) = prims.split_at_mut(1);
+            one_sided(&mut rest[i - 1], &skin[0]);
         }
         // Little is seen of the teeth, but with fewer than this they are fangs.
         if o.speech && let Some(teeth) = prims.last_mut() {
             glb::simplify(teeth, (most / 20).max(1000), true, &[]);
         }
-        // The lids, with the skin round them that hardly moves, and the lips stay whole, to shut and to speak: all make way for them, not the
-        // rest of the face alone.
+        // Eyes are round and the water on them flat: far fewer do from where such a file is seen.
+        for (p, (slot, _)) in prims.iter_mut().zip(&names) {
+            match *slot {
+                "eyes" => glb::simplify(p, (most / 25).max(300), false, &[]),
+                crate::wet::SLOT => glb::simplify(p, (most / 45).max(160), false, &[]),
+                _ => {}
+            }
+        }
+        // The lids, with the skin round them that hardly moves, and the lips stay whole, to shut
+        // and to speak: all make way for them, not the rest of the face alone.
         let mut whole: Vec<bool> = prims[0].shapes.iter().find(|s| s.name == crate::BLINK).map_or_else(Vec::new, |s| s.positions.iter().map(|d| d.length() > 0.0003).collect());
         whole.resize(prims[0].positions.len(), false);
         if o.speech {
@@ -151,11 +331,58 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
             // Hair of many separate locks can take more than the whole budget. The body and clothes
             // keep a third of it all the same: rather too many triangles than nobody there.
             let room = most.saturating_sub(count(false) + lids).max(if hair { 0 } else { most / 3 });
-            let k = room as f32 / count(true).saturating_sub(lids).max(1) as f32;
+            // By how much each is seen: what is worn on the trunk is large and has folds, edges and
+            // pockets, and comes apart first; shoes are small, and made of as many.
+            let weight = |slot: &str| match slot { "outer" | "top" | "whole" => 1.7, "shoes" => 0.45, "body" => 0.8, _ => 1.0 };
+            let all: f32 = prims.iter().zip(&names).filter(|x| cut(x.1.0)).map(|(p, (slot, _))| weight(slot) * (p.indices.len() / 3 - if *slot == "body" { lids } else { 0 }) as f32).sum();
+            let k = room as f32 / all.max(1.0);
             for (p, (slot, _)) in prims.iter_mut().zip(&names).filter(|x| cut(x.1.0) && (x.1.0 == "hair") == hair) {
                 let held: &[bool] = if *slot == "body" { &whole } else { &[] };
                 let (n, kept) = (p.indices.len() / 3, if held.is_empty() { 0 } else { lids });
-                glb::simplify(p, (((n - kept) as f32 * k) as usize + kept).max(50), *slot != "hair", held);
+                // Which triangles go is told from how far off they would be: seen larger, a nose
+                // and a mouth keep more of theirs than an elbow.
+                let larger = (*slot == "body").then(|| face_larger(&p.positions));
+                let was = larger.map(|l| std::mem::replace(&mut p.positions, l));
+                let share = ((n - kept) as f32 * k * weight(slot)) as usize + kept;
+                // Hair made of few triangles is as large as any other, and has holes sooner.
+                glb::simplify(p, share.max(if hair { most * 3 / 10 } else { 50 }), *slot != "hair", held);
+                was.into_iter().for_each(|was| p.positions = was);
+            }
+        }
+        // Skin near a hem can be seen past it and wasn't sunk: where cloth lay over it, it goes
+        // under what is left of that.
+        let (was, is): (Vec<_>, Vec<_>) = (0..things).filter(cloth).map(|i| (&all[i][..], tris(&prims[i]))).unzip();
+        let (was, is) = (was.concat(), is.concat());
+        let used: std::collections::BTreeSet<usize> = prims[0].indices.iter().map(|i| *i as usize).filter(|i| !crate::sheet::on_head(*i)).collect();
+        if let Some(out) = prims[0].normals.clone() {
+            const BACK: f32 = 0.015;
+            const ROOM: f32 = 0.003;
+            for i in used {
+                let (p, way) = (&mut prims[0].positions[i], out[i].normalize_or_zero());
+                if ahead(&was, *p, way, 0.03).is_some()
+                    && let Some(far) = ahead(&is, *p - way * BACK, way, BACK + ROOM)
+                {
+                    *p -= way * (BACK + ROOM - far);
+                }
+            }
+        }
+        // What lies over them has fewer triangles now too, and may have come down through them.
+        for (i, by) in covered {
+            const BACK: f32 = 0.03;
+            const ROOM: f32 = 0.006;
+            // A jacket is over all else, a top over a bottom, and either over shoes.
+            let rank = |j: usize| match names[j].0 { "outer" => 4, "top" | "whole" => 3, "bottom" => 2, "shoes" => 1, _ => 0 };
+            let of = |higher: bool| -> Vec<[Vec3; 3]> { (0..things).filter(cloth).filter(|j| *j != i && (rank(*j) > rank(i)) == higher).flat_map(|j| tris(&prims[j])).collect() };
+            let (over, lower) = (of(true), of(false));
+            for (p, by) in prims[i].positions.iter_mut().zip(by).filter(|x| x.1 != Vec3::ZERO) {
+                let way = -by.normalize();
+                if let Some(far) = ahead(&over, *p - way * BACK, way, BACK + ROOM) {
+                    let back = BACK + ROOM - far;
+                    let under = |tris: &[[Vec3; 3]]| ahead(tris, *p - way * 5e-4, -way, back + 0.002);
+                    // (Cloth right behind it may be what came through.)
+                    let near = under(&all[0]).into_iter().chain(under(&lower)).fold(f32::MAX, f32::min);
+                    *p -= way * back.min((near - 0.0015).max(0.0));
+                }
             }
         }
     }
@@ -198,6 +425,14 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
                 _ => Alpha::Blend,
             };
         }
+    }
+
+    let picture = |i: usize| materials[i].base_tex.as_ref().and_then(|t| t.image);
+    if let Some((hair, under)) = under
+        && let (Some(on), Some(hair)) = (picture(0), picture(hair))
+        && let (Some(skin), Some(hair)) = (&images[on], &images[hair])
+    {
+        images[on] = Some(as_hair(skin, &under, hair));
     }
 
     let joints = from.nodes.len() - 1;
@@ -353,27 +588,28 @@ pub(crate) fn t_pose(m: &mut Model) {
 }
 
 /// Locks of hair are thin shells. Brought down to few triangles, their inner sides come through
-/// their outer ones; both sides of a face are drawn, so the inner ones can go. What is left
-/// all faces out, and takes the light as the head's shape does.
-fn one_sided(p: &mut Prim) {
+/// their outer ones; both sides of a face are drawn, so the inner ones can go where there is an
+/// outer one by them. Which is which is told by the way each faces, from the head (`skin`) under it.
+fn one_sided(p: &mut Prim, skin: &Prim) {
     const NEAR: f32 = 0.012;
-    let at = &p.positions;
-    let middle = at.iter().sum::<Vec3>() / at.len().max(1) as f32;
+    let Some(normals) = &p.normals else { return };
+    let head: Vec<Vec3> = skin.positions.iter().enumerate().filter(|x| crate::sheet::on_head(x.0)).map(|x| *x.1).collect();
     let faces: Vec<(Vec3, bool)> = p
         .indices
         .as_chunks::<3>()
         .0
         .iter()
         .map(|t| {
-            let [a, b, c] = t.map(|i| at[i as usize]);
-            let m = (a + b + c) / 3.0;
-            (m, (b - a).cross(c - a).dot(m - middle) >= 0.0)
+            let t = t.map(|i| i as usize);
+            let middle = t.iter().map(|i| p.positions[*i]).sum::<Vec3>() / 3.0;
+            let under = head.iter().min_by(|a, b| a.distance_squared(middle).total_cmp(&b.distance_squared(middle))).copied().unwrap_or_default();
+            (middle, t.iter().map(|i| normals[*i]).sum::<Vec3>().dot(middle - under) >= 0.0)
         })
         .collect();
     let cell = |v: Vec3| (v / NEAR).floor().as_ivec3();
     let mut outer: HashMap<IVec3, Vec<Vec3>> = HashMap::new();
     for (i, t) in p.indices.as_chunks::<3>().0.iter().enumerate().filter(|x| faces[x.0].1) {
-        for v in t.map(|i| at[i as usize]).into_iter().chain([faces[i].0]) {
+        for v in t.map(|i| p.positions[i as usize]).into_iter().chain([faces[i].0]) {
             outer.entry(cell(v)).or_default().push(v);
         }
     }
@@ -381,9 +617,7 @@ fn one_sided(p: &mut Prim) {
         let c = cell(m);
         (0..27).any(|k| outer.get(&(c + IVec3::new(k % 3, k / 3 % 3, k / 9) - 1)).is_some_and(|all| all.iter().any(|v| v.distance_squared(m) < NEAR * NEAR)))
     };
-    let left: Vec<u32> = p.indices.as_chunks::<3>().0.iter().zip(&faces).filter(|(_, f)| f.1 || !covered(f.0)).flat_map(|([a, b, c], f)| if f.1 { [*a, *b, *c] } else { [*a, *c, *b] }).collect();
-    let normals = at.iter().map(|v| (*v - middle.with_y(middle.y.min(v.y))).normalize_or(Vec3::Y)).collect();
-    (p.indices, p.normals) = (left, Some(normals));
+    p.indices = p.indices.as_chunks::<3>().0.iter().zip(&faces).filter(|(_, f)| f.1 || !covered(f.0)).flat_map(|(t, _)| *t).collect();
 }
 
 fn tinted(t: &Texture, by: Vec4) -> Texture {
@@ -516,7 +750,7 @@ mod tests {
         let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true, speech: true, hair: false, helpers: true }).unwrap();
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
-        assert!(of(&few, "Eyes") == of(&full, "Eyes") && of(&few, "Hair") > 200);
+        assert!(of(&full, "Eyes") > of(&few, "Eyes") && of(&few, "Eyes") >= 300 && of(&few, "Hair") > 200);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -557,8 +791,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Its eyes shut and its mouth speaks in the file as in the tab, also with few triangles, and
-    /// its bones have the same path whatever the file is called. Without speech there is none of it.
     /// Heavy old lids in a file of few triangles, where the skin round them once let the eye through.
     #[test]
     fn old_eyes_shut_in_a_light_file() {
@@ -575,6 +807,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(to.parent().unwrap());
     }
 
+    /// A file is as light as was asked, most of what is left is in what one looks at, and where
+    /// its hair is thinned out no bare skin shows, while the face keeps its colour.
+    #[test]
+    fn a_light_file_spends_its_triangles_well() {
+        let doc = crate::people::person("Omar").unwrap().instead_of(&CharacterDoc::default());
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        let clips = Clips::built_in();
+        let mut of = |triangles| model(&mut human, &clips, None, &Options { triangles, texture: 1024, clips: vec![], fit: false, speech: false, hair: false, helpers: true });
+        let (full, light) = (of(None), of(Some(9_000)));
+        let prim = |m: &Model, n: &str| m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0].clone();
+        let many = |n: &str| prim(&light, n).indices.len() / 3;
+        let all: usize = light.meshes.iter().map(|m| m.prims[0].indices.len() / 3).sum();
+        assert!((8_500..9_300).contains(&all), "{all}");
+        assert!(many("Jacket") > 900 && many("Body") > 2_000 && many("Eyes") + many("Eye water") < 700, "{} {} {}", many("Jacket"), many("Body"), many("Eyes") + many("Eye water"));
+        // The skin's colour at the top of the head, and at the tip of the nose.
+        let light_at = |m: &Model, best: fn(&Vec3) -> f32| {
+            let skin = prim(m, "Body");
+            let i = (0..skin.positions.len()).filter(|i| skin.positions[*i].y > 1.6).max_by(|a, b| best(&skin.positions[*a]).total_cmp(&best(&skin.positions[*b]))).unwrap();
+            let (w, h, px) = &m.images[0].as_ref().unwrap().levels[0];
+            let at = skin.uv0.unwrap()[i] * Vec2::new(*w as f32, *h as f32);
+            let p = (at.y as u32 * w + at.x as u32) as usize * 4;
+            px[p..p + 3].iter().map(|c| u32::from(*c)).sum::<u32>() / 3
+        };
+        let (top, nose): (fn(&Vec3) -> f32, fn(&Vec3) -> f32) = (|p| p.y, |p| p.z);
+        assert!(light_at(&full, top) > light_at(&light, top) * 3, "{} {}", light_at(&full, top), light_at(&light, top));
+        assert!(light_at(&full, nose).abs_diff(light_at(&light, nose)) < 12, "{} {}", light_at(&full, nose), light_at(&light, nose));
+    }
+
+    /// A braid keeps the way its sides face and enough of itself to cover the head.
+    #[test]
+    fn a_braid_stays_whole_in_a_light_file() {
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": {}, "wear": { "hair": { "id": "braid01" }, "top": { "id": "base_top" }, "bottom": { "id": "base_bottom" }, "shoes": { "id": "base_boots" } } }"##).unwrap();
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        let clips = Clips::built_in();
+        let mut of = |triangles| {
+            let m = model(&mut human, &clips, None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech: false, hair: false, helpers: true });
+            m.meshes[m.nodes[m.node("Hair").unwrap()].mesh.unwrap()].prims[0].clone()
+        };
+        let (full, light) = (of(None), of(Some(9_000)));
+        assert!(light.indices.len() / 3 > 2_400, "{}", light.indices.len() / 3);
+        // Each corner that is left is one there was, and is lit as it was.
+        let normal = |p: &Prim, i: usize| p.normals.as_ref().unwrap()[i];
+        for i in (0..light.positions.len()).step_by(7) {
+            let best = (0..full.positions.len()).filter(|j| full.positions[*j].distance(light.positions[i]) < 1e-3).map(|j| normal(&full, j).dot(normal(&light, i))).fold(-1.0, f32::max);
+            assert!(best > 0.95, "{i}: {best}");
+        }
+    }
+
+    /// Its eyes shut and its mouth speaks in the file as in the tab, also with few triangles, and
+    /// its bones have the same path whatever the file is called. Without speech there is none of it.
     #[test]
     fn the_file_can_blink_and_speak() {
         let dir = std::env::temp_dir().join(format!("wundur-human-blink-{}", std::process::id()));
