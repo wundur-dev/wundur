@@ -1,26 +1,19 @@
-//! Speaking: the teeth and the tongue, and the shapes a mouth has for each sound (`data/mouth.bin`
-//! and its pictures, made by `examples/pack_mouth.rs`).
+//! The mouth: the teeth, the gums and the tongue behind the lips, and the shapes it has for each
+//! sound. All of it is of [`crate::face`]'s; here is how they lie in this face's mouth, how they are
+//! painted, and what a sentence looks like.
 //!
-//! The shapes are Meta's visemes, by the names lip-sync tools know, and ARKit's open jaw. They
-//! were made on MakeHuman's own face. Here each is as large as this face's mouth and chin are
-//! beside that one's, and it leaves the lids alone, which `Blink` closes.
-//!
-//! The file, zlib over: a JSON header (u32 length first), each place of the teeth and the tongue
-//! (three of the body's positions, u16; their shares and an offset, f32), the vertices (place,
-//! UV), the triangles (u16), and the shapes' rows: a position of the body (u16) and how far it
-//! goes (3 i16, tenths of a millimetre).
+//! The sounds' shapes are Meta's visemes, by the names lip-sync tools know, each made of the face's
+//! others, and ARKit's open jaw.
 
-use std::io::Read;
 use std::sync::OnceLock;
 
-use serde::Deserialize;
-use wundur_render::glam::{Vec2, Vec3};
-use wundur_render::gltf::Texture;
+use wundur_render::glam::{Mat3, Vec2, Vec3, Vec4};
+use wundur_render::gltf::{Prim, Shape, Texture};
 
-use crate::data::{Body, TARGET_UNIT, Target};
+use crate::data::Body;
+use crate::face::{Face, Still};
 use crate::hairdo::smooth;
 
-static MOUTH: &[u8] = include_bytes!("../data/mouth.bin");
 static PICTURE: &[u8] = include_bytes!("../data/mouth.jpg");
 static OPENNESS: &[u8] = include_bytes!("../data/mouth-open.jpg");
 
@@ -28,8 +21,6 @@ static OPENNESS: &[u8] = include_bytes!("../data/mouth-open.jpg");
 pub(crate) const SLOT: &str = "mouth";
 /// The jaw open, for a mouth that only goes with how loud a voice is.
 pub const OPEN: &str = "jawOpen";
-/// p, b and m: the one sound with the lips together.
-pub(crate) const PRESSED: &str = "viseme_PP";
 
 /// How a sound looks, for people to choose from: a shape's name, and the sounds it is for.
 pub const SOUNDS: [(&str, &str); 15] = [
@@ -50,108 +41,24 @@ pub const SOUNDS: [(&str, &str); 15] = [
     ("viseme_U", "u as in book"),
 ];
 
-#[derive(Deserialize)]
-struct Header {
-    places: usize,
-    verts: usize,
-    indices: usize,
-    rows: usize,
-    scale: [(usize, usize, f32); 3],
-    shapes: Vec<Span>,
-}
-
-#[derive(Deserialize)]
-struct Span {
-    name: String,
-    start: usize,
-    len: usize,
-}
-
-pub(crate) struct Mouth {
-    /// As an [`Item`](crate::wear::Item)'s.
-    pub scale: [(usize, usize, f32); 3],
-    /// Three of the body's positions, their shares, and an offset.
-    pub places: Vec<([usize; 3], Vec3, Vec3)>,
-    pub verts: Vec<(usize, Vec2)>,
-    pub indices: Vec<u32>,
-    pub shapes: Vec<(String, Target)>,
-}
-
-impl Mouth {
-    pub fn get() -> &'static Mouth {
-        static READ: OnceLock<Mouth> = OnceLock::new();
-        READ.get_or_init(Mouth::read)
-    }
-
-    fn read() -> Mouth {
-        let mut raw = vec![];
-        flate2::read::ZlibDecoder::new(MOUTH).read_to_end(&mut raw).expect("the packed mouth is whole");
-        let len = u32::from_le_bytes(raw[..4].try_into().unwrap()) as usize;
-        let h: Header = serde_json::from_slice(&raw[4..4 + len]).expect("the packed mouth's header");
-        let mut rest = &raw[4 + len..];
-        let mut two = || {
-            let (a, b) = rest.split_at(2);
-            rest = b;
-            u16::from_le_bytes([a[0], a[1]])
-        };
-        let float = |two: &mut dyn FnMut() -> u16| {
-            let low = two() as u32;
-            f32::from_bits(low | (two() as u32) << 16)
-        };
-        let places = (0..h.places)
-            .map(|_| {
-                let on = [two(), two(), two()].map(usize::from);
-                let f: [f32; 6] = std::array::from_fn(|_| float(&mut two));
-                (on, Vec3::from_slice(&f), Vec3::from_slice(&f[3..]))
-            })
-            .collect();
-        let verts = (0..h.verts).map(|_| (two() as usize, Vec2::new(float(&mut two), float(&mut two)))).collect();
-        let indices = (0..h.indices).map(|_| two() as u32).collect();
-        let rows: Target = (0..h.rows).map(|_| (two(), [two(), two(), two()].map(|v| v as i16))).collect();
-        let shapes = h.shapes.into_iter().map(|s| (s.name, rows[s.start..s.start + s.len].to_vec())).collect();
-        let mut m = Mouth { scale: h.scale, places, verts, indices, shapes };
-        m.close_teeth();
-        m
-    }
-
-    /// Make each tooth a little wider, so that the dark behind them doesn't show between two as a
-    /// black speck.
-    fn close_teeth(&mut self) {
-        const WIDER: f32 = 0.1;
-        let base = &Body::get().base;
-        let scale = Vec3::from_array(std::array::from_fn(|k| (base[self.scale[k].0][k] - base[self.scale[k].1][k]).abs() / self.scale[k].2));
-        let at: Vec<Vec3> = self.places.iter().map(|(on, k, off)| base[on[0]] * k.x + base[on[1]] * k.y + base[on[2]] * k.z + *off * scale).collect();
-        // Which places hang together.
-        let mut of: Vec<usize> = (0..at.len()).collect();
-        fn top(of: &mut [usize], mut i: usize) -> usize {
-            while of[i] != i {
-                of[i] = of[of[i]];
-                i = of[i];
-            }
-            i
-        }
-        for t in self.indices.as_chunks::<3>().0 {
-            let [a, b, c] = t.map(|i| self.verts[i as usize].0);
-            for x in [b, c] {
-                let (x, a) = (top(&mut of, x), top(&mut of, a));
-                of[x] = a;
-            }
-        }
-        let mut pieces = std::collections::BTreeMap::<usize, Vec<usize>>::new();
-        (0..at.len()).for_each(|i| pieces.entry(top(&mut of, i)).or_default().push(i));
-        for piece in pieces.values() {
-            let (lo, hi) = piece.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), i| (lo.min(at[*i]), hi.max(at[*i])));
-            // Not the gums or the tongue.
-            if (hi - lo).max_element() > 0.2 {
-                continue;
-            }
-            // Along the row they stand in, which bends as half an ellipse does.
-            let mid = (lo + hi) / 2.0;
-            let along = Vec3::new((mid.z - 0.97) / 0.23, 0.0, -mid.x / 0.05).normalize_or(Vec3::X);
-            piece.iter().for_each(|i| self.places[*i].2 += along * (at[*i] - mid).dot(along) * WIDER / scale);
-        }
-    }
-}
+/// What the sounds' shapes are made of.
+#[rustfmt::skip]
+pub(crate) const VISEMES: [(&str, &[(&str, f32)]); 14] = [
+    ("viseme_PP", &[("mouthPressLeft", 0.5), ("mouthPressRight", 0.5), ("mouthRollLower", 0.25), ("mouthRollUpper", 0.25)]),
+    ("viseme_FF", &[("mouthRollLower", 0.5), ("mouthUpperUpLeft", 0.3), ("mouthUpperUpRight", 0.3), ("jawOpen", 0.06)]),
+    ("viseme_TH", &[("jawOpen", 0.16), ("tongueOut", 0.35), ("mouthLowerDownLeft", 0.3), ("mouthLowerDownRight", 0.3)]),
+    ("viseme_DD", &[("jawOpen", 0.12), ("tongue_up", 0.25), ("mouthLowerDownLeft", 0.3), ("mouthLowerDownRight", 0.3)]),
+    ("viseme_kk", &[("jawOpen", 0.2), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthLowerDownLeft", 0.15), ("mouthLowerDownRight", 0.15)]),
+    ("viseme_CH", &[("mouthFunnel", 0.6), ("mouthPucker", 0.3), ("jawOpen", 0.08)]),
+    ("viseme_SS", &[("mouthStretchLeft", 0.35), ("mouthStretchRight", 0.35), ("mouthLowerDownLeft", 0.35), ("mouthLowerDownRight", 0.35), ("mouthUpperUpLeft", 0.15), ("mouthUpperUpRight", 0.15), ("mouthSmileLeft", 0.15), ("mouthSmileRight", 0.15), ("jawOpen", 0.03)]),
+    ("viseme_nn", &[("jawOpen", 0.1), ("tongue_up", 0.3), ("mouthLowerDownLeft", 0.2), ("mouthLowerDownRight", 0.2)]),
+    ("viseme_RR", &[("mouthPucker", 0.35), ("mouthFunnel", 0.35), ("jawOpen", 0.12)]),
+    ("viseme_aa", &[("jawOpen", 0.55), ("mouthLowerDownLeft", 0.1), ("mouthLowerDownRight", 0.1)]),
+    ("viseme_E", &[("jawOpen", 0.25), ("mouthStretchLeft", 0.35), ("mouthStretchRight", 0.35), ("mouthSmileLeft", 0.2), ("mouthSmileRight", 0.2), ("mouthLowerDownLeft", 0.2), ("mouthLowerDownRight", 0.2)]),
+    ("viseme_I", &[("jawOpen", 0.15), ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3), ("mouthStretchLeft", 0.3), ("mouthStretchRight", 0.3), ("mouthLowerDownLeft", 0.15), ("mouthLowerDownRight", 0.15)]),
+    ("viseme_O", &[("jawOpen", 0.35), ("mouthFunnel", 0.6), ("mouthPucker", 0.35)]),
+    ("viseme_U", &[("jawOpen", 0.12), ("mouthPucker", 0.85), ("mouthFunnel", 0.25)]),
+];
 
 /// How far a drawn outline is taken off each of the skin's vertices as it speaks (more than 1:
 /// into the skin). `places`: the body's position each is at; `rest`: the way it faces.
@@ -164,12 +71,12 @@ pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> 
         let skin = &body.parts[0];
         let near: Vec<[Vec3; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.base[body.verts[i as usize] as usize])).filter(|t| t[0].x.abs() < 0.9 && (6.0..7.2).contains(&t[0].y)).collect();
         // Something of the face lies before it.
-        body.base.iter().map(|p| p.x.abs() < 0.6 && (6.2..6.8).contains(&p.y) && p.z > 0.3 && crate::blink::surface(&near, *p, Vec3::Z) > 0.05).collect()
+        Face::get().base.iter().map(|p| p.x.abs() < 0.6 && (6.2..6.8).contains(&p.y) && p.z > 0.3 && crate::blink::surface(&near, *p, Vec3::Z) > 0.05).collect()
     });
     // Between the lips, at their middle.
     const SEAM: f32 = 6.604;
     places.iter().zip(rest).map(|(v, n)| {
-        let p = body.base[*v];
+        let p = Face::get().base[*v];
         if inside[*v] {
             return 1.3;
         }
@@ -180,12 +87,55 @@ pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> 
         let low = 6.69 - 0.35 * (p.x.abs() - 0.1).max(0.0);
         let fold = 1.3 * smooth(low, low + 0.04, p.y) * smooth(6.87, 6.82, p.y) * smooth(0.72, 0.5, p.x.abs());
         let facing = if (6.5..6.67).contains(&p.y) { if p.y > SEAM { -n.y } else { n.y } } else { 0.0 };
-        fold.max(0.65 * smooth(0.4, 0.75, facing))
+        fold.max(0.8 * smooth(0.4, 0.75, facing))
     }).collect()
 }
 
+/// How wide a drawn outline is at each of the skin's vertices, as a share of its width elsewhere: a
+/// line inside the face, where a fold turns away as the mouth moves, is a thin one, and the lids have
+/// none, which would lie over the eyes. `places`: the place each is at.
+pub(crate) fn line(places: &[usize]) -> Vec<f32> {
+    const THIN: f32 = 0.3;
+    let base = &Face::get().base;
+    places.iter().map(|v| {
+        let p = base[*v];
+        if p.z < 0.9 {
+            return 1.0;
+        }
+        // From under the nose to the fold over the chin, and beside the nose's wings; the wings, the
+        // nose and the chin keep theirs.
+        let round = |mid: Vec2, wide: Vec2| smooth(1.12, 0.88, ((Vec2::new(p.x.abs(), p.y) - mid) / wide).length());
+        let beside = round(Vec2::new(0.33, 6.86), Vec2::new(0.13, 0.2));
+        let lids = smooth(1.75, 0.95, ((Vec2::new(p.x.abs(), p.y) - Vec2::new(0.315, 7.285)) / Vec2::new(0.2, 0.1)).length());
+        (1.0 - (1.0 - THIN) * round(Vec2::new(0.0, 6.6), Vec2::new(0.52, 0.24)).max(beside)) * (1.0 - lids)
+    }).collect()
+}
+
+/// How far a drawn outline goes into the skin at the root of the nose, for each of the skin's vertices:
+/// a lowered brow folds it there, and would bring it out as a line across the face. `places`: the place
+/// each is at.
+pub(crate) fn folded(places: &[usize]) -> Vec<f32> {
+    let base = &Face::get().base;
+    places.iter().map(|v| {
+        let p = base[*v];
+        f32::from(p.z > 0.9) * smooth(1.2, 0.8, ((p.truncate() - Vec2::new(0.0, 7.26)) / Vec2::new(0.17, 0.15)).length())
+    }).collect()
+}
+
+/// How far a movement folds it, a brow or a side of the nose.
+pub(crate) fn folds(name: &str) -> f32 {
+    if name.starts_with("browDown") || name.starts_with("noseSneer") { 0.7 } else { 0.0 }
+}
+
+/// How far a movement parts the lips, 1 for as far as a mouth opens to speak. `by`: how far each
+/// place goes in it.
+pub(crate) fn parted(body: &Body, pos: &[Vec3], by: &[Vec3]) -> f32 {
+    const WHOLE: f32 = 0.18;
+    ((by[MEET[0]].y - by[MEET[1]].y) / (WHOLE * size(body, pos).y)).clamp(0.0, 1.0)
+}
+
 /// The body's positions at the corners of the mouth, under the nose, and at the chin's tip.
-fn marks(body: &Body) -> [usize; 4] {
+pub(crate) fn marks(body: &Body) -> [usize; 4] {
     static AT: OnceLock<[usize; 4]> = OnceLock::new();
     *AT.get_or_init(|| {
         let skin = &body.parts[0];
@@ -204,98 +154,246 @@ pub(crate) fn size(body: &Body, pos: &[Vec3]) -> Vec3 {
     Vec3::new((now.0 / was.0).clamp(0.05, 0.18), up, up)
 }
 
-/// How far each of the body's positions goes in each shape, in metres, for the face at `pos`.
-pub(crate) fn moves(body: &Body, pos: &[Vec3]) -> Vec<(&'static str, Vec<Vec3>)> {
-    let size = size(body, pos);
-    SOUNDS
-        .iter()
-        .map(|(name, _)| {
-            let rows = &Mouth::get().shapes.iter().find(|s| s.0 == *name).expect("every sound has its shape").1;
-            let mut by = vec![Vec3::ZERO; body.base.len()];
-            for (v, d) in rows {
-                // The cheeks go along, the lids don't.
-                let left = 1.0 - smooth(6.95, 7.2, body.base[*v as usize].y);
-                by[*v as usize] = Vec3::from_array(d.map(f32::from)) * TARGET_UNIT * size * left;
+/// The teeth's, the gums' and the tongue's picture. It gets darker further in, as whatever draws it
+/// may light the inside of a mouth as it does a face.
+pub(crate) fn picture(teeth: &Teeth) -> Texture {
+    static READ: OnceLock<image::RgbaImage> = OnceLock::new();
+    let mut img = READ.get_or_init(|| image::load_from_memory(PICTURE).expect("the mouth's picture").into_rgba8()).clone();
+    let [plain, yellow] = teeth.drawn();
+    if plain > 0.0 || yellow > 0.0 {
+        let open = image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8();
+        let laid = laid(img.width() as usize, img.height() as usize);
+        for ((p, _), o) in img.pixels_mut().zip(laid).zip(open.pixels()).filter(|x| *x.0.1 == TOOTH) {
+            let shade = o[0] as f32 / 255.0;
+            // The gum over a tooth is painted on it.
+            let bare = smooth(1.5, 1.25, p[0] as f32 / (p[1] as f32).max(1.0));
+            (0..3).for_each(|c| p[c] = (p[c] as f32 + ([238.0, 231.0, 219.0][c] * shade - p[c] as f32) * plain * bare) as u8);
+            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 + ([1.0, 0.93, 0.7][c] - 1.0) * yellow * bare)) as u8);
+        }
+    }
+    Texture::new(img)
+}
+
+const TOOTH: u8 = 1;
+const GUM: u8 = 2;
+const TONGUE: u8 = 3;
+
+/// What lies at each texel of the picture, and a little past its edge.
+fn laid(w: usize, h: usize) -> &'static [u8] {
+    const PAST: f32 = 5.0;
+    static LAID: OnceLock<Vec<u8>> = OnceLock::new();
+    LAID.get_or_init(|| {
+        let inside = &Face::get().inside;
+        let mut out = vec![0; w * h];
+        let mut near = vec![f32::MAX; w * h];
+        for t in &inside.tris {
+            let p = t.map(|i| inside.verts[i as usize].1 * Vec2::new(w as f32, h as f32));
+            let b = inside.what[inside.verts[t[0] as usize].0];
+            let what = if b & 3 == 3 { TONGUE } else if b & 4 > 0 { TOOTH } else { GUM };
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            if area.abs() < 1e-6 {
+                continue;
             }
-            (*name, by)
-        })
-        .collect()
-}
-
-/// The teeth's and the tongue's picture.
-pub(crate) fn picture() -> Texture {
-    Texture::new(image::load_from_memory(PICTURE).expect("the mouth's picture").into_rgba8())
-}
-
-/// How much light reaches each part of them (red), and how rough it is (green): less wet further
-/// in, where nothing would shade what shines.
-pub(crate) fn touch() -> Texture {
-    let open = image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8();
-    let (w, h) = open.dimensions();
-    Texture::new(image::RgbaImage::from_fn(w, h, |x, y| {
-        let o = open.get_pixel(x, y)[0];
-        image::Rgba([o, 255 - o / 2, 0, 255])
-    }))
-}
-
-/// Whether the lips are a little apart as this face rests, so that teeth would show between them
-/// as a line. `pos`: its positions in metres.
-pub(crate) fn parted(body: &Body, pos: &[Vec3]) -> bool {
-    static NEAR: OnceLock<Vec<[usize; 3]>> = OnceLock::new();
-    let near = NEAR.get_or_init(|| {
-        let skin = &body.parts[0];
-        body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().any(|v| {
-            let p = body.base[*v];
-            p.x.abs() < 0.45 && (6.1..7.0).contains(&p.y) && p.z > 1.0
-        })).collect()
-    });
-    let tris: Vec<[Vec3; 3]> = near.iter().map(|t| t.map(|v| pos[v])).collect();
-    let [a, b, ..] = marks(body).map(|v| pos[v]);
-    // Looked at from where the teeth are, a centimetre behind the lips.
-    let mid = pos[493];
-    // The distances are a person's: a head much larger has them larger.
-    let large = (size(body, pos).x * 8.0).max(1.0);
-    (-4..=4).any(|k| {
-        let x = mid.x + (a.x - b.x) * 0.5 * 0.2 * k as f32;
-        let c = Vec3::new(x, mid.y, mid.z - 0.009 * large - 0.10 * (k as f32 / 4.0).powi(2) * (a.x - b.x));
-        [-0.003, 0.0, 0.003].iter().any(|y| crate::blink::gap(&tris, c + Vec3::Y * *y * large, x, 0.03 * large).is_some())
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]) - PAST, p[0].max(p[1]).max(p[2]) + PAST);
+            for y in lo.y.max(0.0) as usize..=(hi.y.max(0.0) as usize).min(h - 1) {
+                for x in lo.x.max(0.0) as usize..=(hi.x.max(0.0) as usize).min(w - 1) {
+                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    // How far past its edges it is, in texels.
+                    let past = (0..3).map(|k| { let (a, b) = (p[k], p[(k + 1) % 3]); -(b - a).perp_dot(q - a) * area.signum() / (b - a).length().max(1e-6) }).fold(0.0f32, f32::max);
+                    if past < PAST && past < near[y * w + x] {
+                        (near[y * w + x], out[y * w + x]) = (past, what);
+                    }
+                }
+            }
+        }
+        out
     })
 }
 
-/// How far a place of the teeth and the tongue is moved up as they speak, and as they rest on a
-/// face whose lips are [`parted`]: out of sight (decimetres). The upper teeth end at the very edge
-/// of the lip, so they come a little lower.
-fn lifted(on: [usize; 3]) -> (f32, f32) {
-    // The body's positions the upper teeth are fitted to come last.
-    if on[0] >= 15060 { (-0.015, 0.1) } else { (0.0, -0.1) }
+/// How much light reaches each part of them (red), and how rough it is (green): less wet further
+/// in, where nothing would shade what shines. Deep in the mouth it is as metal (blue), which shines
+/// in no other colour than its own: there, next to none.
+pub(crate) fn touch() -> Texture {
+    let open = image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8();
+    let (w, h) = open.dimensions();
+    let laid = laid(w as usize, h as usize);
+    Texture::new(image::RgbaImage::from_fn(w, h, |x, y| {
+        let o = open.get_pixel(x, y)[0] as f32 / 255.0;
+        let smoothest = match laid[(y * w + x) as usize] { TOOTH => 0.3, GUM => 0.4, _ => 0.6 };
+        image::Rgba([(o * 255.0) as u8, ((1.0 - (1.0 - smoothest) * smooth(0.3, 0.85, o)) * 255.0) as u8, (smooth(0.4, 0.08, o) * 255.0) as u8, 255])
+    }))
 }
 
-/// Lay the teeth and the tongue out of sight. `unit`: how long a decimetre of the face the shapes
-/// were made on is on this one, in metres.
-pub(crate) fn tuck(at: &mut [Vec3], unit: f32) {
-    let m = Mouth::get();
-    at.iter_mut().zip(&m.verts).for_each(|(p, v)| p.y += lifted(m.places[v.0].0).1 * unit);
+/// How a person's teeth are.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub(crate) struct Teeth {
+    /// How much more (1) or less (-1) of the upper and the lower ones shows.
+    pub shows: [f32; 2],
+    /// How far they are one clean band, as they are drawn, and not one by one.
+    pub plain: f32,
+    pub yellow: f32,
 }
 
-/// How far each vertex of the teeth and the tongue goes when the body's positions go `by`.
-/// `tucked`: whether they rest as [`tuck`] lays them, which they go on doing while lips are
-/// `pressed` together.
-pub(crate) fn within(by: &[Vec3], unit: f32, tucked: bool, pressed: bool) -> Vec<Vec3> {
-    let m = Mouth::get();
-    let at: Vec<Vec3> = (m.places.iter())
-        .map(|(on, k, _)| {
-            let (now, rest) = lifted(*on);
-            by[on[0]] * k.x + by[on[1]] * k.y + by[on[2]] * k.z + Vec3::Y * if tucked { if pressed { 0.0 } else { now - rest } } else { now } * unit
-        })
-        .collect();
-    m.verts.iter().map(|v| at[v.0]).collect()
+impl Teeth {
+    pub fn of(s: &crate::Settings) -> Teeth {
+        Teeth { shows: [s.of("teeth_upper"), s.of("teeth_lower")], plain: s.of("teeth_plain"), yellow: (s.of("teeth_yellow") + 0.3 * crate::aged::years(s)).min(1.0) }
+    }
+
+    /// What of it is in their picture.
+    pub fn drawn(&self) -> [f32; 2] {
+        [self.plain, self.yellow]
+    }
+}
+
+/// How much more or less of them can show (decimetres of the packed face).
+const MORE: f32 = 0.03;
+/// Where the lips of the packed face meet: the body's positions at the middle of the upper one's
+/// edge and the lower one's.
+const MEET: [usize; 2] = [474, 523];
+/// One of its cheeks beside the teeth.
+const CHEEK: usize = 7597;
+
+/// How the teeth, the gums and the tongue lie in this face's mouth: from the packed one's, turned
+/// and stretched by this.
+pub(crate) fn frame(body: &Body, pos: &[Vec3]) -> Mat3 {
+    let size = size(body, pos);
+    let wide = size.x * 0.4 + pos[CHEEK].x.abs() / body.base[CHEEK].x.abs() * 0.6;
+    let tall = size.y.clamp(wide * 0.88, wide * 1.12);
+    Mat3::from_diagonal(Vec3::new(wide, tall, (wide * tall).sqrt()))
+}
+
+/// Lay the teeth, the gums and the tongue behind this face's lips. `pos`: the body's positions in
+/// metres, `head`: the bone that holds them.
+pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &mut Prim) {
+    /// How near the skin they may be (metres, on a head as large as a person's).
+    const NEAR: f32 = 0.0022;
+    let inside = &Face::get().inside;
+    let mut by = frame(body, pos);
+    let meet = |p: &[Vec3]| (p[MEET[0]] + p[MEET[1]]) * 0.5;
+    let (from, mut to) = (meet(&body.base), meet(pos));
+    let near = near_skin(body);
+    let skin: Vec<[Vec3; 3]> = near.iter().map(|t| t.map(|v| pos[v])).collect();
+    // Where they come nearest to the lips and the cheeks: narrower, or further back.
+    for _ in 0..5 {
+        let (mut back, mut less) = (0.0f32, 1.0f32);
+        for (v, out) in outermost() {
+            let p = to + by * (inside.places[*v] - from);
+            let far = ahead(&skin, p, *out).min(0.05);
+            let need = NEAR * (by.x_axis.x * 10.0).max(0.7) - far;
+            if need > 0.0 {
+                back = back.max(need * out.z.max(0.0));
+                less = less.min(1.0 - need * out.x.abs() / (p.x - to.x).abs().max(0.004));
+            }
+        }
+        if back <= 1e-5 && less >= 0.999 {
+            break;
+        }
+        to.z -= back;
+        by.x_axis *= less.max(0.9);
+    }
+    let up = by.y_axis.y;
+    let mut at: Vec<Vec3> = inside.places.iter().zip(&inside.what).map(|(p, what)| {
+        let shift = match what & 3 { 1 => -MORE * teeth.shows[0], 2 => MORE * teeth.shows[1], _ => MORE * teeth.shows[1].min(0.0) };
+        to + by * (*p - from) + Vec3::Y * shift * up
+    }).collect();
+    if at.iter().any(|p| !p.is_finite()) {
+        at.iter_mut().for_each(|p| *p = to);
+    }
+    let mut out = crate::blink::normals(&at, tris());
+    if teeth.plain > 0.0 {
+        // All of them face as the row does, which bends as half an ellipse does.
+        let of = |v: &usize| inside.what[*v] & 4 > 0;
+        let (near, far) = (0..at.len()).filter(of).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(at[v].z), hi.max(at[v].z)));
+        let wide = (0..at.len()).filter(of).map(|v| at[v].x.abs()).fold(1e-4, f32::max);
+        for v in (0..at.len()).filter(of) {
+            let row = Vec3::new(at[v].x / (wide * wide), 0.0, ((at[v].z - near) / (far - near).powi(2)).max(0.0)).normalize_or(Vec3::Z);
+            out[v] = out[v].lerp(row, teeth.plain).normalize_or(row);
+        }
+    }
+    prim.positions = inside.verts.iter().map(|v| at[v.0]).collect();
+    prim.normals = Some(inside.verts.iter().map(|v| out[v.0]).collect());
+    prim.joints = Some(vec![[head, 0, 0, 0]; inside.verts.len()]);
+    prim.weights = Some(vec![Vec4::X; inside.verts.len()]);
+}
+
+/// The triangles of them all, by place.
+fn tris() -> &'static [[usize; 3]] {
+    static TRIS: OnceLock<Vec<[usize; 3]>> = OnceLock::new();
+    TRIS.get_or_init(|| {
+        let inside = &Face::get().inside;
+        inside.tris.iter().map(|t| t.map(|i| inside.verts[i as usize].0)).collect()
+    })
+}
+
+/// The lips and the cheeks before the teeth, by the body's positions.
+fn near_skin(body: &Body) -> &'static [[usize; 3]] {
+    static NEAR: OnceLock<Vec<[usize; 3]>> = OnceLock::new();
+    NEAR.get_or_init(|| {
+        let skin = &body.parts[0];
+        // Not the mouth's own lining, which has room for them.
+        body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| crate::sheet::in_mouth(*i as usize))).map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().any(|v| {
+            let p = body.base[*v];
+            p.x.abs() < 0.75 && (6.35..6.95).contains(&p.y) && p.z > 0.5
+        })).collect()
+    })
+}
+
+/// A place far out on each tooth and on the gum over it, and the way out there.
+fn outermost() -> &'static [(usize, Vec3)] {
+    static OUT: OnceLock<Vec<(usize, Vec3)>> = OnceLock::new();
+    OUT.get_or_init(|| {
+        let inside = &Face::get().inside;
+        let far = |p: Vec3| Vec2::new(p.x / 0.43, (p.z - 0.85).max(0.0) / 0.62).length();
+        let mut best = std::collections::BTreeMap::<(u8, i32), usize>::new();
+        for (v, p) in inside.places.iter().enumerate().filter(|x| inside.what[x.0] & 3 != 3 && x.1.z > 0.85) {
+            // By tooth, and the gum by how far round it is.
+            let k = (inside.what[v] & 3 | u8::from(inside.tooth[v] > 0) << 2, if inside.tooth[v] > 0 { i32::from(inside.tooth[v]) } else { (p.x.atan2(p.z - 0.85) * 8.0).round() as i32 });
+            let e = best.entry(k).or_insert(v);
+            if far(*p) > far(inside.places[*e]) {
+                *e = v;
+            }
+        }
+        best.into_values().map(|v| { let p = inside.places[v]; (v, Vec3::new(p.x / 0.185, 0.0, (p.z - 0.85).max(0.0) / 0.38).normalize_or(Vec3::Z)) }).collect()
+    })
+}
+
+/// How far it is from `p` along `way` to the first of the triangles.
+fn ahead(tris: &[[Vec3; 3]], p: Vec3, way: Vec3) -> f32 {
+    tris.iter().filter_map(|[a, b, c]| {
+        let (e1, e2, o) = (*b - *a, *c - *a, p - *a);
+        let h = way.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-14 {
+            return None;
+        }
+        let q = o.cross(e1);
+        let (u, v, t) = (o.dot(h) / det, way.dot(q) / det, e2.dot(q) / det);
+        // From a little within, as they may stand out through it.
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > -0.012).then_some(t)
+    }).fold(f32::MAX, f32::min)
+}
+
+/// The shapes of them that these of the face have: the lower ones go with the jaw, the tongue by
+/// itself too. `prim`: as [`seat`] laid them.
+pub(crate) fn within(body: &Body, pos: &[Vec3], prim: &Prim, like: &crate::face::Like, names: &[&'static str]) -> Vec<Shape> {
+    let inside = &Face::get().inside;
+    let by = frame(body, pos);
+    let mut at = vec![Vec3::ZERO; inside.places.len()];
+    inside.verts.iter().zip(&prim.positions).for_each(|(v, p)| at[v.0] = *p);
+    let still = Still::new(at.clone(), tris());
+    let rest = prim.normals.as_ref().expect("they have normals");
+    names.iter().filter_map(|name| {
+        let to = crate::face::moved_inside(name, &by, &at, like);
+        to.iter().any(|d| d.length() > 1e-4).then(|| Shape { name: name.to_string(), positions: inside.verts.iter().map(|v| to[v.0]).collect(), normals: Some(still.turned(&to, inside.verts.iter().map(|v| v.0), rest)) })
+    }).collect()
 }
 
 /// Whether each of the skin's vertices is one of the lips or in the mouth, which must stay whole
-/// to open and shut. `places`: the body's position each is at.
-pub(crate) fn lips(body: &Body, places: &[usize]) -> Vec<bool> {
+/// to open and shut. `places`: the place each is at.
+pub(crate) fn lips(places: &[usize]) -> Vec<bool> {
+    let base = &Face::get().base;
     places.iter().map(|v| {
-        let p = body.base[*v];
+        let p = base[*v];
         p.x.abs() < 0.33 && (6.42..6.78).contains(&p.y) && p.z > 1.1
     }).collect()
 }
@@ -382,28 +480,13 @@ mod tests {
         }).sum()
     }
 
-    /// Each tooth reaches the next: seen from outside, along the row, none ends before another begins.
-    #[test]
-    fn teeth_meet() {
-        let mut h = Human::new(Settings::default());
-        h.learn_speech();
-        let p = &h.model.meshes[0].prims[1 + h.slots().position(|s| s == SLOT).unwrap()];
-        // The two in the middle, above: those that come to the middle from either side.
-        let m = Mouth::get();
-        let front: Vec<Vec3> = p.positions.iter().zip(&m.verts).filter(|(_, v)| m.places[v.0].0[0] >= 15060).map(|x| *x.0).collect();
-        let far = front.iter().map(|p| p.z).fold(f32::MIN, f32::max);
-        let near: Vec<f32> = front.iter().filter(|p| p.z > far - 0.004).map(|p| p.x).collect();
-        let (left, right) = (near.iter().copied().filter(|x| *x > -0.002).fold(f32::MAX, f32::min), near.iter().copied().filter(|x| *x < 0.002).fold(f32::MIN, f32::max));
-        assert!(!near.is_empty() && left <= right, "{left} {right}");
-    }
-
     /// As it speaks, a drawn face's outline leaves the mouth and the fold under the nose, and
     /// stays round the nose and the chin.
     #[test]
     fn the_outline_leaves_the_mouth_as_it_speaks() {
         let mut h = Human::new(Settings::default().with("outline", 1.0));
         h.learn_speech();
-        let (body, places, things) = (Body::get(), h.skin_places(), h.things());
+        let (body, places, things) = (Body::get(), Face::get().at.clone(), h.things());
         let prims = &h.model.meshes[0].prims;
         let shape = |i: usize| &prims[i].shapes.iter().find(|s| s.name == "viseme_FF").unwrap().positions;
         // How far the line is off the skin, at rest and speaking.

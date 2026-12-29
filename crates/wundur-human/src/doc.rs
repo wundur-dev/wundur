@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 396;
+const COUNT: usize = 400;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -440,6 +440,11 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Body shape", "neck_cords", "Neck smooth / its muscles standing out", -1.0, 1.0, 0.0),
     scale("Body shape", "neck_hollows", "Hollows at the throat filled / deep", -1.0, 1.0, 0.0),
     scale("Skin details", "skin_even", "Legs, knees and feet red or pale / as the rest", 0.0, 1.0, 0.0),
+    // The teeth, seen as a mouth opens (`mouth`).
+    scale("Teeth", "teeth_upper", "Upper teeth show less / more", -1.0, 1.0, 0.0),
+    scale("Teeth", "teeth_lower", "Lower teeth show less / more", -1.0, 1.0, 0.0),
+    scale("Teeth", "teeth_plain", "Teeth one by one / as one clean band", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_yellow", "Teeth white / yellow", 0.0, 1.0, 0.0),
     scale("Skin details", "skin_deep", "Light stays on the skin / goes into it", 0.0, 1.0, 0.0),
     // What years do to a face (`aged`): on in what is made new. The rest add to it or take away.
     scale("Ageing", "natural_age", "Age is one old picture / as it happens", 0.0, 1.0, 0.0),

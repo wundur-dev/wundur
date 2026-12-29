@@ -447,13 +447,10 @@ pub struct Human {
     pub(crate) helpers: Vec<crate::swing::Bone>,
     plain: Vec<Option<Held>>,
     pub(crate) rest: Vec<Rest>,
-    /// How far it has each of its face's other shapes on as it is posed, which is no part of its
-    /// settings; and whether the blink, and those of speaking, are known for this face.
-    face: Vec<(&'static str, f32)>,
-    blinks: bool,
-    speaks: bool,
-    /// Whether its teeth rest out of sight, as its lips are a little apart.
-    tucked_teeth: bool,
+    /// How far it has each of its face's shapes on as it is posed, which is no part of its settings:
+    /// its lids shut, what it says, and how it looks. And those that are worked out for this face.
+    face: [Vec<(&'static str, f32)>; 3],
+    known: Vec<&'static str>,
     /// How deep the skin goes in in a neckline (metres).
     dip: f32,
     skins: Option<Skins>,
@@ -484,6 +481,8 @@ pub struct Human {
     pub(crate) tail: Vec<crate::swing::Bone>,
     /// The eyes' picture, and the shape of the eyes and lids it was last shaded for.
     eyes: (image::RgbaImage, Vec<Vec3>, crate::eyes::Drawn),
+    /// How its teeth are drawn in their picture.
+    toothed: [f32; 2],
     /// How wet they were then.
     wetted: f32,
 }
@@ -519,7 +518,7 @@ pub(crate) fn usual() -> &'static [Vec3] {
         let skin = &body.parts[0];
         let run = &body.indices[skin.start..skin.start + skin.len];
         let lo = run.iter().min().copied().unwrap_or(0) as usize;
-        h.model.meshes[0].prims[0].positions.iter().enumerate().for_each(|(i, p)| at[body.verts[lo + i] as usize] = *p * 10.0 - Vec3::Y * LOW);
+        h.model.meshes[0].prims[0].positions.iter().enumerate().take(crate::face::Face::get().own()).for_each(|(i, p)| at[body.verts[lo + i] as usize] = *p * 10.0 - Vec3::Y * LOW);
         at
     })
 }
@@ -570,7 +569,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0 };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: Default::default(), known: vec![], skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, toothed: Default::default() };
         h.put_on(&Wear::none());
         h
     }
@@ -655,11 +654,15 @@ impl Human {
                 self.model.meshes[0].prims.push(p.prim(own + i));
                 // Wundur's own are painted when they are to be drawn.
                 let made = p.finish.is_none() && !crate::growths::is(p.slot()) && !matches!(p.slot(), crate::wet::SLOT | crate::gear::LENSES);
-                self.model.images.extend([made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (p.slot() == crate::mouth::SLOT).then(crate::mouth::touch)]);
+                self.model.images.extend(match p.slot() {
+                    crate::wet::SLOT => [Some(crate::wet::picture(crate::wet::much(&self.settings))), None, Some(crate::wet::touch())],
+                    slot => [made.then(|| p.picture()), made.then(|| p.relief()).flatten(), (slot == crate::mouth::SLOT).then(crate::mouth::touch)],
+                });
                 if p.slot() == "eyes" {
                     self.eyes = (p.eyes(), vec![], Default::default());
                 }
             }
+            self.toothed = crate::mouth::Teeth::of(&self.settings).drawn();
             self.cover();
         }
         self.model.materials.truncate(own);
@@ -801,11 +804,7 @@ impl Human {
 
     /// Draw the skin but for the triangles whose corners are all `hidden`.
     fn show_skin(&mut self, hidden: &[bool]) {
-        let body = self.body;
-        let skin = &body.parts[0];
-        let run = &body.indices[skin.start..skin.start + skin.len];
-        let lo = run.iter().min().copied().unwrap_or(0);
-        self.model.meshes[0].prims[0].indices = run.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|i| hidden[body.verts[*i as usize] as usize])).flatten().map(|i| i - lo).collect();
+        self.model.meshes[0].prims[0].indices = crate::face::Face::get().drawn(hidden);
     }
 
     /// Painted things show less of their weave.
@@ -921,7 +920,8 @@ impl Human {
                 prims.push(cards);
             }
             let own = |p: Vec3| if i > 0 { 1.0 } else { sockets.iter().map(|(at, r)| crate::hairdo::smooth(1.5, 2.1, p.distance(*at) / r.max(1e-6))).fold(1.0, f32::min) };
-            p.positions.iter_mut().zip(&normals).for_each(|(p, n)| *p += *n * wide * own(*p));
+            let thin = if i == 0 { crate::mouth::line(&crate::face::Face::get().at) } else { vec![] };
+            p.positions.iter_mut().zip(&normals).enumerate().for_each(|(k, (p, n))| *p += *n * wide * own(*p) * thin.get(k).unwrap_or(&1.0));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
             // In a tight corner some turn over as they grow, and would show as dark flecks.
             let grown = &p.positions;
@@ -1106,8 +1106,8 @@ impl Human {
                 if round {
                     f.add(prim.indices.as_chunks::<3>().0.split_at(p.sewn.as_ref().unwrap().outer).0, &prim.positions, prim.joints.as_ref().unwrap(), prim.weights.as_ref().unwrap());
                 }
-            } else if crate::growths::is(p.slot()) || matches!(p.slot(), crate::wet::SLOT | crate::gear::LENSES) {
-                // Laid once the rest is: `reshape`, `shade_eyes`, `put_gear`.
+            } else if crate::growths::is(p.slot()) || matches!(p.slot(), crate::wet::SLOT | crate::gear::LENSES | crate::mouth::SLOT) {
+                // Laid once the rest is: `reshape`, `shade_eyes`, `put_gear`; the teeth below.
             } else {
                 let sits = p.sits;
                 if let Some(over) = inner {
@@ -1158,10 +1158,8 @@ impl Human {
                 }
             }
             if p.slot() == crate::mouth::SLOT {
-                self.tucked_teeth = crate::mouth::parted(self.body, &self.bare);
-                if self.tucked_teeth {
-                    crate::mouth::tuck(&mut prim.positions, crate::mouth::size(self.body, &self.bare).y);
-                }
+                let head = self.body.joint("mixamorig:Head").expect("a head") as u16;
+                crate::mouth::seat(self.body, &self.bare, head, &crate::mouth::Teeth::of(&self.settings), prim);
             }
             if p.slot() == "eyes" {
                 // Lids nearly shut are flatter than the eyes: those go back a little.
@@ -1553,6 +1551,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.drawn = Some(now);
         self.finish(drawn);
         self.shade_eyes();
+        let teeth = crate::mouth::Teeth::of(&self.settings);
+        if teeth.drawn() != self.toothed && let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
+            self.toothed = teeth.drawn();
+            self.model.images[PICTURES + EACH * i] = Some(crate::mouth::picture(&teeth));
+        }
         self.draw_growths(drawn);
     }
 
@@ -1668,7 +1671,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             .collect();
         let tris: Vec<([Vec3; 3], Vec3)> = lids.iter().map(|t| t.map(|v| self.bare[v])).map(|t| (t, (t[0] + t[1] + t[2]) / 3.0)).collect();
         const FAR: f32 = 0.012;
-        let open: Vec<f32> = std::thread::scope(|s| {
+        // The lids' shade goes with the lids (`wet`): then the eyes have none of their own.
+        let open: Vec<f32> = if wet.is_some() { vec![0.87; prim.positions.len()] } else { std::thread::scope(|s| {
             let run = prim.positions.len().div_ceil(6).max(1);
             let parts: Vec<_> = prim
                 .positions
@@ -1703,7 +1707,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 })
                 .collect();
             parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
-        });
+        }) };
         let mut img = self.eyes.0.clone();
         let (w, h) = img.dimensions();
         let uv = self.worn[i].uv();
@@ -1755,6 +1759,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                     if k.iter().zip([0, 1, 2]).all(|(v, e)| *v > 0.0 || *v == 0.0 && t[(e + 1) % 3] < t[(e + 2) % 3]) {
                         let open = (0..3).map(|i| o[i] * k[i]).sum::<f32>();
                         let from = self.eyes.0.get_pixel(x, y).0;
+                        // Under the upper lid it is lighter, and behind either as light as the rest: that
+                        // shows as the eyes go wide, or turn.
+                        let up = eyes[(x / h) as usize & 1].as_ref().map_or(0.0, |e| crate::hairdo::smooth(0.2, 0.7, ((0..3).map(|i| prim.positions[t[i] as usize].y * k[i]).sum::<f32>() - e.middle.y) / e.iris));
+                        let most = (0.85 - open).max(0.0);
+                        let open = open + ((0.56 - open).max(0.0) * 0.8 * up + most * crate::hairdo::smooth(0.34, 0.14, open)).min(most);
                         // What is left is warm: it came through the lid.
                         let left = [0.34, 0.24, 0.22].map(|l| l + (1.0 - l) * (open * 1.15).min(1.0));
                         let eye = eyes[(x / h) as usize & 1].as_ref().filter(|_| !plain);
@@ -1775,10 +1784,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         self.model.images[PICTURES + EACH * i] = Some(Texture::new(img));
         (self.eyes.1, self.eyes.2) = (shape, drawn);
+        let much = crate::wet::much(&self.settings);
         if let Some((w, to)) = water {
             self.model.meshes[0].prims[OWN + w] = to;
+            if self.wetted != much {
+                self.model.images[PICTURES + EACH * w] = Some(crate::wet::picture(much));
+            }
         }
-        self.wetted = crate::wet::much(&self.settings);
+        self.wetted = much;
     }
 
     #[cfg(test)]
@@ -1915,7 +1928,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
 
     fn reshape(&mut self) {
         let body = self.body;
-        (self.blinks, self.speaks) = (false, false);
+        self.known.clear();
         self.model.meshes[0].prims.iter_mut().for_each(|p| p.shapes.clear());
         let used = limited(&self.settings).settings;
         let mut pos = blend(body, &asked(&used));
@@ -1954,6 +1967,11 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.ears = crate::ears::shape(&pos, &used);
         self.ears.iter().for_each(|(v, by)| pos[*v] += *by);
         crate::growths::lips(&mut pos, &used);
+        // (Tusks and fangs hold theirs apart.)
+        if !crate::growths::Growths::of(&used).there()[2..4].contains(&true) {
+            crate::face::seal(&mut pos);
+        }
+        crate::face::make_room(&mut pos);
         self.bare.clone_from(&pos);
         self.fit();
         if let Some(hat) = &self.hat {
@@ -2016,7 +2034,10 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             self.show_skin(&hidden);
         }
         dipped.iter().for_each(|(v, by)| pos[*v].z -= by);
-        // Normals by position, so texture seams don't show.
+        // Normals by position, so texture seams don't show. (What lies between the body's own corners
+        // comes last of all.)
+        let face = crate::face::Face::get();
+        face.bare(&mut self.model.meshes[0].prims[0]);
         let prims = &mut self.model.meshes[0].prims;
         for (prim, part) in prims.iter_mut().zip(&body.parts[..OWN]) {
             let run = &body.indices[part.start..part.start + part.len];
@@ -2078,6 +2099,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
         hair.extend(self.tail.iter().cloned());
         even_light(&mut self.model.meshes[0].prims[0], self.settings.of("soft_face"));
+        face.fill(&mut self.model.meshes[0].prims[0]);
         // Joints: where they are without that.
         dipped.iter().for_each(|(v, by)| pos[*v].z += by);
         let middle = |of: &[usize]| of.iter().map(|&i| pos[i]).sum::<Vec3>() / of.len().max(1) as f32;
@@ -2172,125 +2194,245 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     /// Pose it with its eyes this far shut (0 to 1), until told otherwise. Its resting face, and
     /// what is written of it, stay as they are.
     pub fn shut_eyes(&mut self, much: f32) {
-        self.face.retain(|f| f.0 != crate::blink::NAME);
-        self.wear_face(&[(crate::blink::NAME, much)]);
+        self.wear_face(0, &[(crate::blink::NAME, much)]);
     }
 
     /// Pose it with its mouth in these of [`mouth::SOUNDS`](crate::mouth::SOUNDS), each that far
     /// (0 to 1), until told otherwise.
     pub fn say(&mut self, sounds: &[(&'static str, f32)]) {
-        self.face.retain(|f| f.0 == crate::blink::NAME);
-        self.wear_face(sounds);
+        self.wear_face(1, sounds);
     }
 
-    fn wear_face(&mut self, on: &[(&'static str, f32)]) {
-        self.face.extend(on.iter().map(|(n, k)| (*n, k.clamp(0.0, 1.0))).filter(|f| f.1 > 0.0));
-        if self.face.iter().any(|f| f.0 == crate::blink::NAME) {
-            self.learn_blink();
-        }
-        if self.face.iter().any(|f| f.0 != crate::blink::NAME) {
-            self.learn_speech();
-        }
+    /// Pose it with these of its face's shapes ([`face::names`](crate::face::names)), each that far (0
+    /// to 1), until told otherwise. What it says is added to it.
+    pub fn express(&mut self, face: &[(&'static str, f32)]) {
+        self.wear_face(2, face);
     }
 
-    /// The body's position each of the skin's vertices is at.
-    pub(crate) fn skin_places(&self) -> Vec<usize> {
-        let body = self.body;
-        let skin = &body.parts[0];
-        let lo = body.indices[skin.start..skin.start + skin.len].iter().min().copied().unwrap_or(0) as usize;
-        (0..self.model.meshes[0].prims[0].positions.len()).map(|i| body.verts[lo + i] as usize).collect()
+    fn wear_face(&mut self, part: usize, on: &[(&'static str, f32)]) {
+        self.face[part] = on.iter().map(|(n, k)| (*n, k.clamp(0.0, 1.0))).filter(|f| f.1 > 0.0).collect();
+        let names: Vec<&'static str> = self.face[part].iter().map(|f| f.0).collect();
+        self.learn(&names);
     }
 
-    /// Work out the shapes its skin, its teeth and its tongue have as it speaks, for the face as
-    /// it is.
-    pub(crate) fn learn_speech(&mut self) {
-        if std::mem::replace(&mut self.speaks, true) {
-            return;
-        }
-        let body = self.body;
-        let (places, things) = (self.skin_places(), self.things());
-        let skin = &body.parts[0];
-        let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().any(|v| body.base[*v].y > 5.7)).collect();
-        let mut at = vec![Vec3::ZERO; body.base.len()];
-        let prims = &mut self.model.meshes[0].prims;
-        places.iter().zip(&prims[0].positions).for_each(|(v, p)| at[*v] = *p);
-        let was = crate::blink::normals(&at, &tris);
-        let (moves, unit) = (crate::mouth::moves(body, &self.bare), crate::mouth::size(body, &self.bare).y);
-        let rest = prims[0].normals.clone().unwrap_or_default();
-        let faces: Vec<Shape> = std::thread::scope(|s| {
-            let (at, was, tris, places, rest) = (&at, &was, &tris, &places, &rest);
-            let all: Vec<_> = moves.iter().map(|(name, by)| s.spawn(move || {
-                let to: Vec<Vec3> = at.iter().zip(by).map(|(p, d)| *p + *d).collect();
-                let is = crate::blink::normals(&to, tris);
-                let turned = places.iter().zip(rest).map(|(v, n)| if was[*v] == is[*v] { Vec3::ZERO } else { (*n + is[*v] - was[*v]).normalize_or(*n) - *n }).collect();
-                Shape { name: name.to_string(), positions: places.iter().map(|v| by[*v]).collect(), normals: Some(turned) }
-            })).collect();
-            all.into_iter().map(|t| t.join().unwrap()).collect()
-        });
-        if let Some(p) = prims.get_mut(things) {
-            // What of the line would come out in the wrong places goes back onto the skin.
-            let hidden = crate::mouth::unlined(body, &places, &rest);
-            let wide = self.settings.of("outline") * 0.004;
-            let back: Vec<Vec3> = hidden.iter().zip(&rest).map(|(k, n)| -*n * wide * *k).collect();
-            p.shapes.extend(faces.iter().cloned().map(|mut f| {
-                f.positions.iter_mut().zip(&back).for_each(|(p, b)| *p += *b);
-                f
-            }));
-        }
-        prims[0].shapes.extend(faces);
-        if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::growths::HORNS) {
-            let growths = crate::growths::Growths::of(&self.settings);
-            prims[OWN + i].shapes = moves.iter().map(|(name, by)| {
-                let positions = crate::growths::spoken(&growths, &self.bare, by);
-                Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
-            }).collect();
-            // Their outline goes with them.
-            let shapes = prims[OWN + i].shapes.clone();
-            let before = self.worn[..i].iter().filter(|p| !unlined(p.slot())).count();
-            if let Some(p) = prims.get_mut(things + OWN + before) {
-                p.shapes = shapes;
+    /// All the shapes its face has on, each once.
+    fn face_on(&self) -> Vec<(&'static str, f32)> {
+        let mut on: Vec<(&'static str, f32)> = vec![];
+        for (n, k) in self.face.iter().flatten() {
+            match on.iter_mut().find(|o| o.0 == *n) {
+                Some(o) => o.1 = (o.1 + k).min(1.0),
+                None => on.push((n, *k)),
             }
         }
-        if let Some(i) = self.worn.iter().position(|p| p.slot() == crate::mouth::SLOT) {
-            // The jaw hardly turns: they keep the way they face.
-            prims[OWN + i].shapes = moves.iter().map(|(name, by)| {
-                let positions = crate::mouth::within(by, unit, self.tucked_teeth, *name == crate::mouth::PRESSED);
-                Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions }
-            }).collect();
-        }
+        on
     }
 
-    /// Work out the shape its skin and lashes have with the eyes shut, for the face as it is.
+    /// Work out the shapes its skin, its teeth and its tongue have as it speaks.
+    pub(crate) fn learn_speech(&mut self) {
+        self.learn(&crate::mouth::SOUNDS.map(|s| s.0));
+    }
+
+    /// Work out the shape its skin and lashes have with the eyes shut.
     pub(crate) fn learn_blink(&mut self) {
-        if std::mem::replace(&mut self.blinks, true) {
+        self.learn(&[crate::blink::NAME]);
+    }
+
+    /// Work out these of its face's shapes for the face as it is: of the skin, of what lies on it and
+    /// of what is behind it. Those that are known already stay as they are.
+    pub(crate) fn learn(&mut self, names: &[&'static str]) {
+        let names: Vec<&'static str> = names.iter().copied().filter(|n| !self.known.contains(n)).collect();
+        if names.is_empty() {
             return;
         }
-        let body = self.body;
-        let part = |k: usize| body.indices[body.parts[k].start..body.parts[k].start + body.parts[k].len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize));
-        let prims = &self.model.meshes[0].prims;
+        self.known.extend(&names);
+        let (body, face, things) = (self.body, crate::face::Face::get(), self.things());
+        let places = &face.at[..];
         let find = |slot: &str| self.worn.iter().position(|p| p.slot() == slot).map(|i| OWN + i);
+        let prims = &self.model.meshes[0].prims;
+        let rest = prims[0].normals.clone().expect("the skin has normals");
+        let (mut at, mut out) = (face.spread(&self.bare), vec![Vec3::Y; face.base.len()]);
+        places.iter().zip(&prims[0].positions).for_each(|(v, p)| at[*v] = *p);
+        places.iter().zip(&rest).for_each(|(v, n)| out[*v] = *n);
+        // The eyeballs, their left's and right's.
         let eyes: Vec<[Vec3; 3]> = match find("eyes").map(|i| &prims[i]) {
             Some(e) => e.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| e.positions[i as usize])).collect(),
-            None => part(1).map(|t| t.map(|v| self.bare[v])).collect(),
+            None => body.indices[body.parts[1].start..body.parts[1].start + body.parts[1].len].as_chunks::<3>().0.iter().map(|t| t.map(|i| self.bare[body.verts[i as usize] as usize])).collect(),
         };
-        let places = self.skin_places();
-        let lashes = find("lashes");
-        let Some((face, lash)) = crate::blink::shapes(&prims[0], &places, &part(0).collect::<Vec<_>>(), &eyes, lashes.map(|i| &prims[i])) else { return };
-        let things = self.things();
-        let prims = &mut self.model.meshes[0].prims;
-        // The skin's outline, the first after everything else, goes with it.
-        if let Some(p) = prims.get_mut(things) {
-            p.shapes.insert(0, face.clone());
+        let corners: Vec<Vec3> = eyes.iter().flatten().copied().collect();
+        let balls = [1.0, -1.0].map(|side| crate::face::Ball::of(&corners, side));
+        let two = [1.0, -1.0].map(|side| eyes.iter().filter(|t| t[0].x * side > 0.0).copied().collect::<Vec<_>>());
+        let lids = crate::blink::Lids::new(&at, &face.head, &eyes);
+
+        // Those of the lids shut, both or one of them.
+        let (shut, muscles): (Vec<&'static str>, Vec<&'static str>) = names.iter().partition(|n| crate::face::shuts(n));
+        let mut faces: Vec<Shape> = vec![];
+        let mut lashes: Vec<Shape> = vec![];
+        let mut shades: Vec<Shape> = vec![];
+        let lash = find("lashes");
+        if !shut.is_empty() && let Some(lids) = &lids {
+            let (skin, l) = lids.shut(&prims[0], places, lash.map(|i| &prims[i]));
+            let of = |s: &Shape, p: &Prim, name: &str| {
+                let side = |i: usize| match name { "eyeBlinkLeft" => p.positions[i].x > 0.0, "eyeBlinkRight" => p.positions[i].x < 0.0, _ => true };
+                let half = |all: &[Vec3]| all.iter().enumerate().map(|(i, d)| if side(i) { *d } else { Vec3::ZERO }).collect::<Vec<_>>();
+                Shape { name: name.into(), positions: half(&s.positions), normals: s.normals.as_deref().map(half) }
+            };
+            faces.extend(shut.iter().map(|n| of(&skin, &prims[0], n)));
+            if let (Some(i), Some(l)) = (lash, &l) {
+                lashes.extend(shut.iter().map(|n| of(l, &prims[i], n)));
+            }
+            // And of their shade on the eyes.
+            if let Some(i) = find(crate::wet::SLOT) {
+                let mut positions = vec![Vec3::ZERO; prims[i].positions.len()];
+                crate::wet::shade().for_each(|(v, _, upper)| positions[v] = lids.shade(prims[i].positions[v], upper));
+                let s = Shape { name: crate::blink::NAME.into(), positions, normals: None };
+                shades = shut.iter().map(|n| of(&s, &prims[i], n)).collect();
+            }
         }
-        prims[0].shapes.insert(0, face);
-        if let (Some(i), Some(lash)) = (lashes, lash) {
-            prims[i].shapes = vec![lash];
+
+        // And of the muscles.
+        let like = crate::face::Like::of(&self.bare);
+        let still = crate::face::Still::skin(at.clone(), &out);
+        let moves: Vec<Vec<Vec3>> = std::thread::scope(|s| {
+            let all: Vec<_> = muscles.iter().map(|name| {
+                let (like, at, two, balls) = (&like, &at, &two, &balls);
+                s.spawn(move || {
+                    let mut by = crate::face::moved(name, like);
+                    crate::face::off_the_eyes(at, &mut by, two, balls, crate::face::looks(name));
+                    by
+                })
+            }).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        faces.extend(std::thread::scope(|s| {
+            let all: Vec<_> = muscles.iter().zip(&moves).map(|(name, by)| {
+                let (still, rest) = (&still, &rest);
+                s.spawn(move || Shape { name: name.to_string(), positions: places.iter().map(|v| by[*v]).collect(), normals: Some(still.turned(by, places.iter().copied(), rest)) })
+            }).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
+        }));
+
+        // What goes with the skin: brows, lashes, a beard, the water at the lower lids.
+        let mut with: Vec<(usize, Vec<Shape>)> = vec![];
+        let goes = |on: &[Option<([usize; 3], Vec3)>]| -> Vec<Shape> {
+            muscles.iter().zip(&moves).filter_map(|(name, by)| {
+                let positions: Vec<Vec3> = on.iter().map(|o| o.map_or(Vec3::ZERO, |(t, k)| by[t[0]] * k.x + by[t[1]] * k.y + by[t[2]] * k.z)).collect();
+                positions.iter().any(|d| d.length_squared() > 1e-9).then(|| Shape { name: name.to_string(), positions, normals: None })
+            }).collect()
+        };
+        for (i, p) in self.worn.iter().enumerate().map(|(i, p)| (OWN + i, p)).filter(|_| !muscles.is_empty()) {
+            match p.slot() {
+                "brows" => with.push((i, goes(&crate::face::beside(&p.on_packed(), 0.3)))),
+                "hair" if p.has_beard() => {
+                    let roots = p.beard_roots();
+                    let some: Vec<Vec3> = roots.iter().flatten().copied().collect();
+                    let mut on = crate::face::beside(&some, 0.1).into_iter();
+                    with.push((i, goes(&roots.iter().map(|r| r.and_then(|_| on.next().flatten())).collect::<Vec<_>>())));
+                }
+                "lashes" => if let Some(lids) = &lids {
+                    lashes.extend(goes(&lids.beside(&prims[i].positions, None)));
+                },
+                crate::wet::SLOT => if let Some(lids) = &lids {
+                    let line = crate::wet::at_the_lid();
+                    let mut on = vec![None; prims[i].positions.len()];
+                    let some: Vec<Vec3> = line.iter().map(|v| prims[i].positions[*v]).collect();
+                    line.iter().zip(lids.beside(&some, Some(false))).for_each(|(v, o)| on[*v] = o);
+                    let mut shapes = goes(&on);
+                    // The shade goes as the lids' edges do, along the eye.
+                    let on: Vec<_> = crate::wet::shade().map(|(_, edge, upper)| [(true, upper), (false, 1.0 - upper)].map(|(u, k)| lids.beside(&[prims[i].positions[edge]], Some(u))[0].filter(|_| k > 0.0).map(|(t, s)| (t, s * k)))).collect();
+                    let put = |p: Vec3| { let k = usize::from(p.x < 0.0); balls[k].as_ref().map_or(p, |b| crate::wet::on_the_eye(&two[k], b, p).0) };
+                    for (name, by) in muscles.iter().zip(&moves) {
+                        let far: Vec<Vec3> = on.iter().map(|o| o.iter().flatten().map(|(t, k)| by[t[0]] * k.x + by[t[1]] * k.y + by[t[2]] * k.z).sum()).collect();
+                        if far.iter().all(|d| d.length_squared() < 1e-9) {
+                            continue;
+                        }
+                        let k = shapes.iter().position(|s| s.name == *name).unwrap_or_else(|| {
+                            shapes.push(Shape { name: name.to_string(), positions: vec![Vec3::ZERO; prims[i].positions.len()], normals: None });
+                            shapes.len() - 1
+                        });
+                        crate::wet::shade().zip(&far).for_each(|((v, ..), d)| {
+                            let p = prims[i].positions[v];
+                            shapes[k].positions[v] = put(p + *d) - put(p);
+                        });
+                    }
+                    with.push((i, shapes));
+                },
+                _ => {}
+            }
+        }
+        // The eyes turn, and the dome over each with it.
+        for name in &muscles {
+            let Some((side, by)) = crate::face::looks(name) else { continue };
+            let Some(ball) = balls[usize::from(side < 0.0)] else { continue };
+            for i in [find("eyes"), find(crate::wet::SLOT)].into_iter().flatten() {
+                let p = &prims[i];
+                let stays = if self.worn[i - OWN].slot() == crate::wet::SLOT { crate::wet::stays() } else { vec![] };
+                let on = |v: usize| p.positions[v].x * side > 0.0 && stays.binary_search(&v).is_err();
+                let turned = Shape {
+                    name: name.to_string(),
+                    positions: p.positions.iter().enumerate().map(|(v, q)| if on(v) { ball.turned(*q, by) - *q } else { Vec3::ZERO }).collect(),
+                    normals: p.normals.as_ref().map(|n| n.iter().enumerate().map(|(v, n)| if on(v) { by * *n - *n } else { Vec3::ZERO }).collect()),
+                };
+                match with.iter_mut().find(|w| w.0 == i).and_then(|w| w.1.iter_mut().find(|s| s.name == *name)) {
+                    // The water at its lid goes with that all the same.
+                    Some(s) => {
+                        s.positions.iter_mut().zip(&turned.positions).for_each(|(a, b)| *a += *b);
+                        s.normals = turned.normals;
+                    }
+                    None => with.push((i, vec![turned])),
+                }
+            }
+        }
+        if let Some(i) = find(crate::growths::HORNS) {
+            let growths = crate::growths::Growths::of(&self.settings);
+            let shapes: Vec<Shape> = muscles.iter().zip(&moves).filter_map(|(name, by)| {
+                let positions = crate::growths::spoken(&growths, &self.bare, &by[..self.bare.len()]);
+                positions.iter().any(|d| d.length_squared() > 1e-9).then(|| Shape { name: name.to_string(), normals: Some(vec![Vec3::ZERO; positions.len()]), positions })
+            }).collect();
+            // Their outline goes with them.
+            let before = self.worn[..i - OWN].iter().filter(|p| !unlined(p.slot())).count();
+            if things + OWN + before < prims.len() {
+                with.push((things + OWN + before, shapes.clone()));
+            }
+            with.push((i, shapes));
+        }
+        if let Some(i) = find(crate::mouth::SLOT) {
+            with.push((i, crate::mouth::within(body, &self.bare, &prims[i], &like, &muscles)));
+        }
+        with.extend(lash.map(|i| (i, lashes)));
+        with.extend(find(crate::wet::SLOT).map(|i| (i, shades)));
+        if prims.len() > things {
+            // The skin's outline, the first after everything else: what of the line would come out in
+            // the wrong places goes back onto the skin.
+            let hidden = crate::mouth::unlined(body, places, &rest);
+            let wide = self.settings.of("outline") * 0.004;
+            let line = crate::mouth::line(places);
+            let back: Vec<Vec3> = hidden.iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
+            // As far as each parts the lips: many are on at once, and go together no further than that.
+            let parts: Vec<f32> = muscles.iter().zip(&moves).map(|(_, by)| crate::mouth::parted(body, &self.bare, by)).collect();
+            let root: Vec<Vec3> = crate::mouth::folded(places).iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
+            with.push((things, faces.iter().cloned().map(|mut f| {
+                let much = muscles.iter().position(|n| *n == f.name).map_or(0.0, |i| parts[i]);
+                // The line stays as far off it whichever way the skin turns.
+                f.positions.iter_mut().zip(f.normals.iter().flatten()).zip(&line).for_each(|((p, n), l)| *p += *n * wide * *l);
+                f.positions.iter_mut().zip(&back).filter(|_| much > 0.0).for_each(|(p, b)| *p += *b * much);
+                let folds = crate::mouth::folds(&f.name);
+                f.positions.iter_mut().zip(&root).filter(|_| folds > 0.0).for_each(|(p, b)| *p += *b * folds);
+                f
+            }).collect()));
+        }
+        with.push((0, faces));
+
+        let order: Vec<&'static str> = crate::face::names().collect();
+        let prims = &mut self.model.meshes[0].prims;
+        for (i, shapes) in with {
+            prims[i].shapes.extend(shapes);
+            prims[i].shapes.sort_by_key(|s| order.iter().position(|n| *n == s.name));
         }
     }
 
     /// Its model's triangles with these nodes placed by hand, and the face it has on.
     pub(crate) fn posed(&self, set: &[Option<Trs>]) -> Scene {
-        pose_shaped(&self.model, None, set, &self.face)
+        pose_shaped(&self.model, None, set, &self.face_on())
     }
 
     /// Standing at rest, or `time` seconds into one of `clips`.

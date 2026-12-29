@@ -125,9 +125,51 @@ pub fn head() -> &'static [Vec2] {
     UV.get_or_init(|| Body::get().uv.iter().zip(patches()).map(|(uv, on)| on.map_or(Vec2::splat(-9.0), |p| PATCHES[p as usize].lay(*uv))).collect())
 }
 
-/// Whether a drawn vertex is on the head's half.
+/// Whether a drawn vertex of the skin is on the head's half: all those of the face that lie between
+/// the body's own are.
 pub fn on_head(vert: usize) -> bool {
-    patches()[vert].is_some()
+    vert >= crate::face::Face::get().own() || patches()[vert].is_some()
+}
+
+/// Whether a drawn vertex of the body's own is on the lining of the mouth.
+pub fn in_mouth(vert: usize) -> bool {
+    let body = Body::get();
+    patches()[vert] == Some(1) && body.base[body.verts[vert] as usize].y > 6.0
+}
+
+/// The texels of the mouth's lining on a picture `n` high (as large as [`N`] or half that), and how
+/// far in they are: 0 at the lips, 1 where next to no light gets.
+pub fn throat(n: usize) -> &'static [(usize, f32)] {
+    static AT: [OnceLock<Vec<(usize, f32)>>; 2] = [const { OnceLock::new() }; 2];
+    AT[usize::from(n != N)].get_or_init(|| {
+        let (body, at) = (Body::get(), head());
+        let skin = &body.parts[0];
+        // From the line on which the lips part.
+        let deep = |i: usize| {
+            let p = body.base[body.verts[i] as usize];
+            let off = Vec2::new((p.x.abs() - 0.18).max(0.0), p.y - 6.6).length();
+            crate::hairdo::smooth(0.0, 0.34, (off * off + (1.47 - p.z).powi(2)).sqrt())
+        };
+        let mut out = HashMap::new();
+        for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| in_mouth(*i))) {
+            let (p, d) = (t.map(|i| at[i] * n as f32), t.map(deep));
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]).max(Vec2::ZERO), p[0].max(p[1]).max(p[2]));
+            for y in lo.y as usize..=(hi.y as usize).min(n - 1) {
+                for x in lo.x as usize..=(hi.x as usize).min(n - 1) {
+                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+                    if k.iter().all(|k| *k >= -0.02) {
+                        out.insert(y * n * 2 + n + x, (0..3).map(|i| d[i] * k[i]).sum::<f32>().clamp(0.0, 1.0));
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
+    })
 }
 
 /// Where a place in MakeHuman's layout is on the head's half (the face's piece of it).
@@ -229,7 +271,7 @@ mod tests {
     #[test]
     fn the_head_has_a_half_of_its_own_and_nothing_overlaps() {
         let (body, uv) = (Body::get(), uv());
-        for (i, p) in uv.iter().enumerate() {
+        for (i, p) in uv.iter().enumerate().take(crate::face::Face::get().own()) {
             assert!(p.cmpge(Vec2::ZERO).all() && p.cmple(Vec2::ONE).all() && (p.x > 0.5) == on_head(i), "vertex {i} at {p}");
         }
         // Both ways are the same.

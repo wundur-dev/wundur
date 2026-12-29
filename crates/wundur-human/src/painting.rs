@@ -201,9 +201,10 @@ const STROKES: &[Stroke] = &[
     stroke(Part::LipLight, Kind::Light, 1.15, 4.0, &[[486.0, 695.0, 1.0], [492.0, 696.0, 1.6]]),
     stroke(Part::LipLight, Kind::Light, 0.25, 9.0, &[[478.0, 696.0, 2.0], [500.0, 698.0, 4.0]]),
     stroke(Part::LipLight, Kind::Light, 0.35, 3.4, &[[477.0, 643.0, 0.0], [488.0, 639.5, 0.7], [500.0, 642.5, 0.9]]),
-    // Where they meet: all that lies between them, and the corners.
-    stroke(Part::LipLine, Kind::Line, 2.0, 2.6, &[[438.0, 670.5, 0.6], [446.0, 671.5, 2.6], [456.0, 673.0, 6.5], [468.0, 674.0, 9.0], [484.0, 674.0, 10.3], [500.0, 674.5, 10.6]]),
-    stroke(Part::LipLine, Kind::Shade, 0.7, 9.0, &[[441.0, 672.0, 1.0], [448.0, 673.0, 2.0]]),
+    // Where they meet: all that lies between them, and the corners. They part at 458: a line that
+    // went far past that would be drawn out over the cheeks as they open.
+    stroke(Part::LipLine, Kind::Line, 2.0, 2.6, &[[447.0, 671.0, 0.4], [453.0, 672.0, 2.2], [460.0, 673.2, 6.2], [469.0, 674.0, 9.0], [484.0, 674.0, 10.3], [500.0, 674.5, 10.6]]),
+    stroke(Part::LipLine, Kind::Shade, 0.7, 9.0, &[[448.0, 672.0, 1.0], [454.0, 673.0, 2.0]]),
     stroke(Part::LipLine, Kind::Lip, 0.35, 5.0, &[[456.0, 684.0, 1.0], [472.0, 689.0, 1.5], [500.0, 690.0, 1.5]]),
     // Under the lower lip.
     stroke(Part::LipShadow, Kind::Shade, 0.85, 14.0, &[[482.0, 713.0, 1.0], [491.0, 715.0, 4.0], [500.0, 716.0, 5.0]]),
@@ -229,7 +230,7 @@ const STROKES: &[Stroke] = &[
     stroke(Part::Lines, Kind::Ink, 0.95, 1.2, &[[471.0, 574.0, 0.0], [464.0, 579.5, 1.0], [460.3, 588.0, 1.6], [461.8, 595.0, 1.1], [465.5, 600.5, 0.0]]),
     stroke(Part::Lines, Kind::Ink, 0.95, 1.2, &[[472.0, 601.0, 0.0], [480.0, 598.5, 1.3], [488.0, 600.5, 0.0]]),
     // the corners of the mouth, where the lips meet and under the lower one,
-    stroke(Part::Lines, Kind::Ink, 0.95, 1.2, &[[432.0, 667.0, 0.0], [439.0, 670.5, 1.6], [448.0, 672.0, 1.3], [462.0, 673.5, 0.0]]),
+    stroke(Part::Lines, Kind::Ink, 0.95, 1.2, &[[443.5, 668.6, 0.0], [449.0, 670.8, 1.4], [455.0, 672.3, 1.3], [466.0, 673.5, 0.0]]),
     stroke(Part::Lines, Kind::Ink, 0.8, 1.2, &[[468.0, 674.5, 0.0], [484.0, 674.5, 0.9], [500.0, 675.0, 1.3]]),
     stroke(Part::Lines, Kind::Ink, 0.75, 1.2, &[[481.0, 709.0, 0.0], [490.0, 711.0, 0.9], [500.0, 711.6, 1.2]]),
     // and the folds of the ear.

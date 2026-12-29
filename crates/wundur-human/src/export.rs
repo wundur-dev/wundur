@@ -134,11 +134,11 @@ fn under_hair(skin: &Prim, laid: &[Vec2], hair: &Prim, picture: &Texture) -> Vec
         let on = |v: f32, n: u32| ((v.rem_euclid(1.0) * n as f32) as u32).min(n - 1) as usize;
         px[(on(at.y, *h) * *w as usize + on(at.x, *w)) * 4 + 3] > 100
     };
-    let body = crate::data::Body::get();
+    let face = crate::face::Face::get();
     let mut known = HashMap::new();
     let mut much = |i: usize| -> f32 {
-        *known.entry(body.verts[i]).or_insert_with(|| {
-            let from = body.base[usize::from(body.verts[i])];
+        *known.entry(face.at[i]).or_insert_with(|| {
+            let from = face.base[face.at[i]];
             let (az, el) = crate::hairdo::round(from);
             // Not the forehead under a fringe, nor the ears and the neck under long hair.
             let grows = crate::hairdo::smooth(1.0, 7.0, el - crate::grown::first(az));
@@ -189,8 +189,8 @@ fn face_larger(skin: &[Vec3]) -> Vec<Vec3> {
     /// Between the nose and the mouth on the packed body.
     const FACE: Vec3 = Vec3::new(0.0, 7.1, 1.4);
     const LARGER: f32 = 1.5;
-    let body = crate::data::Body::get();
-    let much: Vec<f32> = (0..skin.len()).map(|i| crate::hairdo::smooth(1.1, 0.4, body.base[usize::from(body.verts[i])].distance(FACE))).collect();
+    let face = crate::face::Face::get();
+    let much: Vec<f32> = (0..skin.len()).map(|i| crate::hairdo::smooth(1.1, 0.4, face.base[face.at[i]].distance(FACE))).collect();
     let middle = skin.iter().zip(&much).fold(Vec4::ZERO, |s, (p, k)| s + p.extend(1.0) * *k);
     let middle = middle.truncate() / middle.w.max(1e-6);
     skin.iter().zip(&much).map(|(p, k)| *p + (*p - middle) * *k * LARGER).collect()
@@ -281,7 +281,9 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         prims[1..].iter_mut().for_each(|p| p.uv1 = None);
     }
     // Which of its triangles go is settled in the body's own layout, where nothing is stretched.
-    let own = crate::data::Body::get().uv[..prims[0].positions.len()].to_vec();
+    let face = crate::face::Face::get();
+    let mut own = crate::data::Body::get().uv[..face.own()].to_vec();
+    own.extend(face.between(&own));
     let laid = prims[0].uv0.replace(own);
     prims[0].uv1 = laid;
     // Faces are read from their eyes, brows and lashes, which are small: the rest makes way.
@@ -391,7 +393,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         let mut whole: Vec<bool> = prims[0].shapes.iter().find(|s| s.name == crate::BLINK).map_or_else(Vec::new, |s| s.positions.iter().map(|d| d.length() > 0.0003).collect());
         whole.resize(prims[0].positions.len(), false);
         if o.speech {
-            crate::mouth::lips(crate::data::Body::get(), &human.skin_places()).into_iter().zip(&mut whole).for_each(|(l, w)| *w |= l);
+            crate::mouth::lips(&face.at).into_iter().zip(&mut whole).for_each(|(l, w)| *w |= l);
         }
         // Hair first: it is loose locks, all of which must stay, so it may not come down as far
         // as its share. The rest share what it leaves.

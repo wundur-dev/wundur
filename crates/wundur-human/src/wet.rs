@@ -1,9 +1,9 @@
 //! The clear layer over the eyes: tears on the white, a dome over the iris, which lies in a hollow
-//! behind it, and the line of water along the lower lid. A mesh of its own, so that it is in a file
-//! as it is here, and an engine's own light glints in it.
+//! behind it, the line of water along the lower lid, and the shade the lids throw on it all. A mesh of
+//! its own, so that it is in a file as it is here, and an engine's own light glints in it.
 
 use wundur_render::glam::{Vec2, Vec3, Vec4};
-use wundur_render::gltf::{Lit, Material, Prim};
+use wundur_render::gltf::{Lit, Material, Prim, TexRef, Texture};
 
 use crate::hairdo::smooth;
 
@@ -19,25 +19,53 @@ const ALONG: usize = 36;
 const ACROSS: usize = 5;
 /// How far off the eye it lies, how high and thick the water at the lid is (metres), and how high the
 /// dome is, as a share of how wide.
-const OFF: f32 = 0.00012;
+const OFF: f32 = 0.00025;
 const DOME: f32 = 0.21;
 /// Where the white begins, from the middle of the iris (1 at its painted edge).
 const RIM: f32 = 1.04;
 const HIGH: f32 = 0.0008;
 const THICK: f32 = 0.0004;
 
-const EACH: usize = 1 + ROUND * OUT + ALONG * ACROSS;
+/// The shade of each lid: along it from corner to corner, and in from it, from behind its edge
+/// (metres). It lies so far off the eye, closest under the lid, and goes in by so much of the iris.
+const LONG: usize = 15;
+const IN: [f32; 4] = [0.0, 0.18, 0.52, 1.0];
+const OVER: [f32; 4] = [0.00015, 0.0003, 0.0003, 0.0003];
+const BEHIND: f32 = 0.0009;
+const DEEP: [f32; 2] = [0.7, 0.4];
+/// How dark it is at the upper lid (under half, so that nothing takes it for solid), and beside that in
+/// the corners and at the lower.
+const DARK: f32 = 0.47;
+const CORNER: f32 = 0.85;
+const LOWER: f32 = 0.45;
+const SHADE: usize = 2 * LONG * IN.len();
+
+const EACH: usize = SHADE + 1 + ROUND * OUT + ALONG * ACROSS;
 
 /// How wet the eyes are: not where they are painted.
 pub(crate) fn much(s: &crate::Settings) -> f32 {
     s.of("eye_wet") * (1.0 - s.of("toon_flat")) * (1.0 - s.of("painted")) * f32::from(!crate::toon::reshaped(s))
 }
 
-/// Where each of its corners is on a picture (it has none), and its triangles: always the same.
+/// Where each of its corners is on its picture, and its triangles: always the same. The shade is drawn
+/// first: what glints on the water glints over it.
 pub(crate) fn mesh() -> (Vec<Vec2>, Vec<u32>) {
     let mut tris = vec![];
+    let mut uv = vec![Vec2::new(0.5, 0.8); 2 * EACH];
+    for part in 0..4 {
+        let (eye, lid) = (part / 2, part % 2);
+        let at = |i: usize, j: usize| eye * EACH + (lid * LONG + i) * IN.len() + j;
+        for i in 0..LONG {
+            for (j, d) in IN.iter().enumerate() {
+                uv[at(i, j)] = Vec2::new((lid as f32 + i as f32 / (LONG - 1) as f32) * 0.5, d * 0.5);
+                if i + 1 < LONG && j + 1 < IN.len() {
+                    tris.extend([at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i + 1, j)].map(|v| v as u32));
+                }
+            }
+        }
+    }
     for eye in 0..2 {
-        let from = eye * EACH;
+        let from = eye * EACH + SHADE;
         let at = |ring: usize, k: usize| (from + 1 + ring * ROUND + k % ROUND) as u32;
         for k in 0..ROUND {
             tris.extend([from as u32, at(0, k), at(0, k + 1)]);
@@ -52,12 +80,56 @@ pub(crate) fn mesh() -> (Vec<Vec2>, Vec<u32>) {
             }
         }
     }
-    (vec![Vec2::ZERO; 2 * EACH], tris)
+    (uv, tris)
 }
 
-/// Clear, but for a breath of dark: an engine shows what glints on it only as far as it is there.
-pub(crate) fn material(much: f32) -> Material {
-    Material { name: SLOT.into(), lit: Lit::Clear, base: Vec4::new(0.01, 0.01, 0.01, 0.12 * much), roughness: 0.06, alpha: wundur_render::gltf::Alpha::Soft(0.995), ..Default::default() }
+/// Which of its corners are the water at the lower lids, in order.
+pub(crate) fn at_the_lid() -> Vec<usize> {
+    (0..2).flat_map(|eye| eye * EACH + SHADE + 1 + ROUND * OUT..(eye + 1) * EACH).collect()
+}
+
+/// Which of them don't turn with the eyes, in order: those, and the shade.
+pub(crate) fn stays() -> Vec<usize> {
+    (0..2).flat_map(|eye| (eye * EACH..eye * EACH + SHADE).chain(eye * EACH + SHADE + 1 + ROUND * OUT..(eye + 1) * EACH)).collect()
+}
+
+/// The shade's corners, in order; which one is at the lid's edge in each one's column, and how far it
+/// goes with the upper lid: not at all with the lower, and half where they meet.
+pub(crate) fn shade() -> impl Iterator<Item = (usize, usize, f32)> {
+    (0..2).flat_map(|eye| (0..SHADE).map(move |v| {
+        let column = v / IN.len();
+        let upper = if matches!(column % LONG, 0 | 14) { 0.5 } else { f32::from(column < LONG) };
+        (eye * EACH + v, eye * EACH + column * IN.len() + 1, upper)
+    }))
+}
+
+/// The shade above: along the upper lid, then back along the lower, fading out in from them. Below it
+/// the water: clear but for a breath of dark, as an engine shows what glints on it only as far as it is
+/// there.
+pub(crate) fn picture(much: f32) -> Texture {
+    const N: u32 = 64;
+    Texture::new(image::RgbaImage::from_fn(N, N, |x, y| {
+        let (round, far) = ((x as f32 + 0.5) / N as f32 * 2.0, (y as f32 + 0.5) / N as f32 * 2.0);
+        if far > 1.25 {
+            return image::Rgba([25, 25, 25, (0.12 * much * 255.0).round() as u8]);
+        }
+        let k = (1.0 - (far - IN[1]) / (1.0 - IN[1])).clamp(0.0, 1.0).powf(1.5);
+        let mid = (round.fract() * std::f32::consts::PI).sin().powf(0.7);
+        let lid = CORNER + (if round < 1.0 { 1.0 } else { LOWER } - CORNER) * mid;
+        // Warm: what light there is came through the lid.
+        image::Rgba([30, 6, 3, (DARK * k * lid * 255.0).round() as u8])
+    }))
+}
+
+/// How rough it is (green): the water isn't, nothing glints in the shade.
+pub(crate) fn touch() -> Texture {
+    Texture::new(image::RgbaImage::from_fn(4, 64, |_, y| image::Rgba([255, if y < 38 { 255 } else { 15 }, 0, 255])))
+}
+
+/// `image`: its picture; how rough it is is two after it.
+pub(crate) fn material(image: usize) -> Material {
+    let tex = |image: usize| Some(TexRef { image: Some(image), tex_coord: 0, wrap: [33071; 2], nearest: false, mipmaps: true, transform: None, amount: 1.0 });
+    Material { name: SLOT.into(), lit: Lit::Clear, base: Vec4::ONE, base_tex: tex(image), mr_tex: tex(image + 2), roughness: 1.0, alpha: wundur_render::gltf::Alpha::Soft(0.995), ..Default::default() }
 }
 
 /// An eye as it is: the middle of its iris and how large that is, its ball, and the skin
@@ -95,6 +167,14 @@ pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, held: ([u16; 4], Vec4), pr
             let dome = (d * 2.0 * DOME * much.max(0.5) / rim).extend(1.0).normalize();
             dome.lerp(ball, smooth(0.94, 1.12, d.length() / rim)).normalize_or(Vec3::Z)
         };
+        let low = low_lid(e, c, r);
+        let corners: Vec<Vec3> = e.ball.iter().flatten().copied().collect();
+        if let (Some(ends), Some(ball)) = (low, crate::face::Ball::of(&corners, c.x)) {
+            for (v, (p, n)) in shaded(e, &ball, ends).into_iter().enumerate() {
+                (at[v], out[v]) = (p, n);
+            }
+        }
+        let (at, out) = (&mut at[SHADE..], &mut out[SHADE..]);
         let mid = e.middle.truncate();
         (at[0], out[0]) = (high(mid), facing(mid));
         for ring in 0..OUT {
@@ -109,7 +189,6 @@ pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, held: ([u16; 4], Vec4), pr
             }
         }
         // The water stands against the lower lid.
-        let low = low_lid(e, c, r);
         let line = &mut at[1 + ROUND * OUT..];
         let turned = &mut out[1 + ROUND * OUT..];
         for i in 0..ALONG {
@@ -132,6 +211,47 @@ pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, held: ([u16; 4], Vec4), pr
     }
     let n = at.len();
     (prim.positions, prim.normals, prim.joints, prim.weights) = (at, Some(out), Some(vec![held.0; n]), Some(vec![held.1; n]));
+}
+
+/// Where the lids' shade is, and which way it faces, from corner to corner of the eye (`ends`): along
+/// the upper lid, then back along the lower.
+fn shaded(e: &Eye, ball: &crate::face::Ball, ends: ((f32, f32), (f32, f32))) -> Vec<(Vec3, Vec3)> {
+    let (a, b) = ends;
+    let last = (LONG - 1) as f32;
+    // Closer together in the corners.
+    let across: Vec<f32> = (0..LONG).map(|i| a.0 + (b.0 - a.0) * 0.5 * (1.0 - (i as f32 / last * std::f32::consts::PI).cos())).collect();
+    let level = |of: fn(&Eye, f32) -> Option<f32>| {
+        let corner = |x: f32| a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0);
+        let mut y: Vec<f32> = across.iter().enumerate().map(|(i, x)| if i == 0 || i == LONG - 1 { corner(*x) } else { of(e, *x).unwrap_or(corner(*x)) }).collect();
+        for _ in 0..2 {
+            let was = y.clone();
+            (1..LONG - 1).for_each(|i| y[i] = was[i] * 0.5 + (was[i - 1] + was[i + 1]) * 0.25);
+        }
+        y
+    };
+    let (upper, lower) = (level(edge_over), level(edge_at));
+    let room = (0.9 * e.iris).min(0.4 * (b.0 - a.0));
+    (0..2 * LONG).flat_map(|n| {
+        let (lid, i) = (n / LONG, if n < LONG { n } else { 2 * LONG - 1 - n });
+        let from = Vec2::new(across[i], [&upper, &lower][lid][i]);
+        // In towards the middle of the eye, from the corners along it.
+        let to = Vec2::new(from.x.clamp(a.0 + room, b.0 - room), lower[i] + (upper[i] - lower[i]) * 0.4);
+        let middle = 1.0 - (2.0 * i as f32 / last - 1.0).abs().powi(4);
+        let deep = (e.iris * (DEEP[0] + (DEEP[lid] - DEEP[0]) * middle)).min(1.1 * from.distance(to));
+        let way = (to - from).normalize_or(Vec2::NEG_Y);
+        std::array::from_fn::<_, { IN.len() }, _>(|j| {
+            let q = from + way * if j == 0 { -BEHIND } else { deep * (IN[j] - IN[1]) / (1.0 - IN[1]) };
+            let (p, out) = on_the_eye(e.ball, ball, q.extend(e.front(q).unwrap_or(ball.mid.z)));
+            (p + out * OVER[j], out)
+        })
+    }).collect()
+}
+
+/// The place on an eye (its triangles, and what it is as a ball) out from where `p` is, and the way it
+/// faces there.
+pub(crate) fn on_the_eye(tris: &[[Vec3; 3]], ball: &crate::face::Ball, p: Vec3) -> (Vec3, Vec3) {
+    let way = (p - ball.mid).normalize_or(Vec3::Z);
+    (ball.mid + way * ball.reach(tris, way), way)
 }
 
 /// The water's edge is level: each of its places goes to between those beside it.
@@ -172,10 +292,18 @@ impl Eye<'_> {
 
 /// How high the lower lid's edge is at `x`: down from the open eye.
 fn edge_at(e: &Eye, x: f32) -> Option<f32> {
-    const STEP: f32 = 0.0002;
-    let from = e.middle.y + e.iris * 0.9;
+    edge(e, x, e.middle.y + e.iris * 0.9, -0.0002)
+}
+
+/// How high the upper lid's is: up from it.
+fn edge_over(e: &Eye, x: f32) -> Option<f32> {
+    edge(e, x, e.middle.y - e.iris * 1.3, 0.0002)
+}
+
+/// The first place that is covered after the open eye, from a height on by steps.
+fn edge(e: &Eye, x: f32, from: f32, step: f32) -> Option<f32> {
     let mut open = false;
-    (0..(e.iris * 3.4 / STEP) as usize).map(|k| from - STEP * k as f32).find(|y| {
+    (0..(e.iris * 3.4 / step.abs()) as usize).map(|k| from + step * k as f32).find(|y| {
         let shut = e.covered(Vec2::new(x, *y));
         open |= !shut;
         open && shut
