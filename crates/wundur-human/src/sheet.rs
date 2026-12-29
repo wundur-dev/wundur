@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use wundur_render::glam::Vec2;
+use wundur_render::glam::{Vec2, Vec3};
 
 use crate::data::Body;
 
@@ -152,24 +152,59 @@ pub fn throat(n: usize) -> &'static [(usize, f32)] {
         };
         let mut out = HashMap::new();
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| in_mouth(*i))) {
-            let (p, d) = (t.map(|i| at[i] * n as f32), t.map(deep));
-            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-            if area.abs() < 1e-6 {
-                continue;
-            }
-            let (lo, hi) = (p[0].min(p[1]).min(p[2]).max(Vec2::ZERO), p[0].max(p[1]).max(p[2]));
-            for y in lo.y as usize..=(hi.y as usize).min(n - 1) {
-                for x in lo.x as usize..=(hi.x as usize).min(n - 1) {
-                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                    let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
-                    if k.iter().all(|k| *k >= -0.02) {
-                        out.insert(y * n * 2 + n + x, (0..3).map(|i| d[i] * k[i]).sum::<f32>().clamp(0.0, 1.0));
-                    }
-                }
-            }
+            let d = t.map(deep);
+            each(t.map(|i| at[i] * n as f32), n, |x, y, k| {
+                out.insert(y * n * 2 + n + x, (0..3).map(|i| d[i] * k[i]).sum::<f32>().clamp(0.0, 1.0));
+            });
         }
         out.into_iter().collect()
     })
+}
+
+/// The texels of a picture `n` high where skin should hardly shine, how far that goes, and how much
+/// light is kept from them: where the lips lie against each other, which would shine as a line between
+/// them, and on the upper lids, whose fold would as they open wide.
+pub fn dull(n: usize) -> &'static [(usize, f32, f32)] {
+    static AT: [OnceLock<Vec<(usize, f32, f32)>>; 2] = [const { OnceLock::new() }; 2];
+    AT[usize::from(n != N)].get_or_init(|| {
+        let (body, at) = (Body::get(), head());
+        let skin = &body.parts[0];
+        let place = |i: usize| body.base[body.verts[i] as usize];
+        let near = |i: usize| {
+            let p = place(i);
+            patches()[i] == Some(0) && p.z > 0.8 && p.x.abs() < 0.6 && ((p.y - 6.604).abs() < 0.12 || (p.y - 7.35).abs() < 0.15)
+        };
+        let mut out = HashMap::new();
+        for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| near(*i))) {
+            each(t.map(|i| at[i] * n as f32), n, |x, y, k| {
+                let p = (0..3).map(|c| place(t[c]) * k[c]).sum::<Vec3>();
+                let lips = crate::hairdo::smooth(0.032, 0.012, (p.y - 6.604).abs()) * crate::hairdo::smooth(0.275, 0.235, p.x.abs());
+                let lids = crate::hairdo::smooth(1.15, 0.7, Vec2::new((p.x.abs() - 0.315) / 0.23, (p.y - 7.355) / 0.085).length());
+                if lips.max(lids) > 0.0 {
+                    out.insert(y * n * 2 + n + x, (lips.max(0.75 * lids), 0.5 * lips));
+                }
+            });
+        }
+        out.into_iter().map(|(i, (rough, shut))| (i, rough, shut)).collect()
+    })
+}
+
+/// Each texel of a triangle on a picture `n` high, and its shares of the corners.
+fn each(p: [Vec2; 3], n: usize, mut to: impl FnMut(usize, usize, [f32; 3])) {
+    let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let (lo, hi) = (p[0].min(p[1]).min(p[2]).max(Vec2::ZERO), p[0].max(p[1]).max(p[2]));
+    for y in lo.y as usize..=(hi.y as usize).min(n - 1) {
+        for x in lo.x as usize..=(hi.x as usize).min(n - 1) {
+            let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
+            if k.iter().all(|k| *k >= -0.02) {
+                to(x, y, k);
+            }
+        }
+    }
 }
 
 /// Where a place in MakeHuman's layout is on the head's half (the face's piece of it).

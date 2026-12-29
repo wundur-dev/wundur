@@ -127,6 +127,16 @@ pub(crate) fn folds(name: &str) -> f32 {
     if name.starts_with("browDown") || name.starts_with("noseSneer") { 0.7 } else { 0.0 }
 }
 
+/// How far a movement brings out the fold under the nose though the lips stay together, as one that
+/// parts them does ([`parted`]).
+pub(crate) fn raises(name: &str) -> f32 {
+    match name.trim_end_matches("Left").trim_end_matches("Right") {
+        "mouthSmile" | "mouthShrugUpper" | "mouthPucker" => 0.5,
+        "noseSneer" | "mouthDimple" => 0.3,
+        _ => 0.0,
+    }
+}
+
 /// How far a movement parts the lips, 1 for as far as a mouth opens to speak. `by`: how far each
 /// place goes in it.
 pub(crate) fn parted(body: &Body, pos: &[Vec3], by: &[Vec3]) -> f32 {

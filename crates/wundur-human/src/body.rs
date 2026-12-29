@@ -2408,7 +2408,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             let line = crate::mouth::line(places);
             let back: Vec<Vec3> = hidden.iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
             // As far as each parts the lips: many are on at once, and go together no further than that.
-            let parts: Vec<f32> = muscles.iter().zip(&moves).map(|(_, by)| crate::mouth::parted(body, &self.bare, by)).collect();
+            let parts: Vec<f32> = muscles.iter().zip(&moves).map(|(name, by)| crate::mouth::parted(body, &self.bare, by).max(crate::mouth::raises(name))).collect();
             let root: Vec<Vec3> = crate::mouth::folded(places).iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
             with.push((things, faces.iter().cloned().map(|mut f| {
                 let much = muscles.iter().position(|n| *n == f.name).map_or(0.0, |i| parts[i]);

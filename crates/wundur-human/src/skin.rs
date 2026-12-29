@@ -710,6 +710,10 @@ impl Skins {
         if look.natural > 0.0 {
             crate::natural::touch(&mut px, look.natural, |i| self.skin(look, i));
         }
+        // Last, as it is so on glossy lips too.
+        for (i, rough, shut) in crate::sheet::dull(n as usize) {
+            (px[i * 4], px[i * 4 + 1]) = ((px[i * 4] as f32 * (1.0 - shut)) as u8, (px[i * 4 + 1] as f32 + (250.0 - px[i * 4 + 1] as f32) * rough) as u8);
+        }
         picture(px)
     }
 }
