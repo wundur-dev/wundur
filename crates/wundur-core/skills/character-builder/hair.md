@@ -39,7 +39,7 @@ Start from a `haircut` and change its Hair shape sliders (`cut_`). Those cuts ar
 
 ## Under a hat
 
-Choose the hair as it is without the hat, then put the hat on. Hair under it is pressed or left out by itself, and what hangs below stays. High hair, such as an Afro, is pushed out at the edge: look from the side. In an exported file the hidden hair is gone, so for a hat that comes off in the game export them once with it and once without.
+Choose the hair as it is without the hat, then put the hat on. Hair under it is pressed or left out by itself, and what hangs below stays. High hair, such as an Afro, is pushed out at the edge: look from the side. In an exported file the hidden hair is gone, and in a light one its triangles go to the body, the clothes and the hat (a full beard stays, 1,200 to 2,200 of them). So for a hat that comes off in the game export them once with it and once without.
 
 ## The undercut
 

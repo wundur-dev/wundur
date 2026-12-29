@@ -3,7 +3,7 @@
 ## Before you export
 
 - **Budget.** Ask what the game can carry, or choose: a few people seen close up 30,000 triangles and more, most games 15,000 to 20,000, a crowd 9,000. As they are made people have 35,000 to 60,000. 9,000 is whole from every side at normal size; the nose, the mouth and the edges of a jacket turn angular close up. Less than about 6,000 is hardly possible, 8,500 with speech, and `base_undercut` in separate locks (`lock_separation`) stays near 20,000. The answer says when it can go no lower.
-- **Take out what nobody will see**, so the body and clothes get those triangles:
+- **Take out what nobody will see**, so the body and clothes get those triangles. What a hat hides, how far the ears and mouth go in, and most of the detail of a shirt under a jacket go by themselves; the rest is yours:
 
 | Setting | Saves | When |
 |---|---|---|

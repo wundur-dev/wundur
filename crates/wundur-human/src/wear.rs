@@ -892,6 +892,11 @@ impl Piece {
         self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).map_or(self.places.len(), |c| c.strips().skin)
     }
 
+    /// All its triangles, also those that aren't drawn.
+    pub(crate) fn all(&self) -> &[u32] {
+        &self.indices
+    }
+
     /// Whether a corner of it is of a hair that grows on the face or the body.
     pub(crate) fn is_beard(&self, corner: usize) -> bool {
         self.verts.get(corner).is_some_and(|v| *v >= self.on_scalp())
