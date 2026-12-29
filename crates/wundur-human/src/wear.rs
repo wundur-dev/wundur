@@ -1303,6 +1303,13 @@ impl Piece {
         self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()).filter(|c| c.fine > 0.0).map_or(0.0, |c| c.toned)
     }
 
+    /// How far lashes are as metal is, in a look this painted: what isn't has a grey sheen where light
+    /// falls on it, and dark ones stay dark, those drawn most of all.
+    pub(crate) fn sheenless(&self, painted: f32) -> f32 {
+        let light = self.color.map_or(1.0, |Color(c)| c.into_iter().map(|c| (c as f32 / 255.0).powf(2.2)).sum::<f32>() / 3.0);
+        (1.0 - crate::hairdo::smooth(0.02, 0.2, light)) * (0.5 + 0.5 * painted)
+    }
+
     /// Its places that are of single hairs.
     pub(crate) fn singles(&self) -> Vec<std::ops::Range<usize>> {
         let Some(c) = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) else { return vec![] };

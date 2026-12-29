@@ -18,6 +18,15 @@ const MEET: f32 = 0.18;
 /// How far from its edge each lid's skin still moves (radians): up, and down.
 const UP: f32 = 0.66;
 const DOWN: f32 = 0.45;
+/// The upper lid comes out from under its crease: its edge goes all the way (as thick as it is, radians),
+/// the crease little of it. The skin is still where it is this far off the ball (in its radii).
+const EDGE: f32 = 0.045;
+const CREASE: i32 = 3;
+const BROW: f32 = 1.55;
+/// How far its lashes turn over, beside how far it goes itself.
+const LASHES: f32 = 2.3;
+/// How much of its edge goes behind the lower lid's (radians).
+const SEEN: f32 = 0.08;
 /// Columns across an eye, and how far to each side they go (in eyeballs' radii).
 const COLUMNS: usize = 97;
 const WIDE: f32 = 1.5;
@@ -36,8 +45,9 @@ struct Eye {
     c: Vec3,
     r: f32,
     /// How high the lower and the upper lid's edge are (angles up from straight ahead), and how
-    /// far up the lower goes and the upper (down is negative).
-    lids: Vec<[f32; 4]>,
+    /// far up the lower goes and the upper (down is negative). Then how far above its edge the upper
+    /// lid's skin still moves.
+    lids: Vec<[f32; 5]>,
     ball: Vec<Tri>,
 }
 
@@ -105,6 +115,13 @@ pub(crate) fn gap(skin: &[Tri], c: Vec3, x: f32, least: f32) -> Option<(f32, f32
     best
 }
 
+/// How far above the upper lid's edge (`hi`) the skin in the column at `x` is off the ball: from there on
+/// it is the brow's.
+fn brow(skin: &[Tri], c: Vec3, r: f32, x: f32, hi: f32) -> f32 {
+    let cut = |t: &Tri| -> Vec<Vec2> { (0..3).filter_map(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); ((a.x < x) != (b.x < x)).then(|| { let p = a.lerp(b, (x - a.x) / (b.x - a.x)); Vec2::new(p.z - c.z, p.y - c.y) }) }).collect() };
+    skin.iter().filter_map(|t| <[Vec2; 2]>::try_from(cut(t)).ok()).flat_map(|[a, b]| [a, (a + b) * 0.5, b]).filter(|p| p.x > 0.0 && p.length() > BROW * r).map(|p| angle(p.x, p.y) - hi).filter(|a| *a > 0.0).fold(UP, f32::min).max(0.2)
+}
+
 /// `v` evened over the columns beside each.
 fn evened(v: &[f32]) -> Vec<f32> {
     let half = (EVEN / 2) as isize;
@@ -147,7 +164,7 @@ impl Eye {
         while b + 1 < COLUMNS && on(b + 1, b) {
             b += 1;
         }
-        let mut of: [Vec<f32>; 4] = Default::default();
+        let mut of: [Vec<f32>; 5] = Default::default();
         for i in 0..COLUMNS {
             let (lo, hi) = found[i.clamp(a, b)].expect("an opening from corner to corner");
             let t = ((i as f32 - a as f32) / (b - a).max(1) as f32).clamp(0.0, 1.0);
@@ -155,12 +172,15 @@ impl Eye {
             // Past the corners it fades out over a few millimetres.
             let past = (a as f32 - i as f32).max(i as f32 - b as f32).max(0.0);
             let k = 1.0 - smooth(0.0, FADE, past);
-            for (v, x) in of.iter_mut().zip([lo, hi, (meet - lo + OVER) * k, (meet - hi - OVER) * k]) {
+            for (v, x) in of.iter_mut().zip([lo, hi, (meet - lo + OVER) * k, (meet - hi - OVER) * k, brow(&near, c, r, Self::x(c, r, i), hi)]) {
                 v.push(x);
             }
         }
-        let of = of.map(|v| evened(&v));
-        Some(Eye { c, r, lids: (0..COLUMNS).map(|i| [0, 1, 2, 3].map(|k| of[k][i])).collect(), ball: ball_ })
+        let mut of = of.map(|v| evened(&v));
+        for _ in 0..4 {
+            of[4] = evened(&of[4]);
+        }
+        Some(Eye { c, r, lids: (0..COLUMNS).map(|i| [0, 1, 2, 3, 4].map(|k| of[k][i])).collect(), ball: ball_ })
     }
 
     fn x(c: Vec3, r: f32, column: usize) -> f32 {
@@ -168,11 +188,11 @@ impl Eye {
     }
 
     /// The lids at `x`: see [`Eye::lids`].
-    fn at(&self, x: f32) -> [f32; 4] {
+    fn at(&self, x: f32) -> [f32; 5] {
         let t = (((x - self.c.x) / (WIDE * self.r) + 1.0) * 0.5 * (COLUMNS - 1) as f32).clamp(0.0, (COLUMNS - 1) as f32);
         let (i, k) = ((t as usize).min(COLUMNS - 2), t.fract());
         let k = if t as usize > i { 1.0 } else { k };
-        [0, 1, 2, 3].map(|n| self.lids[i][n] + (self.lids[i + 1][n] - self.lids[i][n]) * k)
+        [0, 1, 2, 3, 4].map(|n| self.lids[i][n] + (self.lids[i + 1][n] - self.lids[i][n]) * k)
     }
 
     /// How far a place turns up about the ball when the eye shuts. `whole`: it is on the upper
@@ -183,13 +203,15 @@ impl Eye {
         if d.z <= 0.0 || d.x.abs() >= WIDE * self.r || far >= 2.2 * self.r {
             return 0.0;
         }
-        let (a, [lo, hi, up, down]) = (angle(d.z, d.y), self.at(p.x));
+        let (a, [lo, hi, up, down, top]) = (angle(d.z, d.y), self.at(p.x));
         if let Some(upper) = whole {
             return if upper { down } else { up };
         }
+        let above = a > (lo + hi) * 0.5;
+        let off = if above { a - hi } else { lo - a };
         // The lids lie close on the ball; the nose and the brow don't.
-        let close = 1.0 - smooth(1.35, 1.7, far / self.r);
-        close * if a > (lo + hi) * 0.5 { down * (1.0 - smooth(0.0, UP, a - hi)) } else { up * (1.0 - smooth(0.0, DOWN, lo - a)) }
+        let close = 1.0 - smooth(1.35, 1.7, far / self.r) * smooth(0.0, 0.12, off);
+        close * if above { down * (1.0 - smooth(EDGE, top, off)).powi(CREASE) } else { up * (1.0 - smooth(0.0, DOWN, off)) }
     }
 
     /// Whether a place is on the upper lid, not the lower.
@@ -370,19 +392,44 @@ impl<'a> Lids<'a> {
             let (e, [lo, hi, ..]) = (self.eye(*p), self.eye(*p).at(p.x));
             high[of[i]] += angle(p.z - e.c.z, p.y - e.c.y) - (lo + hi) * 0.5;
         }
+        // Where each grows: the nearest place along it that is at the lid.
+        let at = |i: usize| {
+            let (p, up) = (l.positions[i], high[of[i]] > 0.0);
+            let (e, [lo, hi, ..]) = (self.eye(p), self.eye(p).at(p.x));
+            // At the lid's edge, straight above or below it: on the upper one where it still is seen
+            // when it is shut.
+            let edge = e.turned(p, if up { hi + SEEN } else { lo } - angle(p.z - e.c.z, p.y - e.c.y));
+            self.beside(&[p, edge], Some(up))
+        };
+        let on: Vec<_> = (0..of.len()).map(at).collect();
+        let mix = |of: &[Vec3], (t, k): ([usize; 3], Vec3)| of[t[0]] * k.x + of[t[1]] * k.y + of[t[2]] * k.z;
+        let near = |i: usize| on[i][0].is_some_and(|o| l.positions[i].distance(mix(self.at, o)) < 0.07 * self.eye(l.positions[i]).r);
+        let mut root: Vec<(f32, usize)> = (0..of.len()).map(|i| (if near(i) { 0.0 } else { f32::MAX }, i)).collect();
+        for _ in 0..12 {
+            for t in l.indices.as_chunks::<3>().0 {
+                for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)].map(|(a, b)| (t[a] as usize, t[b] as usize)) {
+                    let far = root[a].0 + l.positions[a].distance(l.positions[b]);
+                    if far < root[b].0 {
+                        root[b] = (far, root[a].1);
+                    }
+                }
+            }
+        }
+        // It goes there with the lid, and the upper lid's turn over to lie on the lower one's.
+        let turn = |i: usize| {
+            let (p, up) = (l.positions[root[i].1], high[of[i]] > 0.0);
+            let by = self.eye(p).turn(p, Some(up));
+            (by, if up { by * LASHES } else { by })
+        };
         let to: Vec<Vec3> = l.positions.iter().enumerate().map(|(i, p)| {
-            let (e, up) = (self.eye(*p), high[of[i]] > 0.0);
-            let by = e.turn(*p, Some(up));
-            // Where the lid's edge really goes, beside where this turn would take it.
-            let off = self.beside(&[*p], Some(up))[0].map_or(Vec3::ZERO, |(t, k)| {
-                let mix = |of: &[Vec3]| of[t[0]] * k.x + of[t[1]] * k.y + of[t[2]] * k.z;
-                mix(&self.to) - e.turned(mix(self.at), by)
-            });
-            e.turned(*p, by) + off - *p
+            let (e, (by, over), from) = (self.eye(*p), turn(i), l.positions[root[i].1]);
+            let round = |d: Vec3, by: f32| e.turned(e.c + d, by) - e.c;
+            let base = on[root[i].1][1].map_or_else(|| e.turned(from, by), |o| mix(&self.to, o) + round(from - mix(self.at, o), by));
+            base + round(*p - from, over) - *p
         }).collect();
         let normals = l.normals.as_ref().map(|n| {
-            l.positions.iter().zip(n).enumerate().map(|(i, (p, n))| {
-                let (s, k) = self.eye(*p).turn(*p, Some(high[of[i]] > 0.0)).sin_cos();
+            n.iter().enumerate().map(|(i, n)| {
+                let (s, k) = turn(i).1.sin_cos();
                 Vec3::new(n.x, n.y * k + n.z * s, n.z * k - n.y * s) - *n
             }).collect()
         });

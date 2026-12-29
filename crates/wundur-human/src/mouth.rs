@@ -521,7 +521,8 @@ mod tests {
         let prims = &h.model.meshes[0].prims;
         let tris = |i: usize| -> Vec<[Vec3; 3]> {
             let p = &prims[i];
-            let by = on.map(|n| &p.shapes.iter().find(|s| s.name == n).unwrap().positions);
+            // What a shape doesn't move has none of that name.
+            let by = on.and_then(|n| p.shapes.iter().find(|s| s.name == n)).map(|s| &s.positions);
             p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| p.positions[v as usize] + by.map_or(Vec3::ZERO, |b| b[v as usize]))).collect()
         };
         let inside = tris(1 + h.slots().position(|s| s == SLOT).unwrap());
@@ -540,15 +541,17 @@ mod tests {
     fn the_outline_leaves_the_mouth_as_it_speaks() {
         let mut h = Human::new(Settings::default().with("outline", 1.0));
         h.learn_speech();
-        let (body, places, things) = (Body::get(), Face::get().at.clone(), h.things());
+        let (base, places, things) = (&Face::get().base, Face::get().at.clone(), h.things());
         let prims = &h.model.meshes[0].prims;
-        let shape = |i: usize| &prims[i].shapes.iter().find(|s| s.name == "viseme_FF").unwrap().positions;
+        let shape = |i: usize, name: &str| &prims[i].shapes.iter().find(|s| s.name == name).unwrap().positions;
         // How far the line is off the skin, at rest and speaking.
-        let off = |k: usize| { let rest = prims[things].positions[k] - prims[0].positions[k]; (rest.length(), (rest + shape(things)[k] - shape(0)[k]).dot(rest.normalize_or_zero())) };
-        let at = |p: Vec3| (0..places.len()).min_by(|a, b| body.base[places[*a]].distance_squared(p).total_cmp(&body.base[places[*b]].distance_squared(p))).unwrap();
+        let off = |k: usize, name: &str| { let rest = prims[things].positions[k] - prims[0].positions[k]; (rest.length(), (rest + shape(things, name)[k] - shape(0, name)[k]).dot(rest.normalize_or_zero())) };
+        let at = |p: Vec3| (0..places.len()).min_by(|a, b| base[places[*a]].distance_squared(p).total_cmp(&base[places[*b]].distance_squared(p))).unwrap();
         for (p, stays) in [(Vec3::new(0.0, 6.79, 1.56), false), (Vec3::new(0.0, 6.70, 1.508), false), (Vec3::new(0.0, 6.94, 1.68), true), (Vec3::new(0.0, 6.27, 1.483), true)] {
-            let (rest, now) = off(at(p));
-            assert!(rest > 0.003 && if stays { (now - rest).abs() < 1e-4 } else { now < 0.0 }, "{p} {rest} {now}");
+            for name in ["viseme_FF", "viseme_aa", OPEN] {
+                let (rest, now) = off(at(p), name);
+                assert!(if stays { rest > 0.003 && (now - rest).abs() < 1e-4 } else { rest < 0.0015 && now < rest * 0.8 && (name == "viseme_FF" || now < 1e-4) }, "{p} {name} {rest} {now}");
+            }
         }
     }
 
@@ -574,9 +577,9 @@ mod tests {
         let blink = &prims[0].shapes[0];
         assert!(blink.name == crate::BLINK && prims[0].shapes.len() == SOUNDS.len() + 1);
         let teeth = &prims[1 + h.slots().position(|s| s == SLOT).unwrap()];
-        for (k, (name, _)) in SOUNDS.iter().enumerate() {
-            let (skin, inside) = (&prims[0].shapes[k + 1], &teeth.shapes[k]);
-            assert!(skin.name == *name && inside.name == *name);
+        for (name, _) in &SOUNDS {
+            let of = |p: &Prim| p.shapes.iter().find(|s| s.name == *name).cloned();
+            let (skin, inside) = (of(&prims[0]).unwrap(), of(teeth).unwrap_or(Shape { name: (*name).into(), positions: vec![Vec3::ZERO; teeth.positions.len()], normals: None }));
             let most = skin.positions.iter().map(|d| d.length()).fold(0.0, f32::max);
             assert!((0.001..0.05).contains(&most), "{name}: {most}");
             let lids = blink.positions.iter().zip(&skin.positions).filter(|x| x.0.length() > 0.0015).map(|x| x.1.length()).fold(0.0, f32::max);

@@ -825,6 +825,9 @@ impl Human {
                 continue;
             }
             m.roughness = if p.finish.is_some() { p.roughness() } else { p.roughness() * (1.0 - dull) + 0.95 * dull };
+            if p.slot() == "lashes" {
+                m.metallic = p.sheenless(dull);
+            }
             if let Some(t) = &mut m.normal_tex {
                 t.amount = left;
             }
@@ -1970,8 +1973,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.ears = crate::ears::shape(&pos, &used);
         self.ears.iter().for_each(|(v, by)| pos[*v] += *by);
         crate::growths::lips(&mut pos, &used);
-        // (Tusks and fangs hold theirs apart.)
-        if !crate::growths::Growths::of(&used).there()[2..4].contains(&true) {
+        // (Tusks and fangs that push theirs out hold them apart.)
+        if used.of("tusk_lip") == 0.0 || !crate::growths::Growths::of(&used).there()[2..4].contains(&true) {
             crate::face::seal(&mut pos);
         }
         crate::face::make_room(&mut pos);
