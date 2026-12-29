@@ -46,6 +46,7 @@ mod joints;
 pub mod kinds;
 pub mod likeness;
 mod locks;
+pub mod moods;
 pub mod people;
 mod paint;
 mod painting;

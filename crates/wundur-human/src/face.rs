@@ -52,14 +52,14 @@ const ARKIT: [Made; 52] = [
     ("eyeLookInLeft", &[("eyes_look_right_l", 1.0)]),
     ("eyeLookOutLeft", &[("eyes_look_left_l", 1.0)]),
     ("eyeLookUpLeft", &[("eyes_look_up_l", 1.0)]),
-    ("eyeSquintLeft", &[("lid_tightener_l", 1.0)]),
+    ("eyeSquintLeft", &[("lid_tightener_l", 1.5)]),
     ("eyeWideLeft", &[("upper_lid_raiser_l", 1.5), ("lid_tightener_l", -0.4)]),
     ("eyeBlinkRight", &[]),
     ("eyeLookDownRight", &[("eyes_look_down_r", 1.0)]),
     ("eyeLookInRight", &[("eyes_look_left_r", 1.0)]),
     ("eyeLookOutRight", &[("eyes_look_right_r", 1.0)]),
     ("eyeLookUpRight", &[("eyes_look_up_r", 1.0)]),
-    ("eyeSquintRight", &[("lid_tightener_r", 1.0)]),
+    ("eyeSquintRight", &[("lid_tightener_r", 1.5)]),
     ("eyeWideRight", &[("upper_lid_raiser_r", 1.5), ("lid_tightener_r", -0.4)]),
     ("jawForward", &[("jaw_thrust", 1.0)]),
     ("jawLeft", &[("jaw_sideways_left", 1.0)]),
@@ -70,8 +70,9 @@ const ARKIT: [Made; 52] = [
     ("mouthPucker", &[("lip_pucker_l", 1.0), ("lip_pucker_r", 1.0)]),
     ("mouthLeft", &[("mouth_left", 1.0)]),
     ("mouthRight", &[("mouth_right", 1.0)]),
-    ("mouthSmileLeft", &[("lip_corner_puller_l", 1.0)]),
-    ("mouthSmileRight", &[("lip_corner_puller_r", 1.0)]),
+    // Not the muscle alone, which bends a mouth to a hook: a whole smile of real people's.
+    ("mouthSmileLeft", &[("smile_l", 1.0)]),
+    ("mouthSmileRight", &[("smile_r", 1.0)]),
     ("mouthFrownLeft", &[("lip_corner_depressor_l", 1.0)]),
     ("mouthFrownRight", &[("lip_corner_depressor_r", 1.0)]),
     ("mouthDimpleLeft", &[("dimpler_l", 1.0)]),
@@ -312,6 +313,14 @@ impl Face {
         self.at.len() - self.split.len()
     }
 
+    /// The body's position a corner of the drawn skin is at, or for a further one that it is nearest to.
+    #[cfg(test)]
+    pub fn on_body(&self, corner: usize) -> usize {
+        let at = self.at[corner];
+        let Some((on, k)) = at.checked_sub(Body::get().base.len()).map(|i| &self.more[i]) else { return at };
+        on[(0..3).max_by(|a, b| k[*a].total_cmp(&k[*b])).unwrap()]
+    }
+
     /// Only the body's own corners are left of the drawn skin.
     pub fn bare(&self, prim: &mut wundur_render::gltf::Prim) {
         let own = self.own();
@@ -364,7 +373,28 @@ struct Patch {
     ways: [Vec3; 3],
     flat: Mat2,
     back: Mat3,
+    /// Which way is out of the packed one, as [`Patch::stands`] has it, and how much that counts.
+    out: Vec3,
     firm: f32,
+}
+
+impl Patch {
+    /// How it lies on a face with the body's positions at `pos`: what each way along the packed one has
+    /// become, and which way is out of it, as long as it is wide beside that.
+    fn stands(&self, pos: &[Vec3]) -> (Mat3, Vec3) {
+        let base = &Face::get().base;
+        let mid = self.near.iter().map(|(v, k)| pos[*v] * *k).sum::<Vec3>();
+        let (mut a, mut b, mut all) = (Vec3::ZERO, Vec3::ZERO, Mat3::ZERO);
+        for (v, k) in &self.near {
+            let (d, to) = (base[*v] - self.mid, (pos[*v] - mid) * *k);
+            a += to * d.dot(self.ways[0]);
+            b += to * d.dot(self.ways[1]);
+            all += Mat3::from_cols(to * d.x, to * d.y, to * d.z);
+        }
+        let (a, b) = (a * self.flat.x_axis.x + b * self.flat.x_axis.y, a * self.flat.y_axis.x + b * self.flat.y_axis.y);
+        let out = a.cross(b);
+        (all, out.normalize_or(self.ways[2]) * out.length().sqrt())
+    }
 }
 
 struct Plan {
@@ -428,8 +458,12 @@ impl Plan {
                     wide += Mat3::from_cols(d * d.x, d * d.y, d * d.z) * *k;
                 }
                 let firm = FIRM * (flat.x_axis.x + flat.y_axis.y) * 0.5;
-                wide += Mat3::from_cols(*n * n.x, *n * n.y, *n * n.z) * firm;
-                Patch { near, mid, ways, flat: flat.inverse(), back: wide.inverse(), firm }
+                let mut patch = Patch { near, mid, ways, flat: flat.inverse(), back: Mat3::IDENTITY, out: *n, firm };
+                // Out of it as it will be told from its shape: on the packed face nothing changes.
+                patch.out = patch.stands(&face.base).1;
+                wide += Mat3::from_cols(patch.out * patch.out.x, patch.out * patch.out.y, patch.out * patch.out.z) * (firm / patch.out.length());
+                patch.back = wide.inverse();
+                patch
             }).collect();
             let held = face.base.iter().enumerate().map(|(v, p)| {
                 if !moves[v] {
@@ -472,19 +506,8 @@ impl Like {
         let far = now * far.dot(then) / then.length_squared() + now.perp() * then.perp_dot(far) / then.length_squared();
         let (hinge, large) = (Vec3::new((ear.x + lips.x) * 0.5, ear.y + far.y, ear.z + far.x), now.length() / then.length());
         let ways = Plan::get().patches.iter().map(|p| {
-            let mid = p.near.iter().map(|(v, k)| pos[*v] * *k).sum::<Vec3>();
-            let (mut a, mut b, mut all) = (Vec3::ZERO, Vec3::ZERO, Mat3::ZERO);
-            for (v, k) in &p.near {
-                let (d, to) = (base[*v] - p.mid, (pos[*v] - mid) * *k);
-                a += to * d.dot(p.ways[0]);
-                b += to * d.dot(p.ways[1]);
-                all += Mat3::from_cols(to * d.x, to * d.y, to * d.z);
-            }
-            let (a, b) = (a * p.flat.x_axis.x + b * p.flat.x_axis.y, a * p.flat.y_axis.x + b * p.flat.y_axis.y);
-            let out = a.cross(b);
-            // It stands out as it is wide.
-            let out = out.normalize_or(p.ways[2]) * out.length().sqrt() * p.firm;
-            let n = p.ways[2];
+            let (all, out) = p.stands(pos);
+            let (out, n) = (out * p.firm, p.out.normalize());
             (all + Mat3::from_cols(out * n.x, out * n.y, out * n.z)) * p.back
         }).collect();
         Like { ways, at: face.spread(pos), hinge, large }
@@ -514,15 +537,29 @@ fn made(name: &str) -> Option<&'static [(&'static str, f32)]> {
 
 /// The same down to what is packed.
 fn packed(name: &str) -> Vec<(&'static str, f32)> {
-    made(name).unwrap_or(&[]).iter().flat_map(|(part, k)| match made(part) {
-        Some(of) => of.iter().map(|(p, j)| (*p, j * k)).collect(),
-        None => vec![(*part, *k)],
-    }).collect()
+    let one = |name: &str| -> Option<Vec<(&'static str, f32)>> {
+        Some(made(name)?.iter().flat_map(|(part, k)| match made(part) {
+            Some(of) => of.iter().map(|(p, j)| (*p, j * k)).collect(),
+            None => vec![(*part, *k)],
+        }).collect())
+    };
+    match crate::moods::parts(name) {
+        Some(parts) => parts.iter().flat_map(|(part, k)| match one(part) {
+            Some(of) => of.into_iter().map(|(p, j)| (p, j * k)).collect(),
+            None => vec![(*part, *k)],
+        }).collect(),
+        None => one(name).unwrap_or_default(),
+    }
+}
+
+/// The name of one of ARKit's shapes, as it is kept here.
+pub(crate) fn own(name: &str) -> &'static str {
+    ARKIT.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("{name} is no shape of a face")).0
 }
 
 /// Every shape a face has, in the order they are in a file.
 pub fn names() -> impl Iterator<Item = &'static str> {
-    [BLINK].into_iter().chain(ARKIT.iter().map(|m| m.0)).chain(crate::mouth::VISEMES.iter().map(|m| m.0))
+    [BLINK].into_iter().chain(ARKIT.iter().map(|m| m.0)).chain(crate::mouth::VISEMES.iter().map(|m| m.0)).chain(crate::moods::MOODS.iter().map(|m| m.0))
 }
 
 /// The name of a shape as it is written here, however someone writes it.
@@ -541,17 +578,20 @@ pub(crate) fn shuts(name: &str) -> bool {
 pub(crate) fn moved(name: &str, like: &Like) -> Vec<Vec3> {
     let face = Face::get();
     let (mut by, mut whole) = (vec![Vec3::ZERO; face.base.len()], vec![Vec3::ZERO; face.base.len()]);
+    // A brow takes little of the lid under it along: each would else pull it off the eye.
+    let brow = |v: usize| from_the_lids(face.base[v]);
     for (part, k) in packed(name) {
-        face.shapes.get(part).into_iter().flatten().for_each(|(v, d)| by[*v as usize] += Vec3::from_array(d.map(f32::from)) * UNIT * k);
+        face.shapes.get(part).into_iter().flatten().for_each(|(v, d)| {
+            let v = usize::from(*v);
+            by[v] += Vec3::from_array(d.map(f32::from)) * UNIT * k * if part.contains("brow") { brow(v) } else { 1.0 };
+        });
         let Some(jaw) = face.jaws.get(part) else { continue };
         for (v, share, d) in jaw.skin.iter().map(|(v, k, d)| (*v as usize, *k, *d)) {
             by[v] += d * k;
             whole[v] += jaw.goes(like.at[v], like.hinge, like.large) * share * k;
         }
     }
-    // A brow takes little of the lid under it along: each would else pull it off the eye.
-    let brow = name.starts_with("brow");
-    by.iter_mut().enumerate().filter(|x| *x.1 != Vec3::ZERO).for_each(|(v, d)| *d = like.at(v) * *d * if brow { from_the_lids(face.base[v]) } else { 1.0 });
+    by.iter_mut().enumerate().filter(|x| *x.1 != Vec3::ZERO).for_each(|(v, d)| *d = like.at(v) * *d);
     by.iter_mut().zip(whole).for_each(|(d, w)| *d += w);
     by
 }
@@ -891,8 +931,8 @@ mod tests {
             let inside = moved_inside(n, &Mat3::from_diagonal(Vec3::splat(0.1)), &within, &like).iter().map(|d| d.length()).fold(0.0, f32::max);
             assert!((0.001..0.06).contains(&most) || inside > 0.01, "{n}: {most} {inside}");
         }
-        assert!(named("mouth_smile_left") == Some("mouthSmileLeft") && named("AA") == Some("viseme_aa") && named("blink") == Some(BLINK) && named("grin").is_none());
-        assert!(names().count() == 1 + 52 + 14);
+        assert!(named("mouth_smile_left") == Some("mouthSmileLeft") && named("AA") == Some("viseme_aa") && named("blink") == Some(BLINK) && named("grin") == Some("Grin") && named("frill").is_none());
+        assert!(names().count() == 1 + 52 + 14 + crate::moods::MOODS.len());
     }
 
     /// On the face the shapes were made on a movement is as it was, and on one twice as large, twice
@@ -902,7 +942,7 @@ mod tests {
         let body = Body::get();
         for large in [0.1f32, 0.2] {
             let like = Like::of(&body.base.iter().map(|p| *p * large).collect::<Vec<_>>());
-            for (v, _) in Face::get().shapes["lip_corner_puller_l"].iter().step_by(50) {
+            for (v, _) in Face::get().shapes["smile_l"].iter().step_by(50) {
                 let m = like.at(*v as usize);
                 assert!((m.x_axis - Vec3::X * large).length() < 0.01 * large && (m.y_axis - Vec3::Y * large).length() < 0.01 * large, "{v} {m}");
             }

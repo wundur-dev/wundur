@@ -923,6 +923,9 @@ impl Human {
             let thin = if i == 0 { crate::mouth::line(&crate::face::Face::get().at) } else { vec![] };
             p.positions.iter_mut().zip(&normals).enumerate().for_each(|(k, (p, n))| *p += *n * wide * own(*p) * thin.get(k).unwrap_or(&1.0));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
+            if i == 0 {
+                p.colors = Some(crate::mouth::behind(&crate::face::Face::get().at).into_iter().map(|far| Vec4::new(1.0, 1.0, 1.0, 1.0 + far)).collect());
+            }
             // In a tight corner some turn over as they grow, and would show as dark flecks.
             let grown = &p.positions;
             p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| way(&was, t).dot(way(grown, t)) > 0.0).flat_map(|t| [t[0], t[2], t[1]]).collect();
@@ -2409,14 +2412,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             let back: Vec<Vec3> = hidden.iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
             // As far as each parts the lips: many are on at once, and go together no further than that.
             let parts: Vec<f32> = muscles.iter().zip(&moves).map(|(name, by)| crate::mouth::parted(body, &self.bare, by).max(crate::mouth::raises(name))).collect();
-            let root: Vec<Vec3> = crate::mouth::folded(places).iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
+            let folded = crate::mouth::folded(places);
             with.push((things, faces.iter().cloned().map(|mut f| {
                 let much = muscles.iter().position(|n| *n == f.name).map_or(0.0, |i| parts[i]);
                 // The line stays as far off it whichever way the skin turns.
                 f.positions.iter_mut().zip(f.normals.iter().flatten()).zip(&line).for_each(|((p, n), l)| *p += *n * wide * *l);
                 f.positions.iter_mut().zip(&back).filter(|_| much > 0.0).for_each(|(p, b)| *p += *b * much);
                 let folds = crate::mouth::folds(&f.name);
-                f.positions.iter_mut().zip(&root).filter(|_| folds > 0.0).for_each(|(p, b)| *p += *b * folds);
+                f.positions.iter_mut().zip(&folded).zip(&rest).zip(&line).filter(|_| folds != [0.0; 3]).for_each(|(((p, k), n), l)| *p -= *n * wide * *l * k.iter().zip(folds).map(|(k, f)| k * f).sum::<f32>());
                 f
             }).collect()));
         }
@@ -3052,9 +3055,8 @@ mod tests {
         let with = |k: f32| Human::new(Settings::default().with("jaw_taper", 0.5).with("jaw", -0.5).with("soft_face", k)).model.meshes[0].prims[0].clone();
         let (was, soft) = (with(0.0), with(1.0));
         assert!(was.positions == soft.positions && was.indices == soft.indices);
-        let body = Body::get();
-        let lo = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().min().copied().unwrap() as usize;
-        let at = |i: usize| body.base[body.verts[lo + i] as usize];
+        let face = crate::face::Face::get();
+        let at = |i: usize| face.base[face.at[i]];
         let turned = |i: usize| was.normals.as_ref().unwrap()[i].distance(soft.normals.as_ref().unwrap()[i]);
         let all = 0..was.positions.len();
         assert!(all.clone().filter(|i| at(*i).distance(Vec3::new(0.6, 6.65, 0.7)) < 0.25).map(turned).fold(0.0, f32::max) > 0.05);
@@ -3068,8 +3070,7 @@ mod tests {
     /// the bones stay as they are; without a top, nothing changes.
     #[test]
     fn a_neckline_has_shape_and_the_clothes_stay() {
-        let body = Body::get();
-        let lo = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().min().copied().unwrap() as usize;
+        let face = crate::face::Face::get();
         let of = |bust: f32, k: f32, wear: &Wear| {
             let mut h = Human::new(Settings::default().with("bust", bust).with("neckline_shape", k));
             h.dress(wear);
@@ -3082,7 +3083,7 @@ mod tests {
             assert!(was.rest.iter().zip(&h.rest).all(|(a, b)| a.at.distance(b.at) < 1e-6));
             let mut most = 0.0f32;
             for (i, (p, q)) in a[0].positions.iter().zip(&b[0].positions).enumerate() {
-                let (at, by) = (body.base[body.verts[lo + i] as usize], p.z - q.z);
+                let (at, by) = (face.base[face.at[i]], p.z - q.z);
                 assert!(p.x == q.x && p.y == q.y && by >= 0.0, "{at} goes out");
                 assert!(by == 0.0 || (at.x.abs() < 0.95 && (3.0..5.05).contains(&at.y) && at.z > 0.6), "{at} moves");
                 most = most.max(by);
@@ -3098,7 +3099,7 @@ mod tests {
             let of = |k: f32| { let mut h = Human::new(Settings::default().with("bust", 1.0).with("neckline_shape", k).with("neckline_height", up)); h.dress(&low); h };
             let (was, h) = (of(0.0), of(1.0));
             let [a, b] = [&was, &h].map(|h| &h.model.meshes[0].prims[0].positions);
-            let by: Vec<(f32, f32)> = a.iter().zip(b).enumerate().map(|(i, (p, q))| (body.base[body.verts[lo + i] as usize].y, p.z - q.z)).collect();
+            let by: Vec<(f32, f32)> = a.iter().zip(b).enumerate().map(|(i, (p, q))| (face.base[face.at[i]].y, p.z - q.z)).collect();
             assert!(by.iter().all(|d| (0.0..=DEEPEST + 1e-6).contains(&d.1)));
             by.iter().filter(|d| d.1 > 0.004).map(|d| d.0).fold(0.0, f32::max)
         };
@@ -3108,11 +3109,11 @@ mod tests {
         let dress = Wear::default().with("whole", "toigo_cut_out_dress");
         let h = of(0.8, 1.0, &dress);
         let was = of(0.8, 0.0, &dress);
-        let drawn: std::collections::HashSet<u16> = h.model.meshes[0].prims[0].indices.iter().map(|i| body.verts[lo + *i as usize]).collect();
+        let drawn: std::collections::HashSet<usize> = h.model.meshes[0].prims[0].indices.iter().map(|i| face.at[*i as usize]).collect();
         let mut bared = 0;
         for (i, (p, q)) in was.model.meshes[0].prims[0].positions.iter().zip(&h.model.meshes[0].prims[0].positions).enumerate() {
             if p.z - q.z > 0.0011 {
-                assert!(drawn.contains(&body.verts[lo + i]), "{} is left out", body.base[body.verts[lo + i] as usize]);
+                assert!(drawn.contains(&face.at[i]), "{} is left out", face.base[face.at[i]]);
                 bared += 1;
             }
         }

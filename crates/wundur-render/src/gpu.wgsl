@@ -184,7 +184,16 @@ fn placed(v: VIn) -> VOut {
 @vertex
 fn vs_model(v: VIn, @builtin(instance_index) i: u32) -> VOut {
   if (M.emissive.w < 1.5) {
-    return placed(v);
+    // A colour more solid than can be: so far behind its place it lies, as it is seen (metres). What
+    // is a line round something then isn't one in its shallow folds.
+    let back = v.col.a - 1.0;
+    if (back <= 0.0) {
+      return placed(v);
+    }
+    var far = v;
+    far.col.a = 1.0;
+    far.pos = v.pos + normalize(v.pos - F.eye.xyz) * back;
+    return placed(far);
   }
   // A line round something: a little to one side of it as it is seen, and behind it.
   let right = normalize(vec3<f32>(F.view_proj[0].x, F.view_proj[1].x, F.view_proj[2].x));

@@ -298,7 +298,6 @@ mod tests {
         let body = Body::get();
         let skin = &body.parts[0];
         let run = &body.indices[skin.start..skin.start + skin.len];
-        let lo = *run.iter().min().unwrap() as usize;
         for man in [0.0, 1.0] {
             let h = make("{}", man, 1.0);
             assert_eq!(make("{}", man, 1.0).under(), [None; 2]);
@@ -308,7 +307,7 @@ mod tests {
             let uv = h.model.meshes[0].prims[0].uv0.as_ref().unwrap();
             let mut seen = 0;
             for (i, t) in uv.iter().enumerate() {
-                if usual()[body.verts[lo + i] as usize].y < THROAT - 0.6 && t.x < 0.5 {
+                if usual()[crate::face::Face::get().on_body(i)].y < THROAT - 0.6 && t.x < 0.5 {
                     let (x, y) = (((t.x * 2.0 * n as f32) as usize).min(2 * n - 1), ((t.y * n as f32) as usize).min(n - 1));
                     let p = &px[(y * 2 * n + x) * 4..][..3];
                     assert!(p.iter().max().unwrap() - p.iter().min().unwrap() < 12, "{p:?} at {x} {y}");
@@ -319,7 +318,7 @@ mod tests {
             // Nothing stands out on either half of the chest: all of it there faces one way.
             let prim = &h.model.meshes[0].prims[0];
             for side in [1.0, -1.0] {
-                let of: Vec<Vec3> = (0..prim.positions.len()).filter(|i| { let v = body.verts[lo + i] as usize; usual()[v].x * side > 0.0 && core()[0].contains(&v) }).map(|i| prim.normals.as_ref().unwrap()[i]).collect();
+                let of: Vec<Vec3> = (0..prim.positions.len()).filter(|i| { let v = crate::face::Face::get().on_body(*i); usual()[v].x * side > 0.0 && core()[0].contains(&v) }).map(|i| prim.normals.as_ref().unwrap()[i]).collect();
                 let mean = of.iter().sum::<Vec3>().normalize();
                 let least = of.iter().map(|n| n.dot(mean)).fold(1.0, f32::min);
                 assert!(of.len() > 40 && least > 0.93, "{least}");

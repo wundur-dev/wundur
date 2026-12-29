@@ -87,7 +87,7 @@ pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> 
         let low = 6.69 - 0.35 * (p.x.abs() - 0.1).max(0.0);
         let fold = 1.3 * smooth(low, low + 0.04, p.y) * smooth(6.87, 6.82, p.y) * smooth(0.72, 0.5, p.x.abs());
         let facing = if (6.5..6.67).contains(&p.y) { if p.y > SEAM { -n.y } else { n.y } } else { 0.0 };
-        fold.max(0.8 * smooth(0.4, 0.75, facing))
+        fold.max(1.3 * smooth(0.4, 0.75, facing))
     }).collect()
 }
 
@@ -111,26 +111,58 @@ pub(crate) fn line(places: &[usize]) -> Vec<f32> {
     }).collect()
 }
 
-/// How far a drawn outline goes into the skin at the root of the nose, for each of the skin's vertices:
-/// a lowered brow folds it there, and would bring it out as a line across the face. `places`: the place
-/// each is at.
-pub(crate) fn folded(places: &[usize]) -> Vec<f32> {
+/// How far behind its place a drawn outline lies at each of the skin's vertices, as it is seen (metres):
+/// on the neck and the face it is where one thing is before another, not in a shallow fold, which
+/// would be a row of dashes as the head turns. The nose's wings, the lips and the ears keep all their
+/// lines. `places`: the place each is at.
+pub(crate) fn behind(places: &[usize]) -> Vec<f32> {
+    const FAR: f32 = 0.009;
     let base = &Face::get().base;
     places.iter().map(|v| {
         let p = base[*v];
-        f32::from(p.z > 0.9) * smooth(1.2, 0.8, ((p.truncate() - Vec2::new(0.0, 7.26)) / Vec2::new(0.17, 0.15)).length())
+        let near = |mid: Vec3, wide: Vec3| smooth(1.35, 0.9, ((Vec3::new(p.x.abs(), p.y, p.z) - mid) / wide).length());
+        let kept = near(Vec3::new(0.15, 6.84, 1.42), Vec3::new(0.11, 0.15, 0.2)).max(near(Vec3::new(0.0, 6.6, 1.5), Vec3::new(0.34, 0.17, 0.3))).max(smooth(0.62, 0.7, p.x.abs()) * smooth(6.5, 6.7, p.y));
+        FAR * smooth(4.6, 5.2, p.y) * smooth(1.6, 1.2, p.x.abs()) * (1.0 - kept)
     }).collect()
 }
 
-/// How far a movement folds it, a brow or a side of the nose.
-pub(crate) fn folds(name: &str) -> f32 {
-    if name.starts_with("browDown") || name.starts_with("noseSneer") { 0.7 } else { 0.0 }
+/// How far a drawn outline goes into the skin where that folds, at the root of the nose and under its
+/// left eye and its right, for each of the skin's vertices: a lowered brow and a raised cheek would
+/// bring it out as a line across the face. `places`: the place each is at.
+pub(crate) fn folded(places: &[usize]) -> Vec<[f32; 3]> {
+    let base = &Face::get().base;
+    places.iter().map(|v| {
+        let p = base[*v];
+        let round = |mid: Vec2, wide: Vec2| f32::from(p.z > 0.9) * smooth(1.4, 0.5, ((p.truncate() - mid) / wide).length());
+        let under = round(Vec2::new(0.35 * p.x.signum(), 7.13), Vec2::new(0.21, 0.13));
+        [round(Vec2::new(0.0, 7.26), Vec2::new(0.17, 0.15)), under * f32::from(p.x > 0.0), under * f32::from(p.x < 0.0)]
+    }).collect()
+}
+
+/// How far a movement folds each of those.
+pub(crate) fn folds(name: &str) -> [f32; 3] {
+    if let Some(parts) = crate::moods::parts(name) {
+        return parts.iter().fold([0.0; 3], |all, (p, k)| { let f = folds(p); std::array::from_fn(|i| (all[i] + f[i] * k).min(0.9)) });
+    }
+    let (left, right) = (f32::from(!name.ends_with("Right")), f32::from(!name.ends_with("Left")));
+    let of = |nose: f32, eye: f32| [nose, eye * left, eye * right];
+    match name.trim_end_matches("Left").trim_end_matches("Right") {
+        "browDown" => of(0.7, 0.0),
+        "noseSneer" => of(0.7, 0.5),
+        "cheekSquint" => of(0.0, 0.9),
+        "eyeSquint" | "mouthSmile" | "grin" | "laugh" => of(0.0, 0.5),
+        _ => [0.0; 3],
+    }
 }
 
 /// How far a movement brings out the fold under the nose though the lips stay together, as one that
 /// parts them does ([`parted`]).
 pub(crate) fn raises(name: &str) -> f32 {
+    if let Some(parts) = crate::moods::parts(name) {
+        return parts.iter().map(|(p, k)| raises(p) * k).sum::<f32>().min(1.0);
+    }
     match name.trim_end_matches("Left").trim_end_matches("Right") {
+        "grin" | "laugh" => 1.0,
         "mouthSmile" | "mouthShrugUpper" | "mouthPucker" => 0.5,
         "noseSneer" | "mouthDimple" => 0.3,
         _ => 0.0,
@@ -237,6 +269,8 @@ pub(crate) fn touch() -> Texture {
 /// How a person's teeth are.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) struct Teeth {
+    /// How large they are beside a grown person's (-1 to 1).
+    pub size: f32,
     /// How much more (1) or less (-1) of the upper and the lower ones shows.
     pub shows: [f32; 2],
     /// How far they are one clean band, as they are drawn, and not one by one.
@@ -246,7 +280,7 @@ pub(crate) struct Teeth {
 
 impl Teeth {
     pub fn of(s: &crate::Settings) -> Teeth {
-        Teeth { shows: [s.of("teeth_upper"), s.of("teeth_lower")], plain: s.of("teeth_plain"), yellow: (s.of("teeth_yellow") + 0.3 * crate::aged::years(s)).min(1.0) }
+        Teeth { size: s.of("teeth_size"), shows: [s.of("teeth_upper"), s.of("teeth_lower")], plain: s.of("teeth_plain"), yellow: (s.of("teeth_yellow") + 0.3 * crate::aged::years(s)).min(1.0) }
     }
 
     /// What of it is in their picture.
@@ -257,6 +291,8 @@ impl Teeth {
 
 /// How much more or less of them can show (decimetres of the packed face).
 const MORE: f32 = 0.03;
+/// How much larger or smaller they can be.
+const LARGE: f32 = 0.25;
 /// Where the lips of the packed face meet: the body's positions at the middle of the upper one's
 /// edge and the lower one's.
 const MEET: [usize; 2] = [474, 523];
@@ -302,7 +338,15 @@ pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &m
         by.x_axis *= less.max(0.9);
     }
     let up = by.y_axis.y;
+    // Larger or smaller each row does so about the edge of its two teeth in the middle, with its gum.
+    let edge = |row: u8| {
+        let of = inside.places.iter().zip(&inside.what).filter(|x| *x.1 & 3 == row && *x.1 & 8 > 0).map(|x| *x.0);
+        let ends = of.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        Vec3::new(0.0, if row == 1 { ends.0.y } else { ends.1.y }, ends.1.z)
+    };
+    let (edges, large) = ([edge(1), edge(2)], 1.0 + LARGE * teeth.size);
     let mut at: Vec<Vec3> = inside.places.iter().zip(&inside.what).map(|(p, what)| {
+        let p = &match what & 3 { row @ (1 | 2) => { let c = edges[usize::from(row) - 1]; c + (*p - c) * large }, _ => *p };
         let shift = match what & 3 { 1 => -MORE * teeth.shows[0], 2 => MORE * teeth.shows[1], _ => MORE * teeth.shows[1].min(0.0) };
         to + by * (*p - from) + Vec3::Y * shift * up
     }).collect();
