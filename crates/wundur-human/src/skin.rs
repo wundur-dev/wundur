@@ -59,6 +59,7 @@ pub struct Look {
     abs: f32,
     /// What else shows under the skin.
     shows: crate::muscles::Shows,
+    neck: crate::neck::Neck,
     /// How dark the line along the lashes is.
     pub ink: f32,
     /// How dark it is in between the breasts, in a neckline.
@@ -75,6 +76,11 @@ pub struct Look {
     pub roots: Option<crate::hairdo::Roots>,
     /// A beard and body hair.
     pub beard: Option<crate::beard::Beard>,
+    /// Wrinkles that are lines of their own.
+    pub creases: Option<crate::creases::Creases>,
+    /// How spotted old skin is, and how thin and worn.
+    pub spots: f32,
+    pub worn: f32,
 }
 
 impl Look {
@@ -83,7 +89,7 @@ impl Look {
         // How dark none are makes no difference.
         let shade = if freckles > 0.0 { s.of("freckle_shade") } else { 0.0 };
         let shows = crate::muscles::Shows::of(s);
-        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), even: s.of("skin_even"), abs: (s.of("abs") + shows.abs).min(1.0), shows, ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None }
+        Look { shares: s.heritage(), male: crate::hairdo::smooth(0.25, MAN, s.of("masculine")), tone: s.of("tone"), lined: s.lined(), blush: s.of("blush"), tired: s.of("tired"), freckles: (freckles, shade), moles: s.of("moles"), painted: s.of("painted"), much: crate::painting::amounts(s), hand: crate::painting::Hand::of(s), pores: s.of("pores"), natural: s.of("skin_natural") * (1.0 - s.of("painted")) * (1.0 - s.of("toon_flat")), warmth: s.of("skin_warmth"), tint: crate::tint::Tint::of(s), flat: s.of("toon_flat"), even: s.of("skin_even"), abs: (s.of("abs") + shows.abs).min(1.0), shows, neck: crate::neck::Neck::of(s), ink: s.of("ink"), crease: 0.0, crease_up: 0.0, under, mannequin: false, scalp: None, roots: None, beard: None, creases: crate::creases::Creases::of(s), spots: crate::aged::much(s, "age_spots"), worn: crate::aged::much(s, "worn_skin") }
     }
 
     /// Whether the light catches both alike.
@@ -93,7 +99,7 @@ impl Look {
 
     /// Whether the same skin is under cloth.
     pub fn same_cover(&self, other: &Look) -> bool {
-        self.mannequin == other.mannequin && self.natural == other.natural && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
+        self.creases == other.creases && self.neck == other.neck && self.worn == other.worn && self.mannequin == other.mannequin && self.natural == other.natural && self.flat == other.flat && Layer::same_shape(&self.under, &other.under)
     }
 }
 
@@ -134,6 +140,7 @@ pub struct Packed {
     abs: OnceLock<Vec<f32>>,
     /// And bones, muscles and the chest's ([`crate::muscles`]), in 100ths.
     under: OnceLock<Vec<[i8; 3]>>,
+    neck: OnceLock<Vec<crate::neck::Fine>>,
     /// How much of each texel is a mannequin's ([`under::plain`]), as wide as the skins.
     plain: OnceLock<Vec<f32>>,
     /// What makes each skin's broad colour even, women's then men's: [`EVEN`] wide.
@@ -156,6 +163,8 @@ const RELIEF: f32 = 2.4;
 const LINE: f32 = 5.5;
 /// How deep abs are at most, in texels: a few millimetres.
 const ABS: f32 = 7.0;
+/// Texels to a millimetre (two on the chest) of what lies under the neck's skin, less what the mesh has of it.
+const NECK: f32 = 0.5;
 
 /// Three packed skins, at every size.
 fn read(of: [&'static [u8]; 3]) -> [Levels; 3] {
@@ -210,7 +219,7 @@ impl Packed {
                 let px = lines.pixels().zip(flush.pixels()).zip(open.pixels()).flat_map(|((l, f), o)| [l[0], f[0], f[1], o[0]]).collect();
                 Texture::new(image::RgbaImage::from_raw(lines.width(), lines.height(), px).unwrap()).levels
             });
-            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new(), under: OnceLock::new(), plain: OnceLock::new(), even: OnceLock::new(), even_men: OnceLock::new() }
+            Packed { skins: read(SKINS), men: OnceLock::new(), brushed_men: OnceLock::new(), details: details.join().unwrap(), relief, touch, brushed: OnceLock::new(), form: OnceLock::new(), abs: OnceLock::new(), under: OnceLock::new(), neck: OnceLock::new(), plain: OnceLock::new(), even: OnceLock::new(), even_men: OnceLock::new() }
         })
     }
 
@@ -310,6 +319,10 @@ impl Packed {
 
     fn abs(&self) -> &[f32] {
         self.abs.get_or_init(|| self.by_place(crate::painting::abs))
+    }
+
+    fn neck(&self) -> &[crate::neck::Fine] {
+        self.neck.get_or_init(|| self.by_place(crate::neck::fine))
     }
 
     fn under(&self) -> &[[i8; 3]] {
@@ -590,7 +603,16 @@ impl Skins {
 
     /// The skin for this look, laid out as it is drawn ([`crate::sheet`]).
     pub fn lay_out(&self, look: &Look) -> Vec<u8> {
-        let px = self.mix(look);
+        let mut px = self.mix(look);
+        if look.neck.is_any() {
+            // What light gets into a hollow has been through skin; over a bone it is paler.
+            let (depth, plain) = (self.cover[0].2.as_chunks::<4>().0, look.mannequin.then(|| self.plain()));
+            for (i, (p, f)) in px.as_chunks_mut::<4>().0.iter_mut().zip(self.neck()).enumerate().filter(|x| *x.1.1 != [0; 3]) {
+                let k = (1.0 - ((inside(&depth[i]) as f32 - 12.0) / 16.0).clamp(0.0, 1.0)) * plain.map_or(1.0, |p| 1.0 - p[i]) * (1.0 - 0.6 * look.flat);
+                let (dark, pale) = (look.neck.dark(f) * k, 0.03 * (look.neck.at(f) / 4.0).clamp(0.0, 1.0) * k);
+                (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 - [0.2, 0.31, 0.34][c] * dark + pale)).clamp(0.0, 255.0) as u8);
+            }
+        }
         // Past its pieces, their usual colour: smaller sizes of it mix with that.
         let at = |x: usize, y: usize| px.as_chunks::<4>().0[y * crate::sheet::N + x];
         let usual = at(crate::sheet::N * 38 / 100, crate::sheet::N * 17 / 100);
@@ -628,6 +650,7 @@ impl Skins {
         let shows = [look.shows.bones, look.shows.muscles, look.shows.chest].map(|k| k * crate::muscles::DEEP / 100.0 * (1.0 - 0.6 * look.painted));
         let under = (shows != [0.0; 3]).then(|| self.under());
         let plain = look.mannequin.then(|| self.plain());
+        let neck = look.neck.is_any().then(|| self.neck());
         let height: Vec<f32> = (0..n * n)
             .map(|i| {
                 let at: &[u8; 4] = depth[i * 4..i * 4 + 4].try_into().unwrap();
@@ -642,6 +665,10 @@ impl Skins {
                 if let Some(under) = under {
                     // (A mannequin is smooth.)
                     skin += plain.map_or(1.0, |p| 1.0 - p[i]) * (0..3).map(|k| under[i][k] as f32 * shows[k]).sum::<f32>();
+                }
+                if let Some(neck) = neck {
+                    // The mesh has the broad of it already.
+                    skin += plain.map_or(1.0, |p| 1.0 - p[i]) * (1.0 - 0.6 * look.painted) * look.neck.at(&neck[i]) * NECK;
                 }
                 skin * (1.0 - 0.92 * look.flat) * (1.0 - cloth) + grain(i % n, i / n) * 0.12 * cloth
             })
@@ -666,9 +693,10 @@ impl Skins {
             let cloth = inside(at) > 20;
             let rough = if cloth { 225 } else { self.touch.get_pixel(x, y)[0] };
             let k = plain.map_or(0.0, |p| p[(y * 2 * n * 2 + x * 2) as usize]);
+            let shut = if look.neck.is_any() { 0.5 * look.neck.dark(&self.neck()[(y * 2 * n * 2 + x * 2) as usize]) * (1.0 - k) } else { 0.0 };
             let to = |a: u8, b: f32| (a as f32 + (b - a as f32) * k).round() as u8;
             let flat = |a: u8, b: f32| (a as f32 + (b - a as f32) * look.flat * 0.85).round() as u8;
-            image::Rgba([flat(to(self.touch.get_pixel(n + x, y)[0], 255.0), 255.0), if cloth { rough } else { flat(to(rough, 170.0), 215.0) }, 0, 255])
+            image::Rgba([(flat(to(self.touch.get_pixel(n + x, y)[0], 255.0), 255.0) as f32 * (1.0 - shut)) as u8, if cloth { rough } else { flat(to(rough, 170.0), 215.0) }, 0, 255])
         });
         let mut px = crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]);
         if look.natural > 0.0 {

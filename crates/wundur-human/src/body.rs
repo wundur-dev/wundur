@@ -145,6 +145,7 @@ const ROOM: f32 = 1.6;
 /// head on a slight one or a small head on a heavy one add up to something that isn't a
 /// person, and so do long legs on a very tall one.
 pub fn limited(s: &Settings) -> Limited {
+    let s = &crate::aged::on(s);
     let mut out = crate::whole::whole(s);
     let faced = out;
     let mut eased: Vec<&'static str> = vec![];
@@ -853,6 +854,7 @@ impl Human {
     /// The outline: each thing again, a little larger and inside out, so that only its far
     /// side shows, past its edge. Eyes, brows and lashes have none.
     fn outline(&mut self) {
+        let light = self.hair_light();
         let wide = self.settings.of("outline") * 0.004;
         let things = OWN + self.worn.len();
         let prims = &mut self.model.meshes[0].prims;
@@ -877,17 +879,20 @@ impl Human {
         self.model.materials.push(ink.clone());
         let of: Vec<usize> = (0..OWN).chain((OWN..things).filter(|i| !unlined(self.worn[i - OWN].slot()))).collect();
         for i in of {
-            if i >= OWN && self.worn[i - OWN].toned() > 0.0 {
+            // On pale hair a line round every strand is black dashes all over it.
+            let pale = i >= OWN && self.worn[i - OWN].slot() == "hair" && self.worn[i - OWN].is_grown() && light > 0.4;
+            if pale || i >= OWN && self.worn[i - OWN].toned() > 0.0 {
                 // One line round all of it, behind it: drawn a little way to every side.
                 let singles = self.worn[i - OWN].singles();
                 let mut p = prims[i].clone();
                 p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| !singles.iter().any(|s| s.contains(&(t[0] as usize)))).flatten().copied().collect();
-                if self.settings.of("cut_line") <= 0.0 {
+                let line = if pale { self.settings.of("cut_line").max(0.7) } else { self.settings.of("cut_line") };
+                if line <= 0.0 {
                     p.indices.clear();
                 }
                 p.material = Some(self.model.materials.len());
                 let of = self.model.materials[i].base_tex.clone();
-                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), lit: wundur_render::gltf::Lit::Line, metallic: wide * 1.5 * self.settings.of("cut_line"), ..ink.clone() });
+                self.model.materials.push(Material { base_tex: of, alpha: Alpha::Mask(0.5), lit: wundur_render::gltf::Lit::Line, metallic: wide * 1.5 * line, ..ink.clone() });
                 prims.push(p);
                 continue;
             }
@@ -931,6 +936,51 @@ impl Human {
             }
             prims.push(p);
         }
+    }
+
+    /// The wrinkle a ray meets on the skin as it is drawn, or passes close to.
+    pub fn crease_under(&self, scene: &Scene, eye: Vec3, dir: Vec3) -> Option<usize> {
+        let (prim, creases) = (&self.model.meshes[0].prims[0], crate::creases::Creases::of(&self.settings)?);
+        let uv = prim.uv0.as_ref()?;
+        let mut best: Option<(f32, Vec2)> = None;
+        for t in prim.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| scene.pos[i as usize]);
+            let (u, v) = (b - a, c - a);
+            let h = dir.cross(v);
+            let det = u.dot(h);
+            if det <= 1e-12 {
+                continue;
+            }
+            let s = eye - a;
+            let k = s.dot(h) / det;
+            let q = s.cross(u);
+            let l = dir.dot(q) / det;
+            let far = v.dot(q) / det;
+            if k >= 0.0 && l >= 0.0 && k + l <= 1.0 && far > 0.0 && best.is_none_or(|b| far < b.0) {
+                let [a, b, c] = t.map(|i| uv[i as usize]);
+                best = Some((far, a + (b - a) * k + (c - a) * l));
+            }
+        }
+        creases.nearest(best?.1)
+    }
+
+    /// Where the middle of a wrinkle is on the skin as it is drawn, while there is one.
+    pub fn crease_at(&self, scene: &Scene, line: usize) -> Option<Vec3> {
+        let prim = &self.model.meshes[0].prims[0];
+        let (uv, at) = (prim.uv0.as_ref()?, crate::creases::Creases::of(&self.settings)?.middle(line)?);
+        prim.indices.as_chunks::<3>().0.iter().find_map(|t| {
+            let p = t.map(|i| uv[i as usize]);
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - at).perp_dot(p[(k + 2) % 3] - at) / area);
+            (area.abs() > 1e-12 && k.iter().all(|k| *k >= 0.0)).then(|| (0..3).map(|i| scene.pos[t[i] as usize] * k[i]).sum())
+        })
+    }
+
+    /// How light their hair is, 0 to 1, with what of it is grey.
+    fn hair_light(&self) -> f32 {
+        let c = self.wear.get("hair").and_then(|h| h.color).map_or([74, 48, 33], |c| c.0);
+        let own = (0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32) / 255.0;
+        own + (own.max(0.66) - own) * self.settings.of("hair_grey")
     }
 
     pub(crate) fn wears_grown(&self) -> bool {
@@ -1412,11 +1462,18 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             if want.natural > 0.0 {
                 crate::natural::color(&mut px, want.natural, |i| skins.skin(&want, i));
             }
+            if want.spots > 0.0 || want.worn > 0.0 {
+                crate::aged::color(&mut px, want.spots, want.worn, |i| skins.skin(&want, i));
+            }
+            let pressed = want.creases.map(|c| c.press());
             if !self.inks.all().is_empty() {
                 self.inks.paint(&mut px, &|i| skins.bare(i));
             }
             self.inked = false;
             skins.by_hand(&want, &mut px, &self.cast.as_ref().unwrap().2);
+            if let Some(p) = &pressed {
+                p.color(&mut px, self.settings.of("painted"), |i| skins.skin(&want, i));
+            }
             if let Some(b) = want.beard {
                 b.paint(&mut px, |i| skins.skin(&want, i));
             }
@@ -1443,8 +1500,18 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 let whole = match own.take().filter(|_| same) {
                     Some(t) => t,
                     None if same => self.model.images[i].take().expect("it was painted"),
-                    None if i == 1 => skins.relief(&want),
-                    None => skins.touch(&want),
+                    None => {
+                        let own = if i == 1 { skins.relief(&want) } else { skins.touch(&want) };
+                        match &pressed {
+                            None => own,
+                            Some(p) => {
+                                let (w, h, mut px) = own.levels[0].clone();
+                                let skin = |i| skins.skin(&want, i);
+                                if i == 1 { p.relief(&mut px, skin) } else { p.shade(&mut px, w as usize, skin) }
+                                Texture::new(image::RgbaImage::from_raw(w, h, px).expect("as large as it was"))
+                            }
+                        }
+                    }
                 };
                 if felt {
                     let (w, h, mut px) = whole.levels[0].clone();
@@ -1863,6 +1930,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             lids(&mut pos);
             crate::toon::shape(&mut pos, &used);
         }
+        crate::aged::shape(&mut pos, &used);
+        crate::neck::shape(&mut pos, &used);
         stand(body, &self.settings, &mut pos);
         crate::whole::unfold(&mut pos);
         let skin = &body.parts[0];
@@ -1898,7 +1967,8 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");
         let under = soles.flat_map(|x| &x.1.positions).map(|p| p.y).fold(0.0, f32::min);
         if under < 0.0 {
-            let worn = self.model.meshes[0].prims[own..].iter_mut().flat_map(|p| &mut p.positions);
+            // (The water on the eyes is laid where they end up, and only when they change.)
+            let worn = self.model.meshes[0].prims[own..].iter_mut().zip(&self.worn).filter(|x| x.1.slot() != crate::wet::SLOT).flat_map(|x| &mut x.0.positions);
             pos.iter_mut().chain(&mut self.bare).chain(worn).for_each(|p| p.y -= under);
         }
         // Over the suit, what cloth would bridge is smoothed away: in then out, so it keeps
@@ -2730,6 +2800,13 @@ mod tests {
                 if at == sl.usual {
                     continue;
                 }
+                if sl.group == "Ageing" || crate::neck::IDS.contains(&sl.id) || crate::creases::GROUPS.iter().any(|g| sl.id.starts_with(&format!("{}_lines_", g.id))) {
+                    // What years do, on someone who has some: to the shape, or on the skin.
+                    let on = d.with("age", 70.0).with("natural_age", if sl.id == "natural_age" { 0.0 } else { 1.0 });
+                    let shaped = |s: Settings| { let mut p = Body::get().base.clone(); crate::aged::shape(&mut p, &s); crate::neck::shape(&mut p, &s); p };
+                    assert!(shaped(on.with(sl.id, at)) != shaped(on) || Look::of(&on.with(sl.id, at), [None; 2]) != Look::of(&on, [None; 2]), "{} at {at}", sl.id);
+                    continue;
+                }
                 if matches!(sl.group, "Hair shape" | "Horns" | "Tusks and fangs" | "Tail") {
                     // Tried on the hair it is for, and once there is one: `grown`, `growths`.
                     continue;
@@ -3029,7 +3106,8 @@ mod tests {
         for sl in &SLIDERS {
             for v in [sl.min, sl.max] {
                 let s = d.with(sl.id, v);
-                assert!(limited(&s).settings == s && held(&s).is_empty(), "{} {v}", sl.id);
+                // (A gaunt face has hollow cheeks too.)
+                assert!(limited(&s).settings == crate::aged::on(&s) && held(&s).is_empty(), "{} {v}", sl.id);
             }
         }
         let s = d.with("waist", -1.0).with("hips", 1.0).with("head", 1.0);

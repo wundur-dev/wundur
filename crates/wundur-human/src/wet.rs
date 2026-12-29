@@ -192,3 +192,25 @@ fn low_lid(e: &Eye, c: Vec3, r: f32) -> Option<((f32, f32), (f32, f32))> {
     let b = (mid..all.len() - 1).take_while(|i| all[*i + 1].0 - all[*i].0 < step).last().map_or(mid, |i| i + 1);
     (b > a).then(|| (all[a], all[b]))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_stays_on_the_eyes_when_only_the_rest_of_the_body_changes() {
+        let doc = crate::people::person("Walter").unwrap().instead_of(&crate::CharacterDoc::default());
+        let mut h = crate::Human::new(doc.settings);
+        h.dress(&doc.wear);
+        h.paint();
+        let top = |h: &crate::Human, slot: &str| {
+            let i = h.model.materials.iter().position(|m| m.name == slot).unwrap_or_else(|| panic!("no {slot} in {:?}", h.model.materials.iter().map(|m| &m.name).collect::<Vec<_>>()));
+            h.model.meshes[0].prims.iter().find(|p| p.material == Some(i)).unwrap().positions.iter().map(|p| p.y).fold(f32::MIN, f32::max)
+        };
+        let far = top(&h, "eye_water") - top(&h, "blue");
+        for arms in [0.1, 0.2, 0.3, 0.4] {
+            h.set(doc.settings.with("arms", arms));
+            h.paint();
+        }
+        let now = top(&h, "eye_water") - top(&h, "blue");
+        assert!((now - far).abs() < 1e-4, "{far} to {now}");
+    }
+}

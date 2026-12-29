@@ -113,6 +113,12 @@ impl Item {
         self.id == "base_undercut"
     }
 
+    /// Whether something of Wundur's own took its place: it is there for those who wear it already,
+    /// and nobody is offered it.
+    pub fn is_old(&self) -> bool {
+        self.id == "afro01"
+    }
+
     /// Whether a game (or anything else) with it in must name its author.
     pub fn needs_credit(&self) -> bool {
         self.licence != "CC0"
@@ -1923,8 +1929,11 @@ impl Piece {
             let c = middle(&head.head).lerp(middle(&head.tail), 0.45);
             let groom = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref());
             let (spikes, coils, bodies) = groom.map_or((0..0, 0..0, 0..0), |c| { let s = c.strips(); (s.spikes.clone(), s.coils.clone(), s.bodies.clone()) });
+            let ball = groom.map_or(0.0, |c| c.ball);
             for (i, (n, p)) in nrm.iter_mut().zip(&at).enumerate() {
                 let out = (*p - Vec3::new(c.x, c.y.min(p.y), c.z)).normalize_or(Vec3::Y);
+                // A round shape has an underside.
+                let out = if ball > 0.0 { out.lerp((*p - c).normalize_or(out), ball).normalize_or(out) } else { out };
                 if coils.contains(&i) {
                     *n = out;
                     continue;

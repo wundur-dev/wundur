@@ -202,6 +202,8 @@ pub(crate) struct Asked {
     toned: f32,
     curl: f32,
     coarse: f32,
+    /// How far it stands out all round, cut to one round shape.
+    ball: f32,
     wild: f32,
     /// What grows on the face and the body then.
     beard: Option<crate::beard::Beard>,
@@ -220,7 +222,7 @@ impl Asked {
         let painted = s.of("painted").max(s.of("ink"));
         let toned = if painted > 0.0 && s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { s.of("cut_toned") } else { 0.0 };
         // What makes any hair shorter does this too, by growing it shorter instead of cutting it.
-        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), tufts: s.of("cut_tufts"), sides: s.of("cut_sides"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 {
+        Asked { length: (s.of("cut_length") + s.of("hair_length")).max(-1.0), part: s.of("cut_part"), volume: s.of("cut_volume"), fringe: s.of("cut_fringe"), lift: s.of("cut_lift"), fade: s.of("cut_fade"), wave: if s.of("cut_real") > 0.0 { s.of("cut_wave") } else { s.of("cut_wave").max(s.of("cut_curl")) }, curl: s.of("cut_curl"), coarse: s.of("cut_coarse"), ball: s.of("cut_round"), wild: s.of("cut_frizz"), ends: s.of("cut_ends"), uneven: s.of("cut_uneven"), tufts: s.of("cut_tufts"), sides: s.of("cut_sides"), locks: s.of("cut_locks"), strands: s.of("cut_strands") + s.of("hair_strands"), big: s.of("toon_hair"), real: if s.of("toon_hair") > 0.0 {
             // A cartoon's curls are puffs; its other hair is in big shapes.
             f32::from(s.of("cut_curl") > PUFFS)
         } else { s.of("cut_real") }, drawn: if toned > 0.0 { 0.0 } else { (0.9 * s.of("painted")).max(s.of("ink")) }, inked: if toned > 0.0 { 0.0 } else { s.of("ink").min(s.of("hair_ink") * 1.3) }, tones: s.of("cut_tones"), before: s.of("cut_before"), shave: s.of("cut_shave"), over_face: s.of("cut_sweep"), fall: s.of("cut_across"), bangs: s.of("cut_bangs"), bind: s.of("cut_bind"), twist: s.of("cut_twist"), swept: crate::hairdo::Shape::of(s), touch: crate::locks::Touch::of(s), dots: if s.of("cut_shave") != 0.0 { [s.of("stubble_dots"), s.of("stubble")] } else { [0.0; 2] }, gel: s.of("cut_gel"), spikes: s.of("cut_spikes"), spike_size: s.of("cut_spike_size"), combed: s.combed(), strays: s.of("cut_strays") * if toned > 0.0 { 1.0 } else { 1.0 - painted }, fine: if painted > 0.0 && toned == 0.0 { 0.0 } else { s.of("cut_detail") }, toned, beard: if s.of("cut_real") > 0.0 && s.of("toon_hair") == 0.0 { crate::beard::Beard::of(s, [0; 3]) } else { None } }
@@ -444,7 +446,7 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
     let full = between(to.volume, 0.45, 1.0, 1.9);
     let long = between(to.length, 0.45, 1.0, 1.7);
     let strips = between(to.locks, 0.6, 1.0, 1.5) * (0.5 + 0.5 * to.real);
-    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, tufts: to.tufts, near_ears: to.sides, quiff: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, fall: to.fall, bangs: [to.bangs, 0.3 * to.fringe], bind: to.bind, twist: to.twist, laid: None, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, strays: to.strays, fine: to.fine, toned: to.toned, beard: to.beard };
+    let base = crate::groom::Cut { part: s.part, across: 0.0, forward: 0.0, swirl: 0.9, top: 0.5, front: 0.5, sides: 0.2, nape: 0.14, level: None, before: to.before, vee: 0.0, layers: 0.0, lift: 34.0 * full.sqrt() + 14.0 * to.lift, flat: 14.0, body: full, loft: [0.36 * to.volume.max(0.0), 0.12 * to.lift.max(0.0)], hold: 0.75, wave: 0.09 * to.wave.max(0.0), length: 1.15, uneven: 0.16 + 0.3 * to.uneven.max(0.0), frizz: 0.12, tones: to.tones, high: to.fade, taper: 0.0, choppy: 0.0, tufts: to.tufts, near_ears: to.sides, quiff: 0.0, ball: 0.0, gel: to.gel, spikes: to.spikes, spike: between(to.spike_size, 0.65, 1.0, 1.6), combed: to.combed, curl: 0.0, coarse: 0.0, wild: 0.0, drawn: to.drawn, inked: to.inked, puffs: to.big > 0.0, shave: to.shave, over_face: to.over_face, fall: to.fall, bangs: [to.bangs, 0.3 * to.fringe], bind: to.bind, twist: to.twist, laid: None, ends: to.ends, edge: 6.0, strips: 200, wide: 1.0, along: 7, strays: to.strays, fine: to.fine, toned: to.toned, beard: to.beard };
     let mut c = match id {
         "base_crop" => crate::groom::Cut { part: None, across: 0.5 * to.part, forward: 0.55, lift: 46.0 * full.sqrt() + 14.0 * to.lift, top: 0.62 * long, front: (0.52 + 0.3 * to.fringe) * long, sides: 0.24 * long, nape: 0.16 * long, uneven: 0.35 + 0.3 * to.uneven, strips: 170, wide: 0.75, taper: 26.0 + 20.0 * to.fade.max(0.0), choppy: 0.75 + 0.25 * to.locks.clamp(-1.0, 1.0), along: 5, ..base },
         "base_side_part" => crate::groom::Cut { across: 0.6, forward: -0.35 + 0.8 * to.fringe, top: 1.0 * long, front: 1.3 * long, sides: 0.42 * long, nape: 0.2 * long, body: 0.45 * full, lift: 16.0 * full + 24.0 * to.lift, strips: 130, wide: 0.8, taper: 24.0 + 20.0 * to.fade.max(0.0), choppy: 0.12, quiff: 0.55 + 0.45 * to.lift.clamp(-1.0, 1.0), along: 9, ..base },
@@ -458,6 +460,13 @@ fn cut(id: &str, to: &Asked, s: &Style) -> crate::groom::Cut {
         c.sides *= much;
         c.nape *= much.sqrt();
         c.taper *= between(to.sides, 1.5, 1.0, 0.1);
+    }
+    if c.level.is_none() && to.ball > 0.0 {
+        c.ball = to.ball;
+        // As thick all round as it is long on top: a few centimetres to a hand's breadth.
+        c.top += (between(to.length, 0.22, 0.62, 1.3) * between(to.volume, 0.7, 1.0, 1.25) - c.top) * to.ball;
+        // Its edge is as it grows, but where it is faded.
+        c.taper += (46.0 * to.fade.max(0.0) - c.taper) * to.ball;
     }
     // A few broad strips don't cover the forehead: a fringe across it takes some finer ones.
     if c.fall.max(c.bangs[0]) > 0.0 && c.level.is_some() && to.drawn == 0.0 {
@@ -1459,6 +1468,47 @@ mod tests {
         }
     }
 
+    /// An afro is one round shape, of any size: no parting, no dip on top, and nothing of it before
+    /// the face.
+    #[test]
+    fn an_afro_is_round() {
+        let afro = crate::people::haircut("afro").unwrap().on(&crate::people::person("amara").unwrap().instead_of(&crate::CharacterDoc::default())).settings;
+        let hair = |id: &str, s: Settings| Style::of(id, &Asked::of(&s)).groom.unwrap().strips();
+        // How far out its outline is each way, from side to side over the top and from the forehead
+        // to the back: the furthest there against the nearest.
+        let uneven = |at: &[Vec3]| {
+            let mid = MIDDLE + Vec3::new(0.0, 0.3, -0.2);
+            [(Vec3::X, 0), (Vec3::Z, 4)].map(|(across, from)| {
+                let mut far = [0.0f32; 12];
+                for p in at.iter().map(|p| *p - mid).filter(|p| (*p - across * p.dot(across)).with_y(0.0).length() < 0.35) {
+                    let turn = p.y.atan2(p.dot(across)).to_degrees();
+                    if (0.0..180.0).contains(&turn) {
+                        let i = (turn / 15.0) as usize;
+                        far[i] = far[i].max(p.length());
+                    }
+                }
+                let far = &far[from..];
+                far.iter().copied().fold(0.0, f32::max) / far.iter().copied().fold(f32::MAX, f32::min)
+            })
+        };
+        let mut last = 0.0;
+        for long in [-1.0, 0.1, 1.0] {
+            let strips = hair("base_crop", afro.with("cut_length", long));
+            let at = &strips.made.at;
+            let much = uneven(at);
+            assert!(much.iter().all(|u| *u < 1.3), "at {long}: {much:?}");
+            let top = at.iter().map(|p| p.y).fold(0.0, f32::max);
+            assert!(top > last + 0.15, "{long}: {top} after {last}");
+            last = top;
+            // (Beside that the cap's corners are lower, with nothing on them.)
+            let over: Vec<_> = at.iter().map(|p| round(*p)).filter(|(az, el)| az.abs() < 28.0 && *el < first(*az) - 9.0).collect();
+            assert!(over.is_empty(), "before the face at {long}: {over:?}");
+        }
+        // As it was made before, of a bob, it fell to both sides of a parting.
+        let bob = hair("base_bob", afro.with("cut_round", 0.0).with("cut_length", -1.0).with("cut_volume", 1.0));
+        assert!(uneven(&bob.made.at)[0] > 1.4, "{:?}", uneven(&bob.made.at));
+    }
+
     /// Each slider changes each of them, and set back it is as it was.
     #[test]
     fn every_slider_changes_it_and_back() {
@@ -1474,7 +1524,7 @@ mod tests {
                     (p.positions.clone(), p.indices.len(), h.model.images[image].as_ref().unwrap().levels[0].2.clone())
                 };
                 let was = look(&mut h);
-                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz", "cut_across", "cut_bangs", "cut_detail", "cut_strays", "cut_toned", "cut_line", "cut_tufts", "cut_sides", "hair_swing"].contains(&s.id)) {
+                for sl in crate::SLIDERS.iter().filter(|s| s.group == "Hair shape" && !["cut_swing", "cut_tones", "cut_before", "cut_shave", "cut_sweep", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_coarse", "cut_frizz", "cut_round", "cut_across", "cut_bangs", "cut_detail", "cut_strays", "cut_toned", "cut_line", "cut_tufts", "cut_sides", "hair_swing"].contains(&s.id)) {
                     for at in [sl.min, sl.max].into_iter().filter(|at| *at != sl.usual) {
                         // Where its side is shaved, and to which side it goes, are the undercut's own; and
                         // painted strands are for hair that isn't of strands, as it always is.
@@ -1494,10 +1544,12 @@ mod tests {
                 let was = look(&mut h);
                 h.set(real.with("cut_tones", 0.0));
                 assert!(look(&mut h) != was, "cut_tones on {id}");
-                for much in ["cut_across", "cut_bangs", "cut_detail", "cut_strays"] {
+                for much in ["cut_across", "cut_bangs", "cut_detail", "cut_strays", "cut_round"] {
                     // None of them does anything to locks laid by hand; only
                     // what hangs has a fringe to lay across.
-                    let does = id != SWEPT && (!["cut_across", "cut_bangs"].contains(&much) || ["base_bob", "base_waves"].contains(&id));
+                    // And only short hair stands out all round.
+                    let hangs = ["base_bob", "base_waves"].contains(&id);
+                    let does = id != SWEPT && match much { "cut_across" | "cut_bangs" => hangs, "cut_round" => !hangs, _ => true };
                     h.set(real.with(much, 1.0));
                     assert!(look(&mut h) != was || !does, "{much} on {id}");
                 }

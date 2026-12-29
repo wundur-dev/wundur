@@ -41,6 +41,7 @@ use crate::panels::{LIST_SMALL, section_header};
 mod copies;
 mod combing;
 mod inking;
+mod wrinkling;
 mod matching;
 mod simple;
 mod world_look;
@@ -84,6 +85,8 @@ struct Frame {
     /// Where their pictures are found from, and which is to be told of.
     dir: PathBuf,
     inked: Option<usize>,
+    /// And which wrinkle is chosen.
+    creased: Option<usize>,
     clip: Option<(usize, f32)>,
     /// How far the eyes are shut, to look at the blink.
     shut: f32,
@@ -110,12 +113,15 @@ enum Ask {
     Clips(Option<PathBuf>),
     /// What skin is at this place in the last frame, each way a share of it from its top left.
     Under(f32, f32),
+    /// Which wrinkle is there.
+    Crease(f32, f32),
 }
 
 enum Answer {
     /// `fitted`: where it was framed from, if that was left to it.
-    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Motion>, face: Option<Box<FaceAt>>, mark: Option<Box<inking::Mark>>, wrong: Vec<String> },
+    Frame { image: Arc<RenderImage>, orbit: Orbit, fitted: Option<(f32, f32)>, ms: f32, triangles: usize, height: f32, motion: Option<Box<Motion>>, face: Option<Box<FaceAt>>, mark: Option<Box<inking::Mark>>, crease: Option<Box<wrinkling::Mark>>, wrong: Vec<String> },
     Under(Option<Spot>),
+    Crease(Option<usize>),
     Clips(Result<Vec<(String, f32)>, String>),
 }
 
@@ -334,6 +340,7 @@ pub struct CharacterView {
     /// Matching a picture, and shaping by hand.
     matching: matching::State,
     inking: inking::State,
+    wrinkles: wrinkling::State,
     combs: combing::State,
     /// Where the picture begins in the window.
     stage_at: Point<Pixels>,
@@ -379,7 +386,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
     let mut kept = Kept::default();
     let mut last: Option<(Scene, Camera, f32)> = None;
     while let Ok(first) = asks.recv() {
-        let (mut newest, mut under) = (None, None);
+        let (mut newest, mut under, mut creased) = (None, None, None);
         for ask in std::iter::once(first).chain(asks.try_iter()) {
             if matches!(ask, Ask::Clips(_)) {
                 kept.clip = None;
@@ -387,6 +394,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             match ask {
                 Ask::Frame(f) => newest = Some(*f),
                 Ask::Under(x, y) => under = Some((x, y)),
+                Ask::Crease(x, y) => creased = Some((x, y)),
                 Ask::Clips(None) => {
                     clips = Clips::built_in();
                     newest = newest.map(|f: Frame| Frame { clip: None, ..f });
@@ -404,12 +412,19 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
                 }
             }
         }
-        if let Some((x, y)) = under {
-            let spot = last.as_ref().and_then(|(scene, camera, aspect)| {
-                let (fwd, right, up) = axes(camera);
-                let k = (camera.fov * 0.5).tan() * 2.0;
-                tattoo::under(scene, camera.eye, (fwd + right * ((x - 0.5) * k * aspect) - up * ((y - 0.5) * k)).normalize())
-            });
+        let ray = |camera: &Camera, aspect: f32, (x, y): (f32, f32)| {
+            let (fwd, right, up) = axes(camera);
+            let k = (camera.fov * 0.5).tan() * 2.0;
+            (fwd + right * ((x - 0.5) * k * aspect) - up * ((y - 0.5) * k)).normalize()
+        };
+        if let Some(at) = creased {
+            let line = last.as_ref().zip(human.as_ref()).and_then(|((scene, camera, aspect), human)| human.crease_under(scene, camera.eye, ray(camera, *aspect, at)));
+            if answers.send_blocking(Answer::Crease(line)).is_err() {
+                return;
+            }
+        }
+        if let Some(at) = under {
+            let spot = last.as_ref().and_then(|(scene, camera, aspect)| tattoo::under(scene, camera.eye, ray(camera, *aspect, at)));
             if answers.send_blocking(Answer::Under(spot)).is_err() {
                 return;
             }
@@ -445,7 +460,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             camera.fov = 2.0 * (wide / LONG).atan();
             camera.eye = camera.target + (camera.eye - camera.target) * LONG;
         }
-        let motion = clip.map(|(_, i, _)| Motion { clip: i, fitted, held: human.held(&scene), camera });
+        let motion = clip.map(|(_, i, _)| Box::new(Motion { clip: i, fitted, held: human.held(&scene), camera }));
         let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils(), scalp: human.scalp() }));
         let mark = f.inked.and_then(|i| f.tattoos.get(i)?.spot()).map(|spot| {
             let at = spot.posed(&scene);
@@ -453,6 +468,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             let seen = tattoo::under(&scene, camera.eye, way).is_some_and(|s| s.posed(&scene).distance(at) < 0.01);
             Box::new(inking::Mark { at, camera, seen })
         });
+        let crease = f.creased.and_then(|l| human.crease_at(&scene, l)).map(|at| Box::new(wrinkling::Mark { at, camera }));
         let mut img = r.render(&human.model, &scene, &camera, &FrameSpec { width: f.width, height: f.height, look: f.look, best: false });
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         // gpui keeps images as BGRA.
@@ -460,7 +476,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face, mark, wrong }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face, mark, crease, wrong }).is_err() {
             return;
         }
         last = Some((scene, camera, f.width as f32 / f.height.max(1) as f32));
@@ -477,7 +493,7 @@ impl CharacterView {
         let sliders = SLIDERS
             .iter()
             .map(|s| {
-                let step = if s.id == "age" || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
+                let step = if matches!(s.id, "age" | "line_pattern") || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
                 let state = cx.new(|_| SliderState::new().min(s.min).max(s.max).step(step).default_value(doc.settings.get(s.id).unwrap_or(s.usual)));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, window, cx| match ev {
                     SliderEvent::Change(x) => v.slide(s.id, x.end(), window, cx),
@@ -578,6 +594,7 @@ impl CharacterView {
         }));
         let matching = matching::State::new(&mut subs, window, cx);
         let inking = inking::State::new(&mut subs, window, cx);
+        let wrinkles = wrinkling::State::new(&mut subs, window, cx);
         let combs = combing::State::new(&mut subs, cx);
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
@@ -637,6 +654,7 @@ impl CharacterView {
             grip: None,
             matching,
             inking,
+            wrinkles,
             combs,
             stage_at: Point::default(),
             orbit: None,
@@ -652,7 +670,7 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES]).collect(),
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES, wrinkling::WRINKLES]).collect(),
             note: None,
             with_clips: true,
             exporting: false,
@@ -869,6 +887,7 @@ impl CharacterView {
         self.show_fits(window, cx);
         self.show_shape(window, cx);
         self.show_inks(window, cx);
+        self.show_creases(window, cx);
         if self.doc.picture.is_some() && old.picture.is_none() {
             self.folded.retain(|g| *g != matching::MATCH);
         }
@@ -1179,13 +1198,14 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, say: self.saying(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), creased: self.wrinkles.picked.filter(|_| self.wrinkling()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, say: self.saying(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
         match a {
-            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face, mark, wrong } => {
-                self.motion = motion;
+            Answer::Frame { image, orbit, fitted, ms, triangles, height, motion, face, mark, crease, wrong } => {
+                self.wrinkles.mark = crease;
+                self.motion = motion.map(|m| *m);
                 self.matching.face = face;
                 self.combed();
                 (self.inking.mark, self.inking.wrong) = (mark, wrong);
@@ -1211,6 +1231,11 @@ impl CharacterView {
                 self.drawn += 1;
             }
             Answer::Under(spot) => self.ink_under(spot, window, cx),
+            Answer::Crease(line) => {
+                if line.is_some() {
+                    self.pick_crease(line, window, cx);
+                }
+            }
             Answer::Clips(Ok(list)) => {
                 self.reading = false;
                 self.clips = list;
@@ -1477,6 +1502,11 @@ impl CharacterView {
             }
             "ink" => {
                 if let Err(e) = self.ink_command(arg, window, cx) {
+                    return e;
+                }
+            }
+            "wrinkle" => {
+                if let Err(e) = self.wrinkle_command(arg, window, cx) {
                     return e;
                 }
             }
@@ -1921,6 +1951,10 @@ impl CharacterView {
 
     /// A small heading inside a group.
     fn heading(&self, title: &'static str, cx: &Context<Self>) -> AnyElement {
+        self.heading_of(title.into(), cx)
+    }
+
+    fn heading_of(&self, title: String, cx: &Context<Self>) -> AnyElement {
         div().flex_none().px(px(6.)).pt_2().pb_0p5().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(title).into_any_element()
     }
 
@@ -1951,7 +1985,7 @@ impl CharacterView {
     /// measured).
     fn value_text(&self, sl: &Setting, value: f32, now: bool) -> String {
         match sl.id {
-            id if id == "age" || id.ends_with("_hue") => format!("{value:.0}"),
+            id if matches!(id, "age" | "line_pattern") || id.ends_with("_hue") => format!("{value:.0}"),
             "height" if now => format!("{:.2}m", self.height),
             _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
             _ => format!("{:.0}", value * 100.0),
@@ -2128,7 +2162,14 @@ impl CharacterView {
         if self.doc.tattoos != self.saved.tattoos {
             let n = self.saved.tattoos.len();
             rows.push(was(format!("Skin › {} · Saved {}", inking::INKS, if n == 0 { "none".into() } else { format!("{n}, or otherwise placed") }), restore("tattoos").on_click(cx.listener(|v, _, window, cx| v.change(CharacterDoc { tattoos: v.saved.tattoos.clone(), ..v.doc.clone() }, window, cx)))));
-        } else if sliders.is_empty() && slots.is_empty() {
+        }
+        if self.doc.settings.creases() != self.saved.settings.creases() {
+            rows.push(was(format!("Skin › {}", wrinkling::WRINKLES), restore("wrinkles").on_click(cx.listener(|v, _, window, cx| {
+                let mut doc = v.doc.clone();
+                *doc.settings.creases_mut() = *v.saved.settings.creases();
+                v.change(doc, window, cx);
+            }))));
+        } else if sliders.is_empty() && slots.is_empty() && self.doc.tattoos == self.saved.tattoos {
             rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Nothing has changed since it was saved.").into_any_element());
         }
         let limits = limited(&self.doc.settings);
@@ -2203,6 +2244,9 @@ impl CharacterView {
                     self.shape_rows(rows, cx);
                 }
                 for sec in SECTIONS.iter().filter(|s| s.tab == tab && !s.sliders.is_empty()) {
+                    if sec.title == sections::FIRST_WRINKLES {
+                        self.crease_rows(rows, cx);
+                    }
                     self.section_rows(sec, rows, cx);
                 }
             }
@@ -2367,7 +2411,7 @@ impl CharacterView {
                 }));
             }
             menu = menu.separator();
-            let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.is_cut());
+            let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot && (!x.is_old() || now.as_deref() == Some(&x.id))).partition(|x| x.is_cut());
             if !own.is_empty() {
                 menu = menu.label(if is_under(slot) { "Painted on, small to full" } else { "Cut to fit, with every control" });
                 for x in own {
@@ -2434,7 +2478,7 @@ impl CharacterView {
                 self.tab_rows(&mut rows, cx);
             }
         }
-        let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos);
+        let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos) + usize::from(self.doc.settings.creases() != self.saved.settings.creases());
         let changed = Button::new("cv-changed")
             .ghost()
             .xsmall()
@@ -2540,13 +2584,15 @@ impl CharacterView {
                 if e.click_count >= 2 && !pan {
                     return v.look_from(0.0, 0.0, false, cx);
                 }
+                v.wrinkles.pressed = (!pan).then_some(e.position);
                 v.drag = Some((e.position, pan || e.modifiers.shift || e.modifiers.alt));
                 cx.notify();
             })
         };
         let (left, right) = (press(false), press(true));
         let release = || {
-            cx.listener(|v: &mut Self, _: &MouseUpEvent, window, cx| {
+            cx.listener(|v: &mut Self, e: &MouseUpEvent, window, cx| {
+                v.click_crease(e.position, cx);
                 v.let_go_comb(window, cx);
                 v.let_go_hand(cx);
                 v.let_go_handle(cx);
@@ -2598,6 +2644,7 @@ impl CharacterView {
             .children(dots)
             .children(handles)
             .children(ink)
+            .children(self.crease_dot(cx))
             .on_mouse_down(MouseButton::Left, left)
             .on_mouse_down(MouseButton::Right, right)
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
@@ -2758,7 +2805,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, clip: Some((3, 0.5)), shut: 1.0, say: vec![("viseme_aa", 1.0)], rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, creased: None, clip: Some((3, 0.5)), shut: 1.0, say: vec![("viseme_aa", 1.0)], rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2778,7 +2825,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
         let (w, h) = (90, 120);
-        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), clip: None, shut: 0.0, say: vec![], rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), creased: None, clip: None, shut: 0.0, say: vec![], rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
         let thread = std::thread::spawn(move || draw(asks, answer));
         ask.send(frame(HOME)).unwrap();
         let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };

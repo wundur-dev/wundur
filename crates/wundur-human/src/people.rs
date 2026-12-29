@@ -18,8 +18,8 @@ pub struct Haircut {
 }
 
 /// Every slider a haircut places: as somebody new has it where the cut doesn't say.
-pub const PLACES: [&str; 43] = [
-    "cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_curl", "cut_coarse", "cut_frizz", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_before", "cut_shave", "cut_bind", "cut_twist", "cut_sweep",
+pub const PLACES: [&str; 44] = [
+    "cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_wave", "cut_curl", "cut_coarse", "cut_frizz", "cut_round", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_before", "cut_shave", "cut_bind", "cut_twist", "cut_sweep",
     "cut_across", "cut_bangs", "cut_gel", "cut_spikes", "cut_strays", "cut_real",
     "hair_size", "hair_up", "hair_left", "hair_crown", "hairline", "sweep", "lock_separation", "front_variety", "full_sides", "end_flick", "stubble", "stubble_fade", "stubble_dots", "scalp_dark", "cut_toned", "cut_tones", "cut_line",
 ];
@@ -33,7 +33,7 @@ pub const HAIRCUTS: [Haircut; 17] = [
     Haircut { id: "buzz", name: "Buzz cut", of: "base_crop", sets: &[("cut_length", -1.0), ("cut_volume", -0.8), ("cut_lift", 0.0), ("cut_strays", 0.0)] },
     Haircut { id: "curly-fade", name: "Curly fade", of: "base_crop", sets: &[("cut_fade", 0.9), ("cut_curl", 0.6), ("cut_length", 0.3)] },
     Haircut { id: "short-curls", name: "Short curls", of: "base_crop", sets: &[("cut_curl", 1.0), ("cut_length", 0.7), ("cut_volume", 0.8)] },
-    Haircut { id: "afro", name: "Afro", of: "base_bob", sets: &[("cut_curl", 1.0), ("cut_length", -1.0), ("cut_volume", 1.0), ("cut_wave", 0.0)] },
+    Haircut { id: "afro", name: "Afro", of: "base_crop", sets: &[("cut_round", 1.0), ("cut_curl", 1.0), ("cut_length", 0.1), ("cut_volume", 0.3), ("cut_strays", 0.0)] },
     Haircut { id: "side-part", name: "Side part", of: "base_side_part", sets: &[("cut_volume", 0.4)] },
     Haircut { id: "slick", name: "Slicked back", of: "base_side_part", sets: &[("cut_gel", 0.9), ("cut_lift", 0.0), ("cut_volume", -0.2), ("cut_strays", 0.0)] },
     Haircut { id: "swept", name: "Long on top", of: "base_side_part", sets: &[("cut_length", 1.0), ("cut_volume", 0.8), ("cut_lift", 1.0), ("cut_wave", 0.5)] },
@@ -188,6 +188,8 @@ impl Person {
         for (id, v) in ["african", "asian", "caucasian"].into_iter().zip(self.from) {
             s.set(id, v);
         }
+        // Nobody has another's wrinkles.
+        s.set("line_pattern", PEOPLE.iter().position(|p| p.id == self.id).map_or(0.0, |i| (i * 7 + 1) as f32));
         for (id, v) in self.sets {
             s.set(id, *v);
         }

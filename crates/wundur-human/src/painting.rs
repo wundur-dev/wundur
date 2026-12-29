@@ -109,7 +109,8 @@ pub fn amounts(s: &Settings) -> Amounts {
         // A man's line is plain.
         "toon_lashes" => s.of(id) * (1.0 - s.of("masculine")),
         "toon_lid" => s.of(id).max(s.of("toon_lashes") * s.of("masculine")),
-        "toon_lines" => s.of(id) * s.lined(),
+        // (None where wrinkles are lines of their own: those are inked instead.)
+        "toon_lines" => s.of(id) * s.lined() * f32::from(s.of("natural_age") == 0.0),
         // Sockets are dark round tired eyes.
         "paint_brow_shade" | "paint_lids" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.4 * (s.of("tired") - 0.3).max(0.0)),
         // Skin of one colour shows no hollow by itself: hollow cheeks and tired eyes are drawn.
@@ -669,6 +670,40 @@ fn neck_lines(p: Vec3) -> f32 {
         smooth(wide + 0.012, wide - 0.012, q.distance(a.lerp(b, t) + (b - a).perp() * bend * t * (1.0 - t))) * smooth(0.0, 0.012, wide)
     };
     0.75 * line(Vec2::new(0.1, 5.42), Vec2::new(0.27, 5.8), 0.012, -0.5).max(line(Vec2::new(0.2, 5.33), Vec2::new(1.15, 5.5), 0.015, 0.4))
+}
+
+/// Where on the head's half or the body's something is that is by its place on a body as people
+/// have it ([`stood`]): whether it is the head's, from which texel to which, millimetres from one
+/// to the next, and the place of a point there (texels).
+type ByPlace = (bool, [usize; 2], [usize; 2], f32, Box<dyn Fn(Vec2) -> Option<Vec3> + Sync>);
+
+pub(crate) fn laid_by_place(f: &dyn Fn(Vec3) -> bool) -> Vec<ByPlace> {
+    static AT: OnceLock<[Vec<Vec3>; 2]> = OnceLock::new();
+    let halves = AT.get_or_init(|| places_on(stood()));
+    halves.iter().enumerate().filter_map(|(head, at)| {
+        let (mut lo, mut hi, mut far, mut n) = ([usize::MAX; 2], [0; 2], 0.0, 0.0f32);
+        for i in (0..M * M).filter(|i| at[*i] != Vec3::ZERO && f(at[*i])) {
+            let p = [i % M, i / M];
+            (lo, hi) = (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k])));
+            if p[0] + 1 < M && at[i + 1] != Vec3::ZERO && at[i + 1].distance(at[i]) < 0.3 {
+                (far, n) = (far + at[i + 1].distance(at[i]), n + 1.0);
+            }
+        }
+        (n > 0.0).then(|| {
+            let place = move |p: Vec2| {
+                let q = p / BROAD as f32 - 0.5;
+                let (x, y) = (q.x.max(0.0) as usize, q.y.max(0.0) as usize);
+                let get = |x: usize, y: usize| at[y.min(M - 1) * M + x.min(M - 1)];
+                let four = [get(x, y), get(x + 1, y), get(x, y + 1), get(x + 1, y + 1)];
+                if four.contains(&Vec3::ZERO) || four[1..].iter().any(|v| v.distance(four[0]) > 0.5) {
+                    return None;
+                }
+                let (u, v) = (q.x - q.x.floor(), q.y - q.y.floor());
+                Some(four[0].lerp(four[1], u).lerp(four[2].lerp(four[3], u), v))
+            };
+            (head == 1, lo.map(|v| v.saturating_sub(2) * BROAD), hi.map(|v| ((v + 3) * BROAD).min(N)), far / n / BROAD as f32 * 100.0, Box::new(place) as _)
+        })
+    }).collect()
 }
 
 /// Something laid by where it is on the body, too fine for the broad masks: `f` at a place.

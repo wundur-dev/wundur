@@ -81,7 +81,7 @@ impl Lid {
 
 impl Drawn {
     pub fn of(s: &crate::Settings) -> Drawn {
-        let mut d = Drawn { ring: s.of("eye_ring"), glow: s.of("iris_light"), lid: s.of("lid_shadow"), catch: s.of("eye_light"), cloudy: s.of("eye_cloudy"), yellow: s.of("eye_yellow"), blood: s.of("eye_bloodshot"), ..Drawn::default() };
+        let mut d = Drawn { ring: s.of("eye_ring"), glow: s.of("iris_light"), lid: s.of("lid_shadow"), catch: s.of("eye_light"), cloudy: (s.of("eye_cloudy") + 0.2 * crate::aged::years(s)).min(1.0), yellow: (s.of("eye_yellow") + 0.16 * crate::aged::years(s)).min(1.0), blood: s.of("eye_bloodshot"), ..Drawn::default() };
         if crate::toon::reshaped(s) {
             // No life in a clouded eye: a cartoon's catchlight is what says so.
             d.catch *= 1.0 - 0.9 * d.cloudy;

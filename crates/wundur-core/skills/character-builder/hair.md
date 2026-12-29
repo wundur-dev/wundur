@@ -7,7 +7,8 @@ Start from a `haircut` and change its Hair shape sliders (`cut_`). Those cuts ar
 | Short, tidy | Crop, Side part, Slicked back | `cut_fade`, `cut_part`, `cut_volume` |
 | Short, choppy | Textured crop | `cut_tufts`, `cut_sides`, `cut_fringe` |
 | Very short | Buzz cut, Fade | `cut_fade` |
-| Tight curls | Short curls, Curly fade, Afro | `cut_curl`, `cut_volume`, `cut_frizz` |
+| Tight curls | Short curls, Curly fade | `cut_curl`, `cut_volume`, `cut_frizz` |
+| Round, standing out | Afro | `cut_length` for its size, `cut_volume`, `cut_fade` for a high top |
 | Chin to shoulder | Bob, Bob with a fringe, Curly bob | `cut_length`, `cut_ends`, `cut_bangs` |
 | Long | Long, Long waves, Long curls | `cut_wave`, `cut_before`, `cut_swing` |
 | Tied up, plaits, buns | an item: `ponytail01`, `braid01`, `elvs_braid_bun` | `hair_` sliders; many need credit |
@@ -17,7 +18,8 @@ Start from a `haircut` and change its Hair shape sliders (`cut_`). Those cuts ar
 ## What the sliders do that you might not expect
 
 - **`cut_real` 1** is single strands, what a new character has. 0 is smooth drawn shapes, good in a cartoon. **A beard that hangs (`beard_length`) needs it on**; at 0 only a painted short one is left.
-- **`cut_toned`** redraws the hair in many painted strips. At 0.25 it takes away the black dashes that the live view's outline leaves on pale hair, and makes a beard fuller. A file has no such dashes, and there it costs some 3,000 triangles: for a game use it on beards, and look at the file first. On a curly bob it leaves dark loops and a hole at the crown. Above 0.6 it is rough.
+- **`cut_toned`** redraws the hair in many painted strips. At 0.25 it makes a beard fuller. In a file it costs some 3,000 triangles: for a game use it on beards. On a curly bob it leaves dark loops and a hole at the crown. Above 0.6 it is rough.
+- **`cut_round`** makes short hair (Crop, Side part) stand out all round the head, cut to one round shape: 1 is an Afro, 0.5 a short natural one. `cut_length` is then its size, from 3 cm to a hand's breadth. It needs `cut_curl` from about 0.5: straight hair looks like a haystack. Bobs and long hair ignore it.
 - **`cut_spikes`** is nearer a switch than a scale: 0.2 is a tufty crop, from 0.35 it is spikes.
 - **`cut_curl` with `cut_wave`** on a bob fight each other and leave a ragged crown. Use one.
 - **`cut_uneven`, `cut_strays`, `cut_volume`** a little above 0 keep hair from looking like a helmet. All three high look unwashed, which is sometimes wanted.

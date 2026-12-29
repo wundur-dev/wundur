@@ -127,9 +127,10 @@ pub fn follow(was: &Settings, now: Settings) -> Settings {
 
 /// What somebody new has: a body whose joints bend as one's own do, skin that light goes into, wet
 /// eyes, brows of hairs, and hair of strands. In a style that isn't real these do nothing.
-const FRESH: [(&str, f32); 17] = [
+const FRESH: [(&str, f32); 21] = [
     ("natural_joints", 1.0), ("height", 0.55), ("skin_even", 0.9), ("skin_natural", 0.6), ("skin_deep", 1.0), ("pores", 0.4), ("eye_wet", 1.0), ("brow_hairs", 1.0), ("brow_taper", 0.4), ("brow_soft", 0.3),
     ("cut_real", 1.0), ("cut_detail", 0.5), ("cut_volume", 0.35), ("cut_lift", 0.2), ("cut_uneven", 0.25), ("cut_strays", 0.25), ("cut_wave", 0.1),
+    ("natural_age", 1.0), ("collarbones", 0.6), ("neck_cords", 0.45), ("neck_hollows", 0.55),
 ];
 
 /// What somebody new starts from. It is written down in their file: one that doesn't say is as it
