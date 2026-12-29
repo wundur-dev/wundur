@@ -112,7 +112,8 @@ pub struct TexRef {
 pub enum Lit {
     #[default]
     Plain,
-    /// It goes in and comes out again close by, redder.
+    /// It goes in and comes out again close by, redder. Its corners' alpha says how much of what it
+    /// mirrors is round it: under a jaw there is only a neck.
     Skin,
     /// As [`Lit::Skin`], but it is worked out for every place how much light comes out of it that
     /// went in round it. How much of that there is, to 255.
@@ -132,21 +133,51 @@ pub enum Lit {
     /// The same strips in a few painted tones, one for each lock and the light on it. How far, is where
     /// other materials say how metallic they are.
     Toned,
+    /// The far side of something a little larger than what it is round, which shows past its edges as a
+    /// line of ink. It is drawn so far behind where it is (in metres, where other materials say how
+    /// metallic they are, and less where its corners' alpha says so): small folds have no line.
+    Shell,
     /// No surface: a line of ink round all of what it is drawn on, behind it. How wide it is (in
     /// metres) is where other materials say how metallic they are.
     Line,
 }
 
 impl Lit {
+    /// Whether it is skin, of either kind.
+    pub fn is_skin(self) -> bool {
+        matches!(self, Lit::Skin | Lit::Deep(_))
+    }
+
     /// Whether it is hair, of either kind.
     pub fn is_hair(self) -> bool {
         matches!(self, Lit::Hair | Lit::Strands | Lit::Toned)
     }
 }
 
+/// A line along an edge of a surface, where the second texture coordinate's x is 0, as comics draw a jaw: x is
+/// how far each place is from it (less than nothing: under it), and y how far along it that is, from 0 in its
+/// middle to 1 where it has thinned out to nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawn {
+    /// Half as wide as it is.
+    pub half: f32,
+    /// In linear light, and lit by nothing.
+    pub color: Vec3,
+}
+
+impl Drawn {
+    /// How much of its width it has, so far along.
+    pub fn wide(along: f32) -> f32 {
+        let ease = |a: f32, b: f32| { let k = ((along - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
+        (0.85 + 0.15 * ease(0.05, 0.3)) * (1.0 - ease(0.86, 1.0))
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Material {
     pub lit: Lit,
+    /// A line drawn on it.
+    pub drawn: Option<Drawn>,
     pub name: String,
     pub base: Vec4,
     pub base_tex: Option<TexRef>,
@@ -166,6 +197,7 @@ impl Default for Material {
     fn default() -> Self {
         Material {
             lit: Lit::Plain,
+            drawn: None,
             name: String::new(),
             base: Vec4::ONE,
             base_tex: None,

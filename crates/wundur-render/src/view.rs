@@ -172,7 +172,7 @@ mod tests {
         for s in Shading::ALL {
             assert_eq!(Shading::from_id(s.id()), Some(s));
         }
-        for r in Rig::ALL {
+        for r in Rig::ALL.into_iter().chain(Rig::DRAWN) {
             assert_eq!(Rig::from_id(r.id()), Some(r));
         }
         assert_eq!(Rig::from_id("moon"), None);

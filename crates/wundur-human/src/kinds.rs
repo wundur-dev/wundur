@@ -172,7 +172,7 @@ fn is_theirs(id: &str) -> bool {
     let hair = ["beard", "grey_"].iter().any(|p| id.starts_with(p)) || slider(id).is_some_and(|s| s.group == "Undercut" || s.group.starts_with("Hair "));
     // The shapes of a body are the type's, though a look can have them too.
     let drawn = slider(id).is_some_and(is_style) && !id.starts_with("toon_");
-    hair || drawn || matches!(id, "masculine" | "age" | "mannequin")
+    hair || drawn || id.starts_with("gnm") || matches!(id, "masculine" | "age" | "mannequin")
 }
 
 impl Recipe {
@@ -416,7 +416,7 @@ impl CharacterDoc {
         let (usual, fresh) = (Settings::default(), crate::bodies::fresh());
         let body = crate::bodies::of(&self.settings).is_some();
         SLIDERS.iter().map(|s| s.id)
-            .filter(|id| !shown.contains(id) && [usual, fresh].iter().all(|u| (self.settings.of(id) - u.of(id)).abs() > 1e-4))
+            .filter(|id| !shown.contains(id) && !id.starts_with("gnm") && [usual, fresh].iter().all(|u| (self.settings.of(id) - u.of(id)).abs() > 1e-4))
             .filter(|id| !(body && crate::bodies::PLACES.contains(id)))
             .filter(|id| !self.kind.as_ref().is_some_and(|k| k.has(&self.settings, id)))
             .filter(|id| style.is_none_or(|s| (s.of(id) - self.settings.of(id)).abs() > 1e-4))
@@ -431,7 +431,7 @@ impl CharacterDoc {
         let mut out = CharacterDoc { kind: None, picture: None, tattoos: vec![], settings: Settings::default(), ..self.clone() };
         // How they are drawn, but for shapes the type has given, which come with it again.
         let drawn = WorldLook::of(&self.untyped().settings);
-        out.settings = drawn.on(out.settings);
+        out.settings = drawn.on(out.settings.on_model_of(&self.settings));
         let man = self.settings.of("masculine");
         for id in ["masculine", "mannequin", "bust", "firmness", "neckline_shape", "neckline_height", "natural_joints", "natural_build", "skin_even", "skin_natural", "skin_deep", "pores", "eye_wet", "brow_hairs", "brow_taper", "brow_soft", "cut_real", "cut_detail"] {
             out.settings.set(id, self.settings.of(id));

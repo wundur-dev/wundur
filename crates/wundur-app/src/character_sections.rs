@@ -13,13 +13,15 @@ pub enum Tab {
     Skin,
     Outfit,
     Style,
+    /// Not a tab of its own: what only somebody on Google's model has, above all the others.
+    Google,
 }
 
 pub const TABS: [(Tab, &str); 6] = [(Tab::Body, "Body"), (Tab::Face, "Face"), (Tab::Hair, "Hair"), (Tab::Skin, "Skin"), (Tab::Outfit, "Outfit"), (Tab::Style, "Style")];
 
 impl Tab {
     pub fn name(self) -> &'static str {
-        TABS.iter().find(|t| t.0 == self).map_or("", |t| t.1)
+        TABS.iter().find(|t| t.0 == self).map_or(wundur_human::GOOGLES, |t| t.1)
     }
 
     pub fn parse(name: &str) -> Option<Tab> {
@@ -41,7 +43,9 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 42] = [
+pub const SECTIONS: [Section; 44] = [
+    section(Tab::Google, "Drawn or real", &["gnm_real", "gnm_jaw", "gnm_line", "gnm_smile"], false),
+    section(Tab::Google, "Scanned person or your own", &["gnm_face", "gnm_body"], true),
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "definition", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -114,7 +118,13 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 322] = [
+const ALIASES: [(&str, &str); 328] = [
+    ("gnm_real", "comic realistic natural photo style cartoon"),
+    ("gnm_jaw", "edge chin sharp bone"),
+    ("gnm_line", "border outline edge chin ink"),
+    ("gnm_smile", "mouth mood happy expression"),
+    ("gnm_face", "scan likeness natural"),
+    ("gnm_body", "scan figure natural"),
     ("natural_age", "old aging realistic elderly"),
     ("jowls", "sag sagging old"),
     ("eye_bags", "puffy tired old"),
@@ -470,10 +480,12 @@ pub fn finds_slot(query: &str, slot: &str) -> bool {
     q.peek().is_some() && q.all(|w| all.contains(w))
 }
 
-/// The sliders a search finds, in the order the tabs show them.
-pub fn search(query: &str) -> Vec<&'static Slider> {
+/// The sliders a search finds, in the order the tabs show them (`googles`: for somebody on Google's
+/// model, who has a few of their own).
+pub fn search(query: &str, googles: bool) -> Vec<&'static Slider> {
     SECTIONS
         .iter()
+        .filter(|s| googles || s.tab != Tab::Google)
         .flat_map(|s| s.sliders.iter())
         .filter_map(|id| SLIDERS.iter().find(|s| s.id == *id))
         .filter(|s| finds(query, s))
@@ -486,12 +498,13 @@ mod tests {
 
     #[test]
     fn every_slider_is_in_exactly_one_group() {
-        for s in &SLIDERS {
+        // Which maker somebody is of is chosen by where they are made.
+        for s in SLIDERS.iter().filter(|s| s.id != "gnm") {
             let n = SECTIONS.iter().filter(|x| x.sliders.contains(&s.id)).count();
             assert_eq!(n, 1, "{} is in {n} groups", s.id);
         }
         let named: usize = SECTIONS.iter().map(|s| s.sliders.len()).sum();
-        assert_eq!(named, SLIDERS.len(), "a group names a slider that isn't there");
+        assert_eq!(named, SLIDERS.len() - 1, "a group names a slider that isn't there");
         for a in &ALIASES {
             assert!(SLIDERS.iter().any(|s| s.id == a.0), "alias for no slider {}", a.0);
         }
@@ -517,7 +530,7 @@ mod tests {
 
     #[test]
     fn a_search_finds_by_other_words_and_every_word_counts() {
-        let ids = |q: &str| search(q).iter().map(|s| s.id).collect::<Vec<_>>();
+        let ids = |q: &str| search(q, false).iter().map(|s| s.id).collect::<Vec<_>>();
         assert_eq!(ids("neck sloped"), ["neck_angle"]);
         assert!(ids("posture").contains(&"shoulder_roll"));
         assert!(ids("butt").contains(&"seat"));
@@ -525,6 +538,8 @@ mod tests {
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
+        // What is Google's is found with its people only.
+        assert!(ids("scan").is_empty() && search("scan", true).len() == 2 && !SLIDERS.iter().any(|s| ids(s.label).iter().any(|id| id.starts_with("gnm"))));
         assert!(finds_slot("jacket", "outer") && finds_slot("clothes", "shoes") && !finds_slot("clothes", "hair"));
     }
 }

@@ -9,14 +9,14 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::doc::{SLIDERS, Settings, Slider};
+use crate::doc::{GOOGLES, SLIDERS, Settings, Slider, slider};
 
 /// What the name of a look's file ends in.
 pub const ENDS: &str = ".look.json";
 const FORMAT: &str = "wundur-look";
 
 /// Of style, and in no group of it.
-const OTHERS: [&str; 7] = ["hair_ink", "hair_ink_width", "pores", "brow_soft", "eye_light", "eye_light_size", "eye_light_side"];
+const OTHERS: [&str; 9] = ["hair_ink", "hair_ink_width", "pores", "brow_soft", "eye_light", "eye_light_size", "eye_light_side", "gnm_real", "gnm_line"];
 
 /// Whether a slider is about how everyone is drawn, not about this one.
 pub fn is_style(s: &Slider) -> bool {
@@ -42,12 +42,13 @@ struct File {
 impl WorldLook {
     /// How this one is drawn.
     pub fn of(s: &Settings) -> WorldLook {
-        WorldLook(sliders().map(|x| (x.id, s.of(x.id))).collect())
+        WorldLook(sliders().filter(|x| s.is_googles() || x.group != GOOGLES).map(|x| (x.id, s.of(x.id))).collect())
     }
 
     /// The same person, drawn so.
     pub fn on(&self, mut s: Settings) -> Settings {
-        for (id, v) in &self.0 {
+        let googles = s.is_googles();
+        for (id, v) in self.0.iter().filter(|x| googles || slider(x.0).is_some_and(|x| x.group != GOOGLES)) {
             s.set(id, *v);
         }
         s

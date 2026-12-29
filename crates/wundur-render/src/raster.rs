@@ -4,7 +4,7 @@
 
 use glam::{Mat3, Vec2, Vec3, Vec4};
 
-use crate::gltf::{Alpha, Material, Model, TexRef, Texture};
+use crate::gltf::{Alpha, Drawn, Material, Model, TexRef, Texture};
 use crate::pose::Scene;
 
 #[derive(Clone, Copy)]
@@ -45,6 +45,7 @@ struct RasterTri {
 
 static DEFAULT_MATERIAL: Material = Material {
     lit: crate::gltf::Lit::Plain,
+    drawn: None,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,
@@ -82,7 +83,7 @@ pub struct Look {
 impl Look {
     /// Whether what is behind the model is dark.
     pub fn is_dark(&self) -> bool {
-        self.dark || self.light == Rig::Portrait
+        self.dark || matches!(self.light, Rig::Portrait | Rig::Rain)
     }
 }
 
@@ -159,10 +160,18 @@ pub enum Rig {
     /// One warm lamp beside the camera, a warm rim from behind and a dark brown backdrop, whatever
     /// [`Look::dark`] says: for faces up close.
     Portrait,
+    /// Soft white light from the front, a little to one side and well above: it leaves the neck in the
+    /// jaw's shadow, which is what sets a jaw off.
+    Front,
+    /// A street lamp to one side, cold light from behind and all else a dark blue, before a dark
+    /// backdrop whatever [`Look::dark`] says: a rainy night.
+    Rain,
 }
 
 impl Rig {
     pub const ALL: [Rig; 8] = [Rig::Studio, Rig::Neutral, Rig::Portrait, Rig::Daylight, Rig::Overcast, Rig::Sunset, Rig::Lamplight, Rig::Night];
+    /// Those for drawn faces, which not every menu has.
+    pub const DRAWN: [Rig; 2] = [Rig::Front, Rig::Rain];
 
     /// Its name in settings and commands.
     pub fn id(self) -> &'static str {
@@ -175,6 +184,8 @@ impl Rig {
             Rig::Sunset => "sunset",
             Rig::Night => "night",
             Rig::Portrait => "portrait",
+            Rig::Front => "front",
+            Rig::Rain => "rain",
         }
     }
 
@@ -188,11 +199,13 @@ impl Rig {
             Rig::Sunset => "Sunset",
             Rig::Night => "Night",
             Rig::Portrait => "Portrait",
+            Rig::Front => "Soft front",
+            Rig::Rain => "Rainy night",
         }
     }
 
     pub fn from_id(id: &str) -> Option<Rig> {
-        Rig::ALL.into_iter().find(|r| r.id().eq_ignore_ascii_case(id.trim()))
+        Rig::ALL.into_iter().chain(Rig::DRAWN).find(|r| r.id().eq_ignore_ascii_case(id.trim()))
     }
 }
 
@@ -220,6 +233,8 @@ pub fn draw(model: &Model, scene: &Scene, cam: &Camera, w: usize, h: usize, look
         if !front && !m.double_sided {
             continue;
         }
+        // As much further away along the way it is seen: in the same place, but behind.
+        let p = if m.lit == crate::gltf::Lit::Shell { std::array::from_fn(|k| p[k] + (p[k] - b.eye).normalize_or_zero() * m.metallic * scene.col[tri[k] as usize].w) } else { p };
         let corners: Vec<(Vec3, Vec3)> = (0..3).map(|k| (Vec3::new((p[k] - b.eye).dot(b.right), (p[k] - b.eye).dot(b.up), (p[k] - b.eye).dot(b.fwd)), Vec3::AXES[k])).collect();
         let poly = if corners.iter().all(|c| c.0.z >= near) {
             corners
@@ -626,10 +641,24 @@ impl Lights {
                 0.6,
                 0.6,
             ),
+            Rig::Front => (
+                [Lamp([-0.45, 0.9, 0.62], white, 1.9), Lamp([0.8, 0.15, 0.55], white, 0.34), Lamp([0.3, 0.5, -0.8], white, 0.45)],
+                Vec3::splat(1.05),
+                Vec3::splat(0.75),
+                0.56,
+                0.5,
+            ),
+            Rig::Rain => (
+                [Lamp([-0.72, 0.34, 0.6], Vec3::new(1.0, 0.7, 0.42), 0.78), Lamp([0.8, 0.12, 0.5], Vec3::new(0.4, 0.55, 0.95), 0.2), Lamp([0.45, 0.45, -0.77], Vec3::new(0.52, 0.72, 1.0), 1.3)],
+                Vec3::new(0.2, 0.27, 0.46),
+                Vec3::new(0.17, 0.2, 0.31),
+                0.55,
+                0.4,
+            ),
         };
         let place = |c: [f32; 3]| (right * c[0] + up * c[1] + to_cam * c[2]).normalize();
         let dirs = [0, 1, 2].map(|i| (place(lamps[i].0), lamps[i].1 * lamps[i].2));
-        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading, true_color: matches!(look.light, Rig::Neutral | Rig::Overcast | Rig::Lamplight | Rig::Portrait) }
+        Lights { dirs, key: dirs[0].0, key_col: lamps[0].1, sky, ground, ambient, env, shading: look.shading, true_color: matches!(look.light, Rig::Neutral | Rig::Overcast | Rig::Lamplight | Rig::Portrait | Rig::Front | Rig::Rain) }
     }
 
     /// The sky and ground's light from direction `n`.
@@ -672,6 +701,10 @@ fn background(over: f32, t: f32, look: &Look) -> Vec3 {
         let glow = (-((over - 0.62) / 0.3).powi(2) - (t / 0.75).powi(2)).exp();
         let lit = 1.0 - 0.85 * step(-0.03, 0.14, over - 0.7 - 0.16 * t);
         Vec3::new(0.052, 0.031, 0.018) * (0.25 + 0.75 * lit) + Vec3::new(0.15, 0.105, 0.066) * glow * lit
+    } else if look.light == Rig::Rain {
+        // Out of focus: a wet dark blue, and to the left the street lamp's glow.
+        let glow = (-((over - 0.12) / 0.34).powi(2) - ((t - 0.16) / 0.42).powi(2)).exp();
+        Vec3::new(0.085, 0.112, 0.165).lerp(Vec3::new(0.032, 0.041, 0.065), t) + Vec3::new(0.25, 0.145, 0.058) * glow
     } else if look.dark {
         Vec3::new(0.19, 0.20, 0.22).lerp(Vec3::new(0.09, 0.095, 0.105), t)
     } else {
@@ -684,6 +717,16 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     let p = interp(&scene.pos, tri, b);
     let clay = l.shading == Shading::Clay;
     let base = if clay { CLAY.extend(1.0) } else { base_color(model, scene, m, rt, b) };
+    let line = m.drawn.filter(|_| !clay).map(|d| (d, interp(&scene.uv1, tri, b)));
+    if let Some((d, at)) = line {
+        // About how far it is from one pixel to the next here.
+        let [w, s] = [tri.map(|i| scene.pos[i as usize]), rt.s.map(|s| s.extend(0.0))].map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length());
+        let step = |a: f32, b: f32| { let k = ((at.x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
+        let (px, half) = ((w / s.max(1e-6)).sqrt().max(1e-6), d.half * Drawn::wide(at.y));
+        if half > 0.0 && step(half - px * 0.5, half + px * 0.5) < 0.5 && step(-half - px * 0.5, -half + px * 0.5) > 0.5 {
+            return d.color.map(linear_to_srgb);
+        }
+    }
     let emissive = || {
         let mut e = m.emissive;
         if let Some(r) = &m.emissive_tex {
@@ -767,7 +810,8 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     let fr = f0 + (Vec3::splat(1.0 - rough).max(f0) - f0) * (1.0 - ndv).powi(5);
     let refl = (-v).reflect(n);
     let ambient = l.around(n) * l.ambient;
-    c += (diffuse * ambient * (Vec3::ONE - fr) + fr * env(refl, rough, l)) * ao;
+    let free = if m.lit.is_skin() { (0..3).map(|k| scene.col[tri[k] as usize].w * b[k]).sum() } else { 1.0 };
+    c += (diffuse * ambient * (Vec3::ONE - fr) + fr * env(refl, rough, l) * free) * ao;
     if !clay {
         c += emissive();
     }

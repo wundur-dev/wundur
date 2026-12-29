@@ -9991,7 +9991,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-app"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -10025,6 +10025,7 @@ dependencies = [
  "wry",
  "wundur-cards",
  "wundur-core",
+ "wundur-gnm",
  "wundur-human",
  "wundur-pose",
  "wundur-render",
@@ -10032,7 +10033,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-cards"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "gpui-kit",
  "serde_json",
@@ -10041,7 +10042,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-core"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -10067,8 +10068,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wundur-gnm"
+version = "0.27.0"
+dependencies = [
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+ "wundur-human",
+ "wundur-render",
+]
+
+[[package]]
 name = "wundur-human"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "flate2",
  "image",
@@ -10081,7 +10094,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-pose"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "image",
  "serde",
@@ -10091,7 +10104,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-render"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -10106,7 +10119,7 @@ dependencies = [
 
 [[package]]
 name = "wundur-voxel"
-version = "0.25.1"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "image",

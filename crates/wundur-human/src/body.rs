@@ -259,6 +259,48 @@ pub fn blend(body: &Body, targets: &[(String, f32)]) -> Vec<Vec3> {
     pos
 }
 
+/// The body as the settings shape it (`used`: within their limits), in the mesh's decimetres.
+fn shaped(body: &Body, settings: &Settings, used: &Settings) -> Vec<Vec3> {
+    let mut pos = blend(body, &asked(used));
+    crate::handles::push(&mut pos, used);
+    // A cartoon's eyes are opened first: lids as heavy as someone's stay so.
+    let heavy = used.of("lid_heavy") * (1.0 + 0.5 * used.of("toon_likeness"));
+    let lids = |pos: &mut [Vec3]| crate::handles::lids(pos, heavy, used.of("lid_uneven"));
+    if crate::toon::reshaped(used) {
+        crate::toon::shape(&mut pos, used);
+        lids(&mut pos);
+    } else {
+        lids(&mut pos);
+        crate::toon::shape(&mut pos, used);
+    }
+    crate::aged::shape(&mut pos, used);
+    crate::neck::shape(&mut pos, used);
+    stand(body, settings, &mut pos);
+    crate::whole::unfold(&mut pos);
+    pos
+}
+
+/// Stand it on the floor, and go from the mesh's decimetres to metres.
+fn on_floor(body: &Body, pos: &mut [Vec3]) {
+    let skin = &body.parts[0];
+    let floor = body.indices[skin.start..skin.start + skin.len].iter().map(|&i| pos[body.verts[i as usize] as usize].y).fold(f32::MAX, f32::min);
+    for p in pos {
+        *p = Vec3::new(p.x, p.y - floor, p.z) * SCALE;
+    }
+}
+
+/// Where the body's positions are in the shape of these settings (metres), with nothing on it: what
+/// [`Human::places`] says, without making a human of it.
+pub fn places_of(settings: &Settings) -> Vec<Vec3> {
+    let body = Body::get();
+    let used = limited(settings).settings;
+    let mut pos = shaped(body, settings, &used);
+    on_floor(body, &mut pos);
+    crate::ears::shape(&pos, &used).iter().for_each(|(v, by)| pos[*v] += *by);
+    crate::growths::lips(&mut pos, &used);
+    pos
+}
+
 /// How far everyone is brought upright from how the mesh was made (degrees): the chest, the
 /// neck, and the shoulders back. It was made stooped, its neck 23 degrees forward, where those
 /// animations are made on have it at about 11; what an animation adds to that is kept.
@@ -376,7 +418,7 @@ pub struct Rest {
 }
 
 /// What holds each corner of a part of the mesh.
-type Held = (Vec<[u16; 4]>, Vec<Vec4>);
+pub type Held = (Vec<[u16; 4]>, Vec<Vec4>);
 
 /// What its holes and ragged hems depend on.
 fn tears(f: &Finish) -> [f32; 5] {
@@ -486,6 +528,10 @@ pub struct Human {
     eyes: (image::RgbaImage, Vec<Vec3>, crate::eyes::Drawn),
     /// How wet they were then.
     wetted: f32,
+    /// The body's positions as another builder made them, instead of the settings' own shape.
+    given: Option<Vec<Vec3>>,
+    /// More is about to change: its shape is made once, after that.
+    waits: bool,
 }
 
 /// The skin's pictures: its colour, its relief, and its openness and roughness. What is worn
@@ -570,7 +616,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0 };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: vec![], blinks: false, speaks: false, tucked_teeth: false, skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, given: None, waits: false };
         h.put_on(&Wear::none());
         h
     }
@@ -610,6 +656,55 @@ impl Human {
             self.reshape();
         }
         true
+    }
+
+    /// Take settings and clothes and a body someone else shaped, all at once: where each of its
+    /// positions is (metres, standing as this one does at rest). The settings say how its skin and
+    /// hair look, and not its shape.
+    pub fn take_shape(&mut self, settings: Settings, wear: &Wear, given: Vec<Vec3>) {
+        debug_assert!(given.len() == self.body.base.len());
+        if settings == self.settings && *wear == self.wear && self.given.as_ref() == Some(&given) {
+            return;
+        }
+        // Each of these would shape it again.
+        self.waits = true;
+        self.dress(wear);
+        self.set(settings);
+        self.waits = false;
+        self.given = Some(given);
+        self.reshape();
+    }
+
+    /// Be shaped by the settings again after [`Human::take_shape`]: from the next change on.
+    pub fn own_shape(&mut self) {
+        self.given = None;
+    }
+
+    /// Draw this in place of the skin, held by these when nothing helps the body's bones; what was
+    /// there comes back. The skin's own has to be there again before anything else is changed.
+    pub fn swap_skin(&mut self, skin: Prim, held: Option<Held>) -> (Prim, Option<Held>) {
+        let was = std::mem::replace(&mut self.model.meshes[0].prims[0], skin);
+        (was, self.plain.get_mut(0).and_then(|p| std::mem::replace(p, held)))
+    }
+
+    /// What holds each corner of the skin when nothing helps the body's bones, if something does.
+    pub fn held_plainly(&self) -> Option<&Held> {
+        self.plain.first()?.as_ref()
+    }
+
+    /// Where the body's positions are (metres), before cloth smooths them.
+    pub fn places(&self) -> &[Vec3] {
+        &self.bare
+    }
+
+    /// The positions nobody sees under what is worn.
+    pub fn unseen(&self) -> &[bool] {
+        &self.hidden
+    }
+
+    /// What each part of the model is, by its slot: the skin first (""), then what is worn.
+    pub fn parts(&self) -> Vec<&'static str> {
+        std::iter::once("").chain(self.worn.iter().map(Piece::slot)).collect()
     }
 
     /// Wear this (a new human wears nothing but the underwear in its skin).
@@ -1304,6 +1399,18 @@ impl Human {
         (&prim.indices.as_chunks::<3>().0[..outer], prim.normals.as_ref().unwrap(), prim)
     }
 
+    /// What they wear on body and feet as it lies at rest: each of its triangles, facing the way it does.
+    pub fn cloth(&self) -> Vec<[Vec3; 3]> {
+        let laid = self.worn.iter().zip(&self.model.meshes[0].prims[OWN..]).filter(|x| matches!(x.0.slot(), "top" | "bottom" | "whole" | "outer" | "shoes"));
+        laid.flat_map(|(_, p)| {
+            let n = p.normals.as_ref().unwrap();
+            p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| v as usize)).map(|t| {
+                let [a, b, c] = t.map(|v| p.positions[v]);
+                if (b - a).cross(c - a).dot(n[t[0]] + n[t[1]] + n[t[2]]) < 0.0 { [a, c, b] } else { [a, b, c] }
+            })
+        }).collect()
+    }
+
     /// What is well under a jacket isn't drawn, so it can't come through.
     fn leave_out(&mut self) {
         let Some((p, g, cut)) = self.worn.iter().find(|p| p.slot() == "outer").and_then(|p| Some((p, p.sewn.as_ref()?, p.cut?))) else { return };
@@ -1914,31 +2021,19 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     }
 
     fn reshape(&mut self) {
+        if self.waits {
+            return;
+        }
         let body = self.body;
         (self.blinks, self.speaks) = (false, false);
         self.model.meshes[0].prims.iter_mut().for_each(|p| p.shapes.clear());
         let used = limited(&self.settings).settings;
-        let mut pos = blend(body, &asked(&used));
-        crate::handles::push(&mut pos, &used);
-        // A cartoon's eyes are opened first: lids as heavy as someone's stay so.
-        let heavy = used.of("lid_heavy") * (1.0 + 0.5 * used.of("toon_likeness"));
-        let lids = |pos: &mut [Vec3]| crate::handles::lids(pos, heavy, used.of("lid_uneven"));
-        if crate::toon::reshaped(&used) {
-            crate::toon::shape(&mut pos, &used);
-            lids(&mut pos);
-        } else {
-            lids(&mut pos);
-            crate::toon::shape(&mut pos, &used);
-        }
-        crate::aged::shape(&mut pos, &used);
-        crate::neck::shape(&mut pos, &used);
-        stand(body, &self.settings, &mut pos);
-        crate::whole::unfold(&mut pos);
+        let mut pos = match &self.given {
+            Some(given) => given.iter().map(|g| *g / SCALE).collect(),
+            None => shaped(body, &self.settings, &used),
+        };
         let skin = &body.parts[0];
-        let floor = body.indices[skin.start..skin.start + skin.len].iter().map(|&i| pos[body.verts[i as usize] as usize].y).fold(f32::MAX, f32::min);
-        for p in &mut pos {
-            *p = Vec3::new(p.x, p.y - floor, p.z) * SCALE;
-        }
+        on_floor(body, &mut pos);
         if self.worn.iter().any(|p| p.slot() == "top" && p.cut.is_some_and(|c| c.drape > -1.0)) {
             // A shirt that rests on the chest spans its small forms, as cloth does; the skin,
             // out of sight there, goes with it.
@@ -2297,6 +2392,19 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
     pub fn pose(&self, clip: Option<(&Clips, usize, f32)>) -> Scene {
         let set: Vec<Option<Trs>> = clip.map(|(c, i, t)| self.swinging(c.pose(self, i, t), c, i, t, None)).unwrap_or_default();
         self.posed(&set)
+    }
+
+    /// `time` seconds into one of `clips`, with these joints turned further in the world, and all
+    /// that hangs from them: to look to a side, or to nod.
+    pub fn pose_turned(&self, (clips, clip, time): (&Clips, usize, f32), by: &[(usize, Quat)]) -> Scene {
+        let mut set = clips.pose(self, clip, time);
+        for (joint, turn) in by {
+            let above = self.parent(*joint).map_or(Quat::IDENTITY, |p| self.world(&set)[p].1);
+            if let Some(Some(at)) = set.get_mut(node_of(*joint)) {
+                at.1 = (above.inverse() * *turn * above * at.1).normalize();
+            }
+        }
+        self.posed(&self.swinging(set, clips, clip, time, None))
     }
 }
 
@@ -2767,7 +2875,8 @@ mod tests {
     fn every_slider_changes_the_body_or_the_skin() {
         let d = Settings::default();
         let usual = Human::new(d).pose(None).pos;
-        for sl in &SLIDERS {
+        // What is Google's changes its people (`wundur-gnm`), and nobody of ours.
+        for sl in SLIDERS.iter().filter(|s| s.group != crate::GOOGLES) {
             for at in [sl.min, sl.max] {
                 let s = d.with(sl.id, at);
                 if matches!(sl.id, "painted" | "painted_clothes" | "ink" | "crease_ink" | "outline" | "natural_joints") || sl.group == "Painted face" {

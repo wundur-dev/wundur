@@ -205,7 +205,7 @@ impl Person {
         }
         wear.paint("hair", Some(Color(self.hair.1)));
         let look = WorldLook::of(&was.settings);
-        let new = CharacterDoc { settings: look.on(self.settings()), wear, picture: None, tattoos: vec![], kind: None, ..was.clone() };
+        let new = CharacterDoc { settings: look.on(self.settings().on_model_of(&was.settings)), wear, picture: None, tattoos: vec![], kind: None, ..was.clone() };
         let mut new = haircut(self.hair.0).map_or(new.clone(), |h| h.on(&new));
         // Brows are of the hair's colour, and drawn as the style has them.
         if let Some(b) = was.wear.get("brows") {

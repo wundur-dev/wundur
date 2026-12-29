@@ -11,7 +11,7 @@ struct Frame {
   sky: vec4<f32>,     // w ambient
   ground: vec4<f32>,  // w environment
   key_col: vec4<f32>, // w shading: 0 material, 1 toon, 2 unlit, 3 clay
-  floor: vec4<f32>,   // x floor y, y floor on, z backdrop: 0 light, 1 dark, 2 a portrait's, w viewport height
+  floor: vec4<f32>,   // x floor y, y floor on, z backdrop: 0 light, 1 dark, 2 a portrait's, 3 a rainy night's, w viewport height
   shadow: vec4<f32>,  // origin xy, cell, cells a side
   seen: mat4x4<f32>,  // from the world to where the key light sees it
   casts: vec4<f32>,    // on, how wide, how deep, texels a side
@@ -87,6 +87,11 @@ fn neutral(v: vec3<f32>) -> vec3<f32> {
 }
 
 fn background(over: f32, t: f32, spin: f32) -> vec3<f32> {
+  if (F.floor.z > 2.5) {
+    // Out of focus: a wet dark blue, and to the left the street lamp's glow.
+    let glow = exp(-pow((over - 0.12) / 0.34, 2.0) - pow((t - 0.16) / 0.42, 2.0));
+    return mix(vec3<f32>(0.085, 0.112, 0.165), vec3<f32>(0.032, 0.041, 0.065), t) + vec3<f32>(0.25, 0.145, 0.058) * glow + (spin / 6.2831853 - 0.5) / 255.0;
+  }
   if (F.floor.z > 1.5) {
     // A dark wall with the lamp's last light on it, and to the right the edge of its shadow.
     let glow = exp(-pow((over - 0.62) / 0.3, 2.0) - pow(t / 0.75, 2.0));
@@ -183,8 +188,14 @@ fn placed(v: VIn) -> VOut {
 
 @vertex
 fn vs_model(v: VIn, @builtin(instance_index) i: u32) -> VOut {
-  if (M.emissive.w < 1.5) {
+  if (M.emissive.w < 1.1) {
     return placed(v);
+  }
+  if (M.emissive.w < 1.5) {
+    // The far side of something: behind where it is.
+    var o = v;
+    o.pos = v.pos + normalize(v.pos - F.eye.xyz) * M.pbr.x * v.col.a;
+    return placed(o);
   }
   // A line round something: a little to one side of it as it is seen, and behind it.
   let right = normalize(vec3<f32>(F.view_proj[0].x, F.view_proj[1].x, F.view_proj[2].x));
@@ -312,8 +323,9 @@ fn scattered(own: vec3<f32>, at: vec4<f32>, away: f32) -> vec3<f32> {
 }
 
 // Skin: `n` as its picture has it, `flat` as its shape is. Red goes furthest in, so it goes on
-// round the edge of a shadow, and hardly sees what is small.
-fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+// round the edge of a shadow, and hardly sees what is small. `free`: how much of what it mirrors is
+// round it, and not itself.
+fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f32, ao: f32, free: f32, at: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
   // How much of the light is worked out by where it goes.
   let through = clamp((M.pbr.w - 1.0) * 4.0, 0.0, 1.0);
   let got = reached(p, flat, spin_at(at), 0.0035, 0.012);
@@ -353,7 +365,7 @@ fn skin(albedo: vec3<f32>, n: vec3<f32>, flat: vec3<f32>, v: vec3<f32>, rough: f
     let away = (F.view_proj * vec4<f32>(p, 1.0)).w;
     c = c + albedo * scattered(onto_skin(n, flat, ao, at, p), at, away) * through;
   }
-  return c + fr * env(reflect(-v, n), rough) * ao * 0.8;
+  return c + fr * env(reflect(-v, n), rough) * ao * 0.8 * free;
 }
 
 // Hair: `t` along the strand. It shines white across it, and again further on in its own colour,
@@ -581,9 +593,16 @@ fn covers(a: f32, by: f32) -> f32 {
 fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
   let by = fwidth(a);
-  let c = shade(in, front);
+  let px = fwidth(in.uv1.x);
+  var c = shade(in, front);
   if (M.pbr.w > 3.5 && SOFT > 0.5 || GLOW > 0.5) {
     return c;
+  }
+  if (M.slots[0].rot.y > 0.0 && F.key_col.w < 2.5) {
+    // The line drawn on it (gltf.rs `Drawn`), as thin at its ends as a pen leaves it.
+    let half = M.slots[0].rot.y * (0.85 + 0.15 * smoothstep(0.05, 0.3, in.uv1.y)) * (1.0 - smoothstep(0.86, 1.0, in.uv1.y));
+    let ink = (1.0 - smoothstep(half - px * 0.5, half + px * 0.5, abs(in.uv1.x))) * clamp(half / max(px, 1e-6) * 2.0, 0.0, 1.0);
+    c = vec4<f32>(mix(c.rgb, linear_to_srgb(M.slots[1].rot.yzw), ink), c.a);
   }
   return vec4<f32>(c.rgb, select(select(1.0, a, SOFT > 0.5), covers(a, by), STRANDS > 0.5));
 }
@@ -733,7 +752,7 @@ fn shade(in: VOut, front: bool) -> vec4<f32> {
     if (M.pbr.w > 2.5) {
       c = eye(albedo, smooth_n, in.clip, in.pos);
     } else if (M.pbr.w < 1.5) {
-      c = skin(albedo, n, smooth_n, v, rough, ao, in.clip, in.pos);
+      c = skin(albedo, n, smooth_n, v, rough, ao, in.col.a, in.clip, in.pos);
     } else {
       if (M.pbr.w > 2.1) {
         // How light this hair is beside the rest is only on its picture.

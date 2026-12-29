@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/wundur-core", "crates/wundur-app", "crates/wundur-render", "crates/wundur-cards", "crates/wundur-voxel", "crates/wundur-pose", "crates/wundur-human"]
+members = ["crates/wundur-core", "crates/wundur-app", "crates/wundur-render", "crates/wundur-cards", "crates/wundur-voxel", "crates/wundur-pose", "crates/wundur-human", "crates/wundur-gnm"]
 # The vendored component library is patched in, not a member; excluded so its own tests run
 # (`cargo test --manifest-path vendor/gpui-base/Cargo.toml`).
 exclude = ["vendor/gpui-base"]
 
 [workspace.package]
-version = "0.25.1"
+version = "0.27.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -19,6 +19,7 @@ wundur-cards = { path = "crates/wundur-cards" }
 wundur-voxel = { path = "crates/wundur-voxel" }
 wundur-pose = { path = "crates/wundur-pose" }
 wundur-human = { path = "crates/wundur-human" }
+wundur-gnm = { path = "crates/wundur-gnm" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,6 +39,9 @@ opt-level = 2
 opt-level = 3
 
 # So does the character builder: it blends and poses a whole body for every frame.
+[profile.dev.package.wundur-gnm]
+opt-level = 3
+
 [profile.dev.package.wundur-human]
 opt-level = 3
 

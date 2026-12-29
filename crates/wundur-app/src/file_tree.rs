@@ -50,6 +50,8 @@ struct Creating {
     folder: bool,
     /// What the name ends in whether or not it is typed (`.character.json`).
     ending: &'static str,
+    /// What is in it at first; None: nothing.
+    holds: Option<String>,
     input: Entity<InputState>,
     problem: Option<String>,
     _sub: Subscription,
@@ -277,9 +279,13 @@ impl FileTree {
         self.start_naming(dir, folder, "", placeholder, window, cx);
     }
 
-    /// Start making a new character in `dir`: once named, it opens in the character builder.
-    pub fn start_character(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Start making a new character in `dir` (`googles`: on Google's model): once named, it opens in
+    /// its character builder.
+    pub fn start_character(&mut self, dir: PathBuf, googles: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.start_naming(dir, false, ".character.json", "Character's name", window, cx);
+        if let Some(c) = self.creating.as_mut().filter(|_| googles) {
+            c.holds = serde_json::to_string_pretty(&wundur_gnm::newcomer()).ok();
+        }
     }
 
     fn start_naming(&mut self, dir: PathBuf, folder: bool, ending: &'static str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -301,7 +307,7 @@ impl FileTree {
         if dir != self.root {
             self.expanded.insert(dir.clone());
         }
-        self.creating = Some(Creating { dir, folder, ending, input, problem: None, _sub: sub });
+        self.creating = Some(Creating { dir, folder, ending, holds: None, input, problem: None, _sub: sub });
         self.rebuild_rows();
         if let Some(ix) = self.rows.iter().position(|r| r.kind == RowKind::Name) {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
@@ -327,14 +333,20 @@ impl FileTree {
     /// Make what the name field names; a new file opens.
     fn finish_create(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.creating else { return };
-        let (dir, folder) = (c.dir.clone(), c.folder);
+        let (dir, folder, holds) = (c.dir.clone(), c.folder, c.holds.clone());
         let mut name = c.input.read(cx).value().trim().to_string();
         if !name.is_empty() && !name.to_lowercase().ends_with(c.ending) {
             name.push_str(c.ending);
         }
         let host = self.host.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let made = cx.background_spawn(async move { files::create(host.as_ref(), &dir, &name, folder) }).await;
+            let made = cx.background_spawn(async move {
+                let path = files::create(host.as_ref(), &dir, &name, folder)?;
+                if let Some(text) = holds {
+                    host.write(&path, text.as_bytes()).map_err(|e| format!("Couldn't write it: {e}"))?;
+                }
+                Ok(path)
+            }).await;
             let _ = this.update(cx, |tree, cx| match made {
                 Ok(path) => {
                     tree.creating = None;
@@ -515,7 +527,7 @@ impl FileTree {
     }
 }
 
-/// "New File…", "New Folder…" and "New Character…", made in `dir`.
+/// "New File…", "New Folder…" and a new character of either kind, made in `dir`.
 fn new_menu(menu: PopupMenu, tree: WeakEntity<FileTree>, dir: PathBuf) -> PopupMenu {
     let item = |label: &'static str, icon, folder: bool| {
         let (tree, dir) = (tree.clone(), dir.clone());
@@ -523,11 +535,16 @@ fn new_menu(menu: PopupMenu, tree: WeakEntity<FileTree>, dir: PathBuf) -> PopupM
             let _ = tree.update(cx, |t, cx| t.start_create(dir.clone(), folder, window, cx));
         })
     };
+    let person = |label: &'static str, googles: bool| {
+        let (tree, dir) = (tree.clone(), dir.clone());
+        PopupMenuItem::new(label).icon(Icon::new(gpui_kit::assets::IconName::PersonStanding)).on_click(move |_, window, cx| {
+            let _ = tree.update(cx, |t, cx| t.start_character(dir.clone(), googles, window, cx));
+        })
+    };
     menu.item(item("New File…", gpui_kit::assets::IconName::FilePlus, false))
         .item(item("New Folder…", gpui_kit::assets::IconName::FolderPlus, true))
-        .item(PopupMenuItem::new("New Character…").icon(Icon::new(gpui_kit::assets::IconName::PersonStanding)).on_click(move |_, window, cx| {
-            let _ = tree.update(cx, |t, cx| t.start_character(dir.clone(), window, cx));
-        }))
+        .item(person("New Character…", false))
+        .item(person("New Character, Google's Model…", true))
 }
 
 impl Focusable for FileTree {

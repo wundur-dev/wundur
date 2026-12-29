@@ -30,6 +30,8 @@ wundur-core = { workspace = true }
 wundur-render = { workspace = true, features = ["gpu"] }
 wundur-pose = { workspace = true }
 wundur-human = { workspace = true }
+# The second character builder, on Google's model of a human.
+wundur-gnm = { workspace = true }
 # Cards drawn from manifests, and the colours the app shares with the card preview.
 wundur-cards = { workspace = true }
 image = { version = "0.25", default-features = false }

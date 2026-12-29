@@ -385,7 +385,8 @@ impl CharacterView {
             }
             sliders(&besides, rows, cx);
         } else if besides.is_empty() && inks == 0 && !shaped {
-            rows.push(div().pt_2().child(small(format!("Everything else, {} sliders in all, is in Advanced.", SLIDERS.len()))).into_any_element());
+            let all = SLIDERS.iter().filter(|s| if s.group == wundur_human::GOOGLES { self.is_googles() && s.id != "gnm" } else { true }).count();
+            rows.push(div().pt_2().child(small(format!("Everything else, {all} sliders in all, is in Advanced."))).into_any_element());
         }
     }
 

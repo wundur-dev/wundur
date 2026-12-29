@@ -1741,7 +1741,7 @@ impl Workspace {
                 });
             }
             // `new-character [folder]`, then `new-name <name>`: typed in the name field and Enter.
-            "new-character" => self.files.update(cx, |t, cx| t.start_character(t.root().join(arg), window, cx)),
+            "new-character" | "new-google-character" => self.files.update(cx, |t, cx| t.start_character(t.root().join(arg), cmd == "new-google-character", window, cx)),
             "new-name" => self.files.update(cx, |t, cx| t.name_it(arg, window, cx)),
             "retry" => {
                 // Tests: what Retry does (the person's last message sent again).

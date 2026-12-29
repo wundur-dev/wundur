@@ -12,3 +12,11 @@ License 1.1 (crates/wundur-human/data/tattoos/OFL.txt): Great Vibes, Copyright 2
 Vibes Pro Project Authors; Pirata One, Copyright (c) 2012 Rodrigo Fuenzalida, Nicolas Massi;
 Cutive Mono, Copyright 2012 The Cutive Project Authors; Bebas Neue, Copyright © 2010 by
 Dharma Type.
+
+The character builder on Google's model (crates/wundur-gnm) contains shapes from GNM
+(https://github.com/google/GNM), Copyright 2026 Google LLC, under the Apache License, Version 2.0.
+They were changed: posed as Wundur's own body stands, reduced, and packed with how that body lies
+on them and with eight faces made by GNM's expression sampler (crates/wundur-gnm/tools,
+crates/wundur-gnm/data/gnm.bin). The movements of GNM's tongue were adapted from work by Salvador
+Medina, Copyright (c) 2022, under the MIT License. Both licences are in
+crates/wundur-gnm/data/GNM-LICENSE.txt.

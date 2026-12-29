@@ -27,6 +27,7 @@ use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{bodies, people, CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};
 use wundur_render::glam::Vec3;
 use wundur_human::tattoo::{self, Spot, Tattoo};
+use wundur_gnm::{Does, Somebody};
 use wundur_render::pose::Scene;
 use wundur_render::{Camera, Look, Rig, Shading};
 use wundur_render::view::{FrameSpec, Orbit};
@@ -40,6 +41,7 @@ use crate::panels::{LIST_SMALL, section_header};
 
 mod copies;
 mod combing;
+mod google;
 mod inking;
 mod wrinkling;
 mod matching;
@@ -85,13 +87,15 @@ struct Frame {
     /// Where their pictures are found from, and which is to be told of.
     dir: PathBuf,
     inked: Option<usize>,
+    /// Tattoos are being placed.
+    inks: bool,
     /// And which wrinkle is chosen.
     creased: Option<usize>,
     clip: Option<(usize, f32)>,
-    /// How far the eyes are shut, to look at the blink.
-    shut: f32,
-    /// What the mouth says, to look at the shapes for speech.
-    say: Vec<(&'static str, f32)>,
+    /// What the face does, to look at: a blink, the shapes for speech, and on Google's model moods.
+    does: Does,
+    /// A slider is being dragged: nearly so and at once will do, where it can be had.
+    held: bool,
     /// What is decided about that clip; None: shown as it came, not made to fit the body.
     rules: Option<ClipRules>,
     /// None: frame the whole body.
@@ -265,10 +269,14 @@ fn chosen(c: Hsla) -> Color {
     Color([c.r, c.g, c.b].map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8))
 }
 
-/// The look last chosen in a character's tab: at first, light that shows colours as they are.
-fn last_look(cx: &App) -> Look {
-    let saved = cx.try_global::<crate::AppSettings>().and_then(|s| s.0.borrow().character_viewer.clone());
-    saved.map_or(Look { floor: true, light: Rig::Neutral, ..Default::default() }, |l| look_of(&l))
+/// The look last chosen in a character's tab: at first, light that shows colours as they are. Those on
+/// Google's model have their own, which starts with the light drawn faces look best in.
+fn last_look(googles: bool, cx: &App) -> Look {
+    let saved = cx.try_global::<crate::AppSettings>().and_then(|s| {
+        let s = s.0.borrow();
+        if googles { s.google_viewer.clone() } else { s.character_viewer.clone() }
+    });
+    saved.map_or(Look { floor: true, light: if googles { Rig::Front } else { Rig::Neutral }, ..Default::default() }, |l| look_of(&l))
 }
 
 pub struct CharacterView {
@@ -342,6 +350,8 @@ pub struct CharacterView {
     inking: inking::State,
     wrinkles: wrinkling::State,
     combs: combing::State,
+    /// Faces to look at them with, of those on Google's model.
+    google: google::State,
     /// Where the picture begins in the window.
     stage_at: Point<Pixels>,
     orbit: Option<Orbit>,
@@ -381,10 +391,13 @@ const LONG: f32 = 8.0;
 /// The drawing thread: it ends when the view (the only asker) is gone.
 fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
     let mut r = renderer();
-    let mut human: Option<Human> = None;
+    let mut someone: Option<Somebody> = None;
     let mut clips = Clips::built_in();
     let mut kept = Kept::default();
     let mut last: Option<(Scene, Camera, f32)> = None;
+    // The same, with our own skin on: where places on a body are told by it.
+    let mut own: Option<Scene> = None;
+    let mut wrong: Vec<String> = vec![];
     while let Ok(first) = asks.recv() {
         let (mut newest, mut under, mut creased) = (None, None, None);
         for ask in std::iter::once(first).chain(asks.try_iter()) {
@@ -418,35 +431,38 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             (fwd + right * ((x - 0.5) * k * aspect) - up * ((y - 0.5) * k)).normalize()
         };
         if let Some(at) = creased {
-            let line = last.as_ref().zip(human.as_ref()).and_then(|((scene, camera, aspect), human)| human.crease_under(scene, camera.eye, ray(camera, *aspect, at)));
+            let line = last.as_ref().zip(someone.as_ref()).and_then(|((scene, camera, aspect), someone)| someone.human.crease_under(scene, camera.eye, ray(camera, *aspect, at)));
             if answers.send_blocking(Answer::Crease(line)).is_err() {
                 return;
             }
         }
         if let Some(at) = under {
-            let spot = last.as_ref().and_then(|(scene, camera, aspect)| tattoo::under(scene, camera.eye, ray(camera, *aspect, at)));
+            let spot = last.as_ref().and_then(|(scene, camera, aspect)| tattoo::under(own.as_ref().unwrap_or(scene), camera.eye, ray(camera, *aspect, at)));
             if answers.send_blocking(Answer::Under(spot)).is_err() {
                 return;
             }
         }
         let Some(f) = newest else { continue };
         let t = Instant::now();
-        let human = human.get_or_insert_with(|| {
+        let someone = someone.get_or_insert_with(|| {
             Human::warm(f.settings, &f.wear);
-            Human::new(f.settings)
+            Somebody::new(f.settings)
         });
-        human.set(f.settings);
-        human.dress(&f.wear);
-        let wrong = human.tattoo(&f.tattoos, &f.dir);
-        human.paint();
-        human.shut_eyes(f.shut);
-        human.say(&f.say);
+        someone.act(f.does.clone());
+        if !(f.held && someone.draft(f.settings, &f.wear)) {
+            wrong = someone.set(f.settings, &f.wear, &f.tattoos, &f.dir);
+        }
+        let human = &someone.human;
         let clip = f.clip.filter(|(i, _)| *i < clips.list().len()).map(|(i, t)| (&clips, i, t));
         let fitted = clip.zip(f.rules.as_ref()).map(|((c, i, _), rules)| kept.fit(human, &f, c, i, rules));
-        let scene = match (clip, &fitted) {
+        let pose = |human: &Human| match (clip, &fitted) {
             (Some((c, i, t)), Some(fitted)) => human.pose_fitted(c, i, t, fitted),
             _ => human.pose(clip),
         };
+        let scene = pose(human);
+        // Only while tattoos are placed: it is another pose of the whole body.
+        own = (someone.is_googles() && f.inks).then(|| someone.with_own_skin(pose));
+        let human = &someone.human;
         let home = || Orbit::fit(&human.pose(None), f.from.0, f.from.1, f.width as f32 / f.height as f32);
         let orbit = f.orbit.unwrap_or_else(home);
         // The camera goes along with a body that walks off.
@@ -461,11 +477,12 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             camera.eye = camera.target + (camera.eye - camera.target) * LONG;
         }
         let motion = clip.map(|(_, i, _)| Box::new(Motion { clip: i, fitted, held: human.held(&scene), camera }));
-        let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: human.handles(), pupils: human.pupils(), scalp: human.scalp() }));
+        let face = clip.is_none().then(|| Box::new(FaceAt { camera, handles: someone.handles(), pupils: human.pupils(), scalp: someone.scalp() }));
+        let told = own.as_ref().unwrap_or(&scene);
         let mark = f.inked.and_then(|i| f.tattoos.get(i)?.spot()).map(|spot| {
-            let at = spot.posed(&scene);
+            let at = spot.posed(told);
             let way = (at - camera.eye).normalize_or(Vec3::NEG_Z);
-            let seen = tattoo::under(&scene, camera.eye, way).is_some_and(|s| s.posed(&scene).distance(at) < 0.01);
+            let seen = tattoo::under(told, camera.eye, way).is_some_and(|s| s.posed(told).distance(at) < 0.01);
             Box::new(inking::Mark { at, camera, seen })
         });
         let crease = f.creased.and_then(|l| human.crease_at(&scene, l)).map(|at| Box::new(wrinkling::Mark { at, camera }));
@@ -476,7 +493,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             p.swap(0, 2);
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
-        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: human.triangles(), height: human.height(), motion, face, mark, crease, wrong }).is_err() {
+        if answers.send_blocking(Answer::Frame { image, orbit, fitted: f.orbit.is_none().then_some(f.from), ms, triangles: someone.triangles(), height: human.height(), motion, face, mark, crease, wrong: wrong.clone() }).is_err() {
             return;
         }
         last = Some((scene, camera, f.width as f32 / f.height.max(1) as f32));
@@ -596,6 +613,8 @@ impl CharacterView {
         let inking = inking::State::new(&mut subs, window, cx);
         let wrinkles = wrinkling::State::new(&mut subs, window, cx);
         let combs = combing::State::new(&mut subs, cx);
+        let google = google::State::new(&mut subs, window, cx);
+        let googles = doc.settings.is_googles();
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
         // Not in tests: gpui's test scheduler refuses to be woken from another thread. `draw`
@@ -656,11 +675,12 @@ impl CharacterView {
             inking,
             wrinkles,
             combs,
+            google,
             stage_at: Point::default(),
             orbit: None,
             from: HOME,
             part: Part::Body,
-            look: last_look(cx),
+            look: last_look(googles, cx),
             frame: None,
             size: (0, 0),
             narrow: false,
@@ -670,7 +690,7 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES, wrinkling::WRINKLES]).collect(),
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES, wrinkling::WRINKLES, google::MUSCLES]).collect(),
             note: None,
             with_clips: true,
             exporting: false,
@@ -871,6 +891,10 @@ impl CharacterView {
         {
             self.undo.push(b);
             self.redo.clear();
+            // While it was dragged, only nearly so.
+            if self.is_googles() {
+                self.request(cx);
+            }
         }
         cx.notify();
     }
@@ -954,7 +978,7 @@ impl CharacterView {
     }
 
     fn export(&mut self, to: PathBuf, triangles: Option<usize>, cx: &mut Context<Self>) {
-        if self.exporting || self.failed.is_some() {
+        if self.exporting || self.failed.is_some() || self.is_googles() {
             return;
         }
         self.exporting = true;
@@ -1198,7 +1222,7 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), creased: self.wrinkles.picked.filter(|_| self.wrinkling()), clip: self.clip.map(|c| (c, self.time)), shut: self.shut, say: self.saying(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), creased: self.wrinkles.picked.filter(|_| self.wrinkling()), inks: self.inking(), clip: self.clip.map(|c| (c, self.time)), does: self.does(), held: self.before.is_some(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
@@ -1279,7 +1303,8 @@ impl CharacterView {
     fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
         self.look = look;
         if let Some(settings) = cx.try_global::<crate::AppSettings>().map(|s| s.0.clone()) {
-            settings.borrow_mut().character_viewer = Some(saved_look(look));
+            let saved = Some(saved_look(look));
+            if self.is_googles() { settings.borrow_mut().google_viewer = saved } else { settings.borrow_mut().character_viewer = saved }
             let _ = settings.borrow().save();
         }
         self.request(cx);
@@ -1307,7 +1332,7 @@ impl CharacterView {
     /// What the person is looking at.
     pub fn panel_view(&self) -> Seen {
         let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
-        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, shut: self.shut, say: self.saying(), fit: self.fit, look: self.look, size: self.size }
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, does: self.does(), fit: self.fit, look: self.look, size: self.size }
     }
 
     pub fn agent_saw(&self) -> Option<&CharacterDoc> {
@@ -1399,7 +1424,8 @@ impl CharacterView {
     /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
     /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
     /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`), `look …` (see `look_command`);
-    /// `simple on|off`, `type …`, `much`, `another`, `draw` (see `simple_command`).
+    /// `simple on|off`, `type …`, `much`, `another`, `draw` (see `simple_command`);
+    /// `google` (a copy on Google's model), `mood <name> [how much]` (of one on it).
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1431,6 +1457,12 @@ impl CharacterView {
                 self.open_mouth(much, cx);
             }
             "talk" => self.set_talk(arg != "off", cx),
+            "mood" => {
+                if let Err(e) = self.mood_command(arg, window, cx) {
+                    return e;
+                }
+            }
+            "google" => return self.copy_to_google(cx).map_or("not copied".into(), |p| p.display().to_string()),
             "neck" => match Neck::parse(arg) {
                 Some(n) => self.neck(n, window, cx),
                 None => return format!("no neck {arg}"),
@@ -1593,7 +1625,7 @@ impl CharacterView {
             }
             "light" => match Rig::from_id(arg) {
                 Some(light) => self.set_look(Look { light, ..self.look }, cx),
-                None => return format!("no light \"{arg}\" ({})", Rig::ALL.map(Rig::id).join(", ")),
+                None => return format!("no light \"{arg}\" ({})", Rig::ALL.into_iter().chain(Rig::DRAWN).map(Rig::id).collect::<Vec<_>>().join(", ")),
             },
             "dark" => self.set_look(Look { dark: !self.look.dark, ..self.look }, cx),
             "fixed" => self.set_look(Look { fixed_light: !self.look.fixed_light, ..self.look }, cx),
@@ -1637,7 +1669,10 @@ impl CharacterView {
         let me = cx.entity().downgrade();
         let (chosen, clips) = (self.clip, self.clips.clone());
         let label = chosen.and_then(|c| clips.get(c)).map_or("Standing".to_string(), |c| c.0.clone());
-        let mut left = div().flex().flex_wrap().min_w_0().items_center().gap_1().child(
+        let googles = self.is_googles();
+        // Which of the two makers this is.
+        let maker = googles.then(|| div().id("cv-maker").flex_none().px(px(6.)).rounded_sm().text_xs().bg(cx.theme().blue.opacity(0.16)).child("Google's model").tooltip(|window, cx| Tooltip::new("The maker on Google's model of a human (GNM). Their hair, clothes and skin are made as in Wundur's own").build(window, cx)));
+        let mut left = div().flex().flex_wrap().min_w_0().items_center().gap_1().children(maker).child(
             Button::new("cv-clip").ghost().xsmall().label(label).dropdown_caret(true).tooltip("Play an animation on them while you shape them").dropdown_menu(move |mut menu, _, _| {
                 let pick = |to: Option<usize>| {
                     let me = me.clone();
@@ -1701,7 +1736,8 @@ impl CharacterView {
                     let _ = me.update(cx, |v, cx| v.set_look(to, cx));
                 }
             };
-            for light in std::iter::once(Rig::Neutral).chain(Rig::ALL.into_iter().filter(|l| *l != Rig::Neutral)) {
+            let drawn = if googles { &Rig::DRAWN[..] } else { &[] };
+            for light in drawn.iter().copied().chain([Rig::Neutral]).chain(Rig::ALL.into_iter().filter(|l| *l != Rig::Neutral)) {
                 let name = if light == Rig::Neutral { "Neutral  (colours as they are)" } else { light.label() };
                 menu = menu.item(PopupMenuItem::new(name).checked(look.light == light).on_click(pick(Look { light, ..look })));
             }
@@ -1712,7 +1748,7 @@ impl CharacterView {
                 .item(PopupMenuItem::new("Dark backdrop").checked(look.dark).on_click(pick(Look { dark: !look.dark, ..look })))
         });
         let (with_clips, me) = (self.with_clips, cx.entity().downgrade());
-        let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some()).tooltip("Write them as a rigged GLB for a game engine").dropdown_menu(move |mut menu, _, _| {
+        let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some() || googles).tooltip(if googles { "Those on Google's model can't be exported yet" } else { "Write them as a rigged GLB for a game engine" }).dropdown_menu(move |mut menu, _, _| {
             for (name, triangles) in [("GLB, full detail…", None), ("GLB, 25,000 triangles…", Some(25_000)), ("GLB, 15,000 triangles…", Some(15_000))] {
                 let me = me.clone();
                 menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
@@ -1743,6 +1779,7 @@ impl CharacterView {
             .child(Button::new("cv-save").ghost().xsmall().icon(I::Save).selected(dirty).tooltip(if dirty { "Save the character (Cmd+S): there are changes" } else { "Saved: nothing to save" }).on_click(cx.listener(|v, _, _, cx| v.save(cx))))
             .child(Button::new("cv-save-as").ghost().xsmall().label("Save as…").disabled(self.failed.is_some()).tooltip("Save under another name and go on with that one; this file stays as it was last saved").on_click(cx.listener(|v, _, window, cx| v.pick_save_as(window, cx))))
             .child(Button::new("cv-clone").ghost().xsmall().label("Clone").disabled(self.failed.is_some()).tooltip("A copy as they are now, in a tab and a file of its own, to try things on").on_click(cx.listener(|v, _, _, cx| { v.clone_it(cx); })))
+            .when(!googles, |d| d.child(Button::new("cv-google").ghost().xsmall().label("Google copy").disabled(self.failed.is_some()).tooltip("A copy of them on Google's model, in the other character maker. This one stays as it is").on_click(cx.listener(|v, _, _, cx| { v.copy_to_google(cx); }))))
             .child(export);
         div().flex_none().min_h(px(34.)).px_2().py_0p5().flex().flex_wrap().items_center().justify_between().gap_x_2().border_b_1().border_color(border).child(left).child(right)
     }
@@ -1855,6 +1892,8 @@ impl CharacterView {
             self.find.update(cx, |s, cx| s.set_value("", window, cx));
             self.query.clear();
         }
+        // It is above whatever tab is open.
+        let tab = if tab == Tab::Google { self.tab } else { tab };
         (self.simple, self.tab, self.changed_only) = (false, tab, false);
         if tab == Tab::Style {
             self.find_looks(cx);
@@ -1919,15 +1958,15 @@ impl CharacterView {
     /// The sliders the panel shows open, by id: for the `panel` command and its tests.
     fn shown_sliders(&self) -> Vec<&'static str> {
         if !self.query.trim().is_empty() {
-            return sections::search(&self.query).iter().map(|s| s.id).collect();
+            return sections::search(&self.query, self.is_googles()).iter().map(|s| s.id).collect();
         }
         if self.changed_only {
             return self.changed_sliders().iter().map(|s| s.id).collect();
         }
         if self.simple {
-            return self.simple_sliders();
+            return self.google_sliders().into_iter().chain(self.simple_sliders()).collect();
         }
-        SECTIONS.iter().filter(|s| s.tab == self.tab && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied()).collect()
+        self.google_sliders().into_iter().chain(SECTIONS.iter().filter(|s| s.tab == self.tab && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied())).collect()
     }
 
     fn panel_text(&self) -> String {
@@ -2122,7 +2161,7 @@ impl CharacterView {
             }));
             rows.push(div().flex_none().mt_2().px(px(6.)).flex().items_center().gap_1().text_xs().text_color(muted).child(div().flex_1().min_w_0().truncate().child(where_)).child(open).into_any_element());
         };
-        let found = sections::search(q);
+        let found = sections::search(q, self.is_googles());
         let mut any = false;
         for sec in SECTIONS.iter() {
             let here: Vec<_> = found.iter().filter(|s| sec.sliders.contains(&s.id)).collect();
@@ -2472,6 +2511,9 @@ impl CharacterView {
             if self.clip.is_some() && self.group("Animation", 0, &[], &mut rows, cx) {
                 rows.extend(self.motion_rows(cx));
             }
+            if self.is_googles() {
+                self.google_rows(&mut rows, cx);
+            }
             if self.simple {
                 self.simple_rows(&mut rows, cx);
             } else {
@@ -2510,7 +2552,7 @@ impl CharacterView {
             .child(div().flex().gap_1().children(views))
             .child(div().flex().items_center().gap_1().child(div().flex_1().min_w_0().child(Input::new(&self.find).xsmall().cleanable(true))).child(changed))
             .when(!self.simple, |d| d.child(div().flex().flex_wrap().gap_0p5().children(tabs)));
-        let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default(), kind: None, ..v.doc.clone() }, window, cx));
+        let usual = cx.listener(|v, _: &ClickEvent, window, cx| v.change(CharacterDoc { settings: Settings::default().on_model_of(&v.doc.settings), kind: None, ..v.doc.clone() }, window, cx));
         let body = div()
             .id("cv-rows")
             .flex_1()
@@ -2521,7 +2563,7 @@ impl CharacterView {
             .flex()
             .flex_col()
             .children(rows)
-            .child(div().flex_none().pt_2().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").tooltip("Every slider back to average; what is worn stays").disabled(*s == Settings::default()).on_click(usual)));
+            .child(div().flex_none().pt_2().child(Button::new("cv-usual").ghost().xsmall().label("Back to average").tooltip("Every slider back to average; what is worn stays").disabled(*s == Settings::default().on_model_of(s)).on_click(usual)));
         div()
             .id("cv-panel")
             .flex_none()
@@ -2778,7 +2820,7 @@ impl Panel for CharacterView {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let name = self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Character".into());
         let name = if self.dirty() { format!("{name} •") } else { name };
-        div().flex().items_center().gap_1().child(Icon::new(gpui_kit::assets::IconName::PersonStanding).xsmall()).child(div().max_w(px(180.)).truncate().child(name))
+        div().flex().items_center().gap_1().child(Icon::new(gpui_kit::assets::IconName::PersonStanding).xsmall()).child(div().max_w(px(180.)).truncate().child(name)).when(self.is_googles(), |d| d.child(div().text_xs().opacity(0.6).child("Google")))
     }
     fn inner_padding(&self, _: &App) -> bool {
         false
@@ -2805,7 +2847,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, creased: None, clip: Some((3, 0.5)), shut: 1.0, say: vec![("viseme_aa", 1.0)], rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, inks: false, creased: None, clip: Some((3, 0.5)), does: super::Does { shut: 1.0, says: vec![("viseme_aa", 1.0)], ..Default::default() }, held: false, rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2825,7 +2867,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
         let (w, h) = (90, 120);
-        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), creased: None, clip: None, shut: 0.0, say: vec![], rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), inks: true, creased: None, clip: None, does: Default::default(), held: false, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
         let thread = std::thread::spawn(move || draw(asks, answer));
         ask.send(frame(HOME)).unwrap();
         let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };
@@ -3015,7 +3057,7 @@ mod tests {
         cx.update(|cx| {
             let v = v.read(cx);
             assert!(v.talk.is_none() && v.talker.is_none() && v.undo.len() == 2);
-            assert_eq!(v.panel_view().say, [("jawOpen", 0.5)]);
+            assert_eq!(v.panel_view().does.says, [("jawOpen", 0.5)]);
         });
         run(&v, "save", cx);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("shut"));
