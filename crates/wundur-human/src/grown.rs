@@ -1472,27 +1472,41 @@ mod tests {
     /// the face.
     #[test]
     fn an_afro_is_round() {
-        let afro = crate::people::haircut("afro").unwrap().on(&crate::people::person("amara").unwrap().instead_of(&crate::CharacterDoc::default()));
+        let afro = crate::people::haircut("afro").unwrap().on(&crate::people::person("amara").unwrap().instead_of(&crate::CharacterDoc::default())).settings;
+        let hair = |id: &str, s: Settings| Style::of(id, &Asked::of(&s)).groom.unwrap().strips();
+        // How far out its outline is each way, from side to side over the top and from the forehead
+        // to the back: the furthest there against the nearest.
+        let uneven = |at: &[Vec3]| {
+            let mid = MIDDLE + Vec3::new(0.0, 0.3, -0.2);
+            [(Vec3::X, 0), (Vec3::Z, 4)].map(|(across, from)| {
+                let mut far = [0.0f32; 12];
+                for p in at.iter().map(|p| *p - mid).filter(|p| (*p - across * p.dot(across)).with_y(0.0).length() < 0.35) {
+                    let turn = p.y.atan2(p.dot(across)).to_degrees();
+                    if (0.0..180.0).contains(&turn) {
+                        let i = (turn / 15.0) as usize;
+                        far[i] = far[i].max(p.length());
+                    }
+                }
+                let far = &far[from..];
+                far.iter().copied().fold(0.0, f32::max) / far.iter().copied().fold(f32::MAX, f32::min)
+            })
+        };
         let mut last = 0.0;
         for long in [-1.0, 0.1, 1.0] {
-            let cut = Style::of("base_crop", &Asked::of(&afro.settings.with("cut_length", long))).groom.unwrap();
-            let at = &cut.strips().made.at;
-            // How far out it is each way above the ears, seen from the front and from the side.
-            let far = |way: Vec3| at.iter().map(|p| (*p - MIDDLE).dot(way)).fold(0.0, f32::max);
-            for across in [Vec3::X, Vec3::Z] {
-                let all: Vec<f32> = (0..=12).map(|i| { let a = (i as f32 * 15.0).to_radians(); far(across * a.cos() + Vec3::Y * a.sin()) }).collect();
-                let (least, most) = all.iter().fold((f32::MAX, 0.0f32), |(l, m), x| (l.min(*x), m.max(*x)));
-                assert!(most < least * 1.55, "at {long}: {all:?}");
-                // It goes evenly from one to the next.
-                assert!(all.windows(2).all(|w| (w[0] - w[1]).abs() < 0.12 * most), "at {long}: {all:?}");
-            }
-            let top = far(Vec3::Y);
+            let strips = hair("base_crop", afro.with("cut_length", long));
+            let at = &strips.made.at;
+            let much = uneven(at);
+            assert!(much.iter().all(|u| *u < 1.3), "at {long}: {much:?}");
+            let top = at.iter().map(|p| p.y).fold(0.0, f32::max);
             assert!(top > last + 0.15, "{long}: {top} after {last}");
             last = top;
             // (Beside that the cap's corners are lower, with nothing on them.)
             let over: Vec<_> = at.iter().map(|p| round(*p)).filter(|(az, el)| az.abs() < 28.0 && *el < first(*az) - 9.0).collect();
             assert!(over.is_empty(), "before the face at {long}: {over:?}");
         }
+        // As it was made before, of a bob, it fell to both sides of a parting.
+        let bob = hair("base_bob", afro.with("cut_round", 0.0).with("cut_length", -1.0).with("cut_volume", 1.0));
+        assert!(uneven(&bob.made.at)[0] > 1.4, "{:?}", uneven(&bob.made.at));
     }
 
     /// Each slider changes each of them, and set back it is as it was.
