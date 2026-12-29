@@ -195,8 +195,6 @@ fn low_lid(e: &Eye, c: Vec3, r: f32) -> Option<((f32, f32), (f32, f32))> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn it_stays_on_the_eyes_when_only_the_rest_of_the_body_changes() {
         let doc = crate::people::person("Walter").unwrap().instead_of(&crate::CharacterDoc::default());

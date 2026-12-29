@@ -1535,7 +1535,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
                 ));
             }
         }
-        for i in items().iter().filter(|i| i.slot == *slot && !i.is_cut()) {
+        for i in items().iter().filter(|i| i.slot == *slot && !i.is_cut() && !i.is_old()) {
             out.push_str(&format!("{}: {}{}{}\n", i.id, i.name, if i.id == *usual { " (usual)" } else { "" }, if i.needs_credit() { format!(" [must credit {}, {}]", i.author, i.licence) } else { String::new() }));
         }
     }
@@ -1869,7 +1869,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cwd);
         let all = options(&cwd, &json!({})).unwrap();
         assert!(all.contains("age 18 to 90, 25: Age") && all.contains("ponytail01") && all.contains("must credit"));
-        assert!(!options(&cwd, &json!({ "what": "hair" })).unwrap().contains("janexx_old_female_sweater"));
+        let hair = options(&cwd, &json!({ "what": "hair" })).unwrap();
+        assert!(!hair.contains("janexx_old_female_sweater"));
+        // What was replaced isn't offered, and still goes on.
+        assert!(hair.contains("ponytail01") && !hair.contains("afro01") && item("hair", "afro01").is_some());
         assert!(options(&cwd, &json!({ "what": "wings" })).unwrap_err().contains("sliders"));
     }
 

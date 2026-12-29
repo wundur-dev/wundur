@@ -219,6 +219,34 @@ fn as_hair(skin: &Texture, under: &[f32], hair: &Texture) -> Texture {
     Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap())
 }
 
+/// Hair's picture so that dark curls are seen on it, `much` (0 to 1). In black hair one strand is a
+/// few shades of black from the next: here it is the light along them that tells them apart, which an
+/// engine's own material doesn't do. So those that lie in front are lighter in the picture itself, and
+/// what is between them darker.
+fn curls_told(hair: &mut Texture, much: f32) {
+    let light = |p: &[u8; 4]| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
+    let (w, h, mut px) = hair.levels[0].clone();
+    let all = px.as_chunks_mut::<4>().0;
+    let (mut sum, mut n) = ([0.0f64; 3], 0.0f64);
+    for p in all.iter().filter(|p| p[3] > 100) {
+        (0..3).for_each(|c| sum[c] += f64::from(p[c]));
+        n += 1.0;
+    }
+    let color = sum.map(|c| (c / n.max(1.0)) as f32);
+    let usual = (0.3 * color[0] + 0.59 * color[1] + 0.11 * color[2]).max(1.0);
+    // Lighter hair shows them as it is.
+    let much = much * crate::hairdo::smooth(70.0, 20.0, usual);
+    if much <= 0.0 {
+        return;
+    }
+    for p in all.iter_mut() {
+        let by = light(p).max(0.5) / usual;
+        let (k, more) = (1.0 + (by.powf(0.6).min(1.0) - 1.0) * much, 46.0 * much * crate::hairdo::smooth(0.75, 2.0, by));
+        (0..3).for_each(|c| p[c] = (f32::from(p[c]) * k + more * (0.8 + 0.2 * color[c] / usual)).min(255.0) as u8);
+    }
+    *hair = Texture::new(image::RgbaImage::from_raw(w, h, px).unwrap());
+}
+
 /// The character as it stands, as a model of its own. Its skin and lashes have the eyes shut as
 /// another shape (`Blink`), and its skin, teeth and tongue the shapes of speaking
 /// ([`crate::mouth::SOUNDS`]), at rest not taken on at all.
@@ -412,6 +440,10 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         {
             *t = tinted(t, m.base);
             m.base = Vec4::ONE;
+        }
+        if *slot == "hair" && human.wears_grown() && let Some(t) = m.base_tex.as_ref().and_then(|t| t.image).and_then(|i| images[i].as_mut()) {
+            // (On a head's own shape the light still does some of it.)
+            curls_told(t, crate::hairdo::smooth(0.2, 0.6, was.of("cut_curl")) * (0.45 + 0.55 * was.of("cut_round")));
         }
         // Lit evenly: part of its colour shines by itself.
         m.emissive = m.base.truncate() * own.min(1.0);
@@ -837,6 +869,24 @@ mod tests {
     }
 
     /// A braid keeps the way its sides face and enough of itself to cover the head.
+    #[test]
+    fn dark_curls_are_seen_in_a_file() {
+        let of = |color: [u8; 3]| {
+            let px = (0..64 * 64u32).flat_map(|i| { let k = [0.4, 1.0, 1.9][i as usize % 3]; [(f32::from(color[0]) * k) as u8, (f32::from(color[1]) * k) as u8, (f32::from(color[2]) * k) as u8, 255] }).collect();
+            Texture::new(image::RgbaImage::from_raw(64, 64, px).unwrap())
+        };
+        let light = |t: &Texture, i: usize| i32::from(t.levels[0].2[i * 4 + 1]);
+        let mut black = of([10, 8, 7]);
+        let was = black.clone();
+        curls_told(&mut black, 1.0);
+        assert!(light(&black, 2) > light(&was, 2) + 25 && light(&black, 0) <= light(&was, 0), "{} {}", light(&black, 0), light(&black, 2));
+        // Fair hair shows them by itself.
+        let mut fair = of([120, 90, 60]);
+        let was = fair.clone();
+        curls_told(&mut fair, 1.0);
+        assert!(fair.levels[0].2 == was.levels[0].2);
+    }
+
     #[test]
     fn a_braid_stays_whole_in_a_light_file() {
         let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": {}, "wear": { "hair": { "id": "braid01" }, "top": { "id": "base_top" }, "bottom": { "id": "base_bottom" }, "shoes": { "id": "base_boots" } } }"##).unwrap();

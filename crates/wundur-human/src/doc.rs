@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 395;
+const COUNT: usize = 396;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -274,6 +274,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Hair shape", "cut_curl", "Straight / tight curls", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_coarse", "Fine / coarse", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_frizz", "Smooth / frizzy", 0.0, 1.0, 0.0),
+    // Of short hair; `cut_length` and `cut_volume` make it smaller or larger.
+    scale("Hair shape", "cut_round", "Short hair lies as it is cut / stands out in one round shape", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_ends", "Ends turned in / out", -1.0, 1.0, 0.0),
     scale("Hair shape", "cut_uneven", "Ends uneven", 0.0, 1.0, 0.0),
     scale("Hair shape", "cut_tufts", "Smooth / pointed tufts", 0.0, 1.0, 0.0),

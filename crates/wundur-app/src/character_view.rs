@@ -2411,7 +2411,7 @@ impl CharacterView {
                 }));
             }
             menu = menu.separator();
-            let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot).partition(|x| x.is_cut());
+            let (own, rest): (Vec<_>, Vec<_>) = items().iter().filter(|x| x.slot == slot && (!x.is_old() || now.as_deref() == Some(&x.id))).partition(|x| x.is_cut());
             if !own.is_empty() {
                 menu = menu.label(if is_under(slot) { "Painted on, small to full" } else { "Cut to fit, with every control" });
                 for x in own {

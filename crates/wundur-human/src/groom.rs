@@ -66,6 +66,8 @@ pub(crate) struct Cut {
     pub near_ears: f32,
     /// How far what is over the forehead is brushed up and back, 0 to 1.
     pub quiff: f32,
+    /// How far short hair stands out all round the head, cut to one round shape ([`Cut::ball`]), 0 to 1.
+    pub ball: f32,
     /// How much gel is all over it, 0 to 1, and where it was combed and gelled by hand.
     pub gel: f32,
     /// How far all of it is in spikes, and how big they are (1: as usual).
@@ -553,6 +555,47 @@ impl Cut {
         }).collect()
     }
 
+    /// How far off the head the outside of hair that stands in one round shape is, that way round it:
+    /// a ball about a place over the skull's middle, so that it is fuller on top than at the nape.
+    fn out_to(&self, az: f32, el: f32) -> f32 {
+        let size = self.top;
+        let root = grown::on_skull(az, el);
+        let way = grown::out(root);
+        let mid = MIDDLE + Vec3::new(0.0, 0.14 + 0.3 * size, -0.1 - 0.16 * size);
+        let far = 0.98 + 0.84 * size;
+        // Below its middle it is flatter, and comes in to the neck.
+        let to = |tall: f32| {
+            let by = Vec3::new(1.0, 1.0 / tall, 1.0);
+            let (d, way) = ((root - mid) * by, way * by);
+            let (a, b) = (way.length_squared(), d.dot(way));
+            ((b * b - a * (d.length_squared() - far * far)).max(0.0).sqrt() - b) / a
+        };
+        let whole = to(1.0);
+        let whole = if (root + way * whole).y < mid.y { to(0.86) } else { whole };
+        // It rises from the hairline: soon over the forehead, slowly up from the nape and beside the
+        // ears.
+        let (a, low) = (az.abs(), el - self.starts(az));
+        let soft = 17.0 + 8.0 * size + 22.0 * smooth(100.0, 140.0, a);
+        let beside = 1.0 - smooth(46.0, 58.0, a) * smooth(100.0, 88.0, a) * smooth(22.0, -8.0, el);
+        // Where the sides are cut close it is only on top.
+        let faded = 1.0 - 0.94 * self.high * smooth(44.0, 60.0, a) * smooth(46.0, 14.0, el);
+        whole.clamp(0.0, 1.2 * size + 0.1) * smooth(-3.0, soft, low) * beside * faded
+    }
+
+    /// The hair with its root there as it stands in that shape: out from the head, each tuft leaning
+    /// its own way, to where it is cut.
+    fn stood(&self, root: Vec3, k: u32) -> Vec<Vec3> {
+        let (az, el) = round(root);
+        let n = grown::out(root);
+        let far = self.out_to(az, el) * (1.0 - (0.1 + 0.3 * self.uneven) * hash(k, 26).powi(2));
+        let lot = self.tuft(root) - 0.5;
+        let lean = flat(Vec3::new(lot.x, lot.y, lot.z) * 1.5 + Vec3::new(hash(k, 27) - 0.5, hash(k, 28) - 0.5, hash(k, 29) - 0.5) * 0.5, n);
+        (0..POINTS).map(|i| {
+            let t = i as f32 / (POINTS - 1) as f32;
+            root + n * (0.004 + far * t) + lean * (0.08 + 0.5 * far) * t * t
+        }).collect()
+    }
+
     /// Grown and left to fall, about `n` of them.
     pub fn hairs(&self, n: usize, seed: u32) -> Vec<Hair> {
         let roots = self.roots(n, seed);
@@ -563,7 +606,7 @@ impl Cut {
         let done: Vec<_> = roots.iter().map(|r| self.done(r.0)).collect();
         const STEPS: usize = 36;
         let kind = self.fibre();
-        for step in 0..STEPS {
+        for step in 0..if self.ball < 1.0 { STEPS } else { 0 } {
             let crowd = Crowd::of(&all);
             let next: Vec<(Vec<Vec3>, Vec<Vec3>)> = over(&(0..all.len()).collect::<Vec<_>>(), |h| {
                 let (p, before, own) = (&all[*h], &was[*h], &rest[*h]);
@@ -648,6 +691,13 @@ impl Cut {
                 (q, last)
             });
             (all, was) = next.into_iter().unzip();
+        }
+        if self.ball > 0.0 {
+            all = over(&(0..all.len()).collect::<Vec<_>>(), |h| {
+                // What was cut by the ear is as many points long.
+                let (p, to) = (evenly(&all[*h], POINTS), self.stood(roots[*h].0, roots[*h].1));
+                p.iter().zip(to).map(|(p, q)| p.lerp(q, self.ball)).collect()
+            });
         }
         let cut = over(&(0..all.len()).collect::<Vec<_>>(), |h| Hair { at: self.finish(&all[*h], roots[*h].1), k: roots[*h].1 });
         cut.into_iter().filter(|h| h.at.len() > 2).collect()
@@ -1130,6 +1180,16 @@ impl Cut {
                 }
             }
         }
+        if self.ball > 0.0 {
+            // Up to a little under where it is cut: curls stand on that.
+            for r in 0..UP {
+                for c in 0..ROUND {
+                    let (az, el) = ((c as f32 + 0.5) / ROUND as f32 * 360.0 - 180.0, (r as f32 + 0.5) / UP as f32 * 150.0 - 60.0);
+                    let d = &mut deep[r * ROUND + c];
+                    *d += (0.9 * self.out_to(az, el) - *d) * self.ball;
+                }
+            }
+        }
         // One height at the very top, from all round.
         for r in UP - 3..UP {
             let row = &mut deep[r * ROUND..(r + 1) * ROUND];
@@ -1164,7 +1224,7 @@ impl Cut {
         let gathers = f32::from(self.level.is_some() && !self.puffs) * self.bind;
         deep.iter_mut().for_each(|d| *d += (0.03 - *d).min(0.0) * gathers);
         // There is more over it, which has its own depth.
-        let sunk = 1.0 - 0.6 * smooth(0.0, 0.5, self.fine);
+        let sunk = 1.0 - 0.6 * smooth(0.0, 0.5, self.fine) * (1.0 - self.ball);
         deep.iter_mut().for_each(|d| *d *= sunk);
         let high = |az: f32, el: f32| {
             let (x, y) = ((az + 180.0).rem_euclid(360.0) / 360.0 * ROUND as f32 - 0.5, ((el + 60.0) / 150.0 * UP as f32 - 0.5).clamp(0.0, UP as f32 - 1.001));
@@ -1187,7 +1247,8 @@ impl Cut {
                     let c = c * ROUND / ACROSS;
                     [ROUND - 1, 0, 1].map(|o| lows[(c + o) % ROUND]).into_iter().fold(f32::MAX, f32::min).max(-60.0)
                 };
-                let el = low + (89.5 - low) * (r as f32 / DOWN as f32).powf(0.9);
+                // (In one round shape its places are closer where it turns in to the neck.)
+                let el = low + (89.5 - low) * (r as f32 / DOWN as f32).powf(0.9 + 0.5 * self.ball);
                 let p = grown::on_skull(az, el);
                 // Curls don't end in one smooth line.
                 let lump = self.curl * 0.09 * (hash((r * ACROSS + c) as u32, 167) - 0.4) * smooth(8.0, 30.0, el - self.starts(az)) * f32::from(r < DOWN);
@@ -1804,16 +1865,18 @@ impl Cut {
 
     /// A cartoon's: round, all over the cap.
     fn puffed(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
-        const ALL: usize = 190;
-        for i in 0..ALL {
+        // On what is larger than the head there are more of them, and larger.
+        let large = self.ball * self.top;
+        let all = 190 + (70.0 * large) as usize;
+        for i in 0..all {
             let k = i as u32 + 12000;
-            let (az, el) = ((i as f32 * 137.507_77 + 6.0 * (hash(k, 1) - 0.5)).rem_euclid(360.0) - 180.0, (1.0 - 2.0 * (i as f32 + 0.5) / ALL as f32).asin().to_degrees());
+            let (az, el) = ((i as f32 * 137.507_77 + 6.0 * (hash(k, 1) - 0.5)).rem_euclid(360.0) - 180.0, (1.0 - 2.0 * (i as f32 + 0.5) / all as f32).asin().to_degrees());
             let root = grown::on_skull(az, el);
             if el - self.starts(az) < 4.0 + 0.35 * self.taper * smooth(62.0, 100.0, az.abs()) || self.level.is_some() && el < -12.0 || self.level.is_none() && in_ear(&root) {
                 continue;
             }
-            let long = if self.level.is_some() { 1.0 } else { self.long(root, k) };
-            let wide = (0.17 + 0.17 * smooth(0.1, 0.8, long)) * (0.85 + 0.35 * hash(k, 3));
+            let long = if self.level.is_some() { 1.0 } else { let long = self.long(root, k); long + (self.out_to(az, el) - long).max(0.0) * self.ball };
+            let wide = (0.17 + 0.17 * smooth(0.1, 0.8, long)) * (0.85 + 0.35 * hash(k, 3)) * (1.0 + 0.6 * large * smooth(4.0, 30.0, el - self.starts(az)));
             let n = grown::out(root);
             s.puff(root + n * (high(az, el) + 0.07 - 0.15 * wide), n, wide, az, false);
         }
@@ -1822,8 +1885,14 @@ impl Cut {
     /// Curls that stand up out of the cap, all over it: each a small card with a bunch of them on it.
     fn coils(&self, s: &mut Strips, high: &dyn Fn(f32, f32) -> f32) {
         let much = smooth(0.25, 0.75, self.curl);
-        // Made finely there are more of them, and smaller.
-        let all = (780.0 * much * (1.0 + 3.5 * self.fine)) as usize;
+        // Where they come out of, in one round shape, and which way is out of that there.
+        let on = |az: f32, el: f32| { let p = grown::on_skull(az, el); p + grown::out(p) * high(az, el) };
+        let slope = |az: f32, el: f32| (on(az + 3.0, el) - on(az - 3.0, el)).cross(on(az, el + 3.0) - on(az, el - 3.0));
+        // Made finely there are more of them, and smaller. As close to each other wherever it is
+        // larger than the head: of so many more, those are left that it has room for.
+        const MORE: f32 = 6.0;
+        let more = if self.ball > 0.0 { MORE } else { 1.0 };
+        let all = (780.0 * much * (1.0 + 3.5 * self.fine) * more) as usize;
         let begin = s.made.at.len();
         for i in 0..all {
             let k = i as u32 + 9000;
@@ -1833,13 +1902,17 @@ impl Cut {
             let root = grown::on_skull(az, el);
             let low = el - self.starts(az);
             let done = self.done(root);
+            if self.ball > 0.0 && (low < 0.0 || hash(k, 12) * more > 1.0 + self.ball * (slope(az, el).length() / (0.011 * el.to_radians().cos().max(0.05)) - 1.0)) {
+                continue;
+            }
             if low < 3.0 + 0.4 * self.taper * smooth(62.0, 100.0, az.abs()) || self.level.is_some() && el < -12.0 || done.spiky > SPIKY || self.level.is_none() && in_ear(&root) {
                 continue;
             }
             let n = grown::out(root);
+            let n = if self.ball > 0.0 { n.lerp(slope(az, el).normalize_or(n), self.ball).normalize_or(n) } else { n };
             // No longer than the hair there is.
-            let long = if self.level.is_some() { 1.0 } else { self.long(root, k) };
-            let tall = (0.3 * smooth(0.0, 0.5, long)).max(0.1) * (0.75 + 0.5 * hash(k, 3)) * (1.0 - 0.6 * done.gel) * (0.65 + 0.35 * smooth(3.0, 14.0, low));
+            let long = if self.level.is_some() { 1.0 } else { let long = self.long(root, k); long + (self.out_to(az, el) - long).max(0.0) * self.ball };
+            let tall = (0.3 * smooth(0.0, 0.5, long)).max(0.1 + 0.13 * self.ball) * (0.75 + 0.5 * hash(k, 3)) * (1.0 - 0.6 * done.gel) * (0.65 + 0.35 * smooth(3.0, 14.0, low).max(0.6 * self.ball * smooth(100.0, 125.0, az.abs())));
             let by = Vec3::new(hash(k, 4) - 0.5, hash(k, 5) - 0.5, hash(k, 6) - 0.5);
             // Raised like shingles, each its own way, and its front to the outside: engines draw the
             // back of a card as if it were in the shade.
@@ -1850,7 +1923,7 @@ impl Cut {
             let tall = tall * (1.0 - 0.3 * self.fine);
             let wide = tall * 0.42;
             // From a little under the cap.
-            let from = root + n * high(az, el) - dir * (tall * 0.35);
+            let from = if self.ball > 0.0 { on(az, el) } else { root + n * high(az, el) } - dir * (tall * 0.35);
             let first = s.made.at.len() as u32;
             let cell = CURLED + k as usize % (CELLS - CURLED);
             let part = (hash(k, 7) * TUFT_ROWS as f32) as usize;
@@ -2061,6 +2134,39 @@ impl Cut {
             if one > 0.0 {
                 let by = Vec3::new(of(11) - 0.5, of(12) - 0.5, of(13) - 0.5) * (0.07 + 0.12 * self.wild);
                 own.iter_mut().zip(evenly(&lead.at, so)).for_each(|(p, l)| *p = l + by);
+            }
+            if hash(h.k, 176) < self.ball {
+                // One sees its ends, all over it: small coils that go every way, one over the other.
+                let lead = &hairs[i - i % 9];
+                let to = std::f32::consts::TAU * hash(lead.k, 177);
+                let tuft = Vec3::new(hash(lead.k, 165), hash(lead.k, 166), 0.0);
+                let (way, from) = (Vec2::from_angle(to), on_cap(az, el) - Vec2::new(0.0, TALL as f32));
+                // It is stretched over more than the head.
+                let one = CURL_PX / (1.0 + 0.9 * self.top);
+                let by = Vec2::new(of(11) - 0.5, of(12) - 0.5) * (0.035 + 0.1 * self.wild) * one;
+                let bend = (hash(lead.k, 178) - 0.5) * 2.4;
+                let from = if hash(h.k, 169) < smooth(1.5, 9.0, el - self.starts(az)) { on_cap(round(lead.at[0]).0, round(lead.at[0]).1) - Vec2::new(0.0, TALL as f32) + by } else { from };
+                const SO: usize = 34;
+                let mut p = from;
+                let (mut at, mut ahead) = (vec![], vec![]);
+                for j in 0..SO {
+                    let gone = 0.62 * j as f32 / (SO - 1) as f32;
+                    let way = Vec2::from_angle(bend * gone).rotate(way);
+                    let (side, front, much) = self.curls(tuft, h.k, gone * 1.7);
+                    p += way * 0.62 / (SO - 1) as f32 * one;
+                    let q = p + way.perp() * side * much * one;
+                    let (az, el) = from_cap(q);
+                    if el < self.starts(az) - 1.0 - 3.0 * of(15) {
+                        break;
+                    }
+                    at.push(q);
+                    ahead.push(front);
+                }
+                let over = 0.85 * hash(lead.k, 168) + 0.15 * of(3);
+                let l = Line { at, half: (0.42 + 0.3 * of(2)) * self.width(), light: (0.62 + 0.5 * of(1)) * (0.6 + 0.55 * over) + self.bleached(h.k), front: over, thin: 0.4, warm: self.warm(h.k, az) };
+                let mut turns = vec![];
+                l.turned(&ahead, self.curl, &mut turns);
+                return self.strokes(turns, 0.0, true);
             }
             for (j, p) in own.iter().enumerate() {
                 let (az, el) = round(*p);

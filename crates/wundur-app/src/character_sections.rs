@@ -62,7 +62,7 @@ pub const SECTIONS: [Section; 42] = [
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_narrow", "grey_salt", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
     section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots", "scalp_dark"], false),
     section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
-    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
+    section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_round", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
     section(Tab::Hair, "Beard shape", &["beard_moustache", "beard_chin", "beard_sides", "beard_neck", "beard_line", "beard_edge", "beard_dots"], false),
     section(Tab::Skin, "Tone", &["tone", "skin_warmth"], false),
@@ -114,7 +114,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 321] = [
+const ALIASES: [(&str, &str); 322] = [
     ("natural_age", "old aging realistic elderly"),
     ("jowls", "sag sagging old"),
     ("eye_bags", "puffy tired old"),
@@ -213,6 +213,7 @@ const ALIASES: [(&str, &str); 321] = [
     ("cut_fade", "undercut taper shaved sides skin buzz"),
     ("cut_wave", "curly curls waves texture type"),
     ("cut_curl", "curly coily kinky afro ringlets springs type texture straight"),
+    ("cut_round", "afro natural fro ball puff shape high top"),
     ("cut_coarse", "thick thin fine limp stiff wiry heavy type texture"),
     ("cut_frizz", "frizzy flyaway messy wild smooth type texture"),
     ("cut_ends", "flick tips curl under"),
