@@ -1630,7 +1630,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         for group in groups {
             let only = match group {
                 wundur_human::GOOGLES => ". Only of characters made in the maker on Google's model",
-                wundur_human::TEETH => ". Not of characters made in the maker on Google's model",
+                wundur_human::TEETH => ". Characters made in the maker on Google's model have only teeth_size, teeth_upper and teeth_lower",
                 _ => "",
             };
             out.push_str(&format!("\n{group} (slider, from to, usual: what it is){only}\n"));

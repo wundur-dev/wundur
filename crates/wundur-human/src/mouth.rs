@@ -511,7 +511,7 @@ fn gum_on() -> &'static [Vec<(usize, f32)>] {
 /// How much more or less of them can show (decimetres of the packed face).
 const MORE: f32 = 0.03;
 /// How much larger or smaller they can be.
-const LARGE: f32 = 0.25;
+pub const LARGE: f32 = 0.25;
 /// How much of the light on a tooth's front there is on its back.
 const THROUGH: f32 = 0.6;
 /// Where the lips of the packed face meet: the body's positions at the middle of the upper one's

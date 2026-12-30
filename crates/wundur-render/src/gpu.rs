@@ -442,11 +442,6 @@ impl Gpu {
                     None => bound.push((self.s.white.clone(), self.s.sampler(&PLAIN, false))),
                 }
             }
-            // What nothing else needs of the slots says how a line is drawn.
-            if let Some(d) = m.drawn {
-                u.slots[0].rot[1] = d.half;
-                u.slots[1].rot[1..].copy_from_slice(&d.color.to_array());
-            }
             let buf = self.s.buffer(bytemuck::bytes_of(&u), wgpu::BufferUsages::UNIFORM);
             let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }];
             for (i, (v, s)) in bound.iter().enumerate() {
@@ -714,7 +709,6 @@ static PLAIN: TexRef = TexRef { image: None, tex_coord: 0, wrap: [33071, 33071],
 
 static DEFAULT_MATERIAL: Material = Material {
     lit: Lit::Plain,
-    drawn: None,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,

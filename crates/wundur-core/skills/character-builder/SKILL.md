@@ -107,7 +107,7 @@ There is a second maker, whose people have the body, face and teeth of Google's 
 
 - Everything here goes for them too: the same sliders, hair, clothes, skins, tattoos and animations.
 - They have a few sliders of their own, `character_options` lists them under "Google's model": `gnm_real` from drawn (0) to real (1), `gnm_jaw` how sharp the jaw is, `gnm_smile`, and `gnm_face` and `gnm_body`, how much of their shape is the sliders' and how much a scanned person's.
-- Their expressions and teeth are their own. `face` puts one of theirs on to look at, "Angry" or "Sad 0.6"; `character_options` with `what` faces and their `character` lists them. `faces` and the sliders of the teeth are only for the usual maker's people.
+- Their expressions and teeth are their own. `face` puts one of theirs on to look at, "Angry" or "Sad 0.6"; `character_options` with `what` faces and their `character` lists them. `faces` is only for the usual maker's people, and so are the sliders of the teeth but for `teeth_size`, `teeth_upper` and `teeth_lower`: theirs are a grown person's, so a small mouth looks better with `teeth_size` -0.6 or less.
 - They can't be exported yet. For a game, make the character in the usual maker.
 
 ## What it can't make

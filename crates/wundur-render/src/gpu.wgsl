@@ -602,16 +602,9 @@ fn covers(a: f32, by: f32) -> f32 {
 fn fs_model(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
   let a = M.base.a * in.col.a * select(1.0, textureSample(base_t, base_s, uv_for(M.slots[0], in)).a, M.slots[0].info.x > 0.5);
   let by = fwidth(a);
-  let px = fwidth(in.uv1.x);
-  var c = shade(in, front);
+  let c = shade(in, front);
   if (M.pbr.w > 3.5 && SOFT > 0.5 || GLOW > 0.5) {
     return c;
-  }
-  if (M.slots[0].rot.y > 0.0 && F.key_col.w < 2.5) {
-    // The line drawn on it (gltf.rs `Drawn`), as thin at its ends as a pen leaves it.
-    let half = M.slots[0].rot.y * (0.85 + 0.15 * smoothstep(0.05, 0.3, in.uv1.y)) * (1.0 - smoothstep(0.86, 1.0, in.uv1.y));
-    let ink = (1.0 - smoothstep(half - px * 0.5, half + px * 0.5, abs(in.uv1.x))) * clamp(half / max(px, 1e-6) * 2.0, 0.0, 1.0);
-    c = vec4<f32>(mix(c.rgb, linear_to_srgb(M.slots[1].rot.yzw), ink), c.a);
   }
   return vec4<f32>(c.rgb, select(select(1.0, a, SOFT > 0.5), covers(a, by), STRANDS > 0.5));
 }

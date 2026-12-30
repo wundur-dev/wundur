@@ -52,7 +52,7 @@ impl Slider {
     pub fn is_for(&self, googles: bool) -> bool {
         match self.group {
             GOOGLES => googles && self.id != "gnm",
-            TEETH => !googles,
+            TEETH => !googles || ["teeth_size", "teeth_upper", "teeth_lower"].contains(&self.id),
             _ => true,
         }
     }
@@ -72,7 +72,8 @@ const COUNT: usize = 418;
 /// ours, nor in the files it writes.
 pub const GOOGLES: &str = "Google's model";
 
-/// The group of how our own model's teeth are, which somebody on Google's hasn't: that has its own.
+/// The group of how teeth are. Somebody on Google's model has its own: only how large they are and how much of
+/// them shows is asked of those.
 pub const TEETH: &str = "Teeth";
 
 #[rustfmt::skip]

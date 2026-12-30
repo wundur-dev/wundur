@@ -154,30 +154,9 @@ impl Lit {
     }
 }
 
-/// A line along an edge of a surface, where the second texture coordinate's x is 0, as comics draw a jaw: x is
-/// how far each place is from it (less than nothing: under it), and y how far along it that is, from 0 in its
-/// middle to 1 where it has thinned out to nothing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drawn {
-    /// Half as wide as it is.
-    pub half: f32,
-    /// In linear light, and lit by nothing.
-    pub color: Vec3,
-}
-
-impl Drawn {
-    /// How much of its width it has, so far along.
-    pub fn wide(along: f32) -> f32 {
-        let ease = |a: f32, b: f32| { let k = ((along - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
-        (0.85 + 0.15 * ease(0.05, 0.3)) * (1.0 - ease(0.86, 1.0))
-    }
-}
-
 #[derive(Clone, PartialEq)]
 pub struct Material {
     pub lit: Lit,
-    /// A line drawn on it.
-    pub drawn: Option<Drawn>,
     pub name: String,
     pub base: Vec4,
     pub base_tex: Option<TexRef>,
@@ -197,7 +176,6 @@ impl Default for Material {
     fn default() -> Self {
         Material {
             lit: Lit::Plain,
-            drawn: None,
             name: String::new(),
             base: Vec4::ONE,
             base_tex: None,

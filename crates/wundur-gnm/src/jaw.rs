@@ -1,5 +1,5 @@
 //! The edge of somebody's jaw, from under one ear round the chin to under the other: where it is, how
-//! crisp it is, and how far from it each point of the skin lies, so that a line can be drawn along it.
+//! crisp it is, and how far from it each point of the skin lies.
 
 use std::sync::OnceLock;
 
@@ -105,28 +105,25 @@ impl Jaw {
         self.middle + Vec3::new(s * e.out, e.high, c * e.out)
     }
 
-    /// How far from the edge each point of the skin is (metres; less than nothing: under it), and how far
-    /// round (0 at the chin, 1 where it ends). What is far away says so much.
-    pub fn measure(&self, points: &[Vec3]) -> Vec<Vec2> {
+    /// How far from the edge each point of the skin is (metres; less than nothing: under it). What is far away
+    /// says so much.
+    pub fn measure(&self, points: &[Vec3]) -> Vec<f32> {
         let line: Vec<Vec3> = (-ROUND..=ROUND).map(|d| self.point(d as f32)).collect();
         let gnm = Gnm::get();
         points[..gnm.skin].iter().enumerate().map(|(i, p)| {
             let q = *p - self.middle;
             if q.y.abs() > 0.09 || q.z < -0.035 || gnm.from_inside[i] < 3 {
-                return Vec2::new(if q.y < -0.03 && gnm.from_inside[i] >= 3 { -FAR } else { FAR }, 1.0);
+                return if q.y < -0.03 && gnm.from_inside[i] >= 3 { -FAR } else { FAR };
             }
-            let (mut best, mut round) = (f32::MAX, 0.0);
-            for (k, s) in line.windows(2).enumerate() {
+            let best = line.windows(2).map(|s| {
                 let e = s[1] - s[0];
-                let t = ((*p - s[0]).dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0);
-                let far = p.distance(s[0] + e * t);
-                if far < best { (best, round) = (far, (k as f32 + t - ROUND as f32).abs() / ROUND as f32) }
-            }
+                p.distance(s[0] + e * ((*p - s[0]).dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0))
+            }).fold(f32::MAX, f32::min);
             // Under it is what is lower than it, or further in.
             let e = self.round(*p).1;
             let across = Vec2::new(Vec2::new(q.x, q.z).length() - e.out, q.y - e.high);
             let under = across.y < 0.0 && across.dot(Vec2::new(-e.way.y, e.way.x)) < 0.0 || across.y < -0.002;
-            Vec2::new(if under { -best } else { best }, round)
+            if under { -best } else { best }
         }).collect()
     }
 
@@ -135,19 +132,27 @@ impl Jaw {
     pub fn define(&self, points: &mut [Vec3], much: f32) {
         let ease = |a: f32, b: f32, x: f32| { let k = ((x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
         let far = self.measure(points);
-        for (p, m) in points.iter_mut().zip(&far).filter(|x| x.1.x.abs() < FAR) {
-            let (degrees, e) = self.round(*p);
+        let mut by = vec![Vec3::ZERO; points.len()];
+        for (i, m) in far.iter().enumerate().filter(|x| x.1.abs() < FAR) {
+            let (degrees, e) = self.round(points[i]);
             let (s, c) = degrees.to_radians().sin_cos();
-            let (under, side) = (-m.x, degrees.abs());
-            // As deep as this at the sides, less at the chin, where it is only taken up, and none at the ears.
-            let deep = 0.009 * ease(18.0, 42.0, side) * (1.0 - ease(62.0, 90.0, side)) + 0.0045 * (1.0 - ease(18.0, 42.0, side));
+            let (under, side) = (-m, degrees.abs());
+            // As deep as this at the sides, less at the chin, where it is only taken up, and none at the ears. (With
+            // less, a head that turns with its mouth open has a gap in the border that goes along it.)
+            let deep = 0.013 * ease(18.0, 42.0, side) * (1.0 - ease(62.0, 90.0, side)) + 0.0045 * (1.0 - ease(18.0, 42.0, side));
             let hollow = ease(0.0, 0.011, under) * (1.0 - ease(0.014, 0.055, under));
-            let ridge = (-(m.x / 0.006).powi(2)).exp() * 0.0012 * ease(12.0, 34.0, side) * (1.0 - ease(66.0, 90.0, side));
+            let ridge = (-(m / 0.006).powi(2)).exp() * 0.0012 * ease(12.0, 34.0, side) * (1.0 - ease(66.0, 90.0, side));
             // Under a chin it is up; at the sides it is across.
             let way = e.way.lerp(Vec2::new(0.25, -1.0), 1.0 - ease(12.0, 36.0, side)).normalize_or_zero();
-            let by = way * ((ridge - deep * hollow) * much);
-            *p += Vec3::new(s * by.x, by.y, c * by.x);
+            let out = way * ((ridge - deep * hollow) * much);
+            by[i] = Vec3::new(s * out.x, out.y, c * out.x);
         }
+        // From nothing to all of it is two or three of the skin's points: evened out, or the edge has steps.
+        let gnm = Gnm::get();
+        for _ in 0..2 {
+            by = (0..gnm.skin).map(|i| (by[i] * 2.0 + gnm.beside[i].iter().map(|b| by[*b as usize]).sum::<Vec3>()) / (2.0 + gnm.beside[i].len() as f32)).collect();
+        }
+        points.iter_mut().zip(&by).for_each(|(p, d)| *p += *d);
     }
 }
 
@@ -166,10 +171,10 @@ pub fn distinct() -> &'static [(u16, Vec3)] {
         let parts = [(1.0, 0.0, 0.004), (-0.7, -0.021, 0.008), (-0.3, 0.022, 0.008)];
         let mut pull = vec![Vec3::ZERO; n];
         for (much, at, wide) in parts {
-            let on: Vec<(usize, f32, Vec3)> = gnm.points[..gnm.skin].iter().enumerate().filter(|(i, _)| far[*i].x.abs() < 0.05 && gnm.from_inside[*i] > 3).filter_map(|(i, p)| {
+            let on: Vec<(usize, f32, Vec3)> = gnm.points[..gnm.skin].iter().enumerate().filter(|(i, _)| far[*i].abs() < 0.05 && gnm.from_inside[*i] > 3).filter_map(|(i, p)| {
                 let (degrees, e) = jaw.round(*p);
                 let side = degrees.abs();
-                let k = bump(far[i].x, at, wide) * ((side - 12.0) / 12.0).clamp(0.0, 1.0) * ((84.0 - side) / 12.0).clamp(0.0, 1.0);
+                let k = bump(far[i], at, wide) * ((side - 12.0) / 12.0).clamp(0.0, 1.0) * ((84.0 - side) / 12.0).clamp(0.0, 1.0);
                 let (s, c) = degrees.to_radians().sin_cos();
                 (k > 0.01).then(|| (i, k, Vec3::new(s * e.way.x, e.way.y, c * e.way.x)))
             }).collect();

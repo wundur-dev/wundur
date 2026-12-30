@@ -116,6 +116,9 @@ pub fn amounts(s: &Settings) -> Amounts {
         // Skin of one colour shows no hollow by itself: hollow cheeks and tired eyes are drawn.
         "paint_cheek_shade" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.8 * (-s.of("cheek_hollow")).max(0.0)),
         "paint_under_eye" => (s.of(id) * s.of("paint_all")).max(s.of("toon_flat") * 1.2 * s.of("tired")),
+        // It fills all there is between our lips, which are apart in the picture. Google's touch, and have it
+        // from their own edges (`wundur-gnm`).
+        "paint_lip_line" if s.is_googles() => 0.0,
         _ => s.of(id) * s.of("paint_all"),
     })
 }

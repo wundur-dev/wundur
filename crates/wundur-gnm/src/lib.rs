@@ -14,12 +14,14 @@
 //! - [`moves`]: what a face can do: single moves in words, whole faces, and sounds.
 //! - [`body`]: somebody turned into a model to draw.
 //! - [`lashes`]: lashes, which turn over with their lids.
+//! - [`light`]: the soft light on a drawn face.
 //! - [`under`]: the skin kept under what they wear, and brows over it.
 
 pub mod body;
 pub mod data;
 pub mod jaw;
 pub mod lashes;
+pub mod light;
 pub mod moves;
 pub mod near;
 pub mod start;

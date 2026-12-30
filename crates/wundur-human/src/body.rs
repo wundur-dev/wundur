@@ -2824,13 +2824,18 @@ fn shade_crease(px: &mut [u8], much: f32, up: f32) {
     }
 }
 
+/// How much of an ear a place of the packed body is.
+pub fn ear(p: Vec3) -> f32 {
+    use crate::hairdo::smooth;
+    smooth(0.66, 0.74, p.x.abs()) * smooth(6.6, 6.72, p.y) * smooth(7.55, 7.42, p.y) * smooth(-0.3, -0.18, p.z) * smooth(0.92, 0.8, p.z)
+}
+
 /// How far the light on the head is evened out at a place of the packed body: over the cheeks,
 /// the jaw, the skull and the neck; not the eyes, the nose, the lips, the chin or the ears.
 fn evened(p: Vec3) -> f32 {
     use crate::hairdo::smooth;
-    let ear = smooth(0.66, 0.74, p.x.abs()) * smooth(6.6, 6.72, p.y) * smooth(7.55, 7.42, p.y) * smooth(-0.3, -0.18, p.z) * smooth(0.92, 0.8, p.z);
     let features = smooth(0.62, 0.5, p.x.abs()) * smooth(0.95, 1.2, p.z) * smooth(5.95, 6.15, p.y) * smooth(7.75, 7.6, p.y);
-    smooth(5.5, 6.0, p.y) * (1.0 - ear) * (1.0 - features)
+    smooth(5.5, 6.0, p.y) * (1.0 - ear(p)) * (1.0 - features)
 }
 
 /// The skin of the head takes the light as if small dents weren't there, by `much`: only which

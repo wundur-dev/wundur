@@ -47,10 +47,11 @@ type Made = &'static [(&'static str, f32)];
 pub const FACES: [(&str, Made); 9] = [
     ("At rest", &[]),
     ("Happy", &[("Big smile", 1.0), ("Cheeks raised", 0.55), ("Outer brows up", 0.17)]),
-    ("Glaring", &[("Brows down", 0.83), ("Eyes wide", 0.5), ("Lips pressed", 0.7), ("Lips tightened", 0.4), ("Nose wrinkled", 0.1), ("Jaw forward", 0.3), ("Mouth corners down", 0.2)]),
-    ("Angry", &[("Snarl", 0.85), ("Brows down", 0.63), ("Eyes wide", 0.75), ("Nose wrinkled", 0.1), ("Mouth open", 0.12)]),
+    // Its lowered brows alone look tired: angry ones slant, down at the nose and up from there.
+    ("Glaring", &[("Brows down", 1.2), ("Inner brows up", -0.33), ("Outer brows up", 0.95), ("Eyes wide", 0.15), ("Lids tight", 0.6), ("Mouth, sulking", 0.5), ("Mouth corners down", 0.5), ("Jaw forward", 0.2)]),
+    ("Angry", &[("Snarl", 0.85), ("Brows down", 0.95), ("Inner brows up", -0.33), ("Outer brows up", 0.95), ("Eyes wide", 0.45), ("Lids tight", 0.5), ("Nose wrinkled", 0.1), ("Mouth open", 0.12)]),
     ("Sad", &[("Mouth, glum", 0.45), ("Inner brows up", 1.0), ("Brows down", 0.29), ("Chin up", 0.45), ("Mouth corners down", 0.25), ("Lids tight", 0.15)]),
-    ("Shocked", &[("Gasp", 0.95), ("Mouth open", 0.2), ("Upper lip raised", 0.3), ("Inner brows up", 0.6), ("Outer brows up", 0.83), ("Eyes wide", 0.75), ("Tongue down", 0.8)]),
+    ("Shocked", &[("Gasp", 0.95), ("Mouth open", 0.2), ("Upper lip raised", 0.65), ("Inner brows up", 0.6), ("Outer brows up", 0.83), ("Eyes wide", 0.75), ("Tongue down", 0.3)]),
     ("Disgusted", &[("Sneer", 0.45), ("Nose wrinkled", 0.8), ("Upper lip raised", 0.3), ("Brows down", 0.45), ("Eyes wide", 0.2), ("Mouth corners down", 0.4)]),
     ("Doubtful", &[("Outer brows up", 0.5), ("Smile, one side", 0.4), ("Lips pressed", 0.4)]),
     ("Winking", &[("Wink", 1.0), ("Smile", 0.35), ("Smile, one side", 0.4), ("Cheeks raised", 0.3)]),
