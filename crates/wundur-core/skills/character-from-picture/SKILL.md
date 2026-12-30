@@ -88,7 +88,7 @@ Stop when two rounds in a row bring no visible gain, or when all that is left is
 ## 6. Finish
 
 - **Moving:** `character_view` with `animation` "Walk", then "Sitting", and one the game needs. Look at elbows, hips, hems, and hair against the shoulders, and tell them what is left.
-- **Shut eyes and speech**, if the game has it blink or talk: `character_view` with `eyes_shut` 1, then with `mouth` "jawOpen", "PP", "aa" and "O", and views of the face.
+- **Shut eyes, faces and speech**, if the game has it blink, show feelings or talk: `character_view` with `eyes_shut` 1, then with `face` "Smile" and "Angry", then with `mouth` "jawOpen", "PP", "aa" and "O", and views of the face.
 - **Export**, when they want the file, by `games.md`: what to take out first, and how to look at the file.
 - **More of a cast** drawn alike: "A cast or a crowd" in `character-builder`.
 - **Credits:** items marked "must credit" oblige the game to name their makers. Give the person the list; the export also writes it to a `.credits.txt` beside the model.

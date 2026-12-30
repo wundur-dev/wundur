@@ -1,6 +1,6 @@
 ---
 name: character-builder
-description: Use when making, changing, fixing or exporting any human (or elf, orc, demon, zombie) with Wundur's character tools (character_new, character_edit, character_look, character_export) - a hero, a crowd or a whole cast for a game, a new haircut, outfit, hat, beard or tattoo, a triangle budget, or a character that looks wrong. For "build me some street people", "give her shorter hair", "make them match", "get this into Unity", "his shirt pokes through his jacket".
+description: Use when making, changing, fixing or exporting any human (or elf, orc, demon, zombie) with Wundur's character tools (character_new, character_edit, character_look, character_export) - a hero, a crowd or a whole cast for a game, a new haircut, outfit, hat, beard or tattoo, an expression, teeth, talking or blinking, a triangle budget, or a character that looks wrong. For "build me some street people", "give her shorter hair", "make her smile", "make them match", "get this into Unity", "his shirt pokes through his jacket", "her smile is creepy".
 ---
 
 # The character builder
@@ -13,11 +13,11 @@ Pages of this skill, for `read_skill` with `file`. Read one when you come to its
 
 | File | When |
 |---|---|
-| `body-and-face.md` | Build, age, face, skin colour, elves and zombies, wounds and tattoos |
+| `body-and-face.md` | Build, age, face, expressions, teeth, skin colour, elves and zombies, wounds and tattoos |
 | `hair.md` | Any hair or beard beyond a ready-made cut; grey, curls, hats over hair |
 | `clothes.md` | Outfits, layers, wear and dirt, hats, masks, glasses |
 | `styles.md` | Anything drawn: comic, painted, cartoon. Read it before the first drawn character |
-| `games.md` | The person wants a file: triangles, animations, Unity, checking the export |
+| `games.md` | The person wants a file: triangles, animations, faces and speech in the game, Unity, checking the export |
 
 To match a picture, read the skill `character-from-picture` too: it has the way of working, these pages have the knowledge.
 
@@ -83,6 +83,8 @@ In the order it pays off:
 | Brows gone in a drawn style | Wear `base_brows` |
 | Looks sad or worried | `brow_inner` 0, `mouth_corners` 0.2; in Comic also `bold` 0.3 |
 | Looks angry or stern | `brow_inner` 0.2 to 0.3, less `lid_heavy`; older faces need this |
+| A smile looks creepy or false | The whole face `Smile` or `Grin`, never `mouthSmile` alone; brows and eyes stay relaxed |
+| All teeth, or a row of white tiles | Less of the face ("Grin 0.7"), then `teeth_yellow` 0.2 and `teeth_upper` -0.3 (less of them shows) |
 | Skin shines through dyed or bright hair | `scalp_dark` 0.7. Leave it at 0 for grey hair, or the crown goes dark |
 | Shirt comes through the jacket | Top `fit` about -0.6 (tighter doesn't help), a short sleeve, jacket `fit` 0.2 to 0.3, both nearly one colour; in a file, more triangles for them (`games.md`) |
 | Clothes hang like a tube or a sack | `drape` up, `fit` down |
@@ -101,7 +103,7 @@ In the order it pays off:
 
 ## What it can't make
 
-Children. Wings, muzzles, hooves, claws. Armour, coats below the thigh, aprons, scarves, headphones, helmets, gloves, jewellery, bags, weapons; a hood that is up. Braids and dreads beyond the ready-made ones. Hair and hems that swing beyond the bones a few of them have. Different expressions on the two sides of a face, beyond `lid_uneven` and `mouth_crooked`.
+Children. Wings, muzzles, hooves, claws. Armour, coats below the thigh, aprons, scarves, headphones, helmets, gloves, jewellery, bags, weapons; a hood that is up. Braids and dreads beyond the ready-made ones. Hair and hems that swing beyond the bones a few of them have. A face at rest that is uneven beyond `lid_uneven` and `mouth_crooked` (an expression can be one-sided). Tears, wrinkles that come and go with an expression, a face taken from a video.
 
 Say so before you start when it matters, and name the nearest thing there is: an open overshirt at `length` 1 for a coat, a dark tee and a badge for a uniform. Props such as a bag or a tool can be made apart (`voxel_new`, or a generated model) and hung on a bone in the engine.
 

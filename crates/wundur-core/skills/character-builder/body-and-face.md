@@ -31,6 +31,19 @@ Work with the hair off (`"hair": null`) when the shape matters, as hair hides th
 - **A handle** in `shape` moves one place by millimetres, for what no slider reaches. 1 to 3 mm is much.
 - `character_match` fits a **realistic face seen straight from the front** in a picture. On a cartoon face it spoils the proportions and drops the brows: set those by eye.
 
+## Expressions
+
+Nothing has to be set for these: everyone can make 19 whole faces (Smile, Grin, Laugh, Smirk, Wink, Surprised, Shocked, Afraid, Worried, Sad, Crying, Hurt, Angry, Furious, Shouting, Disgusted, Doubtful, Determined, Tired), blink and speak. Put one on to look at with `face`, "Angry" or "Smile 0.6"; the game does the same with the file (`games.md`).
+
+- **A face lies on top of the one at rest.** Get that one calm first: brows that are up at rest are up in Angry too. The mood sliders above are how somebody looks all the time, not a way to make them smile.
+- **Look at the ones the game uses on this very character.** On small features or heavy lids one can come out too mild or too much. Then give them their own way to do it, under the same name: `faces` `{ "Angry": { "browDown": 1.3, "noseSneer": 0.5 } }` in `character_edit`. What isn't given stays.
+- **A new one** starts from another: `{ "Sly": { "like": "Smirk", "browDown": 0.4 } }`. `character_options` with `what` faces has the parts, which go by ARKit's names: both sides, unless Left or Right is said. A few at 0.2 to 0.8 read better than many. Brows and eyes say which feeling it is, the mouth how strong. One side going further than the other looks alive.
+- **Smiles:** start from Smile or Grin, which are taken from real people's. `mouthSmile` alone and strong looks creepy, and so does a smile with raised brows.
+
+## Teeth
+
+Look with `face` "Grin". They come white, even and whole; most people's aren't. `teeth_yellow` 0.2 and `teeth_crooked` 0.2 look real. `teeth_upper` and `teeth_lower` are how much of them shows, `teeth_gap` the gap in front, and `teeth_worn`, `teeth_missing`, `teeth_gold` and `gums_dark` tell a life. `teeth_which` picks others of them. Sharp: `teeth_eye` 1. A drawn style has them as one clean band (`teeth_plain`).
+
 ## Skin
 
 - **Heritage** (`african`, `asian`, `caucasian`) shapes the face as well as colouring it, and is a mixture. `tone` then goes lighter (above 1) or darker, `skin_warmth` pinker or more golden.

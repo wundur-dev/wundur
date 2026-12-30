@@ -674,6 +674,8 @@ mod tests {
         // Every wrinkle, and what one can be told.
         known.extend((0..wundur_human::creases::LINES).map(wundur_human::creases::id));
         known.extend(wundur_human::creases::WHATS.iter().map(|w| w.id.to_string()));
+        // The sounds of speech, as a file has them.
+        known.extend(wundur_human::mouth::SOUNDS.iter().map(|s| s.0.to_string()));
         // What each thing Wundur cuts can be set to, and has or hasn't.
         let cut: Vec<&str> = wundur_human::wear::items().iter().filter(|i| i.is_cut()).map(|i| i.id.as_str()).collect();
         known.extend(cut.iter().flat_map(|id| wundur_human::Cut::controls(id).iter().chain(wundur_human::Cut::switches(id))).map(|s| s.0.to_string()));
