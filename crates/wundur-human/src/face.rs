@@ -585,8 +585,9 @@ pub(crate) fn shuts(name: &str) -> bool {
 pub(crate) fn moved(name: &str, parts: Option<&[Part]>, like: &Like) -> Vec<Vec3> {
     let face = Face::get();
     let (mut by, mut whole) = (vec![Vec3::ZERO; face.base.len()], vec![Vec3::ZERO; face.base.len()]);
-    // A brow takes little of the lid under it along: each would else pull it off the eye.
-    let brow = |v: usize| from_the_lids(face.base[v]);
+    // A brow takes little of the lid under it along: each would else pull it off the eye. Nor does it
+    // move the skin under the hair.
+    let brow = |v: usize| from_the_lids(face.base[v]) * short_of_the_hair(face.base[v]);
     for (part, k) in packed(name, parts) {
         face.shapes.get(part).into_iter().flatten().for_each(|(v, d)| {
             let v = usize::from(*v);
@@ -609,6 +610,14 @@ fn from_the_lids(p: Vec3) -> f32 {
     let q = Vec2::new(p.x.abs() - 0.315, p.y - 7.285);
     let out = (q / Vec2::new(0.125, 0.046)).length();
     0.3 + 0.7 * crate::hairdo::smooth(0.005, 0.06, q.length() * (1.0 - 1.0 / out.max(1.0)))
+}
+
+/// And what of it is left up the forehead: none at the hairline, where skin that is drawn forward would
+/// come up through the hair.
+fn short_of_the_hair(p: Vec3) -> f32 {
+    let (az, el) = crate::hairdo::round(p);
+    let line = crate::grown::first(az);
+    crate::hairdo::smooth(line - 1.0, line - 14.0, el)
 }
 
 /// The same for the teeth, the gums and the tongue, which are at `at` in their mouth and lie there
@@ -958,6 +967,20 @@ mod tests {
         let own: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).collect();
         let all: Vec<[usize; 3]> = face.tris.iter().map(|t| t.map(|i| face.at[i as usize])).collect();
         assert!(open(&all) == open(&own), "{} {}", open(&all), open(&own));
+    }
+
+    /// Skin drawn forward under hair would come up through it.
+    #[test]
+    fn brows_leave_the_skin_under_the_hair() {
+        let face = Face::get();
+        let like = Like::of(&Body::get().base.iter().map(|p| *p * 0.1).collect::<Vec<_>>());
+        let under = |p: Vec3| { let (az, el) = crate::hairdo::round(p); az.abs() < 90.0 && el > crate::grown::first(az) };
+        for name in ["browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "Angry"] {
+            let by = moved(name, crate::moods::Faces::default().parts(name), &like);
+            let most = by.iter().zip(&face.base).filter(|x| under(*x.1)).map(|x| x.0.length()).fold(0.0, f32::max);
+            assert!(most < 1e-4, "{name}: {most}");
+            assert!(by.iter().any(|d| d.length() > 0.002), "{name}");
+        }
     }
 
     /// Every shape there is a name for moves something, and is found however it is written.
