@@ -49,10 +49,10 @@ impl Backend for ScriptedBackend {
         "Scripted agent (test)"
     }
 
-    /// Subagents and permission prompts, nothing else: the window must hide skills, earlier
+    /// Subagents, permission prompts and side questions, nothing else: the window must hide skills, earlier
     /// sessions, forking, the accept-edits toggle and the model choice.
     fn capabilities(&self) -> Capabilities {
-        Capabilities { subagents: true, permission_prompts: true, ..Default::default() }
+        Capabilities { subagents: true, permission_prompts: true, side_questions: true, ..Default::default() }
     }
 
     fn new_agent(&self) -> Box<dyn Agent> {
@@ -126,6 +126,21 @@ impl Agent for ScriptedAgent {
                 Err(std::io::Error::other("no such permission prompt"))
             }
         }
+    }
+
+    /// Answers after a few steps, saying what it was asked. "fail ...": it has no answer.
+    fn ask_aside(&mut self, id: &str, question: &str, earlier: &[(String, String)]) -> std::io::Result<()> {
+        let sink = self.sink.clone().ok_or_else(|| std::io::Error::other("not running"))?;
+        let answer = match question.strip_prefix("fail ") {
+            Some(why) => Err(why.to_string()),
+            None => Ok(format!("You asked: **{question}** ({} before it).\n\n- `notes.txt` holds the one edit so far.", earlier.len())),
+        };
+        let (id, pause) = (id.to_string(), self.step * 15);
+        std::thread::spawn(move || {
+            std::thread::sleep(pause);
+            sink(Message::Event(Event::AsideAnswer { id, answer }));
+        });
+        Ok(())
     }
 
     fn interrupt(&mut self) -> std::io::Result<()> {

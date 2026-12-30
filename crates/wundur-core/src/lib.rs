@@ -30,6 +30,7 @@ pub mod engine_fit;
 pub mod engines;
 pub mod acp;
 pub mod agent;
+pub mod aside;
 pub mod assets;
 pub mod backends;
 pub mod cards;

@@ -258,6 +258,11 @@ impl Mapper {
                 }
                 vec![Event::Limit { reached: status == "rejected", resets_at }]
             }
+            // Side questions are the only requests of ours whose answer is shown.
+            Raw::ControlResponse { request_id, response } if request_id.starts_with("aside-") => {
+                vec![Event::AsideAnswer { id: request_id, answer: aside_answer(response) }]
+            }
+            Raw::ControlResponse { .. } => Vec::new(),
             Raw::Other(_) => Vec::new(),
         }
     }
@@ -403,5 +408,62 @@ mod status_check {
         let cursor = crate::backends::cursor::CursorBackend::default().signed_in(&host);
         eprintln!("claude {claude:?} cursor {cursor:?}");
         assert_eq!((claude, cursor), (want, want));
+    }
+}
+
+/// What Claude Code answered to a side question. `synthetic`: its own words for having no
+/// answer, not Claude's.
+fn aside_answer(response: Result<Value, super::stream::ControlError>) -> Result<String, String> {
+    match response {
+        Ok(v) => {
+            let text = s(&v, "response").trim().to_string();
+            let synthetic = v.get("synthetic").and_then(Value::as_bool).unwrap_or(false);
+            match (text.is_empty(), synthetic) {
+                (true, _) => Err("Claude had no answer. Try again, or ask in the chat.".into()),
+                (false, true) => Err(text),
+                (false, false) => Ok(text),
+            }
+        }
+        Err(e) if e.code == "unsupported_request" || e.message.starts_with("Unsupported control request") => {
+            Err("This version of Claude Code takes no side questions here. Update it, or ask in the chat.".into())
+        }
+        Err(e) if e.message.is_empty() => Err("Claude Code gave no answer.".into()),
+        Err(e) => Err(e.message),
+    }
+}
+
+#[cfg(test)]
+mod aside_tests {
+    use super::*;
+
+    /// Lines as Claude Code 2.1.355 wrote them.
+    #[test]
+    fn a_side_questions_answer_is_an_event_of_its_own() {
+        let lines = r#"{"type":"system","subtype":"control_request_progress","request_id":"aside-1","status":"started","session_id":"s"}
+{"type":"control_response","response":{"subtype":"success","request_id":"aside-1","response":{"response":"PELICAN","synthetic":false}}}
+{"type":"control_response","response":{"subtype":"error","request_id":"aside-2","error":"Unsupported control request subtype: side_question","error_code":"unsupported_request"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"aside-3","response":{"response":"(No answer available)","synthetic":true}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"wundur-1","response":{}}}"#;
+        let answers: Vec<_> = Mapper::new("/p")
+            .map_lines(lines)
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::AsideAnswer { id, answer } => Some((id, answer)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers.len(), 3, "an interrupt's response is not one: {answers:?}");
+        assert_eq!(answers[0], ("aside-1".into(), Ok("PELICAN".into())));
+        assert!(answers[1].1.as_ref().unwrap_err().contains("Update"));
+        assert!(answers[2].1.is_err());
+    }
+
+    #[test]
+    fn a_side_question_takes_the_earlier_ones_along() {
+        let line = super::super::stream::side_question_request("aside-2", "and?", &[("why?".into(), "because".into())]);
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["request"]["subtype"], "side_question");
+        assert_eq!(v["request"]["question"], "and?");
+        assert_eq!(v["request"]["history"][0]["response"], "because");
     }
 }

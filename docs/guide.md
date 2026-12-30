@@ -135,6 +135,11 @@ running it asks whether to quit anyway.
   model, the permission mode and a send button that turns into stop while Claude works.
   The reply streams as it is written. The thinking line shows how long the turn has run. Copy conversation
   (Cmd+Opt+C, the chat's ... menu, File menu) copies the whole thread as Markdown.
+- **On the side** (`/btw`, Claude Code): a question answered from what Claude already knows,
+  while it goes on working. Start the message with `/btw`, or tick **btw** by the send button
+  (there while Claude works and something is written). The answer shows over the message box,
+  with room for follow-ups, and never enters the chat; "Add to message" puts it in the
+  message box. It runs no tools, takes no images, and is not kept over a restart.
 - **Long pastes** (10 lines or 1,000 characters) go into the message box as one pill,
   "Pasted text · 40 lines", where the cursor is: one unit (the cursor steps over it, one
   Backspace takes it), with a card above the box to show it in the text field or remove it.
@@ -252,7 +257,7 @@ socket with it); `WUNDUR_TEST_BACKENDS=1` adds the scripted test agent to the br
    `capabilities()`, and `new_agent()`. Implement only the optional parts it has: `skills` and
    `create_skill`, `earlier_sessions`, `session_count`, `load_session`, `running` and
    `running_elsewhere`. The window hides what `capabilities()` says is missing (skills, earlier
-   sessions, forking, subagents, permission prompts, the accept-edits toggle, models).
+   sessions, forking, subagents, permission prompts, side questions, the accept-edits toggle, models).
 4. Register it in `crates/wundur-app/src/backends.rs`. The new-session browser then offers
    it.
 5. Test it the way `backends/scripted.rs` and `backends/claude/mod.rs` do: drive the `Agent`
@@ -270,6 +275,10 @@ prompts (`control_request`, answered from Chat with a `control_response`) and th
 turn with its cost and usage. Messages, permission answers and interrupts go back on its
 input. `backends/claude/stream.rs` has the format; lines it does not know are skipped, so a
 newer `claude` does not break the window.
+
+A question on the side (`/btw`) is a `control_request` of ours, `side_question`, answered with a
+`control_response` while the turn goes on. Claude Code does not document it (found in 2.1.355);
+a version without it says so, and the card over the message box passes that on.
 
 On this machine it is also started with `--mcp-config <file>`: a tool servers file of the window's own (in a
 `wundur-<tag>-<pid>` folder in the system's temporary folder, removed when the window closes)

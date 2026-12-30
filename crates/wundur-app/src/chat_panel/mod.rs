@@ -28,6 +28,7 @@ use wundur_core::summary;
 use wundur_core::conversation::{one_line, to_markdown};
 
 mod agents;
+mod aside;
 mod asset_card;
 mod choice_card;
 pub(crate) use make_card::play as play_sound;
@@ -112,6 +113,8 @@ pub struct ChatPanel {
     slash_query: String,
     /// Escape closed the list for this query.
     slash_closed: bool,
+    /// Asking on the side (`/btw`).
+    aside: aside::AsideBox,
     /// The theme the message box's Markdown was coloured for (dark or not).
     /// The theme (dark or not) and the Settings switch the Markdown marks were made for.
     marked_as: Option<(bool, bool)>,
@@ -254,6 +257,7 @@ impl ChatPanel {
                     // Any edit clears the box's styles: mark the Markdown again, and check
                     // the spelling once typing pauses.
                     InputEvent::Change => {
+                        panel.take_btw(false, window, cx);
                         panel.mark_markdown(cx);
                         panel.check_spelling_soon(SPELL_PAUSE, window, cx);
                         panel.keep_draft_soon(cx);
@@ -363,6 +367,7 @@ impl ChatPanel {
             slash_ix: 0,
             slash_query: String::new(),
             slash_closed: false,
+            aside: aside::AsideBox::new(window, cx),
             marked_as: None,
             md_marks: None,
             md_highlighters: HashMap::new(),
@@ -424,6 +429,7 @@ impl ChatPanel {
             && let Some(text) = wundur_core::drafts::get(number)
         {
             self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+            self.take_btw(false, window, cx);
         }
     }
 
@@ -433,7 +439,7 @@ impl ChatPanel {
         self.draft_save = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
             let _ = this.update(cx, |p, cx| {
-                let text = p.input.read(cx).value().to_string();
+                let text = p.draft_text(cx);
                 wundur_core::drafts::set(number, &text);
                 p.draft_save = None;
             });

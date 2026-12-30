@@ -108,6 +108,9 @@ pub enum Event {
     CostEstimate { usd: f64 },
     /// Images the person sent with their last message (stored files).
     UserImages(Vec<PathBuf>),
+    /// The answer to side question `id` (see [`Agent::ask_aside`]), or why there is none. Not
+    /// part of the conversation.
+    AsideAnswer { id: String, answer: Result<String, String> },
 }
 
 /// A model an agent offers, as the agent itself lists it: one id may be one variant of a
@@ -228,6 +231,17 @@ pub trait Agent: Send {
     }
     /// Answer a permission prompt; `input` is what to run with when allowed.
     fn answer_permission(&mut self, request_id: &str, allow: bool, input: &Value) -> std::io::Result<()>;
+    /// Ask `question` on the side: answered from the conversation as it stands, without joining
+    /// it or stopping the turn that runs. `earlier`: the side questions before it, with their
+    /// answers. The answer comes as [`Event::AsideAnswer`] with this `id`. For a backend with
+    /// [`Capabilities::side_questions`].
+    fn ask_aside(&mut self, _id: &str, _question: &str, _earlier: &[(String, String)]) -> std::io::Result<()> {
+        Err(std::io::Error::other("this agent takes no side questions"))
+    }
+    /// Call off side question `id`: its answer is not wanted any more.
+    fn cancel_aside(&mut self, _id: &str) -> std::io::Result<()> {
+        Ok(())
+    }
     /// Stop the current turn, keeping the process.
     fn interrupt(&mut self) -> std::io::Result<()>;
     fn stop(&mut self);
@@ -248,6 +262,8 @@ pub struct Capabilities {
     pub permission_prompts: bool,
     /// A permission mode that accepts edits without asking (its name).
     pub accept_edits_mode: Option<String>,
+    /// Questions on the side, answered while it works ([`Agent::ask_aside`]).
+    pub side_questions: bool,
     /// Models it can be asked to use (empty: its default only).
     pub models: Vec<String>,
 }
