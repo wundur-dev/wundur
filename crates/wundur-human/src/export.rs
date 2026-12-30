@@ -29,8 +29,9 @@ pub struct Options {
     /// With the shapes of speaking ([`crate::mouth::SOUNDS`]). The blink is always there; with these
     /// or either of the next, so are teeth and a tongue.
     pub speech: bool,
-    /// With the ready faces ([`crate::moods::MOODS`]): a smile, a laugh, anger, each in one shape.
-    pub moods: bool,
+    /// Which of the ready faces it has, each in one shape ([`crate::moods::MOODS`] and the character's own):
+    /// all of them, for None.
+    pub faces: Option<Vec<String>>,
     /// With the 52 shapes that face capture knows (ARKit's), of which the ready faces are made.
     pub capture: bool,
     /// With what a material for hair can use in further texture coordinates ([`crate::groom::told`]).
@@ -44,21 +45,21 @@ pub struct Options {
 impl Default for Options {
     /// Everything a game is likely to use, as large as it is.
     fn default() -> Options {
-        Options { triangles: None, texture: 2048, clips: vec![], fit: true, speech: true, moods: true, capture: false, hair: false, helpers: true }
+        Options { triangles: None, texture: 2048, clips: vec![], fit: true, speech: true, faces: None, capture: false, hair: false, helpers: true }
     }
 }
 
 impl Options {
-    /// The face's shapes a file has, in their order.
-    fn shapes(&self) -> Vec<&'static str> {
+    /// The face's shapes a file has, in their order, of a character that has those ready faces.
+    fn shapes(&self, all: &crate::moods::Faces) -> Vec<&'static str> {
         let sounds = |n: &str| crate::mouth::SOUNDS.iter().any(|s| s.0 == n);
-        let ready = |n: &str| crate::moods::MOODS.iter().any(|m| m.0 == n);
-        crate::face::names().filter(|n| *n == crate::BLINK || if ready(n) { self.moods } else { self.speech && sounds(n) || self.capture && !n.starts_with("viseme_") }).collect()
+        let asked = |n: &str| self.faces.as_ref().is_none_or(|f| f.iter().any(|f| all.named(f) == Some(n)));
+        all.names().into_iter().filter(|n| *n == crate::BLINK || if all.parts(n).is_some() { asked(n) } else { self.speech && sounds(n) || self.capture && !n.starts_with("viseme_") }).collect()
     }
 
     /// Whether what is behind the lips is ever seen.
     fn mouth(&self) -> bool {
-        self.speech || self.moods || self.capture
+        self.speech || self.capture || self.faces.as_ref().is_none_or(|f| !f.is_empty())
     }
 }
 
@@ -292,7 +293,7 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         return m;
     }
     human.paint();
-    let shapes = o.shapes();
+    let shapes = o.shapes(human.faces());
     human.learn(&shapes);
     let from = &human.model;
     // What each mesh is called: the body, then each slot worn.
@@ -1002,7 +1003,7 @@ mod tests {
         let clips = Clips::built_in();
         let walk = clips.list().iter().position(|c| c.0 == "Walk").unwrap();
         let to = dir.join("Ada.glb");
-        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true, speech: true, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+        let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true, speech: true, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
         assert!(ours(&to) && !ours(&dir.join("none.glb")));
         assert_eq!(full.meshes.iter().map(|m| m.1).sum::<usize>(), human.triangles());
 
@@ -1051,7 +1052,7 @@ mod tests {
         let low = m.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.positions).map(|p| p.y).fold(f32::MAX, f32::min);
         assert!(low.abs() < 1e-3, "{low}");
 
-        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true, speech: true, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+        let few = write(&doc, &mut human, &clips, &to, &Options { triangles: Some(12_000), texture: 512, clips: vec![], fit: true, speech: true, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
         let of = |e: &Exported, n: &str| e.meshes.iter().find(|m| m.0 == n).unwrap().1;
         assert!(few.meshes.iter().map(|m| m.1).sum::<usize>() <= 12_200, "{:?}", few.meshes);
         assert!(of(&full, "Eyes") > of(&few, "Eyes") && of(&few, "Eyes") >= 300 && of(&few, "Hair") > 200);
@@ -1067,7 +1068,7 @@ mod tests {
         let mut human = Human::new(doc.settings);
         human.dress(&doc.wear);
         for most in [6_000, 10_000] {
-            let e = write(&doc, &mut human, &Clips::built_in(), &dir.join("a.glb"), &Options { triangles: Some(most), texture: 64, clips: vec![], fit: true, speech: false, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+            let e = write(&doc, &mut human, &Clips::built_in(), &dir.join("a.glb"), &Options { triangles: Some(most), texture: 64, clips: vec![], fit: true, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
             let body = e.meshes.iter().find(|m| m.0 == "Body").unwrap().1;
             assert!(body > most / 10, "{most}: {:?}", e.meshes);
         }
@@ -1084,7 +1085,7 @@ mod tests {
             let mut human = Human::new(doc.settings);
             human.dress(&doc.wear);
             let to = dir.join(format!("{name}.glb"));
-            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: None, texture: 512, clips: vec![], fit: true, speech: false, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: None, texture: 512, clips: vec![], fit: true, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
             let m = wundur_render::gltf::load(&to).unwrap();
             for of in ["body", "head", "hair", "top"] {
                 let Some(m) = m.materials.iter().find(|m| m.name.to_lowercase().contains(of)) else { continue };
@@ -1103,7 +1104,7 @@ mod tests {
         doc.settings.set("age", 90.0);
         let mut human = Human::new(doc.settings);
         human.dress(&doc.wear);
-        write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: Some(9_000), texture: 64, clips: vec![], fit: true, speech: false, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+        write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: Some(9_000), texture: 64, clips: vec![], fit: true, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
         let m = wundur_render::gltf::load(&to).unwrap();
         let prim = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
         let seen = |much| crate::blink::tests::seen(prim("Body"), prim("Eyes"), much);
@@ -1119,7 +1120,7 @@ mod tests {
         let mut human = Human::new(doc.settings);
         human.dress(&doc.wear);
         let clips = Clips::built_in();
-        let mut of = |triangles| model(&mut human, &clips, None, &Options { triangles, texture: 1024, clips: vec![], fit: false, speech: false, moods: false, capture: false, hair: false, helpers: true });
+        let mut of = |triangles| model(&mut human, &clips, None, &Options { triangles, texture: 1024, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
         let (full, light) = (of(None), of(Some(9_000)));
         let prim = |m: &Model, n: &str| m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0].clone();
         let many = |n: &str| prim(&light, n).indices.len() / 3;
@@ -1244,7 +1245,7 @@ mod tests {
         doc.wear.put("hat", Some("base_beanie"));
         let mut human = Human::new(doc.settings);
         human.dress(&doc.wear);
-        let m = model(&mut human, &Clips::built_in(), None, &Options { triangles: Some(9_000), texture: 64, clips: vec![], fit: false, speech: false, moods: false, capture: false, hair: false, helpers: true });
+        let m = model(&mut human, &Clips::built_in(), None, &Options { triangles: Some(9_000), texture: 64, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
         let many = |n: &str| m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0].indices.len() / 3;
         let all: usize = m.meshes.iter().map(|m| m.prims[0].indices.len() / 3).sum();
         assert!((8_500..9_300).contains(&all), "{all}");
@@ -1259,7 +1260,7 @@ mod tests {
         human.dress(&doc.wear);
         let clips = Clips::built_in();
         let mut of = |triangles| {
-            let m = model(&mut human, &clips, None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech: false, moods: false, capture: false, hair: false, helpers: true });
+            let m = model(&mut human, &clips, None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
             m.meshes[m.nodes[m.node("Hair").unwrap()].mesh.unwrap()].prims[0].clone()
         };
         let (full, light) = (of(None), of(Some(9_000)));
@@ -1283,7 +1284,7 @@ mod tests {
         let sounds = crate::mouth::SOUNDS.map(|s| s.0);
         for (name, triangles, speech) in [("Ada.glb", None, true), ("Another name.glb", Some(9_000), true), ("Quiet.glb", Some(9_000), false)] {
             let to = dir.join(name);
-            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles, texture: 64, clips: vec![], fit: true, speech, moods: false, capture: false, hair: false, helpers: true }).unwrap();
+            write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles, texture: 64, clips: vec![], fit: true, speech, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
             let m = wundur_render::gltf::load(&to).unwrap();
             assert!(m.roots.iter().all(|r| m.nodes[*r].name == SKELETON) && m.roots.len() == 1);
             let prim = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
@@ -1330,7 +1331,7 @@ mod tests {
         // (As someone may have looked at these.)
         human.express(&[("Laugh", 1.0), ("eyeLookUpLeft", 0.5), ("viseme_O", 0.3)]);
         let clips = Clips::built_in();
-        let mut of = |triangles, speech, moods, capture| model(&mut human, &clips, None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech, moods, capture, hair: false, helpers: true });
+        let mut of = |triangles, speech, faces: bool, capture| model(&mut human, &clips, None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech, faces: if faces { None } else { Some(vec![]) }, capture, hair: false, helpers: true });
         let names = |m: &Model, n: &str| -> Vec<String> { m.node(n).map_or(vec![], |i| m.meshes[m.nodes[i].mesh.unwrap()].prims[0].shapes.iter().map(|s| s.name.clone()).collect()) };
         let ready: Vec<&str> = crate::moods::MOODS.iter().map(|m| m.0).collect();
 
@@ -1360,7 +1361,7 @@ mod tests {
             let doc = crate::people::person("Nora").unwrap().instead_of(&CharacterDoc::default()).styled(crate::kinds::style(style).unwrap());
             let mut human = Human::new(doc.settings);
             human.dress(&doc.wear);
-            let m = model(&mut human, &Clips::built_in(), None, &Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, moods: false, capture: false, hair: false, helpers: true });
+            let m = model(&mut human, &Clips::built_in(), None, &Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
             let rest = wundur_render::pose::pose(&m, None);
             let head = m.node("mixamorig:Head").unwrap();
             let mut set = vec![None; m.nodes.len()];
@@ -1403,7 +1404,7 @@ mod tests {
         // When a hand was moved most.
         let time_side = fitted.moments.iter().flat_map(|m| [0, 1].map(|s| (m.time, s, m.hands[s].moved))).fold((0.0, 0, 0.0), |a, b| if b.2 > a.2 { b } else { a });
         let (time, side) = (time_side.0, time_side.1);
-        let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit, speech: true, moods: false, capture: false, hair: false, helpers: true };
+        let o = |fit| Options { triangles: Some(12_000), texture: 256, clips: vec![sit], fit, speech: true, faces: Some(vec![]), capture: false, hair: false, helpers: true };
         let motion = crate::contact::Motion::default();
         let (on, off) = (model(&mut human, &clips, Some(&motion), &o(true)), model(&mut human, &clips, None, &o(false)));
         let hand = ["mixamorig:LeftHand", "mixamorig:RightHand"][side];

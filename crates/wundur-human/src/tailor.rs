@@ -2979,8 +2979,6 @@ pub(crate) mod tests {
         prims.iter().for_each(|p| first.push(first.last().unwrap() + p.positions.len()));
         let slots: Vec<&str> = h.slots().collect();
         let into = h.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.cut).is_some_and(|c| c.boots);
-        let body = Body::get();
-        let skin = &body.parts[0];
         // Each corner under a piece, with the triangles of it that were near.
         let mut watch: Vec<(usize, Vec<[usize; 3]>)> = vec![];
         let mut edge = vec![f32::MAX; rest.pos.len()];

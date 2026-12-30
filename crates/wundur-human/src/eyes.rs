@@ -32,7 +32,7 @@ pub(crate) struct Eye {
 impl Eye {
     /// How much light comes to a place on it.
     pub fn light(&self, p: Vec3) -> f32 {
-        self.shade.as_ref().zip(self.lid.as_ref()).map_or(LIGHT, |(s, l)| s.at(self, l, p))
+        self.shade.as_ref().map_or(LIGHT, |s| s.at(self.iris, p))
     }
 }
 
@@ -42,21 +42,26 @@ pub(crate) struct Lid {
     step: f32,
     high: Vec<f32>,
     /// From where to where it is open.
-    pub ends: [f32; 2],
+    ends: [f32; 2],
 }
 
 const EDGES: usize = 64;
 
 impl Lid {
     /// Of the lids round the eye whose places are `ball`: up from under the iris, the first skin
-    /// after the open eye.
-    pub fn new(ball: &[Vec3], middle: Vec3, iris: f32, lids: &[[Vec3; 3]]) -> Lid {
+    /// after the open eye. That is a little over the edge, where the lid is as thick as what is drawn
+    /// under it was made for; `close`: the edge itself.
+    pub fn new(ball: &[Vec3], middle: Vec3, iris: f32, lids: &[[Vec3; 3]], close: bool) -> Lid {
         let (lo, hi) = ball.iter().fold((Vec3::MAX, Vec3::MIN), |r, p| (r.0.min(*p), r.1.max(*p)));
         let (c, r) = ((lo + hi) * 0.5, (hi.x - lo.x) * 0.5);
         let step = 2.0 * r / (EDGES - 1) as f32;
+        let own = crate::face::Ball::of(ball, middle.x).filter(|_| close);
         let covered = |x: f32, y: f32| {
             let q = Vec2::new(x, y);
-            let front = c.z + (r * r - q.distance_squared(c.truncate())).max(0.0).sqrt();
+            let front = match &own {
+                Some(b) => b.mid.z + b.wide.z * (1.0 - ((q - b.mid.truncate()) / b.wide.truncate()).length_squared()).max(0.0).sqrt(),
+                None => c.z + (r * r - q.distance_squared(c.truncate())).max(0.0).sqrt(),
+            };
             lids.iter().any(|t| {
                 let p = t.map(Vec3::truncate);
                 let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
@@ -96,7 +101,7 @@ impl Lid {
 /// painted on and turns with the eye: that of the lower lid and of the corners would show as a line
 /// across the white, so there is none, and above the upper lid's edge it stays as it is right under it.
 pub(crate) struct Shade {
-    ends: [f32; 2],
+    lid: Lid,
     rows: Vec<[f32; UNDER.len()]>,
 }
 
@@ -107,8 +112,8 @@ const ACROSS: usize = 15;
 const LIGHT: f32 = 0.87;
 
 impl Shade {
-    /// `ball`: the eye's triangles, `lids`: those of the skin round it, `ends`: how far it is open.
-    pub fn new(eye: &Eye, lid: &Lid, ball: &[[Vec3; 3]], lids: &[[Vec3; 3]], ends: [f32; 2]) -> Shade {
+    /// `ball`: the eye's triangles, `lids`: those of the skin round it.
+    pub fn new(eye: &Eye, lid: Lid, ball: &[[Vec3; 3]], lids: &[[Vec3; 3]]) -> Shade {
         /// How far off what is over it counts (metres).
         const FAR: f32 = 0.012;
         const N: i32 = 5;
@@ -142,17 +147,18 @@ impl Shade {
             (open + (0.56 - open).max(0.0) * 0.8).min(LIGHT)
         };
         let rows = (0..ACROSS).map(|i| {
-            let x = ends[0] + (ends[1] - ends[0]) * (i as f32 + 0.5) / ACROSS as f32;
+            let x = lid.ends[0] + (lid.ends[1] - lid.ends[0]) * (i as f32 + 0.5) / ACROSS as f32;
             UNDER.map(|u| light(x, lid.at(x) - u * eye.iris))
         }).collect();
-        Shade { ends, rows }
+        Shade { lid, rows }
     }
 
-    /// How light it is at a place on the eye.
-    pub fn at(&self, eye: &Eye, lid: &Lid, p: Vec3) -> f32 {
-        let across = ((p.x - self.ends[0]) / (self.ends[1] - self.ends[0]) * ACROSS as f32 - 0.5).clamp(0.0, (ACROSS - 1) as f32);
+    /// How light it is at a place on the eye whose iris is so large.
+    pub fn at(&self, iris: f32, p: Vec3) -> f32 {
+        let ends = self.lid.ends;
+        let across = ((p.x - ends[0]) / (ends[1] - ends[0]) * ACROSS as f32 - 0.5).clamp(0.0, (ACROSS - 1) as f32);
         let i = (across as usize).min(ACROSS - 2);
-        let under = ((lid.at(p.x) - p.y) / eye.iris).max(UNDER[0]);
+        let under = ((self.lid.at(p.x) - p.y) / iris).max(UNDER[0]);
         let row = |r: &[f32; UNDER.len()]| match UNDER.iter().position(|u| *u >= under) {
             Some(0) => r[0],
             Some(j) => r[j - 1] + (r[j] - r[j - 1]) * smooth(UNDER[j - 1], UNDER[j], under),

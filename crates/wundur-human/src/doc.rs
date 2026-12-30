@@ -54,7 +54,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 401;
+const COUNT: usize = 411;
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -446,6 +446,16 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Teeth", "teeth_lower", "Lower teeth show less / more", -1.0, 1.0, 0.0),
     scale("Teeth", "teeth_plain", "Teeth one by one / as one clean band", 0.0, 1.0, 0.0),
     scale("Teeth", "teeth_yellow", "Teeth white / yellow", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_gap", "Front teeth together / a gap between", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_apart", "Teeth close / spaced out", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_crooked", "Teeth straight / crooked", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_eye", "Eye teeth blunt / long and sharp", -1.0, 1.0, 0.0),
+    scale("Teeth", "teeth_worn", "Teeth whole / worn down", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_missing", "Teeth all there / many missing", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_bite", "Underbite / overbite", -1.0, 1.0, 0.0),
+    scale("Teeth", "teeth_gold", "Teeth of gold: none / all", 0.0, 1.0, 0.0),
+    scale("Teeth", "teeth_which", "Which are crooked, missing, gold", 0.0, 100.0, 0.0),
+    scale("Teeth", "gums_dark", "Gums pink / brown", 0.0, 1.0, 0.0),
     scale("Skin details", "skin_deep", "Light stays on the skin / goes into it", 0.0, 1.0, 0.0),
     // What years do to a face (`aged`): on in what is made new. The rest add to it or take away.
     scale("Ageing", "natural_age", "Age is one old picture / as it happens", 0.0, 1.0, 0.0),
@@ -1818,6 +1828,9 @@ pub struct CharacterDoc {
     /// Those later in it go over those before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tattoos: Vec<Tattoo>,
+    /// Faces it can make besides everyone's, and those it makes in its own way ([`crate::moods`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faces: crate::moods::Own,
     /// The type they were made from, if any.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<crate::kinds::Typed>,
@@ -1828,7 +1841,7 @@ pub struct CharacterDoc {
 impl Default for CharacterDoc {
     fn default() -> Self {
         // What a file doesn't say is as it always was; what is made new has what came since.
-        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: crate::bodies::fresh(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], kind: None, other: Map::new() }
+        CharacterDoc { format: FORMAT.into(), version: VERSION, settings: crate::bodies::fresh(), wear: Wear::default(), clips: None, motion: Motion::new(), picture: None, tattoos: vec![], faces: Default::default(), kind: None, other: Map::new() }
     }
 }
 

@@ -29,6 +29,7 @@ use wundur_render::glam::{Mat2, Mat3, Quat, Vec2, Vec3};
 
 use crate::blink::{NAME as BLINK, normals, surface};
 use crate::data::Body;
+use crate::moods::Part;
 
 static FACE: &[u8] = include_bytes!("../data/face.bin");
 
@@ -153,10 +154,10 @@ struct Jaw {
     by: Vec3,
     /// How much of that each place of the skin has, and how it goes besides; then those of the
     /// inside of the mouth.
-    skin: Vec<Part>,
-    inside: Vec<Part>,
+    skin: Vec<Share>,
+    inside: Vec<Share>,
 }
-type Part = (u16, f32, Vec3);
+type Share = (u16, f32, Vec3);
 
 impl Jaw {
     /// How far something at `p` goes, with the hinge there, on a jaw `large` times the packed one.
@@ -165,7 +166,7 @@ impl Jaw {
     }
 
     /// Each row as a share of that and what is left.
-    fn parts(&self, rows: &Rows, at: &[Vec3], hinge: Vec3) -> Vec<Part> {
+    fn parts(&self, rows: &Rows, at: &[Vec3], hinge: Vec3) -> Vec<Share> {
         rows.iter().map(|(v, d)| {
             let (d, whole) = (Vec3::from_array(d.map(f32::from)) * UNIT, self.goes(at[usize::from(*v)], hinge, 1.0));
             let k = (d.dot(whole) / whole.length_squared().max(1e-9)).clamp(0.0, 1.0);
@@ -535,15 +536,15 @@ fn made(name: &str) -> Option<&'static [(&'static str, f32)]> {
     ARKIT.iter().chain(&crate::mouth::VISEMES).find(|m| m.0 == name).map(|m| m.1)
 }
 
-/// The same down to what is packed.
-fn packed(name: &str) -> Vec<(&'static str, f32)> {
+/// The same down to what is packed. `parts`: what a ready face is made of.
+fn packed(name: &str, parts: Option<&[Part]>) -> Vec<(&'static str, f32)> {
     let one = |name: &str| -> Option<Vec<(&'static str, f32)>> {
         Some(made(name)?.iter().flat_map(|(part, k)| match made(part) {
             Some(of) => of.iter().map(|(p, j)| (*p, j * k)).collect(),
             None => vec![(*part, *k)],
         }).collect())
     };
-    match crate::moods::parts(name) {
+    match parts {
         Some(parts) => parts.iter().flat_map(|(part, k)| match one(part) {
             Some(of) => of.into_iter().map(|(p, j)| (p, j * k)).collect(),
             None => vec![(*part, *k)],
@@ -562,6 +563,11 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     [BLINK].into_iter().chain(ARKIT.iter().map(|m| m.0)).chain(crate::mouth::VISEMES.iter().map(|m| m.0)).chain(crate::moods::MOODS.iter().map(|m| m.0))
 }
 
+/// ARKit's, by name.
+pub(crate) fn arkit() -> impl Iterator<Item = &'static str> {
+    ARKIT.iter().map(|m| m.0)
+}
+
 /// The name of a shape as it is written here, however someone writes it.
 pub fn named(name: &str) -> Option<&'static str> {
     let plain = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
@@ -574,13 +580,14 @@ pub(crate) fn shuts(name: &str) -> bool {
     matches!(name, BLINK | "eyeBlinkLeft" | "eyeBlinkRight")
 }
 
-/// How far each place goes in a shape, in metres, on a face that lies so.
-pub(crate) fn moved(name: &str, like: &Like) -> Vec<Vec3> {
+/// How far each place goes in a shape, in metres, on a face that lies so. `parts`: what it is made of, if
+/// it is a ready face.
+pub(crate) fn moved(name: &str, parts: Option<&[Part]>, like: &Like) -> Vec<Vec3> {
     let face = Face::get();
     let (mut by, mut whole) = (vec![Vec3::ZERO; face.base.len()], vec![Vec3::ZERO; face.base.len()]);
     // A brow takes little of the lid under it along: each would else pull it off the eye.
     let brow = |v: usize| from_the_lids(face.base[v]);
-    for (part, k) in packed(name) {
+    for (part, k) in packed(name, parts) {
         face.shapes.get(part).into_iter().flatten().for_each(|(v, d)| {
             let v = usize::from(*v);
             by[v] += Vec3::from_array(d.map(f32::from)) * UNIT * k * if part.contains("brow") { brow(v) } else { 1.0 };
@@ -606,10 +613,10 @@ fn from_the_lids(p: Vec3) -> f32 {
 
 /// The same for the teeth, the gums and the tongue, which are at `at` in their mouth and lie there
 /// as `frame` has them.
-pub(crate) fn moved_inside(name: &str, frame: &Mat3, at: &[Vec3], like: &Like) -> Vec<Vec3> {
+pub(crate) fn moved_inside(name: &str, parts: Option<&[Part]>, frame: &Mat3, at: &[Vec3], like: &Like) -> Vec<Vec3> {
     let face = Face::get();
     let mut by = vec![Vec3::ZERO; at.len()];
-    for (part, k) in packed(name) {
+    for (part, k) in packed(name, parts) {
         face.inside.shapes.get(part).into_iter().flatten().for_each(|(v, d)| by[*v as usize] += *frame * (Vec3::from_array(d.map(f32::from)) * UNIT * k));
         let Some(jaw) = face.jaws.get(part) else { continue };
         for (v, share, d) in jaw.inside.iter().map(|(v, k, d)| (*v as usize, *k, *d)) {
@@ -958,9 +965,10 @@ mod tests {
     fn every_name_has_a_shape() {
         let like = Like::of(&Body::get().base.iter().map(|p| *p * 0.1).collect::<Vec<_>>());
         let within: Vec<Vec3> = Face::get().inside.places.iter().map(|p| *p * 0.1).collect();
+        let ready = crate::moods::Faces::default();
         for n in names().filter(|n| !shuts(n)) {
-            let most = moved(n, &like).iter().map(|d| d.length()).fold(0.0, f32::max);
-            let inside = moved_inside(n, &Mat3::from_diagonal(Vec3::splat(0.1)), &within, &like).iter().map(|d| d.length()).fold(0.0, f32::max);
+            let most = moved(n, ready.parts(n), &like).iter().map(|d| d.length()).fold(0.0, f32::max);
+            let inside = moved_inside(n, ready.parts(n), &Mat3::from_diagonal(Vec3::splat(0.1)), &within, &like).iter().map(|d| d.length()).fold(0.0, f32::max);
             assert!((0.001..0.06).contains(&most) || inside > 0.01, "{n}: {most} {inside}");
         }
         assert!(named("mouth_smile_left") == Some("mouthSmileLeft") && named("AA") == Some("viseme_aa") && named("blink") == Some(BLINK) && named("grin") == Some("Grin") && named("frill").is_none());

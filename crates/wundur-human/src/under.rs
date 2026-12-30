@@ -295,9 +295,6 @@ mod tests {
         };
         let picture = |h: &Human| h.model.images[0].as_ref().unwrap().levels[0].2.clone();
         let at = |h: &Human| h.model.meshes[0].prims[0].positions.clone();
-        let body = Body::get();
-        let skin = &body.parts[0];
-        let run = &body.indices[skin.start..skin.start + skin.len];
         for man in [0.0, 1.0] {
             let h = make("{}", man, 1.0);
             assert_eq!(make("{}", man, 1.0).under(), [None; 2]);

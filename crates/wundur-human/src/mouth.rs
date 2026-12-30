@@ -13,6 +13,7 @@ use wundur_render::gltf::{Prim, Shape, Texture};
 use crate::data::Body;
 use crate::face::{Face, Still};
 use crate::hairdo::smooth;
+use crate::moods::{Faces, Part};
 
 static PICTURE: &[u8] = include_bytes!("../data/mouth.jpg");
 static OPENNESS: &[u8] = include_bytes!("../data/mouth-open.jpg");
@@ -41,23 +42,24 @@ pub const SOUNDS: [(&str, &str); 15] = [
     ("viseme_U", "u as in book"),
 ];
 
-/// What the sounds' shapes are made of.
+/// What the sounds' shapes are made of. A mouth that speaks shows little but the edges of its upper
+/// teeth: the lower lip stays up before the lower ones however far the jaw goes.
 #[rustfmt::skip]
 pub(crate) const VISEMES: [(&str, &[(&str, f32)]); 14] = [
-    ("viseme_PP", &[("mouthPressLeft", 0.5), ("mouthPressRight", 0.5), ("mouthRollLower", 0.25), ("mouthRollUpper", 0.25)]),
-    ("viseme_FF", &[("mouthRollLower", 0.5), ("mouthUpperUpLeft", 0.3), ("mouthUpperUpRight", 0.3), ("jawOpen", 0.06)]),
-    ("viseme_TH", &[("jawOpen", 0.16), ("tongueOut", 0.35), ("mouthLowerDownLeft", 0.3), ("mouthLowerDownRight", 0.3)]),
-    ("viseme_DD", &[("jawOpen", 0.12), ("tongue_up", 0.25), ("mouthLowerDownLeft", 0.3), ("mouthLowerDownRight", 0.3)]),
-    ("viseme_kk", &[("jawOpen", 0.2), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthLowerDownLeft", 0.15), ("mouthLowerDownRight", 0.15)]),
-    ("viseme_CH", &[("mouthFunnel", 0.6), ("mouthPucker", 0.3), ("jawOpen", 0.08)]),
-    ("viseme_SS", &[("mouthStretchLeft", 0.35), ("mouthStretchRight", 0.35), ("mouthLowerDownLeft", 0.35), ("mouthLowerDownRight", 0.35), ("mouthUpperUpLeft", 0.15), ("mouthUpperUpRight", 0.15), ("mouthSmileLeft", 0.15), ("mouthSmileRight", 0.15), ("jawOpen", 0.03)]),
-    ("viseme_nn", &[("jawOpen", 0.1), ("tongue_up", 0.3), ("mouthLowerDownLeft", 0.2), ("mouthLowerDownRight", 0.2)]),
-    ("viseme_RR", &[("mouthPucker", 0.35), ("mouthFunnel", 0.35), ("jawOpen", 0.12)]),
-    ("viseme_aa", &[("jawOpen", 0.55), ("mouthLowerDownLeft", 0.1), ("mouthLowerDownRight", 0.1)]),
-    ("viseme_E", &[("jawOpen", 0.25), ("mouthStretchLeft", 0.35), ("mouthStretchRight", 0.35), ("mouthSmileLeft", 0.2), ("mouthSmileRight", 0.2), ("mouthLowerDownLeft", 0.2), ("mouthLowerDownRight", 0.2)]),
-    ("viseme_I", &[("jawOpen", 0.15), ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3), ("mouthStretchLeft", 0.3), ("mouthStretchRight", 0.3), ("mouthLowerDownLeft", 0.15), ("mouthLowerDownRight", 0.15)]),
-    ("viseme_O", &[("jawOpen", 0.35), ("mouthFunnel", 0.6), ("mouthPucker", 0.35)]),
-    ("viseme_U", &[("jawOpen", 0.12), ("mouthPucker", 0.85), ("mouthFunnel", 0.25)]),
+    ("viseme_PP", &[("mouthPressLeft", 0.45), ("mouthPressRight", 0.45), ("mouthRollLower", 0.22), ("mouthRollUpper", 0.22)]),
+    ("viseme_FF", &[("mouthRollLower", 0.55), ("mouthUpperUpLeft", 0.22), ("mouthUpperUpRight", 0.22), ("jawOpen", 0.05)]),
+    ("viseme_TH", &[("jawOpen", 0.15), ("tongueOut", 0.35), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthLowerDownLeft", 0.08), ("mouthLowerDownRight", 0.08)]),
+    ("viseme_DD", &[("jawOpen", 0.12), ("tongue_up", 0.25), ("mouthUpperUpLeft", 0.12), ("mouthUpperUpRight", 0.12), ("mouthRollLower", 0.12)]),
+    ("viseme_kk", &[("jawOpen", 0.17), ("mouthUpperUpLeft", 0.12), ("mouthUpperUpRight", 0.12), ("mouthRollLower", 0.18)]),
+    ("viseme_CH", &[("jawOpen", 0.06), ("mouthPucker", 0.65), ("mouthFunnel", 0.22), ("mouthRollLower", 0.1)]),
+    ("viseme_SS", &[("jawOpen", 0.03), ("mouthStretchLeft", 0.28), ("mouthStretchRight", 0.28), ("mouthSmileLeft", 0.2), ("mouthSmileRight", 0.2), ("mouthUpperUpLeft", 0.2), ("mouthUpperUpRight", 0.2), ("mouthLowerDownLeft", 0.12), ("mouthLowerDownRight", 0.12)]),
+    ("viseme_nn", &[("jawOpen", 0.1), ("tongue_up", 0.3), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthRollLower", 0.1)]),
+    ("viseme_RR", &[("jawOpen", 0.12), ("mouthPucker", 0.5), ("mouthUpperUpLeft", 0.08), ("mouthUpperUpRight", 0.08), ("mouthRollLower", 0.2)]),
+    ("viseme_aa", &[("jawOpen", 0.5), ("mouthRollLower", 0.5), ("mouthShrugLower", 0.12), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthStretchLeft", 0.08), ("mouthStretchRight", 0.08)]),
+    ("viseme_E", &[("jawOpen", 0.27), ("mouthStretchLeft", 0.25), ("mouthStretchRight", 0.25), ("mouthSmileLeft", 0.18), ("mouthSmileRight", 0.18), ("mouthUpperUpLeft", 0.12), ("mouthUpperUpRight", 0.12), ("mouthRollLower", 0.3)]),
+    ("viseme_I", &[("jawOpen", 0.13), ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3), ("mouthStretchLeft", 0.17), ("mouthStretchRight", 0.17), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthRollLower", 0.14)]),
+    ("viseme_O", &[("jawOpen", 0.33), ("mouthPucker", 0.7), ("mouthRollLower", 0.5), ("mouthShrugLower", 0.18)]),
+    ("viseme_U", &[("jawOpen", 0.09), ("mouthPucker", 1.0), ("mouthShrugLower", 0.12)]),
 ];
 
 /// How far a drawn outline is taken off each of the skin's vertices as it speaks (more than 1:
@@ -139,10 +141,10 @@ pub(crate) fn folded(places: &[usize]) -> Vec<[f32; 3]> {
     }).collect()
 }
 
-/// How far a movement folds each of those.
-pub(crate) fn folds(name: &str) -> [f32; 3] {
-    if let Some(parts) = crate::moods::parts(name) {
-        return parts.iter().fold([0.0; 3], |all, (p, k)| { let f = folds(p); std::array::from_fn(|i| (all[i] + f[i] * k).min(0.9)) });
+/// How far a movement folds each of those. `parts`: what it is made of, if it is a ready face.
+pub(crate) fn folds(name: &str, parts: Option<&[Part]>) -> [f32; 3] {
+    if let Some(parts) = parts {
+        return parts.iter().fold([0.0; 3], |all, (p, k)| { let f = folds(p, None); std::array::from_fn(|i| (all[i] + f[i] * k).min(0.9)) });
     }
     let (left, right) = (f32::from(!name.ends_with("Right")), f32::from(!name.ends_with("Left")));
     let of = |nose: f32, eye: f32| [nose, eye * left, eye * right];
@@ -157,9 +159,9 @@ pub(crate) fn folds(name: &str) -> [f32; 3] {
 
 /// How far a movement brings out the fold under the nose though the lips stay together, as one that
 /// parts them does ([`parted`]).
-pub(crate) fn raises(name: &str) -> f32 {
-    if let Some(parts) = crate::moods::parts(name) {
-        return parts.iter().map(|(p, k)| raises(p) * k).sum::<f32>().min(1.0);
+pub(crate) fn raises(name: &str, parts: Option<&[Part]>) -> f32 {
+    if let Some(parts) = parts {
+        return parts.iter().map(|(p, k)| raises(p, None) * k).sum::<f32>().min(1.0);
     }
     match name.trim_end_matches("Left").trim_end_matches("Right") {
         "grin" | "laugh" => 1.0,
@@ -201,37 +203,48 @@ pub(crate) fn size(body: &Body, pos: &[Vec3]) -> Vec3 {
 pub(crate) fn picture(teeth: &Teeth) -> Texture {
     static READ: OnceLock<image::RgbaImage> = OnceLock::new();
     let mut img = READ.get_or_init(|| image::load_from_memory(PICTURE).expect("the mouth's picture").into_rgba8()).clone();
-    let [plain, yellow] = teeth.drawn();
-    if plain > 0.0 || yellow > 0.0 {
-        let open = image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8();
-        let laid = laid(img.width() as usize, img.height() as usize);
-        for ((p, _), o) in img.pixels_mut().zip(laid).zip(open.pixels()).filter(|x| *x.0.1 == TOOTH) {
+    if teeth.drawn() != [0.0; 5] {
+        let open = openness();
+        let (laid, gold) = (laid(img.width() as usize, img.height() as usize), teeth.golden());
+        for ((p, (what, tooth)), o) in img.pixels_mut().zip(laid).zip(open.pixels()).filter(|x| *x.0.1 != (0, 0) && x.0.1.0 != TONGUE) {
             let shade = o[0] as f32 / 255.0;
             // The gum over a tooth is painted on it.
-            let bare = smooth(1.5, 1.25, p[0] as f32 / (p[1] as f32).max(1.0));
-            (0..3).for_each(|c| p[c] = (p[c] as f32 + ([238.0, 231.0, 219.0][c] * shade - p[c] as f32) * plain * bare) as u8);
-            (0..3).for_each(|c| p[c] = (p[c] as f32 * (1.0 + ([1.0, 0.93, 0.7][c] - 1.0) * yellow * bare)) as u8);
+            let bare = if *what == TOOTH { smooth(1.5, 1.25, p[0] as f32 / (p[1] as f32).max(1.0)) } else { 0.0 };
+            let mut c = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+            c = c.lerp(Vec3::new(238.0, 231.0, 219.0) * shade, teeth.plain * bare);
+            c *= Vec3::ONE.lerp(Vec3::new(1.0, 0.93, 0.7), teeth.yellow * bare);
+            c *= Vec3::ONE.lerp(Vec3::new(0.62, 0.58, 0.6), teeth.gums * (1.0 - bare));
+            if *what == TOOTH && gold[usize::from(*tooth) - 1] {
+                c = c.lerp(Vec3::new(1.12, 0.8, 0.36) * c.element_sum() / 3.0, bare);
+            }
+            (0..3).for_each(|i| p[i] = c[i].clamp(0.0, 255.0) as u8);
         }
     }
     Texture::new(img)
+}
+
+/// How open to the light each texel of that is.
+fn openness() -> &'static image::GrayImage {
+    static READ: OnceLock<image::GrayImage> = OnceLock::new();
+    READ.get_or_init(|| image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8())
 }
 
 const TOOTH: u8 = 1;
 const GUM: u8 = 2;
 const TONGUE: u8 = 3;
 
-/// What lies at each texel of the picture, and a little past its edge.
-fn laid(w: usize, h: usize) -> &'static [u8] {
+/// What lies at each texel of the picture, and a little past its edge: and of which tooth it is, from 1.
+fn laid(w: usize, h: usize) -> &'static [(u8, u8)] {
     const PAST: f32 = 5.0;
-    static LAID: OnceLock<Vec<u8>> = OnceLock::new();
+    static LAID: OnceLock<Vec<(u8, u8)>> = OnceLock::new();
     LAID.get_or_init(|| {
         let inside = &Face::get().inside;
-        let mut out = vec![0; w * h];
+        let mut out = vec![(0, 0); w * h];
         let mut near = vec![f32::MAX; w * h];
         for t in &inside.tris {
             let p = t.map(|i| inside.verts[i as usize].1 * Vec2::new(w as f32, h as f32));
-            let b = inside.what[inside.verts[t[0] as usize].0];
-            let what = if b & 3 == 3 { TONGUE } else if b & 4 > 0 { TOOTH } else { GUM };
+            let v = inside.verts[t[0] as usize].0;
+            let what = (if inside.what[v] & 3 == 3 { TONGUE } else if inside.what[v] & 4 > 0 { TOOTH } else { GUM }, inside.tooth[v]);
             let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
             if area.abs() < 1e-6 {
                 continue;
@@ -254,15 +267,17 @@ fn laid(w: usize, h: usize) -> &'static [u8] {
 
 /// How much light reaches each part of them (red), and how rough it is (green): less wet further
 /// in, where nothing would shade what shines. Deep in the mouth it is as metal (blue), which shines
-/// in no other colour than its own: there, next to none.
-pub(crate) fn touch() -> Texture {
-    let open = image::load_from_memory(OPENNESS).expect("the mouth's shade").into_luma8();
+/// in no other colour than its own: there, next to none. So is gold.
+pub(crate) fn touch(teeth: &Teeth) -> Texture {
+    let open = openness();
     let (w, h) = open.dimensions();
-    let laid = laid(w as usize, h as usize);
+    let (laid, gold) = (laid(w as usize, h as usize), teeth.golden());
     Texture::new(image::RgbaImage::from_fn(w, h, |x, y| {
         let o = open.get_pixel(x, y)[0] as f32 / 255.0;
-        let smoothest = match laid[(y * w + x) as usize] { TOOTH => 0.3, GUM => 0.4, _ => 0.6 };
-        image::Rgba([(o * 255.0) as u8, ((1.0 - (1.0 - smoothest) * smooth(0.3, 0.85, o)) * 255.0) as u8, (smooth(0.4, 0.08, o) * 255.0) as u8, 255])
+        let (what, tooth) = laid[(y * w + x) as usize];
+        let metal = what == TOOTH && gold[usize::from(tooth) - 1];
+        let smoothest = match what { TOOTH => 0.3, GUM => 0.4, _ => 0.6 };
+        image::Rgba([(o * 255.0) as u8, ((1.0 - (1.0 - smoothest) * smooth(0.3, 0.85, o)) * 255.0) as u8, (smooth(0.4, 0.08, o).max(if metal { 0.85 } else { 0.0 }) * 255.0) as u8, 255])
     }))
 }
 
@@ -276,17 +291,208 @@ pub(crate) struct Teeth {
     /// How far they are one clean band, as they are drawn, and not one by one.
     pub plain: f32,
     pub yellow: f32,
+    /// How wide a gap there is between the two in the middle, and how far they all stand apart.
+    pub gap: f32,
+    pub apart: f32,
+    /// How far each stands its own way.
+    pub crooked: f32,
+    /// The eye teeth, from blunt (-1) to long and sharp (1).
+    pub eye: f32,
+    pub worn: f32,
+    /// How many are missing, and how many are of gold (0 to 1).
+    pub missing: f32,
+    pub gold: f32,
+    /// The upper row before the lower (1), or behind it (-1).
+    pub bite: f32,
+    /// How brown the gums are.
+    pub gums: f32,
+    /// Which of them are crooked, missing and of gold.
+    pub which: f32,
+}
+
+/// How many teeth a row has.
+const ROW: usize = 14;
+
+/// Of a tooth by its number from 0: how many are between it and the middle, which side it is on, and which
+/// way its gum is.
+fn told(tooth: usize) -> (usize, f32, f32) {
+    let i = tooth % ROW;
+    (if i < ROW / 2 { ROW / 2 - 1 - i } else { i - ROW / 2 }, if i < ROW / 2 { -1.0 } else { 1.0 }, if tooth < ROW { 1.0 } else { -1.0 })
 }
 
 impl Teeth {
     pub fn of(s: &crate::Settings) -> Teeth {
-        Teeth { size: s.of("teeth_size"), shows: [s.of("teeth_upper"), s.of("teeth_lower")], plain: s.of("teeth_plain"), yellow: (s.of("teeth_yellow") + 0.3 * crate::aged::years(s)).min(1.0) }
+        Teeth {
+            size: s.of("teeth_size"),
+            shows: [s.of("teeth_upper"), s.of("teeth_lower")],
+            plain: s.of("teeth_plain"),
+            yellow: (s.of("teeth_yellow") + 0.3 * crate::aged::years(s)).min(1.0),
+            gap: s.of("teeth_gap"),
+            apart: s.of("teeth_apart"),
+            crooked: s.of("teeth_crooked"),
+            eye: s.of("teeth_eye"),
+            worn: s.of("teeth_worn"),
+            missing: s.of("teeth_missing"),
+            gold: s.of("teeth_gold"),
+            bite: s.of("teeth_bite"),
+            gums: s.of("gums_dark"),
+            which: s.of("teeth_which"),
+        }
     }
 
     /// What of it is in their picture.
-    pub fn drawn(&self) -> [f32; 2] {
-        [self.plain, self.yellow]
+    pub fn drawn(&self) -> [f32; 5] {
+        [self.plain, self.yellow, self.gums, self.gold, if self.gold > 0.0 { self.which } else { 0.0 }]
     }
+
+    /// A number by lot (0 to 1) for a tooth, always the same.
+    fn lot(&self, tooth: usize, of: u32) -> f32 {
+        crate::hairdo::hash(tooth as u32 + 32 * of, self.which.round() as u32 + 3)
+    }
+
+    /// The first `much` (0 to 1) of `all` of the teeth, by lot, those that are seen most before the others.
+    fn some(&self, much: f32, all: f32, of: u32) -> [bool; 2 * ROW] {
+        let mut order: Vec<usize> = (0..2 * ROW).collect();
+        let late = |t: usize| { let (n, _, up) = told(t); f32::from(n > 3) * 2.0 + if up < 0.0 { 0.6 } else { 0.0 } + self.lot(t, of) };
+        order.sort_by(|a, b| late(*a).total_cmp(&late(*b)));
+        let mut out = [false; 2 * ROW];
+        order[..(much * all).ceil() as usize].iter().for_each(|t| out[*t] = true);
+        out
+    }
+
+    /// Which of them are of gold.
+    fn golden(&self) -> [bool; 2 * ROW] {
+        self.some(self.gold, 2.0 * ROW as f32, 7)
+    }
+
+    /// Where each place of the packed mouth is with these teeth.
+    fn stand(&self, inside: &crate::face::Inside) -> Vec<Vec3> {
+        let mut at = inside.places.clone();
+        if [self.gap, self.apart, self.crooked, self.eye, self.worn, self.missing, self.bite] == [0.0; 7] {
+            return at;
+        }
+        // How far a tooth goes in or out and up or down, its gum with it.
+        let own = |t: usize| { let k = self.crooked * if told(t).0 < 3 { 1.0 } else { 0.5 }; [k * (self.lot(t, 1) - 0.5) * 0.026, k * (self.lot(t, 2) - 0.5) * 0.016] };
+        let gone = self.some(self.missing, ROW as f32, 3);
+        for (v, p) in at.iter_mut().enumerate() {
+            let row = inside.what[v] & 3;
+            if row == 3 {
+                continue;
+            }
+            *p = match usize::from(inside.tooth[v]).checked_sub(1) {
+                Some(t) if gone[t] => { let c = &inside.teeth[t]; c.mid + Vec3::Y * told(t).2 * 0.03 + (*p - c.mid) * 0.02 }
+                Some(t) => self.tooth(t, &inside.teeth[t], *p, own(t)),
+                None => gum_on()[v].iter().map(|(t, k)| {
+                    let (c, [far, high], out, (_, side, up)) = (&inside.teeth[*t], own(*t), ways(*t, inside.teeth[*t].way)[1], told(*t));
+                    let mut q = *p;
+                    if gone[*t] {
+                        // It has healed over where there is none: its two edges meet over the row.
+                        let (h, o) = ((q.y - c.mid.y) * up + c.high, (q - c.mid).dot(out));
+                        let (to, back) = if gum_edges()[v] { (0.86 * c.high, o) } else { (h.max(c.high * 0.98), 0.0) };
+                        q += Vec3::Y * up * (to - h) - out * back;
+                    }
+                    // What is right in the middle stays there.
+                    let parted = if p.x * side < 1e-4 { Vec3::ZERO } else { self.parted(*t, c, *p) };
+                    (q + out * far + Vec3::Y * up * high + parted) * *k
+                }).sum(),
+            };
+            // One row before the other; on the way to an underbite they meet edge to edge.
+            let (over, under) = (self.bite.max(0.0), (-self.bite).max(0.0));
+            match row {
+                1 => p.z += 0.02 * over,
+                _ => {
+                    p.z += 0.058 * under - 0.012 * over;
+                    p.y -= 0.014 * (1.0 - (2.0 * under - 1.0).abs());
+                }
+            }
+        }
+        at
+    }
+
+    /// Where a place of tooth `t` is.
+    fn tooth(&self, t: usize, c: &crate::face::Tooth, p: Vec3, [far, high]: [f32; 2]) -> Vec3 {
+        let ((n, _, up), [across, out]) = (told(t), ways(t, c.way));
+        // How far across it that is from its middle, how high over its edge, and how far out.
+        let d = p - c.mid;
+        let (mut a, mut h, mut o) = (d.dot(across), d.y * up + c.high, d.dot(out));
+        if n == 2 {
+            let near = (1.0 - h / c.high).clamp(0.0, 1.0).powi(2);
+            let (sharp, blunt) = (self.eye.max(0.0), (-self.eye).max(0.0));
+            h += blunt * 0.006 * near.powi(3) - sharp * if up > 0.0 { 0.022 } else { 0.013 } * near;
+            a *= 1.0 - 0.72 * sharp * near;
+            o *= 1.0 - 0.72 * sharp * near;
+        }
+        // Worn down it ends flat; where little is worn off, a point is still one.
+        let worn = c.high * self.worn * (0.2 + 0.14 * self.lot(t, 4));
+        if h < worn {
+            h = worn + (h - worn) * (1.0 - 3.0 * self.worn).max(0.1);
+        }
+        a *= 1.0 - 0.17 * self.apart;
+        if self.crooked > 0.0 {
+            // It leans in its row, about its gum, and turns.
+            let k = self.crooked * if n < 3 { 1.0 } else { 0.5 };
+            let by = |of: u32, most: f32| Vec2::from_angle(k * (self.lot(t, of) - 0.5) * 2.0 * most);
+            let leant = by(5, 0.2).rotate(Vec2::new(a, h - c.high));
+            let turned = by(6, 0.6).rotate(Vec2::new(leant.x, o));
+            (a, h, o) = (turned.x, leant.y + c.high, turned.y);
+        }
+        c.mid + across * a + Vec3::Y * up * (h - c.high + high) + out * (o + far) + self.parted(t, c, p)
+    }
+
+    /// How far a place by tooth `t` goes for the gap in the middle: those next to it make room.
+    fn parted(&self, t: usize, c: &crate::face::Tooth, p: Vec3) -> Vec3 {
+        const FAR: [f32; 5] = [1.0, 0.62, 0.3, 0.1, 0.0];
+        let ((n, _, up), [across, _]) = (told(t), ways(t, c.way));
+        if self.gap == 0.0 || n > 3 {
+            return Vec3::ZERO;
+        }
+        let s = ((p - c.mid).dot(across) / c.wide + 0.5).clamp(0.0, 1.0);
+        across * self.gap * if up > 0.0 { 0.012 } else { 0.004 } * (FAR[n] + (FAR[n + 1] - FAR[n]) * s)
+    }
+}
+
+/// The way across a tooth, away from the middle of the mouth, and the way out of it.
+fn ways(t: usize, way: f32) -> [Vec3; 2] {
+    let out = Vec3::new(way.sin(), 0.0, way.cos());
+    [Vec3::new(out.z, 0.0, -out.x) * told(t).1, out]
+}
+
+/// Whether each place of the gums is at their edge, round the teeth.
+fn gum_edges() -> &'static [bool] {
+    static AT: OnceLock<Vec<bool>> = OnceLock::new();
+    AT.get_or_init(|| {
+        let inside = &Face::get().inside;
+        // Where only one triangle ends.
+        let mut ends = std::collections::HashMap::<(usize, usize), i32>::new();
+        for t in tris().iter().filter(|t| t.iter().all(|v| inside.tooth[*v] == 0 && inside.what[*v] & 3 != 3)) {
+            (0..3).for_each(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); *ends.entry((a.min(b), a.max(b))).or_default() += 1 });
+        }
+        let mut out = vec![false; inside.places.len()];
+        for v in ends.into_iter().filter(|e| e.1 == 1).flat_map(|e| [e.0.0, e.0.1]) {
+            out[v] = gum_on()[v].first().is_some_and(|(t, _)| { let c = &inside.teeth[*t]; (inside.places[v].y - c.mid.y).abs() < 0.7 * c.high });
+        }
+        out
+    })
+}
+
+/// The two teeth each place of the gums is at, and how much of each; nothing for the others.
+fn gum_on() -> &'static [Vec<(usize, f32)>] {
+    static ON: OnceLock<Vec<Vec<(usize, f32)>>> = OnceLock::new();
+    ON.get_or_init(|| {
+        let inside = &Face::get().inside;
+        inside.places.iter().enumerate().map(|(v, p)| {
+            let row = usize::from(inside.what[v] & 3);
+            if inside.tooth[v] > 0 || row == 3 {
+                return vec![];
+            }
+            let far = |t: &usize| { let d = inside.teeth[*t].mid - *p; Vec2::new(d.x, d.z).length() };
+            let mut near: Vec<usize> = ((row - 1) * ROW..row * ROW).collect();
+            near.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            // Half and half between the two, all of the one right before it.
+            let k = smooth(0.0, 1.0, far(&near[0]) / (far(&near[0]) + far(&near[1])).max(1e-6));
+            vec![(near[0], 1.0 - k), (near[1], k)]
+        }).collect()
+    })
 }
 
 /// How much more or less of them can show (decimetres of the packed face).
@@ -314,6 +520,7 @@ pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &m
     /// How near the skin they may be (metres, on a head as large as a person's).
     const NEAR: f32 = 0.0022;
     let inside = &Face::get().inside;
+    let places = teeth.stand(inside);
     let mut by = frame(body, pos);
     let meet = |p: &[Vec3]| (p[MEET[0]] + p[MEET[1]]) * 0.5;
     let (from, mut to) = (meet(&body.base), meet(pos));
@@ -323,7 +530,7 @@ pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &m
     for _ in 0..5 {
         let (mut back, mut less) = (0.0f32, 1.0f32);
         for (v, out) in outermost() {
-            let p = to + by * (inside.places[*v] - from);
+            let p = to + by * (places[*v] - from);
             let far = ahead(&skin, p, *out).min(0.05);
             let need = NEAR * (by.x_axis.x * 10.0).max(0.7) - far;
             if need > 0.0 {
@@ -345,7 +552,7 @@ pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &m
         Vec3::new(0.0, if row == 1 { ends.0.y } else { ends.1.y }, ends.1.z)
     };
     let (edges, large) = ([edge(1), edge(2)], 1.0 + LARGE * teeth.size);
-    let mut at: Vec<Vec3> = inside.places.iter().zip(&inside.what).map(|(p, what)| {
+    let mut at: Vec<Vec3> = places.iter().zip(&inside.what).map(|(p, what)| {
         let p = &match what & 3 { row @ (1 | 2) => { let c = edges[usize::from(row) - 1]; c + (*p - c) * large }, _ => *p };
         let shift = match what & 3 { 1 => -MORE * teeth.shows[0], 2 => MORE * teeth.shows[1], _ => MORE * teeth.shows[1].min(0.0) };
         to + by * (*p - from) + Vec3::Y * shift * up
@@ -429,7 +636,7 @@ fn ahead(tris: &[[Vec3; 3]], p: Vec3, way: Vec3) -> f32 {
 
 /// The shapes of them that these of the face have: the lower ones go with the jaw, the tongue by
 /// itself too. `prim`: as [`seat`] laid them.
-pub(crate) fn within(body: &Body, pos: &[Vec3], prim: &Prim, like: &crate::face::Like, names: &[&'static str]) -> Vec<Shape> {
+pub(crate) fn within(body: &Body, pos: &[Vec3], prim: &Prim, like: &crate::face::Like, names: &[&'static str], faces: &Faces) -> Vec<Shape> {
     let inside = &Face::get().inside;
     let by = frame(body, pos);
     let mut at = vec![Vec3::ZERO; inside.places.len()];
@@ -437,7 +644,7 @@ pub(crate) fn within(body: &Body, pos: &[Vec3], prim: &Prim, like: &crate::face:
     let still = Still::new(at.clone(), tris());
     let rest = prim.normals.as_ref().expect("they have normals");
     names.iter().filter_map(|name| {
-        let to = crate::face::moved_inside(name, &by, &at, like);
+        let to = crate::face::moved_inside(name, faces.parts(name), &by, &at, like);
         to.iter().any(|d| d.length() > 1e-4).then(|| Shape { name: name.to_string(), positions: inside.verts.iter().map(|v| to[v.0]).collect(), normals: Some(still.turned(&to, inside.verts.iter().map(|v| v.0), rest)) })
     }).collect()
 }
@@ -495,7 +702,7 @@ mod tests {
     use super::*;
     use crate::{Human, Settings};
 
-    fn faces() -> [Settings; 14] {
+    fn faces() -> [Settings; 16] {
         let d = Settings::default();
         [
             d,
@@ -512,6 +719,8 @@ mod tests {
             crate::kinds::tests::cartoon("film", d.with("masculine", 1.0).with("jaw_taper", 0.7).with("chin_point", 0.6)),
             crate::kinds::tests::cartoon("saturday", d.with("african", 1.0)),
             crate::kinds::tests::cartoon("saturday", d.with("masculine", 1.0).with("jaw_taper", 0.7)),
+            d.with("teeth_bite", -1.0).with("teeth_crooked", 1.0).with("teeth_eye", 1.0).with("teeth_gap", 1.0).with("teeth_size", 1.0),
+            d.with("teeth_bite", 1.0).with("teeth_missing", 0.5).with("teeth_apart", 1.0).with("teeth_worn", 1.0),
         ]
     }
 
@@ -533,6 +742,41 @@ mod tests {
             let way = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
             inside.iter().filter(|t| crate::blink::surface(&skin, (t[0] + t[1] + t[2]) / 3.0, way) == 0.0).count()
         }).sum()
+    }
+
+    /// Each slider does to the teeth what it says, and none of them set leaves them as they are.
+    #[test]
+    fn teeth_stand_as_they_are_told() {
+        let inside = &Face::get().inside;
+        let of = |id: &str, to: f32| Teeth::of(&Settings::default().with(id, to)).stand(inside);
+        // The box round a tooth, by its number from the middle on their left: the upper ones, then the lower.
+        let tooth = |at: &[Vec3], lower: bool, n: usize| {
+            let t = ROW / 2 + n + if lower { ROW } else { 0 };
+            at.iter().zip(&inside.tooth).filter(|x| usize::from(*x.1) == t + 1).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), x| (lo.min(*x.0), hi.max(*x.0)))
+        };
+        let usual = of("teeth_size", 0.0);
+        assert!(usual == inside.places);
+        let was = |lower, n| tooth(&usual, lower, n);
+        assert!(tooth(&of("teeth_gap", 1.0), false, 0).0.x > was(false, 0).0.x + 0.01);
+        let wide = |b: (Vec3, Vec3)| b.1.x - b.0.x;
+        assert!(wide(tooth(&of("teeth_apart", 1.0), false, 0)) < 0.87 * wide(was(false, 0)));
+        let sharp = of("teeth_eye", 1.0);
+        assert!(tooth(&sharp, false, 2).0.y < was(false, 2).0.y - 0.015, "{} {}", tooth(&sharp, false, 2).0.y, was(false, 2).0.y);
+        assert!(tooth(&sharp, false, 1).0.abs_diff_eq(was(false, 1).0, 1e-5) && tooth(&sharp, false, 1).1.abs_diff_eq(was(false, 1).1, 1e-5));
+        assert!(tooth(&of("teeth_worn", 1.0), false, 0).0.y > was(false, 0).0.y + 0.01);
+        // In an underbite the lower ones stand before the upper ones.
+        let under = of("teeth_bite", -1.0);
+        assert!(was(false, 0).1.z > was(true, 0).1.z && tooth(&under, true, 0).1.z > tooth(&under, false, 0).1.z + 0.03);
+        // Some are missing: the gum has closed over them, and which they are is another slider's.
+        let some = Teeth { missing: 0.3, ..Default::default() };
+        let (gone, at) = (some.some(some.missing, ROW as f32, 3), some.stand(inside));
+        assert!(gone.iter().filter(|g| **g).count() == 5 && gone != Teeth { which: 5.0, ..some }.some(0.3, ROW as f32, 3));
+        for (t, c) in inside.teeth.iter().enumerate().filter(|t| gone[t.0]) {
+            assert!(at.iter().zip(&inside.tooth).filter(|x| usize::from(*x.1) == t + 1).all(|x| (x.0.y - c.mid.y) * told(t).2 > 0.02));
+            let edge = (0..at.len()).filter(|v| gum_edges()[*v] && gum_on()[*v][0].0 == t && gum_on()[*v][0].1 > 0.9);
+            let high: Vec<f32> = edge.map(|v| ((at[v].y - c.mid.y) * told(t).2 + c.high) / c.high).collect();
+            assert!(high.len() >= 2 && high.iter().all(|h| *h > 0.75), "{t}: {high:?}");
+        }
     }
 
     /// As it speaks, a drawn face's outline leaves the mouth and the fold under the nose, and

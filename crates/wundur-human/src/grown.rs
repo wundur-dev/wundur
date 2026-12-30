@@ -1667,7 +1667,7 @@ mod tests {
             assert!(if id == SWEPT { 19_000..21_000 } else { 9_000..11_000 }.contains(&count(&toned, false)), "{id}: {}", count(&toned, false));
             assert!(count(&of(ink.with("cut_toned", 0.3).with("cut_line", 1.0)), true) > 5000, "{id}");
             for hair in [false, true] {
-                let o = crate::export::Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, moods: false, capture: false, hair, helpers: true };
+                let o = crate::export::Options { triangles: None, texture: 64, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair, helpers: true };
                 let m = crate::export::model(&mut toned, &crate::Clips::built_in(), None, &o);
                 let told: Vec<_> = m.meshes.iter().flat_map(|m| &m.prims).filter(|p| !p.told.is_empty()).collect();
                 assert_eq!(told.len(), usize::from(hair), "{id}");
