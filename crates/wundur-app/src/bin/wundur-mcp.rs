@@ -225,7 +225,7 @@ fn tools() -> Value {
         },
         {
             "name": "look_at_model",
-            "description": "Look at 3D models yourself: draws GLB or glTF models to one picture and returns it, with each model's facts. A row per model, a column per fixed camera angle (default front, left side, back, three-quarter), the same camera and studio light for every model, so differences come from the models and not the framing. Use it to check a model you made or changed (model_from_*, rig_model, edits), to compare variants side by side, or to look closely at hands, feet or a face with focus. The facts list triangles, vertices, size, every texture's size and format, the skeleton and animations; warnings flag textures that failed to load (they show magenta), WebP textures not marked as such, fully metallic materials that look black in most engines, and extensions it can't read. glTF models face +Z; if a model's front column shows its side, say which way it faces (facing, or 'path @+x'). Free and quick (well under a second a model). The picture is saved in the project's .wundur/looks/ (ignored by git).",
+            "description": "Look at 3D models yourself: draws GLB or glTF models to one picture and returns it, with each model's facts. A row per model, a column per fixed camera angle (default front, left side, back, three-quarter), the same camera and studio light for every model, so differences come from the models and not the framing. Use it to check a model you made or changed (model_from_*, rig_model, edits), to compare variants side by side, or to look closely at hands, feet or a face with focus. The facts list triangles, vertices, size, every texture's size and format, the skeleton, animations and shapes; warnings flag textures that failed to load (they show magenta), WebP textures not marked as such, fully metallic materials that look black in most engines, and extensions it can't read. glTF models face +Z; if a model's front column shows its side, say which way it faces (facing, or 'path @+x'). Free and quick (well under a second a model). The picture is saved in the project's .wundur/looks/ (ignored by git).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -234,6 +234,7 @@ fn tools() -> Value {
                     "facing": { "type": "string", "enum": ["+z", "-z", "+x", "-x"], "description": "Which way the models face (default +z, glTF's convention); each is turned so 'front' shows its front." },
                     "animation": { "type": "string", "description": "Pose them in an animation (part of its name, e.g. run); default their rest pose." },
                     "time": { "type": "string", "description": "When in the animation: seconds (0.4) or a share of it (50%). Default its start." },
+                    "shapes": { "type": "string", "description": "Its shapes (morph targets, blend shapes) to switch on, comma-separated, each with how far (1 when left out): Smile 0.6, viseme_aa. Default none; the facts list their names. With focus head, to check a face." },
                     "focus": { "type": "string", "description": "A close-up: a joint name or part of one (head, hand, foot_l), a region of the model's box (front top, bottom, left front bottom), or x,y,z fractions of its box (0.5,0.1,0.9). If nothing matches, the facts list its joints." },
                     "zoom": { "type": "number", "description": "How much closer a close-up is (default 3)." },
                     "same_scale": { "type": "boolean", "description": "Keep the models' sizes relative to each other (one camera distance for all) instead of each filling its picture." },
@@ -382,7 +383,7 @@ fn tools() -> Value {
                 "properties": {
                     "character": { "type": "string", "description": "The .character.json path." },
                     "path": { "type": "string", "description": "Where to write the .glb (default: beside the character, by its name)." },
-                    "triangles": { "type": "integer", "description": "At most about this many triangles (default: all, around 25,000 to 45,000). 15,000 to 25,000 still looks right close up; under 10,000 is for the distance, and skin may come through cloth." },
+                    "triangles": { "type": "integer", "description": "At most about this many triangles (default: all, around 60,000 to 70,000). 15,000 to 25,000 still looks right close up; under 10,000 is for the distance, and skin may come through cloth." },
                     "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048); the skin's are twice as wide as this, face and body side by side." },
                     "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
                     "fit": { "type": "boolean", "description": "Fit the animations to the body (default true); false writes them as they came." },

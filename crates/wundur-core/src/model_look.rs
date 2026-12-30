@@ -66,6 +66,7 @@ pub fn look(cwd: &Path, args: &Value) -> Look {
         "facing": s("facing"),
         "animation": s("animation"),
         "time": s("time"),
+        "shapes": args["shapes"],
         "focus": s("focus"),
         "zoom": num("zoom"),
         "sameScale": args.get("same_scale").and_then(|v| v.as_bool().or_else(|| v.as_str().map(|t| t == "true"))).unwrap_or(false),
@@ -134,8 +135,21 @@ fn anywhere(cwd: &Path, p: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The shapes (morph targets) to draw models with: "Smile, Blink 0.5", or how far each is on by its name.
+fn shapes(v: &Value) -> Vec<(String, f32)> {
+    match v {
+        Value::Object(by) => by.iter().filter_map(|(name, much)| Some((name.trim().to_string(), much.as_f64()? as f32))).collect(),
+        _ => (v.as_str().unwrap_or("").split([',', '\n']).map(str::trim).filter(|x| !x.is_empty()))
+            .map(|x| match x.rsplit_once([' ', ':', '=']).map(|(name, much)| (name.trim_end_matches([' ', ':', '=']), much.parse::<f32>())) {
+                Some((name, Ok(much))) => (name.to_string(), much),
+                _ => (x.to_string(), 1.0),
+            })
+            .collect(),
+    }
+}
+
 /// Draw the models `req` names (`models`: paths or {path, label, facing}; `views`,
-/// `animation`, `time`, `focus`, `zoom`, `sameScale`, `cell`) as one sheet, and save it as a
+/// `animation`, `time`, `shapes`, `focus`, `zoom`, `sameScale`, `cell`) as one sheet, and save it as a
 /// PNG at `out`, a path in `cwd` (replacing what was there). `model_path` turns a model's
 /// path into a file, or refuses it. The answer: the picture's facts as JSON, and where it is.
 pub(crate) fn render(cwd: &Path, req: &Value, model_path: &dyn Fn(&str) -> Result<PathBuf, String>) -> Result<(Value, PathBuf), String> {
@@ -171,6 +185,7 @@ pub(crate) fn render(cwd: &Path, req: &Value, model_path: &dyn Fn(&str) -> Resul
         views,
         animation: text("animation"),
         time: text("time"),
+        shapes: shapes(&r["shapes"]),
         focus: text("focus"),
         zoom: r["zoom"].as_f64().unwrap_or(3.0) as f32,
         same_scale: r["sameScale"].as_bool().unwrap_or(false),
@@ -238,6 +253,14 @@ mod tests {
         assert!(look(&cwd, &json!({ "models": "models/gone.glb" })).failed);
         assert!(look(&cwd, &json!({})).failed);
         let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn shapes_are_told_as_people_write_them() {
+        let of = |v: Value| shapes(&v).into_iter().map(|(n, k)| format!("{n}={k}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(of(json!("Smile, Blink 0.5,\nLaugh talking, viseme_aa: .4")), "Smile=1 Blink=0.5 Laugh talking=1 viseme_aa=0.4");
+        assert_eq!(of(json!({ "Smile": 0.6 })), "Smile=0.6");
+        assert_eq!(of(Value::Null), "");
     }
 
     #[test]
