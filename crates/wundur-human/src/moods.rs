@@ -28,11 +28,14 @@ pub type Made = BTreeMap<String, f32>;
 /// The furthest a face of one's own goes in one of its parts: 1 is as far as people do.
 pub const FAR: f32 = 1.5;
 
-/// What a face is made of, in groups: ARKit's names, without the side for what there is one of each
-/// side; what a control is called, and in more words. With them two whole ones of real people's, of which
+/// Some of what a face is made of: ARKit's names, without the side for what there is one of each side;
+/// what a control is called, and in more words.
+pub type Group = &'static [(&'static str, &'static str, &'static str)];
+
+/// What a face is made of, in groups. With ARKit's two whole ones of real people's, of which
 /// the grin and the laugh are.
 #[rustfmt::skip]
-pub const PARTS: [(&str, &[(&str, &str, &str)]); 5] = [
+pub const PARTS: [(&str, Group); 5] = [
     ("Brows", &[("browInnerUp", "Inner brows up", "the inner ends of the brows raised, as in worry"), ("browOuterUp", "Outer brows up", "the outer ends raised"), ("browDown", "Brows down", "drawn down and together, as in anger")]),
     ("Eyes", &[("eyeBlink", "Lids shut", "the lids shut"), ("eyeWide", "Eyes wide", "the lids wide open"), ("eyeSquint", "Eyes narrowed", "narrowed from below"), ("eyeLookUp", "Look up", "the eye turned up"), ("eyeLookDown", "Look down", "turned down"), ("eyeLookIn", "Look in", "turned to the nose"), ("eyeLookOut", "Look out", "turned away from the nose")]),
     ("Cheeks and nose", &[("cheekSquint", "Cheeks raised", "the cheeks raised, as in a real smile"), ("cheekPuff", "Cheeks puffed", "blown out"), ("noseSneer", "Nose wrinkled", "wrinkled, the upper lip a little up with it")]),

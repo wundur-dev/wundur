@@ -3077,7 +3077,7 @@ mod tests {
         cx.update(|cx| {
             let v = v.read(cx);
             assert_eq!((v.undo.len(), v.panel_view().looks, v.doc.faces.keys().cloned().collect::<Vec<_>>()), (6, vec![("Foxy", 1.0)], vec!["Angry".to_string(), "Foxy".into()]));
-            assert!(v.doc.faces["Foxy"]["mouthSmileLeft"] == 0.5 && v.doc.faces["Foxy"]["jawOpen"] == 0.2 && v.doc.faces["Angry"].get("mouthSmileLeft").is_none());
+            assert!(v.doc.faces["Foxy"]["mouthSmileLeft"] == 0.5 && v.doc.faces["Foxy"]["jawOpen"] == 0.2 && !v.doc.faces["Angry"].contains_key("mouthSmileLeft"));
         });
         assert!(run(&v, "mood call sad", cx).contains("already") && run(&v, "mood hungry", cx).contains("Determined") && run(&v, "mood part tail 1", cx).contains("no part"));
         run(&v, "mood angry", cx);

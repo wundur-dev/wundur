@@ -2071,7 +2071,7 @@ mod tests {
         // One to talk with: its mouth is the sounds', and what is given besides is as it is given.
         let c = try_change(&d, json!({ "faces": { "Laugh talking": { "like": "Laugh", "talking": true, "browDown": 0 } } })).unwrap();
         let made = &c.faces["Laugh talking"];
-        assert!(made["mouthSmile"] == 0.7 && made["eyeSquint"] == 0.42 && ["laugh", "jawOpen", "browDown"].iter().all(|p| !made.contains_key(*p)), "{made:?}");
+        assert!(*made == moods::to_talk_with(&Faces::default().written("Laugh")).into_iter().filter(|p| p.0 != "browDown").collect() && made["eyeSquint"] == 0.42 && ["laugh", "jawOpen", "browDown"].iter().all(|p| !made.contains_key(*p)), "{made:?}");
         let all = Faces::read(&c.faces).0;
         assert!(wordless(&all, &["Laugh", "Smile", "Shocked"]) == ["Laugh", "Shocked"] && wordless(&all, &["Laugh", "Laugh talking"]).is_empty());
         let cwd = std::env::temp_dir().join(format!("wundur-character-faces-{}", std::process::id()));
