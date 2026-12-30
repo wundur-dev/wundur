@@ -6,7 +6,7 @@ use super::*;
 const ENDS: &str = ".character.json";
 
 /// A character file's name without what every one of them ends in.
-fn stem(path: &Path) -> String {
+pub(super) fn stem(path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let at = name.len().saturating_sub(ENDS.len());
     if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(ENDS) { name[..at].to_string() } else { name }
@@ -22,6 +22,12 @@ fn next_name(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
         None => (stem.as_str(), 1),
     };
     (from..).map(|n| path.with_file_name(format!("{base}-{n}{ENDS}"))).find(|p| !taken(p)).expect("a number no file has")
+}
+
+/// What a copy of another kind is called: "ada-google", or "ada-google-1" where that is there already.
+pub(super) fn beside(path: &Path, kind: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let to = path.with_file_name(format!("{}-{kind}{ENDS}", stem(path)));
+    if taken(&to) { next_name(&to, taken) } else { to }
 }
 
 /// The file meant by what was chosen: a character file, whatever ending was typed.
@@ -225,6 +231,13 @@ mod tests {
         assert_eq!(next("ada-1.character.json", &["ada", "ada-1"]), "ada-2");
         assert_eq!(next("sophia-ink.Character.json", &[]), "sophia-ink-1");
         assert_eq!(next("-5.character.json", &[]), "-5-1");
+    }
+
+    #[test]
+    fn a_copy_of_another_kind_says_so() {
+        let at = |n: &str| Path::new("/p").join(format!("{n}{ENDS}"));
+        let to = |taken: &[&str]| stem(&super::beside(&at("ada"), "google", |p| taken.iter().any(|t| p == at(t))));
+        assert_eq!((to(&[]).as_str(), to(&["ada-google"]).as_str()), ("ada-google", "ada-google-1"));
     }
 
     #[test]

@@ -141,8 +141,9 @@ pub(crate) struct Eye<'a> {
     pub lids: &'a [[Vec3; 3]],
 }
 
-/// Lay it on the eyes (their left, then their right); `held`: what holds those.
-pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, held: ([u16; 4], Vec4), prim: &mut Prim) {
+/// Lay it on the eyes (their left, then their right); `held`: what holds those; `shade`: whether the lids'
+/// is in it.
+pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, shade: bool, held: ([u16; 4], Vec4), prim: &mut Prim) {
     let (mut at, mut out) = (vec![Vec3::ZERO; 2 * EACH], vec![Vec3::Z; 2 * EACH]);
     for (k, eye) in eyes.iter().enumerate() {
         let Some(e) = eye else { continue };
@@ -169,7 +170,7 @@ pub(crate) fn lay(eyes: &[Option<Eye>; 2], much: f32, held: ([u16; 4], Vec4), pr
         };
         let low = low_lid(e, c, r);
         let corners: Vec<Vec3> = e.ball.iter().flatten().copied().collect();
-        if let (Some(ends), Some(ball)) = (low, crate::face::Ball::of(&corners, c.x)) {
+        if let (true, Some(ends), Some(ball)) = (shade, low, crate::face::Ball::of(&corners, c.x)) {
             for (v, (p, n)) in shaded(e, &ball, ends).into_iter().enumerate() {
                 (at[v], out[v]) = (p, n);
             }

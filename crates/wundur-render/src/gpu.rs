@@ -92,7 +92,7 @@ struct FrameU {
     ground: [f32; 4],
     /// Key light colour, w: shading (0 material, 1 toon, 2 unlit, 3 clay).
     key_col: [f32; 4],
-    /// x: floor y, y: floor on, z: backdrop (0 light, 1 dark, 2 a portrait's), w: viewport height.
+    /// x: floor y, y: floor on, z: backdrop (0 light, 1 dark, 2 a portrait's, 3 a rainy night's), w: viewport height.
     floor: [f32; 4],
     /// x, y: shadow origin; z: cell; w: cells a side.
     shadow: [f32; 4],
@@ -110,7 +110,7 @@ struct SlotU {
     info: [f32; 4],
     /// offset xy, scale zw.
     xform: [f32; 4],
-    /// x: rotation.
+    /// x: rotation. Of the first: half a drawn line's width; of the second: its colour.
     rot: [f32; 4],
 }
 
@@ -400,7 +400,7 @@ impl Gpu {
             let refs = [&m.base_tex, &m.mr_tex, &m.normal_tex, &m.occlusion_tex, &m.emissive_tex];
             let mut u = MatU {
                 base: m.base.to_array(),
-                emissive: [m.emissive.x, m.emissive.y, m.emissive.z, if m.lit == Lit::Line { 2.0 } else if m.unlit { 1.0 } else { 0.0 }],
+                emissive: [m.emissive.x, m.emissive.y, m.emissive.z, if m.lit == Lit::Line { 2.0 } else if m.lit == Lit::Shell { 1.25 } else if m.unlit { 1.0 } else { 0.0 }],
                 pbr: [
                     m.metallic,
                     m.roughness,
@@ -411,7 +411,7 @@ impl Gpu {
                         Alpha::Opaque => 0.0,
                     },
                     match m.lit {
-                        Lit::Plain | Lit::Line => 0.0,
+                        Lit::Plain | Lit::Line | Lit::Shell => 0.0,
                         Lit::Skin => 1.0,
                         Lit::Deep(k) => 1.0 + 0.25 * k as f32 / 255.0,
                         Lit::Hair => 2.0,
@@ -441,6 +441,11 @@ impl Gpu {
                     }
                     None => bound.push((self.s.white.clone(), self.s.sampler(&PLAIN, false))),
                 }
+            }
+            // What nothing else needs of the slots says how a line is drawn.
+            if let Some(d) = m.drawn {
+                u.slots[0].rot[1] = d.half;
+                u.slots[1].rot[1..].copy_from_slice(&d.color.to_array());
             }
             let buf = self.s.buffer(bytemuck::bytes_of(&u), wgpu::BufferUsages::UNIFORM);
             let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }];
@@ -534,7 +539,7 @@ impl Gpu {
             sky,
             ground,
             key_col,
-            floor: [scene.min.y, if floor_on { 1.0 } else { 0.0 }, if spec.look.light == crate::Rig::Portrait { 2.0 } else if spec.look.dark { 1.0 } else { 0.0 }, h as f32],
+            floor: [scene.min.y, if floor_on { 1.0 } else { 0.0 }, match spec.look.light { crate::Rig::Portrait => 2.0, crate::Rig::Rain => 3.0, _ if spec.look.dark => 1.0, _ => 0.0 }, h as f32],
             shadow: match &shadow {
                 Some(s) => [s.origin.x, s.origin.y, s.cell, s.n as f32],
                 None => [0.0, 0.0, 1.0, 1.0],
@@ -709,6 +714,7 @@ static PLAIN: TexRef = TexRef { image: None, tex_coord: 0, wrap: [33071, 33071],
 
 static DEFAULT_MATERIAL: Material = Material {
     lit: Lit::Plain,
+    drawn: None,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,
@@ -746,7 +752,7 @@ mod tests {
         }
         // Every shading with the studio light, and every light with the material shading.
         let mut looks: Vec<crate::Look> = crate::Shading::ALL.into_iter().map(|shading| crate::Look { floor: true, shading, ..Default::default() }).collect();
-        looks.extend(crate::Rig::ALL.into_iter().map(|light| crate::Look { floor: true, light, fixed_light: true, ..Default::default() }));
+        looks.extend(crate::Rig::ALL.into_iter().chain(crate::Rig::DRAWN).map(|light| crate::Look { floor: true, light, fixed_light: true, ..Default::default() }));
         for look in looks {
             let spec = FrameSpec { width: 150, height: 100, look, best: false };
             let a = g.render(&model, &scene, &orbit.camera(), &spec);
@@ -761,6 +767,40 @@ mod tests {
                 }
             }
             assert!(far < 150 * 100 / 20, "{look:?}: {far} pixels differ much");
+        }
+    }
+
+    /// The far side that is a line of ink is where it is, but behind: what is really there hides it,
+    /// for both renderers.
+    #[test]
+    fn a_shell_is_drawn_behind_itself() {
+        let dir = std::env::temp_dir().join(format!("wundur-gpu-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cube.glb");
+        std::fs::write(&path, crate::test_cube([0.8, 0.1, 0.1], None)).unwrap();
+        let cube = crate::gltf::load(&path).unwrap();
+        // The cube with a black one in the same place, drawn so far behind it.
+        let with = |back: f32| {
+            let mut m = crate::gltf::load(&path).unwrap();
+            let prim = crate::gltf::Prim { material: Some(m.materials.len()), ..m.meshes[0].prims[0].clone() };
+            m.materials.push(Material { lit: Lit::Shell, base: Vec4::new(0.0, 0.0, 0.0, 1.0), unlit: true, metallic: back, ..Default::default() });
+            m.meshes[0].prims.push(prim);
+            m
+        };
+        let (both, before) = (with(0.05), with(-0.05));
+        let orbit = crate::view::Orbit::fit(&crate::pose::pose(&cube, None), 35.0, 12.0, 1.5);
+        let spec = FrameSpec { width: 150, height: 100, look: crate::Look::default(), best: false };
+        let mut gpu = GpuRenderer::default();
+        let on_gpu = gpu.start();
+        let mut draw = |m: &Model, on_gpu: bool| {
+            let (scene, camera) = (crate::pose::pose(m, None), orbit.camera());
+            if on_gpu { gpu.render(m, &scene, &camera, &spec) } else { CpuRenderer.render(m, &scene, &camera, &spec) }
+        };
+        for on_gpu in [false, true].into_iter().filter(|g| on_gpu || !g) {
+            let (alone, behind, ahead) = (draw(&cube, on_gpu), draw(&both, on_gpu), draw(&before, on_gpu));
+            let differ = |b: &image::RgbaImage| alone.pixels().zip(b.pixels()).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 24)).count();
+            assert!(differ(&behind) < 150, "on the GPU {on_gpu}: {}", differ(&behind));
+            assert!(differ(&ahead) > 1500, "on the GPU {on_gpu}: {}", differ(&ahead));
         }
     }
 

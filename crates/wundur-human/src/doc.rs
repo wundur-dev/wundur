@@ -46,6 +46,18 @@ pub struct Slider {
     pub neg: &'static [&'static str],
 }
 
+impl Slider {
+    /// Whether somebody on Google's model has it, or somebody on our own. (Which of the two they are on is
+    /// nothing to be dragged.)
+    pub fn is_for(&self, googles: bool) -> bool {
+        match self.group {
+            GOOGLES => googles && self.id != "gnm",
+            TEETH => !googles,
+            _ => true,
+        }
+    }
+}
+
 const fn scale(group: &'static str, id: &'static str, label: &'static str, min: f32, max: f32, usual: f32) -> Slider {
     Slider { id, label, group, min, max, usual, pos: &[], neg: &[] }
 }
@@ -54,7 +66,14 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 411;
+const COUNT: usize = 418;
+
+/// The group of what only somebody on Google's model has. They have a maker of their own: none of it is in
+/// ours, nor in the files it writes.
+pub const GOOGLES: &str = "Google's model";
+
+/// The group of how our own model's teeth are, which somebody on Google's hasn't: that has its own.
+pub const TEETH: &str = "Teeth";
 
 #[rustfmt::skip]
 pub static SLIDERS: [Slider; COUNT] = [
@@ -516,6 +535,14 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Neck lines", "neck_lines_apart", "Neck line spacing", -1.0, 1.0, 0.0),
     scale("Neck lines", "neck_lines_wavy", "Neck line waviness", -1.0, 1.0, 0.0),
     scale("Neck lines", "neck_lines_broken", "Neck line gaps", -1.0, 1.0, 0.0),
+    // Drawn with the body and face of Google's GNM instead of ours, by `wundur-gnm`: whether, and how.
+    scale("Google's model", "gnm", "Wundur's model / Google's", 0.0, 1.0, 0.0),
+    scale("Google's model", "gnm_face", "Face of a real person / all their own", 0.0, 1.0, 0.45),
+    scale("Google's model", "gnm_body", "Body of a real person / all their own", 0.0, 1.0, 1.0),
+    scale("Google's model", "gnm_real", "Drawn / real", 0.0, 1.0, 0.0),
+    scale("Google's model", "gnm_jaw", "Jaw soft / defined", 0.0, 1.0, 0.6),
+    scale("Google's model", "gnm_line", "Line along the jaw", 0.0, 1.0, 0.0),
+    scale("Google's model", "gnm_smile", "At rest / a small smile", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {
@@ -607,6 +634,19 @@ impl Settings {
         if sum < 1e-3 { [1.0 / 3.0; 3] } else { of.map(|x| x / sum) }
     }
 
+    /// Whether they are drawn with Google's body and face (`wundur-gnm`) instead of ours.
+    pub fn is_googles(&self) -> bool {
+        self.of("gnm") >= 0.5
+    }
+
+    /// These on the model `was` is on, as much like a real person as that one and as real.
+    pub fn on_model_of(mut self, was: &Settings) -> Settings {
+        for s in SLIDERS.iter().filter(|s| s.group == GOOGLES) {
+            self.set(s.id, was.of(s.id));
+        }
+        self
+    }
+
     /// Whether it is a shop's mannequin where it would be in its underwear.
     pub fn is_mannequin(&self) -> bool {
         self.of("mannequin") >= 0.5
@@ -624,7 +664,8 @@ impl Serialize for Settings {
         use serde::ser::SerializeMap;
         let shape: BTreeMap<&str, [f32; 3]> = HANDLES.iter().zip(self.1).filter(|h| h.1 != [0.0; 3]).map(|(h, d)| (h.id, d)).collect();
         let mut map = to.serialize_map(None)?;
-        for (s, v) in SLIDERS.iter().zip(&self.0) {
+        // What is Google's is only in the files of those who have its body.
+        for (s, v) in SLIDERS.iter().zip(&self.0).filter(|x| self.is_googles() || !x.0.id.starts_with("gnm")) {
             map.serialize_entry(s.id, v)?;
         }
         if !shape.is_empty() {

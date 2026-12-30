@@ -69,9 +69,14 @@ mod whole;
 pub mod world_look;
 pub mod wound;
 
+/// Where each drawn vertex of the body is in its skin's picture.
+pub fn skin_uv() -> &'static [wundur_render::glam::Vec2] {
+    sheet::uv()
+}
+
 pub use blink::NAME as BLINK;
 pub use body::Human;
 pub use clips::Clips;
 pub use handles::{HANDLES, Handle};
 pub use tattoo::Tattoo;
-pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};
+pub use doc::{CharacterDoc, Color, Cut, Fabric, Finish, Fit, Front, GOOGLES, Neck, Pattern, SLIDERS, SLOTS, STYLES, Settings, Slider, TEETH, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};

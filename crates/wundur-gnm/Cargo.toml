@@ -1,0 +1,19 @@
+[package]
+name = "wundur-gnm"
+description = "People on Google's GNM (Apache 2.0): its body, face and expressions, wearing what wundur-human makes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wundur-human = { workspace = true }
+wundur-render = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+flate2 = "1"
+
+[dev-dependencies]
+wundur-render = { workspace = true, features = ["gpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

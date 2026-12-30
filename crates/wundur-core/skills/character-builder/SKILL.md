@@ -101,6 +101,15 @@ In the order it pays off:
 - For passers-by, copy the file of one and use `another` with a number: a different face, build, age and colouring in the same clothes and style. Then recolour the clothes and change one piece. `scatter` keeps two stained coats from matching.
 - Look at everyone side by side with `look_at_model` on the exported files: the twin, the odd one out and the wrong height show at once.
 
+## Characters on Google's model
+
+There is a second maker, whose people have the body, face and teeth of Google's GNM, learned from scans of people. The person starts one with **New Character, Google's Model…**, or with **Google copy** in a character's tab; you can't make one or change which maker a character is of. The answer to a call says when a character is one.
+
+- Everything here goes for them too: the same sliders, hair, clothes, skins, tattoos and animations.
+- They have a few sliders of their own, `character_options` lists them under "Google's model": `gnm_real` from drawn (0) to real (1), `gnm_jaw` how sharp the jaw is, `gnm_smile`, and `gnm_face` and `gnm_body`, how much of their shape is the sliders' and how much a scanned person's.
+- Their expressions and teeth are their own. `face` puts one of theirs on to look at, "Angry" or "Sad 0.6"; `character_options` with `what` faces and their `character` lists them. `faces` and the sliders of the teeth are only for the usual maker's people.
+- They can't be exported yet. For a game, make the character in the usual maker.
+
 ## What it can't make
 
 Children. Wings, muzzles, hooves, claws. Armour, coats below the thigh, aprons, scarves, headphones, helmets, gloves, jewellery, bags, weapons; a hood that is up. Braids and dreads beyond the ready-made ones. Hair and hems that swing beyond the bones a few of them have. A face at rest that is uneven beyond `lid_uneven` and `mouth_crooked` (an expression can be one-sided). Tears, wrinkles that come and go with an expression, a face taken from a video.

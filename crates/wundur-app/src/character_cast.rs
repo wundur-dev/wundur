@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, EntityId, Global};
 use serde_json::Value;
 use wundur_human::kinds::{self, Recipe, is_type};
 use wundur_human::world_look::{ENDS, WorldLook, is_look, sliders};
-use wundur_human::{CharacterDoc, SLIDERS};
+use wundur_human::{CharacterDoc, GOOGLES};
 
 use crate::character_tools::{every_tab, flag, number, object, resolve, shown, tabs, text, value};
 use crate::character_view::is_character;
@@ -230,7 +230,7 @@ fn run(cwd: &Path, args: &Value, cx: &mut App) -> Result<String, String> {
         out.push_str(&format!("Saved {}. ", shown(cwd, &path)));
     }
     let set: Vec<String> = look.all().filter(|(s, v)| *v != s.usual).map(|(s, v)| format!("{} {}", s.id, value(v))).collect();
-    let free: Vec<&str> = sliders().filter(|s| !look.all().any(|x| x.0.id == s.id)).map(|s| s.id).collect();
+    let free: Vec<&str> = sliders().filter(|s| s.group != GOOGLES && !look.all().any(|x| x.0.id == s.id)).map(|s| s.id).collect();
     out.push_str(&format!("The look {}: {}{}.", name(&path), if set.is_empty() { "every style slider at its usual".into() } else { set.join(", ") }, if free.is_empty() { String::new() } else { format!("; left to each character: {}", free.join(", ")) }));
     if !to.is_empty() {
         out.push_str(&format!("\n{} undo: true takes it back.", give(&look, &to, cx).said()));
@@ -240,5 +240,5 @@ fn run(cwd: &Path, args: &Value, cx: &mut App) -> Result<String, String> {
 
 /// What a look can have, for `character_options`.
 pub fn told() -> String {
-    format!("A look for a whole cast (character_look) has these and leaves everything else: {}\n", SLIDERS.iter().filter(|s| wundur_human::world_look::is_style(s)).map(|s| s.id).collect::<Vec<_>>().join(", "))
+    format!("A look for a whole cast (character_look) has these and leaves everything else: {}\n", sliders().filter(|s| s.group != GOOGLES).map(|s| s.id).collect::<Vec<_>>().join(", "))
 }

@@ -1,0 +1,204 @@
+//! What a face can do: single moves in words, whole faces made of them, and sounds.
+
+/// What a face can do, in words: a label, the muscles that do it, of both sides, and how much of them is all
+/// of it. GNM's brows and lids move less by themselves than people's do.
+pub const MOVES: [(&str, &[&str], f32); 35] = [
+    // As GNM's own sampler makes them (`tools/faces.py`): the whole face at once, most of all the mouth.
+    ("Grin", &["whole_grin"], 1.0),
+    ("Big smile", &["whole_smile"], 1.0),
+    ("Mouth, glum", &["whole_glum"], 1.0),
+    ("Mouth, sulking", &["whole_sulk"], 1.0),
+    ("Snarl", &["whole_snarl"], 1.0),
+    ("Sneer", &["whole_sneer"], 1.0),
+    ("Gasp", &["whole_gasp"], 1.0),
+    ("Gasp, rounder", &["whole_shock"], 1.0),
+    ("Smile", &["lip_corner_puller_l", "lip_corner_puller_r"], 1.0),
+    ("Smile, one side", &["lip_corner_puller_l"], 1.0),
+    ("Dimples", &["dimpler_l", "dimpler_r"], 1.0),
+    ("Mouth corners down", &["lip_corner_depressor_l", "lip_corner_depressor_r"], 1.0),
+    ("Mouth open", &["jaw_drop"], 1.0),
+    ("Lips parted", &["lower_lip_depressor_l", "lower_lip_depressor_r"], 1.0),
+    ("Upper lip raised", &["upper_lip_raiser_l", "upper_lip_raiser_r"], 1.0),
+    ("Kiss", &["lip_pucker_l", "lip_pucker_r"], 1.0),
+    ("Lips forward", &["lip_funneler_lb", "lip_funneler_lt", "lip_funneler_rb", "lip_funneler_rt"], 1.0),
+    ("Lips pressed", &["lip_pressor_l", "lip_pressor_r"], 1.0),
+    ("Lips tightened", &["lip_tightener_l", "lip_tightener_r"], 1.0),
+    ("Lips wide", &["lip_stretcher_l", "lip_stretcher_r"], 1.0),
+    ("Chin up", &["chin_raiser_b", "chin_raiser_t"], 1.0),
+    ("Jaw forward", &["jaw_thrust"], 1.0),
+    ("Jaw to a side", &["jaw_sideways_left"], 1.0),
+    ("Cheeks raised", &["cheek_raiser_l", "cheek_raiser_r"], 1.0),
+    ("Cheeks puffed", &["cheek_puff_l", "cheek_puff_r"], 1.0),
+    ("Nose wrinkled", &["nose_wrinkler_l", "nose_wrinkler_r"], 1.0),
+    ("Inner brows up", &["inner_brow_raiser_l", "inner_brow_raiser_r"], 1.5),
+    ("Outer brows up", &["outer_brow_raiser_l", "outer_brow_raiser_r"], 1.2),
+    ("Brows down", &["brow_lowerer_l", "brow_lowerer_r"], 1.2),
+    ("Eyes wide", &["upper_lid_raiser_l", "upper_lid_raiser_r"], 2.0),
+    ("Lids tight", &["lid_tightener_l", "lid_tightener_r"], 1.0),
+    ("Eyes shut", &["eyes_closed_l", "eyes_closed_r"], 1.0),
+    ("Wink", &["eyes_closed_l"], 1.0),
+    ("Tongue out", &["tongue_out"], 1.0),
+    ("Tongue down", &["tongue_down"], 1.0),
+];
+
+type Made = &'static [(&'static str, f32)];
+
+/// Whole faces, of those.
+pub const FACES: [(&str, Made); 9] = [
+    ("At rest", &[]),
+    ("Happy", &[("Big smile", 1.0), ("Cheeks raised", 0.55), ("Outer brows up", 0.17)]),
+    ("Glaring", &[("Brows down", 0.83), ("Eyes wide", 0.5), ("Lips pressed", 0.7), ("Lips tightened", 0.4), ("Nose wrinkled", 0.1), ("Jaw forward", 0.3), ("Mouth corners down", 0.2)]),
+    ("Angry", &[("Snarl", 0.85), ("Brows down", 0.63), ("Eyes wide", 0.75), ("Nose wrinkled", 0.1), ("Mouth open", 0.12)]),
+    ("Sad", &[("Mouth, glum", 0.45), ("Inner brows up", 1.0), ("Brows down", 0.29), ("Chin up", 0.45), ("Mouth corners down", 0.25), ("Lids tight", 0.15)]),
+    ("Shocked", &[("Gasp", 0.95), ("Mouth open", 0.2), ("Upper lip raised", 0.3), ("Inner brows up", 0.6), ("Outer brows up", 0.83), ("Eyes wide", 0.75), ("Tongue down", 0.8)]),
+    ("Disgusted", &[("Sneer", 0.45), ("Nose wrinkled", 0.8), ("Upper lip raised", 0.3), ("Brows down", 0.45), ("Eyes wide", 0.2), ("Mouth corners down", 0.4)]),
+    ("Doubtful", &[("Outer brows up", 0.5), ("Smile, one side", 0.4), ("Lips pressed", 0.4)]),
+    ("Winking", &[("Wink", 1.0), ("Smile", 0.35), ("Smile, one side", 0.4), ("Cheeks raised", 0.3)]),
+];
+
+/// What the mouth's shapes for speech are made of, by the names files have them under
+/// (`wundur_human::mouth::SOUNDS`).
+const SOUNDS: [(&str, Made); 15] = [
+    ("jawOpen", &[("jaw_drop", 1.0)]),
+    ("viseme_PP", &[("lip_pressor_*", 0.45), ("lips_toward", 0.3)]),
+    ("viseme_FF", &[("jaw_drop", 0.05), ("lip_suck_lb", 0.45), ("lip_suck_rb", 0.45), ("upper_lip_raiser_*", 0.25)]),
+    ("viseme_TH", &[("jaw_drop", 0.14), ("upper_lip_raiser_*", 0.12), ("lower_lip_depressor_*", 0.12), ("tongue_out", 0.25)]),
+    ("viseme_DD", &[("jaw_drop", 0.12), ("upper_lip_raiser_*", 0.12), ("lower_lip_depressor_*", 0.15)]),
+    ("viseme_kk", &[("jaw_drop", 0.18), ("upper_lip_raiser_*", 0.15), ("lower_lip_depressor_*", 0.1)]),
+    ("viseme_CH", &[("jaw_drop", 0.08), ("lip_pucker_*", 0.65)]),
+    ("viseme_SS", &[("jaw_drop", 0.05), ("lip_stretcher_*", 0.3), ("lip_corner_puller_*", 0.18), ("upper_lip_raiser_*", 0.25), ("lower_lip_depressor_*", 0.3)]),
+    ("viseme_nn", &[("jaw_drop", 0.12), ("upper_lip_raiser_*", 0.12), ("lower_lip_depressor_*", 0.1)]),
+    ("viseme_RR", &[("jaw_drop", 0.12), ("lip_pucker_*", 0.4), ("upper_lip_raiser_*", 0.12)]),
+    ("viseme_aa", &[("jaw_drop", 0.5), ("upper_lip_raiser_*", 0.12), ("lip_stretcher_*", 0.1)]),
+    ("viseme_E", &[("jaw_drop", 0.3), ("lip_stretcher_*", 0.3), ("lip_corner_puller_*", 0.15), ("upper_lip_raiser_*", 0.15)]),
+    ("viseme_I", &[("jaw_drop", 0.14), ("lip_corner_puller_*", 0.25), ("lip_stretcher_*", 0.3), ("upper_lip_raiser_*", 0.15), ("lower_lip_depressor_*", 0.15)]),
+    ("viseme_O", &[("jaw_drop", 0.35), ("lip_pucker_*", 0.6)]),
+    ("viseme_U", &[("jaw_drop", 0.1), ("lip_pucker_*", 0.9)]),
+];
+
+/// A small smile, the lips together: what a face can rest in.
+const SMALL: Made = &[("lip_corner_puller_*", 0.45), ("cheek_raiser_*", 0.25), ("dimpler_*", 0.08)];
+
+/// A whole face by its name.
+pub fn face(name: &str) -> Option<Made> {
+    FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).map(|f| f.1)
+}
+
+/// One of [`FACES`] as somebody asks for it, and how much of it where that is said: "Angry 0.7".
+pub fn asked(face: &str) -> Result<(&'static str, f32), String> {
+    let (name, much) = face.trim().rsplit_once(' ').and_then(|(n, k)| Some((n.trim(), k.parse::<f32>().ok()?))).unwrap_or((face.trim(), 1.0));
+    let name = if name.eq_ignore_ascii_case("rest") { FACES[0].0 } else { name };
+    let found = FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).filter(|_| (0.0..=1.0).contains(&much));
+    found.map(|f| (f.0, much)).ok_or_else(|| format!("no face \"{}\" on Google's model: name one, with how much of it from 0 to 1 after it if not all ({})", face.trim(), FACES.map(|f| f.0).join(", ")))
+}
+
+/// What somebody's face does, all at once. Our own model and GNM's have faces of their own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Does {
+    /// So much of each of [`MOVES`], on GNM's.
+    pub moves: Vec<(&'static str, f32)>,
+    /// So much of each of our own's ([`wundur_human::moods`]), on that.
+    pub looks: Vec<(&'static str, f32)>,
+    /// So much of each of the mouth's shapes for speech.
+    pub says: Vec<(&'static str, f32)>,
+    /// How far the eyes are shut (0 to 1).
+    pub shut: f32,
+    /// Where they look: to their left, and up (-1 to 1).
+    pub gaze: [f32; 2],
+    /// How much of a small smile it rests in.
+    pub smile: f32,
+}
+
+impl Does {
+    /// The muscles that takes, and how much of each.
+    pub fn muscles(&self) -> Vec<(&'static str, f32)> {
+        let mut out: Vec<(&'static str, f32)> = vec![];
+        let mut add = |m: &'static str, k: f32| if k != 0.0 {
+            match out.iter_mut().find(|o| o.0 == m) {
+                Some(o) => o.1 += k,
+                None => out.push((m, k)),
+            }
+        };
+        let all = |of: Made, k: f32, add: &mut dyn FnMut(&'static str, f32)| {
+            for (m, much) in of {
+                match m.strip_suffix('*') {
+                    Some(m) => sides(m).into_iter().for_each(|m| add(m, much * k)),
+                    None => add(m, much * k),
+                }
+            }
+        };
+        for (label, k) in &self.moves {
+            if let Some((_, of, much)) = MOVES.iter().find(|m| m.0 == *label) {
+                of.iter().for_each(|m| add(m, k * much));
+            }
+        }
+        for (sound, k) in &self.says {
+            if let Some((_, of)) = SOUNDS.iter().find(|s| s.0 == *sound) {
+                all(of, *k, &mut add);
+            }
+        }
+        // It gives way to anything else a face does, and rounded lips can't smile.
+        let busy = self.moves.iter().filter(|m| !matches!(m.0, "Eyes shut" | "Wink")).map(|m| m.1.abs()).sum::<f32>().min(1.0);
+        let round = self.says.iter().filter(|s| matches!(s.0, "viseme_U" | "viseme_O" | "viseme_CH" | "viseme_RR" | "viseme_PP" | "viseme_FF")).map(|s| s.1).sum::<f32>().min(1.0);
+        all(SMALL, self.smile * (1.0 - busy) * (1.0 - 0.8 * round), &mut add);
+        ["eyes_closed_l", "eyes_closed_r"].into_iter().for_each(|m| add(m, self.shut));
+        // The lids go with where they look.
+        let up = self.gaze[1];
+        let look = if up < 0.0 { ["eyes_look_down_l", "eyes_look_down_r"] } else { ["eyes_look_up_l", "eyes_look_up_r"] };
+        look.into_iter().for_each(|m| add(m, up.abs()));
+        out.into_iter().map(|(m, k)| (m, k.clamp(-0.5, if m.starts_with("eyes_closed") { 1.0 } else { 2.0 }))).collect()
+    }
+}
+
+/// A muscle of both sides, by the start of its name.
+fn sides(m: &str) -> [&'static str; 2] {
+    let of = |side: &str| {
+        let name = format!("{m}{side}");
+        *PAIRED.iter().find(|p| **p == name).unwrap_or_else(|| panic!("no muscle {name}"))
+    };
+    [of("l"), of("r")]
+}
+
+/// Those that whole sounds name for both sides at once.
+const PAIRED: [&str; 18] = [
+    "lip_pressor_l", "lip_pressor_r", "upper_lip_raiser_l", "upper_lip_raiser_r", "lower_lip_depressor_l", "lower_lip_depressor_r", "lip_pucker_l", "lip_pucker_r", "lip_stretcher_l", "lip_stretcher_r",
+    "lip_corner_puller_l", "lip_corner_puller_r", "cheek_raiser_l", "cheek_raiser_r", "dimpler_l", "dimpler_r", "lid_tightener_l", "lid_tightener_r",
+];
+
+/// Every muscle anything here moves.
+pub(crate) fn every() -> impl Iterator<Item = &'static str> {
+    let of = MOVES.iter().flat_map(|m| m.1.iter().copied());
+    of.chain(PAIRED).chain(["lips_toward", "lip_suck_lb", "lip_suck_rb", "eyes_look_down_l", "eyes_look_down_r", "eyes_look_up_l", "eyes_look_up_r"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Gnm;
+
+    #[test]
+    fn every_face_and_sound_is_made_of_what_there_is() {
+        let gnm = Gnm::get();
+        every().for_each(|m| assert!(gnm.expression(m).is_some_and(|r| !r.is_empty()), "{m}"));
+        for (face, of) in &FACES {
+            of.iter().for_each(|(m, _)| assert!(MOVES.iter().any(|x| x.0 == *m), "{face}: {m}"));
+        }
+        for (sound, _) in &wundur_human::mouth::SOUNDS {
+            let does = Does { says: vec![(sound, 1.0)], ..Default::default() };
+            assert!(!does.muscles().is_empty() && does.muscles().iter().all(|m| every().any(|e| e == m.0)), "{sound}");
+        }
+    }
+
+    #[test]
+    fn a_small_smile_gives_way_to_what_else_a_face_does() {
+        let of = |d: &Does, m: &str| d.muscles().iter().find(|x| x.0 == m).map_or(0.0, |x| x.1);
+        let rests = Does { smile: 1.0, ..Default::default() };
+        assert!(of(&rests, "lip_corner_puller_l") > 0.4);
+        let angry = Does { moves: face("angry").unwrap().to_vec(), ..rests.clone() };
+        assert_eq!(of(&angry, "lip_corner_puller_l"), 0.0);
+        assert!(asked("angry 0.7") == Ok(("Angry", 0.7)) && asked("rest") == Ok(("At rest", 1.0)) && asked(" Sad ") == Ok(("Sad", 1.0)));
+        assert!(asked("Bored").unwrap_err().contains("Doubtful") && asked("Sad 3").is_err() && asked("").is_err());
+        let blinks = Does { shut: 1.0, ..rests };
+        assert!(of(&blinks, "lip_corner_puller_l") > 0.4 && of(&blinks, "eyes_closed_r") == 1.0);
+    }
+}

@@ -1101,9 +1101,9 @@ impl Piece {
             let (lo, hi) = if self.slot() == "brows" { (0.2, 0.38) } else { (0.16, 0.4) };
             // Lower lashes are left out, as a brush would: the line of the lid is enough.
             let low = self.lower(prim, n);
-            // Painted as one line, they stand off the lid less: a line with a wing, not hairs.
+            // Lashes painted as one line stand off the lid less: a line with a wing, not hairs.
             let mut tall = vec![0f32; 0];
-            if short > 0.0 {
+            if short > 0.0 && self.slot() == "lashes" {
                 let far: Vec<f32> = self.places.iter().map(|p| p.off.length()).collect();
                 let most = far.iter().copied().fold(0.0, f32::max);
                 let far: Vec<f32> = self.verts.iter().map(|v| far[*v] / most).collect();
@@ -2139,6 +2139,21 @@ pub(crate) fn pieces(wear: &Wear, to: &Styled) -> Vec<Piece> {
 mod tests {
     use super::*;
     use crate::{Human, SLIDERS, Settings};
+
+    /// Lashes painted as a line are cut short for it. Brows are drawn the same way, and aren't.
+    #[test]
+    fn a_painted_lash_line_leaves_the_brows_whole() {
+        let solid = |slot: &str, line: f32| {
+            let mut h = Human::new(Settings::default().with("ink", 1.0).with("paint_all", 1.0).with("paint_lash", line));
+            h.dress(&Wear::default().with("brows", "eyebrow012").with("lashes", "eyelashes02"));
+            h.paint();
+            let at = 1 + h.slots().position(|s| s == slot).unwrap();
+            let picture = h.model.materials[h.model.meshes[0].prims[at].material.unwrap()].base_tex.as_ref().unwrap().image.unwrap();
+            h.model.images[picture].as_ref().unwrap().levels[0].2.as_chunks::<4>().0.iter().map(|p| p[3] as u64).sum::<u64>()
+        };
+        assert!(solid("lashes", 0.5) < solid("lashes", 0.0));
+        assert_eq!(solid("brows", 0.5), solid("brows", 0.0));
+    }
 
     /// Clothes hang and go longer, shorter, looser and closer as asked, and stay out of the body.
     #[test]
