@@ -48,6 +48,8 @@ pub(crate) struct Shape {
     pub tip: f32,
     /// How far the stubble comes forward at the temple, less (-1) to more (1).
     pub reach: f32,
+    /// How far it goes on down in front of the ear, instead of ending over it in a point.
+    pub ear: f32,
     /// How soft the stubble's edge is.
     pub fade: f32,
     /// How far apart the locks are: none, and it is the older, solid hair; else it is made of
@@ -226,7 +228,7 @@ pub(crate) fn sit(places: &[Vec3], sits: Sits) -> Vec<Vec3> {
 
 impl Shape {
     pub fn of(s: &crate::Settings) -> Shape {
-        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), fade: s.of("stubble_fade"), mirror: s.of("hair_mirror") >= 0.5, strands: false, sits: Sits::of(s) }
+        Shape { apart: s.of("lock_separation"), flick: s.of("end_flick"), crown: s.of("hair_crown"), variety: if s.of("lock_separation") > 0.0 { s.of("front_variety") } else { 0.0 }, sides: if s.of("lock_separation") > 0.0 { s.of("full_sides") } else { 0.0 }, dots: s.of("stubble_dots"), hairline: s.of("hairline"), sweep: s.of("sweep"), tip: s.of("lock_tip"), reach: s.of("stubble_reach"), ear: s.of("stubble_ear"), fade: s.of("stubble_fade"), mirror: s.of("hair_mirror") >= 0.5, strands: false, sits: Sits::of(s) }
     }
 
     /// What it is the mirror image of, for one that is.
@@ -297,7 +299,7 @@ pub(crate) fn places(shape: Shape) -> Vec<Vec3> {
         return sit(&crate::locks::made(&shape).at, Sits { left: 0.0, right: 0.0, crown: 0.0, ..shape.sits });
     }
     let made = undercut();
-    if shape == (Shape { reach: shape.reach, fade: shape.fade, ..Shape::default() }) {
+    if shape == (Shape { reach: shape.reach, ear: shape.ear, fade: shape.fade, ..Shape::default() }) {
         return made.at.clone();
     }
     let skin = skin();
@@ -416,11 +418,17 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     // temple, a finger from the end of the brow, and down in front of the ear.
     const LINE: [(f32, f32); 21] = [(-180.0, -56.0), (-150.0, -50.0), (-115.0, -34.0), (-100.0, -12.0), (-84.0, -13.0), (-78.0, -11.0), (-72.0, -7.0), (-66.0, -1.0), (-56.0, 3.0), (-50.0, 9.0), (-47.0, 19.0), (-41.0, 26.0), (-32.0, 29.0), (-19.0, 29.0), (0.0, 27.0), (23.0, 30.0), (44.0, 27.0), (52.0, 20.0), (60.0, 6.0), (68.0, -26.0), (180.0, -56.0)];
     const LEFT: [(f32, f32); 5] = [(80.0, -12.0), (100.0, -12.0), (115.0, -34.0), (150.0, -50.0), (180.0, -56.0)];
-    let low = shape.raise(az) + if az > 68.0 { between(&LEFT, az.max(80.0)) } else { between(&LINE, az - shape.reach * 9.0 * smooth(-88.0, -66.0, az) * smooth(-10.0, -30.0, az)) };
+    // The same on that side where it goes on down in front of the ear: round at the temple, and level under it.
+    const DOWN: [(f32, f32); 11] = [(-115.0, -34.0), (-100.0, -34.0), (-90.0, -36.0), (-78.0, -35.0), (-71.0, -31.0), (-65.0, -22.0), (-60.0, -11.0), (-56.0, -2.0), (-52.0, 6.0), (-49.0, 13.0), (-47.0, 19.0)];
+    let forward = az - shape.reach * 9.0 * smooth(-88.0, -66.0, az) * smooth(-10.0, -30.0, az);
+    let right = between(&LINE, forward);
+    let right = if (DOWN[0].0..DOWN[10].0).contains(&forward) { right + (between(&DOWN, forward) - right) * shape.ear } else { right };
+    let low = shape.raise(az) + if az > 68.0 { between(&LEFT, az.max(80.0)) } else { right };
     // And level across the nape under separate locks, not down to a point.
     let low = if shape.apart > 0.0 && az.abs() > 100.0 { low.max(-47.0) } else { low };
-    // Not the face below the brow, nor the ears.
-    let ear = p.x.abs() > 0.74 && (6.75..7.37).contains(&p.y) && (-0.15..0.8).contains(&p.z);
+    // Not the face below the brow, nor the ears. (They end a little further back than where it does in front of them.)
+    let front = 0.8 - 0.13 * shape.ear;
+    let ear = p.x.abs() > 0.74 - 0.06 * shape.ear && (6.75..7.37).contains(&p.y) && (-0.15..front).contains(&p.z);
     if el < low || ear || (d.z > 0.62 && p.y < 7.6) {
         return Scalp::Bare;
     }
@@ -431,8 +439,10 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     let soft = if shape.apart > 0.0 { 5.0 } else { 0.0 };
     let grown = smooth(0.0, if az.abs() > 100.0 { 14.0 + soft * 3.0 } else { 1.6 + soft + 14.0 * shape.fade }, el - low);
     // And behind the ear, where that is left out, into the skin round it.
-    let round_ear = if p.x.abs() > 0.74 && p.y > 6.75 && p.z < 0.8 { ((-0.15 - p.z).max(0.0)).hypot((p.y - 7.37).max(0.0) * 3.0) } else { 1.0 };
-    let grown = grown * smooth(0.0, 0.16, round_ear);
+    let round_ear = if p.x.abs() > 0.74 && p.y > 6.75 && p.z < front { ((-0.15 - p.z).max(0.0)).hypot((p.y - 7.37).max(0.0) * 3.0) } else { 1.0 };
+    // So it does in front of it.
+    let before = if shape.ear > 0.0 && p.x < 0.0 && p.y < 7.45 { 1.0 - shape.ear * smooth(7.45, 7.37, p.y) * smooth(front + 0.09, front, p.z) * smooth(-0.15, 0.3, p.z) } else { 1.0 };
+    let grown = grown * smooth(0.0, 0.16, round_ear) * before;
     // The shaved side reaches a little past the middle of the back, low down. Where the locks
     // leave it, it is shaved; a little way under them it runs together into their dark.
     let az = if az > 165.0 { az - 360.0 } else { az };
@@ -831,6 +841,35 @@ mod tests {
         assert_eq!(scalp(Vec3::new(0.3, 7.4, 1.4), 1.0, Shape::default()), Scalp::Bare);
         h.paint();
         assert!(h.model.images[0].is_some());
+    }
+
+    /// As it is, the shaved side ends over the ear, in a point before it. It can go on down in front of it.
+    #[test]
+    fn stubble_goes_down_in_front_of_the_ear_when_asked_to() {
+        for (hair, reach) in [("base_undercut", 0.0), ("base_swept", 0.6)] {
+            let on = |k: f32| Shape { strands: hair == "base_swept", ..Shape::of(&Settings::default().with("stubble_reach", reach).with("stubble_ear", k)) };
+            let much = |k: f32, p: [f32; 3]| match scalp(Vec3::from(p), 1.0, on(k)) {
+                Scalp::Shaved(g) | Scalp::Covered(g, _) => g,
+                Scalp::Bare => 0.0,
+            };
+            // How far down it goes there.
+            let [usual, half, all] = [0.0, 0.5, 1.0].map(|k| (0..100).map(|i| 7.6 - i as f32 * 0.01).take_while(|y| much(k, [-0.75, *y, 0.81]) > 0.5).last().unwrap());
+            assert!(usual > 7.25 && (6.95..7.15).contains(&all) && half < usual - 0.05 && half > all + 0.05, "{hair}: down to {usual:.2}, {half:.2} and {all:.2}");
+            // Not on the ear, the cheek and the jaw.
+            for p in [[-0.85, 7.2, 0.5], [-0.76, 7.2, 0.66], [-0.72, 7.1, 1.05], [-0.7, 6.8, 0.8]] {
+                assert_eq!((much(0.0, p), much(1.0, p)), (0.0, 0.0), "{hair} at {p:?}");
+            }
+            // It comes in softly beside the ear, with no edge.
+            for y in [7.15, 7.25, 7.33] {
+                let along: Vec<f32> = (0..18).map(|i| much(1.0, [-0.755, y, 0.6 + i as f32 * 0.01])).collect();
+                let step = along.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+                assert!(step < 0.25, "{hair}: an edge at {y}: {along:.1?}");
+            }
+            // Nor is it another over the ear, behind it and over the forehead.
+            for p in [[-0.75, 7.6, 0.4], [-0.62, 6.9, -0.35], [0.0, 8.1, 1.4], [-0.45, 7.95, 1.2], [0.72, 7.6, 0.3]] {
+                assert_eq!(much(0.0, p), much(1.0, p), "{hair} at {p:?}");
+            }
+        }
     }
 
     fn hair(set: &[(&str, f32)]) -> (Human, usize) {

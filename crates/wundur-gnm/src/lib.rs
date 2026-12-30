@@ -15,6 +15,7 @@
 //! - [`body`]: somebody turned into a model to draw.
 //! - [`lashes`]: lashes, which turn over with their lids.
 //! - [`light`]: the soft light on a drawn face.
+//! - [`jaw`]: where the edge of a jaw is, and how distinct; [`line`]: what is drawn along it.
 //! - [`under`]: the skin kept under what they wear, and brows over it.
 
 pub mod body;
@@ -22,6 +23,7 @@ pub mod data;
 pub mod jaw;
 pub mod lashes;
 pub mod light;
+pub mod line;
 pub mod moves;
 pub mod near;
 pub mod start;

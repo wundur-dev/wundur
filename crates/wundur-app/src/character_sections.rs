@@ -43,7 +43,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 46] = [
+pub const SECTIONS: [Section; 47] = [
     section(Tab::Google, "Drawn or real", &["gnm_real", "gnm_jaw", "gnm_line", "gnm_smile"], false),
     section(Tab::Google, "Scanned person or your own", &["gnm_face", "gnm_body"], true),
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
@@ -66,7 +66,8 @@ pub const SECTIONS: [Section; 46] = [
     section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain", "tusk_lip", "tusk_worn", "tusk_uneven"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_narrow", "grey_salt", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
-    section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip", "stubble_reach", "stubble_fade", "stubble", "stubble_dots", "scalp_dark"], false),
+    section(Tab::Hair, "Undercut", &["lock_separation", "front_variety", "full_sides", "end_flick", "strands", "hairline", "sweep", "lock_tip"], false),
+    section(Tab::Hair, "Shaved side", &["stubble_reach", "stubble_ear", "stubble_fade", "stubble", "stubble_dots", "scalp_dark"], false),
     section(Tab::Hair, "Hair type", &["cut_wave", "cut_curl", "cut_coarse", "cut_frizz"], false),
     section(Tab::Hair, "Hair shape", &["cut_length", "cut_volume", "cut_round", "cut_part", "cut_fringe", "cut_lift", "cut_fade", "cut_ends", "cut_uneven", "cut_tufts", "cut_sides", "cut_locks", "cut_strands", "cut_real", "cut_detail", "cut_toned", "cut_line", "cut_before", "cut_shave", "cut_sweep", "cut_across", "cut_bangs", "cut_bind", "cut_twist", "cut_gel", "cut_spikes", "cut_spike_size", "cut_strays", "cut_tones", "cut_swing", "hair_swing"], false),
     section(Tab::Hair, "Facial hair", &["beard", "beard_length", "beard_shade"], false),
@@ -95,10 +96,11 @@ pub const SECTIONS: [Section; 46] = [
 /// The first group of wrinkles: any one of them alone comes before it.
 pub const FIRST_WRINKLES: &str = "Forehead lines";
 
-/// Whether a group is about the hair worn: the undercut and hair that is grown have their own.
+/// Whether a group is about the hair worn: the undercut, any with a shaved side, and hair that is grown have their own.
 pub fn is_for(title: &str, hair: Option<&str>) -> bool {
     match title {
         "Undercut" => hair == Some("base_undercut"),
+        "Shaved side" => matches!(hair, Some("base_undercut" | "base_swept")),
         "Hair shape" | "Hair type" => hair.and_then(|id| wundur_human::wear::item("hair", id)).is_some_and(|i| i.is_grown()),
         _ => true,
     }
@@ -125,7 +127,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 343] = [
+const ALIASES: [(&str, &str); 345] = [
     ("gnm_real", "comic realistic natural photo style cartoon"),
     ("gnm_jaw", "edge chin sharp bone"),
     ("gnm_line", "border outline edge chin ink"),
@@ -274,6 +276,7 @@ const ALIASES: [(&str, &str); 343] = [
     ("front_variety", "fringe bangs loose messy crossing locks notch"),
     ("full_sides", "thick waves volume left back layers"),
     ("stubble_dots", "shaved dots drawn comic edge"),
+    ("stubble_ear", "shaved sideburn temple hairline undercut"),
     ("scalp_dark", "roots red band shadow under hair dyed"),
     ("end_flick", "tips curl turn outward inward"),
     ("strands", "highlights streaks lighter darker lines"),
@@ -315,6 +318,7 @@ const ALIASES: [(&str, &str); 343] = [
     ("round", "face shape"),
     ("eye_open", "lids"),
     ("eye_tilt", "canthal tilt slant"),
+    ("eye_inner", "canthal tilt slant cat"),
     ("brow_angle", "eyebrows bone"),
     ("brow_height", "eyebrows bone"),
     ("brow_lift", "eyebrows height raise"),
@@ -539,12 +543,13 @@ mod tests {
 
     #[test]
     fn hair_has_the_sliders_that_do_something_to_it() {
-        let shown = |hair: Option<&str>| ["Undercut", "Hair shape", "Cut and colour"].map(|t| is_for(t, hair));
-        assert_eq!(shown(None), [false, false, true]);
-        assert_eq!(shown(Some("bob01")), [false, false, true]);
-        assert_eq!(shown(Some("base_undercut")), [true, false, true]);
+        let shown = |hair: Option<&str>| ["Undercut", "Shaved side", "Hair shape", "Cut and colour"].map(|t| is_for(t, hair));
+        assert_eq!(shown(None), [false, false, false, true]);
+        assert_eq!(shown(Some("bob01")), [false, false, false, true]);
+        assert_eq!(shown(Some("base_undercut")), [true, true, false, true]);
+        assert_eq!(shown(Some("base_swept")), [false, true, true, true]);
         for id in ["base_crop", "base_side_part", "base_bob", "base_waves"] {
-            assert_eq!(shown(Some(id)), [false, true, true]);
+            assert_eq!(shown(Some(id)), [false, false, true, true]);
         }
     }
 
@@ -565,8 +570,9 @@ mod tests {
         assert!(ids("face width").contains(&"cheek_width") && ids("eyebrows sad") == ["brow_inner"]);
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
-        // What is Google's is found with its people only.
-        assert!(!ids("gums").is_empty() && search("gums", true).is_empty());
+        // What only one model has is found with its people only.
+        assert!(ids("braces") == ["teeth_crooked"] && search("braces", true).is_empty());
+        assert!(["teeth_size", "teeth_upper", "teeth_lower"].iter().all(|id| ids("teeth").contains(id) && search("teeth", true).iter().any(|s| s.id == *id)));
         assert!(ids("scan").is_empty() && search("scan", true).len() == 2 && !SLIDERS.iter().any(|s| ids(s.label).iter().any(|id| id.starts_with("gnm"))));
         assert!(finds_slot("jacket", "outer") && finds_slot("clothes", "shoes") && !finds_slot("clothes", "hair"));
     }

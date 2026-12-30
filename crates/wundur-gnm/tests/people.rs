@@ -7,7 +7,7 @@ use wundur_gnm::data::Part;
 use wundur_gnm::{Does, FACES, Gnm, Somebody, moves, newcomer, taken_in, under};
 use wundur_human::mouth::SOUNDS;
 use wundur_human::{CharacterDoc, Human, Settings};
-use wundur_render::glam::Vec3;
+use wundur_render::glam::{Vec2, Vec3};
 
 fn far(a: &[Vec3], b: &[Vec3]) -> f32 {
     a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max)
@@ -77,16 +77,26 @@ fn met(skin: &[Vec3], p: Vec3, axis: usize, up: bool) -> Option<(f32, bool, bool
 
 #[test]
 fn somebody_new_and_a_copy_of_ours_can_be_drawn_and_go_back_to_ours() {
-    let mut s = of(&newcomer());
-    let ours = CharacterDoc::default();
-    s.set(ours.settings, &ours.wear, &ours.tattoos, Path::new(""));
-    assert!(!s.is_googles() && s.at_rest().is_empty());
-    let mut only = Human::new(ours.settings);
-    only.dress(&ours.wear);
-    only.paint();
-    assert!(far(skin(&s), &only.model.meshes[0].prims[0].positions) < 1e-6);
-    assert_eq!(s.human.model.materials[0].roughness, only.model.materials[0].roughness);
-    assert_eq!(s.human.model.meshes[0].prims.len(), only.model.meshes[0].prims.len());
+    let mut new = newcomer();
+    for (id, v) in [("outline", 0.5), ("gnm_line", 1.0), ("eye_light", 0.8), ("eye_wet", 1.0)] {
+        assert!(new.settings.set(id, v), "{id}");
+    }
+    let mut s = of(&new);
+    // The same person on our own model, and somebody else.
+    for ours in [CharacterDoc { settings: new.settings.with("gnm", 0.0), ..new.clone() }, CharacterDoc::default()] {
+        s.set(new.settings, &new.wear, &new.tattoos, Path::new(""));
+        assert!(s.is_googles());
+        s.set(ours.settings, &ours.wear, &ours.tattoos, Path::new(""));
+        assert!(!s.is_googles() && s.at_rest().is_empty());
+        let mut only = Human::new(ours.settings);
+        only.dress(&ours.wear);
+        only.paint();
+        assert!(far(skin(&s), &only.model.meshes[0].prims[0].positions) < 1e-6);
+        let materials = |h: &Human| h.parts().into_iter().zip(&h.model.materials).map(|(p, m)| (p, m.lit, m.base, m.roughness)).collect::<Vec<_>>();
+        assert_eq!(materials(&s.human), materials(&only));
+        assert_eq!(s.human.model.meshes[0].prims.len(), only.model.meshes[0].prims.len());
+        assert!(picture(&s).2 == only.model.images[0].as_ref().unwrap().levels[0].2, "what was drawn on their skin is still there");
+    }
 }
 
 #[test]
@@ -123,30 +133,69 @@ fn a_face_moves_and_goes_back_and_is_no_part_of_who_they_are() {
 
 #[test]
 fn a_line_along_the_jaw_and_a_smile_make_nobody_anew() {
-    use wundur_render::gltf::Lit;
-    let gnm = Gnm::get();
     let mut doc = newcomer();
     assert!(doc.settings.set("outline", 0.5));
     let mut s = of(&doc);
     let was = s.at_rest().as_ptr();
-    // How far behind itself the border is drawn at each point: the further, the less of it is inside a face.
-    let behind = |s: &Somebody| -> Vec<f32> {
-        let m = &s.human.model;
-        let line = m.meshes[0].prims.iter().find(|p| p.positions.len() == gnm.corners.len() && p.material.is_some_and(|i| m.materials[i].lit == Lit::Shell)).unwrap();
-        let mut at = vec![0.0; gnm.skin];
-        gnm.corners.iter().zip(line.colors.as_ref().unwrap()).for_each(|(p, c)| at[*p as usize] = c.w);
-        at
-    };
-    let usual = behind(&s);
     s.set(doc.settings.with("gnm_line", 1.0).with("gnm_smile", 1.0), &doc.wear, &[], Path::new(""));
-    assert_eq!(s.at_rest().as_ptr(), was);
-    // Of the chin's edge at the front it is drawn nearly where it is, and of the nose and the brows as before.
-    let (now, lips) = (behind(&s), Vec3::new(0.0, 1.5335, 0.145));
-    let chin = (0..gnm.skin).filter(|i| !gnm.is_inside(*i) && gnm.points[*i].x.abs() < 0.02 && gnm.points[*i].z > 0.1).filter(|i| usual[*i] > 4.0 * now[*i]).count();
-    assert!(chin > 20, "{chin} points of the chin have a line");
-    assert!((0..gnm.skin).filter(|i| gnm.points[*i].y > lips.y).all(|i| (usual[i] - now[i]).abs() < 0.6 * usual[i] || gnm.points[i].x.abs() > 0.03), "there are lines inside the face");
-    s.set(doc.settings, &doc.wear, &[], Path::new(""));
-    assert!(s.at_rest().as_ptr() == was && behind(&s) == usual);
+    assert!(s.at_rest().as_ptr() == was && jaw_line(&s).unwrap().1[60] > 0.0);
+}
+
+/// How far behind itself the border round somebody is drawn at each point of their skin (metres): what is further
+/// behind that place has it before it.
+fn behind(s: &Somebody) -> Vec<f32> {
+    let (_, far) = border(s);
+    let mut at = vec![0.0; far.len()];
+    Gnm::get().corners.iter().zip(&far).for_each(|(p, d)| at[*p as usize] = *d);
+    at
+}
+
+/// The border round their skin: where each of its corners is, and how far behind itself that is drawn.
+fn border(s: &Somebody) -> (&[Vec3], Vec<f32>) {
+    use wundur_render::gltf::Lit;
+    let (gnm, m) = (Gnm::get(), &s.human.model);
+    let (border, of) = m.meshes[0].prims.iter().find_map(|p| Some((p, &m.materials[p.material.filter(|_| p.positions.len() == gnm.corners.len())?])).filter(|x| x.1.lit == Lit::Shell)).unwrap();
+    (&border.positions, border.colors.as_ref().unwrap().iter().map(|c| c.w * of.metallic).collect())
+}
+
+/// Seen from the front, the edge of a face is one line: the border goes on in front of the neck down to where the line
+/// along the jaw comes from behind it, and gets thinner as that takes over. Under the chin and on the neck there is no
+/// second one.
+#[test]
+fn the_border_goes_on_to_the_line_along_a_jaw() {
+    use wundur_render::glam::Quat;
+    let gnm = Gnm::get();
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let (plain, s) = (lined(&doc, 0.5, 0.0), lined(&doc, 0.5, 1.0));
+        let ((usual, now), (skin, _), line) = ((behind(&plain), behind(&s)), points(&s), jaw_line(&s).unwrap().0);
+        // Which of the points are near it, how far over it, and beside which place of it.
+        let near: Vec<(usize, f32, usize)> = (0..gnm.skin).filter(|v| gnm.from_inside[*v] > 5).filter_map(|v| {
+            let (i, on) = line.iter().enumerate().min_by(|a, b| a.1.distance_squared(skin[v]).total_cmp(&b.1.distance_squared(skin[v]))).unwrap();
+            (on.distance(skin[v]) < 0.04).then_some((v, skin[v].y - on.y, i))
+        }).collect();
+        let chin = line.len() / 2;
+        let under = near.iter().filter(|(v, over, i)| *over < 0.0 && (i.abs_diff(chin) * 10 < chin || line[*i].distance(skin[*v]) > 0.01)).map(|(v, ..)| (usual[*v] - now[*v]).abs()).fold(0.0, f32::max);
+        assert!(under < 0.001, "{name}: under it the border is drawn {:.0} mm less far behind", under * 1000.0);
+        let mut seen = 0;
+        for turned in [-12.0f32, 0.0, 12.0] {
+            let by = Quat::from_rotation_y(turned.to_radians());
+            let at: Vec<Vec3> = skin.iter().map(|p| by * *p).collect();
+            for (side, high) in [-1.0f32, 1.0].into_iter().flat_map(|s| (0..20).map(move |h| (s, h as f32 * 0.0015))) {
+                // The edge of the face at that height over the chin (and under the ears), and what is behind the place beside it.
+                let level = line[chin].y + 0.012 + high;
+                let Some((v, ..)) = near.iter().filter(|(v, over, _)| *over > 0.004 && (at[*v].y - level).abs() < 0.0015).max_by(|a, b| (at[a.0].x * side).total_cmp(&(at[b.0].x * side))) else { continue };
+                let Some((far, ..)) = met(&at, at[*v] + Vec3::new(side * 0.0015, 0.0, 0.002), 2, false) else { continue };
+                seen += 1;
+                assert!(now[*v] < far, "{name}, turned by {turned}: {:.0} mm over the chin the neck is {:.0} mm behind, and the border {:.0}", (level - line[chin].y) * 1000.0, far * 1000.0, now[*v] * 1000.0);
+            }
+        }
+        assert!(seen > 30, "{name}: only {seen} places have the neck behind them");
+        // How far off the skin it is on both sides of where it gives way: all of its thickness on a cheek, none at the chin.
+        let off = |s: &Somebody| border(s).0.iter().zip(&gnm.corners).fold(vec![0.0f32; gnm.skin], |mut all, (p, v)| { all[*v as usize] = p.distance(skin[*v as usize]); all });
+        let (plain, off) = (off(&plain), off(&s));
+        let least = |on: &dyn Fn(usize, f32) -> bool| near.iter().filter(|(_, over, i)| on(i.abs_diff(chin), *over)).map(|(v, ..)| off[*v] / plain[*v]).fold(f32::MAX, f32::min);
+        assert!(least(&|i, over| i * 10 > chin * 7 || over > 0.016) > 0.9 && least(&|i, over| i * 10 < chin * 3 && over.abs() < 0.001) < 0.05, "{name}: it is as thick everywhere");
+    }
 }
 
 #[test]
@@ -252,6 +301,254 @@ fn a_defined_jaw_stands_out_and_leaves_the_face_as_it_is() {
     assert!(jaw > 0.004 && face < 0.004, "jaw {jaw}, face {face}");
 }
 
+/// How far the skin goes in at the deepest folds between triangles of points `on` (degrees), the deepest first.
+fn folds(at: &[Vec3], on: impl Fn(usize) -> bool) -> Vec<f32> {
+    let gnm = Gnm::get();
+    let mut sides: HashMap<(usize, usize), Vec<(Vec3, usize)>> = HashMap::new();
+    for t in gnm.triangles.as_chunks::<3>().0.iter().map(|t| t.map(|c| gnm.corners[c as usize] as usize)).filter(|t| t.iter().all(|v| on(*v))) {
+        let way = (at[t[1]] - at[t[0]]).cross(at[t[2]] - at[t[0]]).normalize();
+        for (a, b, c) in [(t[0], t[1], t[2]), (t[1], t[2], t[0]), (t[2], t[0], t[1])] {
+            sides.entry((a.min(b), a.max(b))).or_default().push((way, c));
+        }
+    }
+    let mut by: Vec<f32> = sides.iter().filter(|s| s.1.len() == 2 && (at[s.1[1].1] - at[s.0.0]).dot(s.1[0].0) > 0.0).map(|(_, s)| s[0].0.dot(s[1].0).clamp(-1.0, 1.0).acos().to_degrees()).collect();
+    assert!(by.len() > 100, "{} folds", by.len());
+    by.sort_by(|a, b| b.total_cmp(a));
+    by
+}
+
+/// Under a slim and clear jaw a neck starts evenly: a hollow with an edge there looks like the fold of an old one.
+#[test]
+fn a_defined_jaw_has_no_folds_under_it() {
+    let gnm = Gnm::get();
+    let under = |v: usize| { let p = gnm.points[v]; gnm.from_inside[v] > 4 && (0.018..0.064).contains(&p.x.abs()) && (1.478..1.53).contains(&p.y) && (0.05..0.125).contains(&p.z) };
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let with = |jaw: f32| folds(&points(&of(&CharacterDoc { settings: doc.settings.with("gnm_jaw", jaw), ..doc.clone() })).0, under);
+        let (soft, defined) = (with(0.0), with(1.0));
+        assert!(defined[0] < soft[0] + 8.0 && defined[20] < soft[20] + 5.0, "{name}: folds of {:.0} and {:.0} degrees, where a soft jaw has {:.0} and {:.0}", defined[0], defined[20], soft[0], soft[20]);
+    }
+}
+
+/// Where the lips of a mouth meet, what is made of them goes evenly from place to place: a lip that stood out from
+/// the other there left a dark hole at each end.
+#[test]
+fn a_mouth_of_ones_own_has_no_hollows_at_its_corners() {
+    let gnm = Gnm::get();
+    let on: Vec<usize> = (0..gnm.skin).filter(|v| { let p = gnm.points[*v]; !gnm.is_inside(*v) && (1..=4).contains(&gnm.from_inside[*v]) && (0.018..0.026).contains(&p.x.abs()) && (1.515..1.55).contains(&p.y) && p.z > 0.12 }).collect();
+    assert!(on.len() > 40, "{}", on.len());
+    for (name, mut doc) in [("drawn", drawn()), ("new", newcomer())] {
+        for (id, v) in [("mouth_forward", -0.6), ("mouth_corners", 0.3), ("mouth_width", -0.1), ("lower_lip_height", -0.3)] {
+            assert!(doc.settings.set(id, v), "{id}");
+        }
+        let with = |own: f32| points(&of(&CharacterDoc { settings: doc.settings.with("gnm_face", own), ..doc.clone() })).0;
+        let (googles, own) = (with(0.0), with(1.0));
+        let goes = |v: usize| own[v] - googles[v];
+        let uneven: Vec<f32> = on.iter().map(|v| { let round: Vec<Vec3> = gnm.beside[*v].iter().map(|b| *b as usize).filter(|b| !gnm.is_inside(*b)).map(goes).collect(); goes(*v).distance(round.iter().sum::<Vec3>() / round.len() as f32) * 1000.0 }).collect();
+        let (mean, most) = (uneven.iter().sum::<f32>() / uneven.len() as f32, uneven.iter().copied().fold(0.0, f32::max));
+        assert!(mean < 0.08 && most < 0.3, "{name}: {mean:.3} mm on the whole, {most:.2} mm at most");
+    }
+}
+
+/// The skin's picture: how wide and how high it is, and its pixels.
+fn picture(s: &Somebody) -> &(u32, u32, Vec<u8>) {
+    &s.human.model.images[0].as_ref().unwrap().levels[0]
+}
+
+/// The thin edge that stands out of the skin in the middle of the line along a jaw: the middle of each place of it, how
+/// thick it is there, and how far behind itself it is drawn.
+fn jaw_line(s: &Somebody) -> Option<(Vec<Vec3>, Vec<f32>, f32)> {
+    const ROUND: usize = 8;
+    let m = &s.human.model;
+    let line = m.meshes[0].prims.iter().find(|p| p.material.is_some_and(|i| m.materials[i].name == "jaw_line"))?;
+    let rings = line.positions.as_chunks::<ROUND>().0;
+    let middles: Vec<Vec3> = rings.iter().map(|r| r.iter().sum::<Vec3>() / ROUND as f32).collect();
+    let thick = rings.iter().zip(&middles).map(|(r, m)| r[0].distance(*m)).collect();
+    Some((middles, thick, m.materials[line.material.unwrap()].metallic))
+}
+
+/// A place of the skin where its picture isn't as it was: how far round the jaw (-1 at the lobe of their right ear, 0
+/// at the chin, 1 at the lobe of their left), how far from the line's middle and whether over it (millimetres), how much
+/// is left of the skin's red, green and blue, and how much skin it stands for (square millimetres).
+struct Mark {
+    at: Vec3,
+    side: f32,
+    off: f32,
+    left: Vec3,
+    large: f32,
+}
+
+/// What is drawn on somebody's head that isn't in `plain`, their skin's picture without it.
+fn marks(s: &Somebody, plain: &[u8]) -> Vec<Mark> {
+    let gnm = Gnm::get();
+    let ((wide, high, px), at, line) = (picture(s), skin(s), jaw_line(s).unwrap().0);
+    let mut found = vec![];
+    let seen = |c: &u32| { let v = gnm.corners[*c as usize] as usize; gnm.points[v].y > 1.4 && !gnm.is_inside(v) };
+    for t in gnm.triangles.as_chunks::<3>().0.iter().filter(|t| t.iter().all(seen)) {
+        let ([a, b, c], uv) = (t.map(|c| at[c as usize]), t.map(|c| gnm.uv[c as usize] * Vec2::new(*wide as f32, *high as f32)));
+        let area = (b - a).cross(c - a).length() * 0.5e6;
+        let n = (area.sqrt() / 0.25).ceil() as usize;
+        // The middles of n times n smaller ones.
+        for (i, j, k) in (0..n).flat_map(|i| (0..n - i).flat_map(move |j| [(i, j, 1.0f32), (i, j, 2.0)])).filter(|x| x.2 < 2.0 || x.0 + x.1 + 1 < n) {
+            let (y, z) = ((i as f32 + k / 3.0) / n as f32, (j as f32 + k / 3.0) / n as f32);
+            let p = uv[0] * (1.0 - y - z) + uv[1] * y + uv[2] * z;
+            let i = (p.y as usize * *wide as usize + p.x as usize) * 4;
+            if px[i..i + 3] == plain[i..i + 3] {
+                continue;
+            }
+            let at = a * (1.0 - y - z) + b * y + c * z;
+            let near = (0..line.len()).min_by(|a, b| line[*a].distance_squared(at).total_cmp(&line[*b].distance_squared(at))).unwrap();
+            let off = line[near].distance(at) * 1000.0;
+            let left = Vec3::from(std::array::from_fn(|c| (px[i + c] as f32 + 1.0) / (plain[i + c] as f32 + 1.0)));
+            found.push(Mark { at, side: near as f32 / (line.len() - 1) as f32 * 2.0 - 1.0, off: if at.y > line[near].y { off } else { -off }, left, large: area / (n * n) as f32 });
+        }
+    }
+    found
+}
+
+/// So much of the skin's light ink leaves, at most.
+const INK: f32 = 0.45;
+
+/// Somebody drawn with so thick a border and so much of a line along the jaw.
+fn lined(doc: &CharacterDoc, outline: f32, line: f32) -> Somebody {
+    of(&CharacterDoc { settings: doc.settings.with("outline", outline).with("gnm_line", line), ..doc.clone() })
+}
+
+/// How wide a stroke of these marks is on the skin (millimetres), between these parts of the way round a jaw, on both sides.
+fn wide(s: &Somebody, marks: &[Mark], from: f32, to: f32, which: impl Fn(&Mark) -> bool) -> f32 {
+    let line = jaw_line(s).unwrap().0;
+    let side = |i: usize| (i as f32 / (line.len() - 1) as f32 * 2.0 - 1.0).abs();
+    let long = (1..line.len()).filter(|i| (from..to).contains(&side(*i))).map(|i| line[i].distance(line[i - 1]) * 1000.0).sum::<f32>();
+    marks.iter().filter(|m| (from..to).contains(&m.side.abs()) && which(m)).map(|m| m.large).sum::<f32>() / long
+}
+
+#[test]
+fn a_jaw_has_a_line_painted_along_it_if_there_is_a_border_and_as_thick_as_asked() {
+    let doc = drawn();
+    let same = |a: &Somebody, b: &Somebody| picture(a).2 == picture(b).2;
+    let bare = lined(&doc, 0.0, 1.0);
+    assert!(same(&bare, &lined(&doc, 0.0, 0.0)) && jaw_line(&bare).is_none(), "a line where nothing else has one");
+    let ink = |outline: f32, line: f32| { let s = lined(&doc, outline, line); let m = marks(&s, &picture(&lined(&doc, outline, 0.0)).2); wide(&s, &m, 0.0, 1.0, |m| m.left.x < INK) };
+    let full = ink(0.5, 1.0);
+    assert!((0.6..3.0).contains(&full), "{full} mm");
+    assert!((ink(1.0, 1.0) / full - 2.0).abs() < 0.4, "it is as thick as the border: {} mm", ink(1.0, 1.0));
+    assert!((ink(0.5, 0.5) / full - 0.5).abs() < 0.12, "{} mm at half", ink(0.5, 0.5));
+    // Dragged, it changes at once and leaves nothing behind; and it stays when their skin is painted anew.
+    let mut s = lined(&doc, 0.5, 1.0);
+    for much in [0.5, 0.0, 1.0] {
+        s.set(s.settings().with("gnm_line", much), &doc.wear, &[], Path::new(""));
+        assert!(same(&s, &lined(&doc, 0.5, much)), "dragged to {much} it isn't as if made so");
+    }
+    s.set(s.settings().with("tone", 0.9), &doc.wear, &[], Path::new(""));
+    assert!(same(&s, &lined(&CharacterDoc { settings: doc.settings.with("tone", 0.9), ..doc.clone() }, 0.5, 1.0)));
+    // The edge in it ends in points at the ears, and is no more of a model than the border is.
+    let (_, thick, _) = jaw_line(&s).unwrap();
+    let most = thick.iter().copied().fold(0.0, f32::max);
+    assert!((0.0003..0.0009).contains(&most) && thick[0] < most * 0.2 && *thick.last().unwrap() < most * 0.2, "{} mm", most * 1000.0);
+    assert_eq!(s.triangles(), lined(&doc, 0.0, 1.0).triangles());
+}
+
+/// One stroke of a brush: from under one ear round the chin to under the other, thin there and heavy at the chin.
+#[test]
+fn the_line_along_a_jaw_goes_from_lobe_to_lobe_and_is_heaviest_at_the_chin() {
+    let gnm = Gnm::get();
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let s = lined(&doc, 0.5, 1.0);
+        let all = marks(&s, &picture(&lined(&doc, 0.5, 0.0)).2);
+        let ink: Vec<&Mark> = all.iter().filter(|m| m.left.x < INK).collect();
+        for x in [0.0688f32, -0.0688] {
+            let lobe = Vec3::new(x, 1.5449, 0.0513);
+            let lobe = s.at_rest()[(0..gnm.skin).min_by(|a, b| gnm.points[*a].distance_squared(lobe).total_cmp(&gnm.points[*b].distance_squared(lobe))).unwrap()];
+            let far = ink.iter().map(|m| m.at.distance(lobe)).fold(f32::MAX, f32::min) * 1000.0;
+            assert!(far < 9.0, "{name}: it starts {far:.1} mm from a lobe");
+        }
+        let [chin, half, ear] = [(0.0, 0.2), (0.45, 0.6), (0.85, 0.95)].map(|(a, b)| wide(&s, &all, a, b, |m| m.left.x < INK));
+        assert!(chin > 1.3 * half && half > 1.4 * ear && ear > 0.15, "{name}: {chin:.2} mm at the chin, {half:.2} on its way and {ear:.2} at an ear");
+        // It has no holes: there is ink at every place of it.
+        let n = jaw_line(&s).unwrap().0.len();
+        let holes: Vec<usize> = (2..n - 2).filter(|i| !ink.iter().any(|m| ((m.side + 1.0) * 0.5 * (n - 1) as f32).round() as usize == *i)).collect();
+        assert!(holes.is_empty(), "{name}: none at {holes:?}");
+        // And nothing else is drawn on.
+        let far = all.iter().max_by(|a, b| a.off.abs().total_cmp(&b.off.abs())).unwrap();
+        assert!(far.off.abs() < 9.0, "{name}: something is drawn {:.1} mm from it, at {:.3}", far.off, far.at);
+    }
+}
+
+/// Not one black line: over the ink is a brown shade, wide at the chin and gone before the ears, and under it a little
+/// of the jaw's shadow on the neck.
+#[test]
+fn the_line_along_a_jaw_has_more_than_one_shade() {
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let s = lined(&doc, 0.5, 1.0);
+        let all = marks(&s, &picture(&lined(&doc, 0.5, 0.0)).2);
+        let brown = |m: &Mark| m.off > 0.0 && (0.5..0.85).contains(&m.left.x) && m.left.x > m.left.z + 0.05;
+        let [ink, over, ear] = [wide(&s, &all, 0.0, 0.3, |m| m.left.x < INK), wide(&s, &all, 0.0, 0.3, brown), wide(&s, &all, 0.8, 1.0, brown)];
+        assert!(over > 0.5 * ink && ear < 0.2 * over, "{name}: {over:.2} mm of brown over {ink:.2} mm of ink at the chin, {ear:.2} at the ears");
+        let under = wide(&s, &all, 0.0, 0.5, |m| m.off < 0.0 && (0.85..0.995).contains(&m.left.x) && m.left.x > m.left.z);
+        assert!(under > 1.0, "{name}: {under:.2} mm of shadow under it");
+    }
+}
+
+/// The edge moves as the skin under it does, also between that one's points: held as the nearest of them is, it was a saw
+/// where a head turns on its neck.
+#[test]
+fn the_line_along_a_jaw_bends_evenly_as_a_head_turns() {
+    let s = lined(&drawn(), 0.5, 1.0);
+    let m = &s.human.model;
+    let line = m.meshes[0].prims.iter().find(|p| p.material.is_some_and(|i| m.materials[i].name == "jaw_line")).unwrap();
+    let held: Vec<HashMap<u16, f32>> = line.joints.as_ref().unwrap().iter().zip(line.weights.as_ref().unwrap()).step_by(8).map(|(j, w)| {
+        let mut by = HashMap::new();
+        j.iter().zip(w.to_array()).for_each(|(j, w)| *by.entry(*j).or_default() += w);
+        by
+    }).collect();
+    let off = |a: &HashMap<u16, f32>, b: &HashMap<u16, f32>| a.keys().chain(b.keys()).collect::<std::collections::HashSet<_>>().into_iter().map(|j| (a.get(j).unwrap_or(&0.0) - b.get(j).unwrap_or(&0.0)).abs()).sum::<f32>();
+    // From place to place: how much further it goes than half way between its neighbours.
+    let half = |a: &HashMap<u16, f32>, b: &HashMap<u16, f32>| { let mut m: HashMap<u16, f32> = a.iter().map(|(j, w)| (*j, w * 0.5)).collect(); b.iter().for_each(|(j, w)| *m.entry(*j).or_default() += w * 0.5); m };
+    let most = held.windows(3).map(|w| off(&w[1], &half(&w[0], &w[2]))).fold(0.0, f32::max);
+    assert!(most < 0.06, "{most:.2} of a place is held otherwise than those beside it");
+}
+
+#[test]
+fn the_line_along_a_jaw_is_one_even_line_in_every_face() {
+    for (name, mut doc) in [("drawn", drawn()), ("new", newcomer())] {
+        assert!(doc.settings.set("outline", 0.5) && doc.settings.set("gnm_line", 1.0));
+        let mut s = of(&doc);
+        for (face, does) in everything() {
+            s.act(does);
+            let (at, ..) = jaw_line(&s).unwrap();
+            let (skin, _) = points(&s);
+            let long: Vec<f32> = at.windows(2).map(|w| w[0].distance(w[1])).collect();
+            let usual = long.iter().sum::<f32>() / long.len() as f32;
+            assert!(long.iter().all(|l| (0.4..1.9).contains(&(l / usual))), "{name}, {face}: places {:.1} to {:.1} mm apart", long.iter().copied().fold(f32::MAX, f32::min) * 1000.0, long.iter().copied().fold(0.0, f32::max) * 1000.0);
+            // Over a centimetre it turns no corner.
+            let kink = at.windows(9).map(|w| (w[4] - w[0]).angle_between(w[8] - w[4]).to_degrees()).fold(0.0, f32::max);
+            assert!(kink < 32.0, "{name}, {face}: it turns by {kink:.0} degrees at once");
+            let off = at.iter().map(|p| skin.iter().map(|q| q.distance_squared(*p)).fold(f32::MAX, f32::min).sqrt()).fold(0.0, f32::max) * 1000.0;
+            assert!(off < 5.0, "{name}, {face}: {off:.1} mm from the skin");
+        }
+    }
+}
+
+/// What a comic has: from wherever a head is seen its jaw is one line, from the chin to under the ear on that side.
+#[test]
+fn the_line_along_a_jaw_is_seen_whole_however_a_head_is_turned() {
+    use wundur_render::glam::Quat;
+    for (name, mut doc) in [("drawn", drawn()), ("new", newcomer())] {
+        assert!(doc.settings.set("outline", 0.5) && doc.settings.set("gnm_line", 1.0));
+        let s = of(&doc);
+        let ((at, _, behind), (skin, _)) = (jaw_line(&s).unwrap(), points(&s));
+        assert!(behind < 0.0, "it is drawn {behind} behind itself");
+        let n = at.len() as f32 - 1.0;
+        for turned in [0.0f32, 22.0, 35.0, 60.0, 90.0] {
+            let by = Quat::from_rotation_y(turned.to_radians());
+            let now: Vec<Vec3> = skin.iter().map(|p| by * *p).collect();
+            // Their right side comes to the front (it is where the line starts); of the other, what is not round the chin.
+            let (from, to) = (if turned < 60.0 { -0.55 } else { -0.7 }, if turned < 10.0 { 0.55 } else { 0.0 });
+            let hidden = at.iter().enumerate().map(|(i, p)| (i as f32 / n * 2.0 - 1.0, by * *p)).filter(|(side, _)| (from..=to).contains(side)).filter(|(_, p)| met(&now, *p - Vec3::Z * behind, 2, true).is_some()).map(|x| x.0).collect::<Vec<_>>();
+            assert!(hidden.is_empty(), "{name}, turned by {turned}: not to be seen at {hidden:.2?}");
+        }
+    }
+}
+
 #[test]
 fn teeth_stay_behind_the_lips_and_all_of_a_mouth_in_the_jaw_in_every_face() {
     let gnm = Gnm::get();
@@ -352,6 +649,31 @@ fn angry_brows_slant_down_to_the_nose() {
         };
         let (inner, middle, outer) = (down(-0.01, 0.12), down(0.4, 0.6), down(0.85, 1.01));
         assert!(inner > 5.0 && inner > middle + 0.8 && inner > outer + 5.0, "{face}: {inner:.1} mm down at the nose, {middle:.1} in the middle, {outer:.1} at the end");
+    }
+}
+
+/// How far their eyes are open round the pupils (millimetres): where nothing of the skin is before them.
+fn eyes_open(s: &Somebody) -> f32 {
+    let (skin, _) = points(s);
+    let at = s.human.pupils().into_iter().flat_map(|p| (-2..=2).flat_map(move |x| (-24..=24).map(move |y| p + Vec3::new(x as f32 * 1.5, y as f32 * 0.5, -4.0) * 0.001)));
+    at.filter(|p| met(&skin, *p, 2, true).is_none()).count() as f32 * 0.5 / 10.0
+}
+
+/// Nearly shut, they would look sleepy.
+#[test]
+fn angry_eyes_are_narrower_and_look_out_all_the_same() {
+    let mut small = newcomer();
+    for (id, v) in [("eye_size", 0.1), ("eye_width", 0.1), ("eye_tilt", 0.9), ("eye_inner", -1.0)] {
+        assert!(small.settings.set(id, v), "{id}");
+    }
+    for (name, doc) in [("new", newcomer()), ("drawn", drawn()), ("with their outer corners down", small)] {
+        let mut s = of(&doc);
+        let rest = eyes_open(&s);
+        for face in ["Glaring", "Angry"] {
+            s.act(wears(face));
+            let now = eyes_open(&s);
+            assert!((0.65..0.88).contains(&(now / rest)), "{name}, {face}: {now:.1} of {rest:.1} mm open");
+        }
     }
 }
 
@@ -456,6 +778,46 @@ fn light(s: &Somebody, t: [u32; 3]) -> Vec<f32> {
     }).collect()
 }
 
+/// Lips are red up to where they bend into the skin round them: if less of them is, the rest is a swollen edge.
+/// Towards the corners of a mouth the red gets narrower, or it has square ends.
+#[test]
+fn lips_are_red_as_far_as_they_go_and_come_to_a_point_at_the_corners() {
+    let gnm = Gnm::get();
+    let mut doc = newcomer();
+    for (id, v) in [("moles", 0.0), ("freckles", 0.0), ("gnm_real", 1.0)] {
+        assert!(doc.settings.set(id, v), "{id}");
+    }
+    let s = of(&doc);
+    let m = &s.human.model;
+    let skin = &m.meshes[0].prims[0];
+    let image = m.materials[skin.material.unwrap()].base_tex.as_ref().unwrap().image.unwrap();
+    let (w, h, px) = &m.images[image].as_ref().unwrap().levels[0];
+    // How much more red than green there is round a corner of the skin.
+    let red = |c: usize| {
+        let at = skin.uv0.as_ref().unwrap()[c];
+        let (x, y) = ((at.x * *w as f32) as usize, (at.y * *h as f32) as usize);
+        let sum = (y - 3..=y + 3).flat_map(|y| (x - 3..=x + 3).map(move |x| (y * *w as usize + x) * 4)).fold([0.0f32; 2], |[r, g], i| [r + f32::from(px[i]), g + f32::from(px[i + 1])]);
+        sum[0] / sum[1]
+    };
+    let between = Vec3::new(0.0, 1.5335, 0.145);
+    for upper in [true, false] {
+        // So many steps from the mouth's inside, and so far to the side.
+        let on = |steps: u8, side: std::ops::Range<f32>| {
+            let of: Vec<f32> = (0..gnm.corners.len()).filter(|c| { let v = gnm.corners[*c] as usize; let p = gnm.points[v]; gnm.from_inside[v] == steps && p.distance(between) < 0.04 && side.contains(&p.x.abs()) && (p.y > between.y - p.x.abs() * 0.12) == upper }).map(red).collect();
+            assert!(of.len() > 3, "{} corners {steps} steps from the inside, {side:?}", of.len());
+            of.iter().sum::<f32>() / of.len() as f32
+        };
+        // They bend between the fourth and the fifth.
+        let (middle, end) = (0.0..0.013, 0.018..0.024);
+        let (lip, cheek) = (on(2, middle.clone()), on(8, middle.clone()));
+        let much = |steps: u8, side: &std::ops::Range<f32>| (on(steps, side.clone()) - cheek) / (lip - cheek);
+        let (edge, past, corner) = (much(4, &middle), much(6, &middle), much(4, &end));
+        let lip = if upper { "upper" } else { "lower" };
+        assert!(edge > 0.45 && past < 0.2, "{lip} lip: {edge:.2} as red at its edge, {past:.2} past it");
+        assert!(corner < edge * 0.5, "{lip} lip: {corner:.2} as red near its ends, {edge:.2} in the middle");
+    }
+}
+
 #[test]
 fn the_dark_between_the_lips_leaves_no_stain_beside_a_mouth() {
     let gnm = Gnm::get();
@@ -496,6 +858,41 @@ fn what_shows_behind_the_lids_is_skin_in_the_dark_and_no_gum() {
     for c in sockets {
         assert!(by_eyes(skin.positions[c]) && colors[c].truncate().max_element() < 0.5, "{:?}", skin.positions[c]);
         assert!(uv[c].y < 0.89, "it is painted as the inside of a mouth");
+    }
+}
+
+/// A photograph shows the light in an eye as a drawing does. Without it nobody looks alive.
+#[test]
+fn eyes_have_a_light_in_them_however_real_they_are() {
+    let doc = newcomer();
+    // How much of the eyes' picture is nearly white.
+    let light = |real: f32, light: f32| {
+        let s = of(&CharacterDoc { settings: doc.settings.with("gnm_real", real).with("eye_light", light), ..doc.clone() });
+        let (m, i) = (&s.human.model, s.human.parts().iter().position(|p| *p == "eyes").unwrap());
+        let of = &m.materials[m.meshes[0].prims[i].material.unwrap()];
+        let t = m.images[of.base_tex.as_ref().unwrap().image.unwrap()].as_ref().unwrap();
+        t.levels[0].2.as_chunks::<4>().0.iter().filter(|c| c[..3].iter().all(|c| *c > 225)).count()
+    };
+    let drawn = light(0.0, 1.0);
+    assert!(drawn > 100 + light(0.0, 0.0), "{drawn}");
+    for real in [0.67, 1.0] {
+        let now = light(real, 1.0);
+        assert!(now * 10 > drawn * 8, "at {real} there is {now}, and {drawn} on a drawn one");
+    }
+}
+
+/// What is wet on an eye glints as well, and elsewhere once a head turns.
+#[test]
+fn an_eye_with_a_light_in_it_has_no_second_one() {
+    let doc = newcomer();
+    for (light, much) in [(0.0, 1.0), (0.25, 0.5), (0.5, 0.0), (0.8, 0.0)] {
+        let s = of(&CharacterDoc { settings: doc.settings.with("gnm_real", 1.0).with("eye_light", light), ..doc.clone() });
+        let (m, i) = (&s.human.model, s.human.parts().iter().position(|p| *p == "eye_water").unwrap());
+        let water = &m.meshes[0].prims[i];
+        assert!(water.indices.len() > 300);
+        // It glints as far as it is there.
+        let there = m.materials[water.material.unwrap()].base.w;
+        assert!((there - much).abs() < 1e-3, "with a light of {light} it glints by {there}");
     }
 }
 

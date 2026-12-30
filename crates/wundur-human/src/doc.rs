@@ -66,7 +66,7 @@ const fn moves(group: &'static str, id: &'static str, label: &'static str, pos: 
     Slider { id, label, group, min: -1.0, max: 1.0, usual: 0.0, pos, neg }
 }
 
-const COUNT: usize = 418;
+const COUNT: usize = 419;
 
 /// The group of what only somebody on Google's model has. They have a maker of their own: none of it is in
 /// ours, nor in the files it writes.
@@ -113,7 +113,8 @@ pub static SLIDERS: [Slider; COUNT] = [
     moves("Head and face", "round", "Long to round", &["head/head-round"], &["head/head-rectangular"]),
     moves("Head and face", "eye_size", "Eye size", &["eyes/?-eye-scale-incr"], &["eyes/?-eye-scale-decr"]),
     moves("Head and face", "eye_open", "Eye openness", &["eyes/?-eye-height2-incr", "eyes/?-eye-height3-incr"], &["eyes/?-eye-height1-decr", "eyes/?-eye-height2-decr", "eyes/?-eye-height2-decr", "eyes/?-eye-height3-decr"]),
-    moves("Head and face", "eye_tilt", "Outer eye corner", &["eyes/?-eye-corner2-up"], &["eyes/?-eye-corner2-down"]),
+    // (Two ids say the other corner, and stay as files have them: `eye_tilt` moves the inner one, `eye_inner` the outer one.)
+    moves("Head and face", "eye_tilt", "Inner eye corner", &["eyes/?-eye-corner2-up"], &["eyes/?-eye-corner2-down"]),
     moves("Head and face", "brow_angle", "Brow angle", &["eyebrows/eyebrows-angle-up"], &["eyebrows/eyebrows-angle-down"]),
     moves("Head and face", "brow_height", "Brow height", &["eyebrows/eyebrows-trans-up"], &["eyebrows/eyebrows-trans-down"]),
     moves("Head and face", "nose_width", "Nose width", &["nose/nose-scale-horiz-incr"], &["nose/nose-scale-horiz-decr"]),
@@ -153,7 +154,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     moves("Face proportions", "chin_cleft", "Chin cleft", &["chin/chin-cleft-incr"], &["chin/chin-cleft-decr"]),
     moves("Face proportions", "cheek_hollow", "Cheeks filled", &["cheek/?-cheek-inner-incr"], &["cheek/?-cheek-inner-decr"]),
     moves("Face proportions", "cheek_height", "Cheek height", &["cheek/?-cheek-trans-up"], &["cheek/?-cheek-trans-down"]),
-    moves("Face proportions", "eye_inner", "Inner eye corner", &["eyes/?-eye-corner1-up"], &["eyes/?-eye-corner1-down"]),
+    moves("Face proportions", "eye_inner", "Outer eye corner", &["eyes/?-eye-corner1-up"], &["eyes/?-eye-corner1-down"]),
     moves("Face proportions", "eye_fold", "Eyelid fold", &["eyes/?-eye-eyefold-up"], &["eyes/?-eye-eyefold-down"]),
     moves("Face proportions", "nose_bridge", "Nose bridge high", &["nose/nose-greek-incr"], &["nose/nose-greek-decr"]),
     moves("Face proportions", "nose_bridge_width", "Nose bridge width", &["nose/nose-width1-incr"], &["nose/nose-width1-decr"]),
@@ -544,6 +545,7 @@ pub static SLIDERS: [Slider; COUNT] = [
     scale("Google's model", "gnm_jaw", "Jaw soft / defined", 0.0, 1.0, 0.6),
     scale("Google's model", "gnm_line", "Line along the jaw", 0.0, 1.0, 0.0),
     scale("Google's model", "gnm_smile", "At rest / a small smile", 0.0, 1.0, 0.0),
+    scale("Undercut", "stubble_ear", "Stubble in front of the ear", 0.0, 1.0, 0.0),
 ];
 
 pub fn slider(id: &str) -> Option<&'static Slider> {

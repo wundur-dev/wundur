@@ -1,5 +1,5 @@
 //! The edge of somebody's jaw, from under one ear round the chin to under the other: where it is, how
-//! crisp it is, and how far from it each point of the skin lies.
+//! far from it each point of the skin lies, and what makes one distinct.
 
 use std::sync::OnceLock;
 
@@ -125,34 +125,6 @@ impl Jaw {
             let under = across.y < 0.0 && across.dot(Vec2::new(-e.way.y, e.way.x)) < 0.0 || across.y < -0.002;
             if under { -best } else { best }
         }).collect()
-    }
-
-    /// Make it crisper by so much (1: as somebody slim and young has it): the skin right under it goes in and
-    /// up, as if there were nothing but bone, and the edge itself stands out a little.
-    pub fn define(&self, points: &mut [Vec3], much: f32) {
-        let ease = |a: f32, b: f32, x: f32| { let k = ((x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
-        let far = self.measure(points);
-        let mut by = vec![Vec3::ZERO; points.len()];
-        for (i, m) in far.iter().enumerate().filter(|x| x.1.abs() < FAR) {
-            let (degrees, e) = self.round(points[i]);
-            let (s, c) = degrees.to_radians().sin_cos();
-            let (under, side) = (-m, degrees.abs());
-            // As deep as this at the sides, less at the chin, where it is only taken up, and none at the ears. (With
-            // less, a head that turns with its mouth open has a gap in the border that goes along it.)
-            let deep = 0.013 * ease(18.0, 42.0, side) * (1.0 - ease(62.0, 90.0, side)) + 0.0045 * (1.0 - ease(18.0, 42.0, side));
-            let hollow = ease(0.0, 0.011, under) * (1.0 - ease(0.014, 0.055, under));
-            let ridge = (-(m / 0.006).powi(2)).exp() * 0.0012 * ease(12.0, 34.0, side) * (1.0 - ease(66.0, 90.0, side));
-            // Under a chin it is up; at the sides it is across.
-            let way = e.way.lerp(Vec2::new(0.25, -1.0), 1.0 - ease(12.0, 36.0, side)).normalize_or_zero();
-            let out = way * ((ridge - deep * hollow) * much);
-            by[i] = Vec3::new(s * out.x, out.y, c * out.x);
-        }
-        // From nothing to all of it is two or three of the skin's points: evened out, or the edge has steps.
-        let gnm = Gnm::get();
-        for _ in 0..2 {
-            by = (0..gnm.skin).map(|i| (by[i] * 2.0 + gnm.beside[i].iter().map(|b| by[*b as usize]).sum::<Vec3>()) / (2.0 + gnm.beside[i].len() as f32)).collect();
-        }
-        points.iter_mut().zip(&by).for_each(|(p, d)| *p += *d);
     }
 }
 

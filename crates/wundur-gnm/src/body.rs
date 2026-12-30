@@ -17,6 +17,7 @@ use crate::data::{Gnm, Part};
 use crate::jaw::{self, Jaw};
 use crate::lashes::{self, Lashes};
 use crate::light::{self, ease};
+use crate::line::{self, Line};
 use crate::moves::{self, Does};
 use crate::under::Ground;
 
@@ -39,8 +40,11 @@ const DARK: Vec3 = Vec3::new(0.26, 0.19, 0.17);
 /// How strongly what is wet on the front teeth glints.
 const WET: f32 = 0.05;
 
-/// What only says how far the border goes along the jaw.
+/// What only says how thick the line along the jaw is, and whether the border goes on to it.
 const LINE: &str = "gnm_line";
+
+/// How thick the border is at most (metres).
+const BORDER: f32 = 0.004;
 
 /// How far over the skin brows lie (metres).
 const BROWS: f32 = 0.0006;
@@ -61,8 +65,13 @@ const BEHIND: f32 = 0.014;
 /// inside it, which would come and go at the nose and the ears as they turn.
 const OPEN: f32 = 0.08;
 
-/// The same of the edge of the jaw, if the border goes along it: so little that it does wherever a neck is behind it.
-const JAW: f32 = 0.003;
+/// The same where the border goes on to the line along the jaw: that far before itself, in front of the neck and of
+/// what is right behind the edge of the jaw.
+const JAW: f32 = -0.008;
+
+/// How far before itself the edge in the line along the jaw is drawn (metres), at the chin and at the sides: over what
+/// the skin bulges beside it.
+const BEFORE: [f32; 2] = [0.008, 0.014];
 
 /// From where up that is so, on GNM's usual person: where the neck begins (metres).
 const HEAD: f32 = 1.44;
@@ -90,6 +99,17 @@ type Rest = (usize, Vec<Vec3>, Option<Vec<Vec3>>);
 
 /// Which way it is from the skull's middle, where it is now, and the way out ([`Human::scalp`]).
 type Scalp = Vec<(Vec3, Vec3, Vec3)>;
+
+/// How a place is held: by which joints, and how much by each.
+pub(crate) type Hold = ([u16; 4], Vec4);
+
+/// The line along a jaw as it is in the skin's picture: in which one ([`wundur_render::gltf::Texture::id`]), for how
+/// thick a border, and what was there before.
+struct Painted {
+    on: u64,
+    thick: f32,
+    was: Vec<(usize, [u8; 4])>,
+}
 
 /// How somebody was before a slider was taken hold of, and what is nearest to what on them.
 struct Draft {
@@ -137,11 +157,12 @@ struct Googles {
     shine: f32,
     /// How soft the light on their face is.
     soft: f32,
-    /// The part that is the line round the skin, if it has one, and how much of the jaw's edge each point is.
+    /// The part that is the line round the skin, if it has one.
     line: Option<usize>,
-    by_jaw: Vec<f32>,
     /// The part that is the inside of the cheeks, and which of the skin's corners it has.
     lining: (usize, Vec<u32>),
+    /// The line along the jaw, for one with a border, and the part that is its edge.
+    jaw: Option<(usize, Line)>,
 }
 
 pub struct Somebody {
@@ -152,6 +173,7 @@ pub struct Somebody {
     /// What their face does, which is no part of who they are.
     does: Does,
     googles: Option<Googles>,
+    painted: Option<Painted>,
 }
 
 /// What of a drawn look is not among the sliders of style.
@@ -161,8 +183,9 @@ const INKED: [&str; 5] = ["cut_toned", "cut_line", "eye_ring", "iris_light", "li
 const ALIVE: [&str; 4] = ["skin_natural", "eye_wet", "brow_hairs", "brow_soft"];
 
 /// Of style, and not faded: how much there is of all that is painted, each of which is; pores, which
-/// are the skin's own; and what only says where, how large or which one something is.
-const STAYS: [&str; 7] = ["paint_all", "paint_pattern", "paint_crisp", "pores", "hair_ink_width", "eye_light_size", "eye_light_side"];
+/// are the skin's own; the light in their eyes, without which nobody looks alive, not in a photograph either; and what
+/// only says where, how large or which one something is.
+const STAYS: [&str; 8] = ["paint_all", "paint_pattern", "paint_crisp", "pores", "hair_ink_width", "eye_light", "eye_light_size", "eye_light_side"];
 
 /// The settings as they are drawn: the more real, the less there is of what is painted and inked. The
 /// border stays until it is nearly real.
@@ -186,15 +209,31 @@ pub fn drawn(s: &Settings) -> Settings {
 }
 
 /// The colours of the line round the skin, which say how far behind itself each place of it is drawn, in times
-/// [`BEHIND`]. It goes along the jaw as well (`along` of it: 0 to 1), as comics have it: in front of the neck, and
-/// only there.
-fn border(by_jaw: &[f32], along: f32) -> Option<Vec<Vec4>> {
+/// [`BEHIND`]. If there is a line `along` the jaw (0 to 1) it goes on to that.
+fn border(along: f32) -> Option<Vec<Vec4>> {
     let gnm = Gnm::get();
     let k = |x: f32, a: f32, b: f32| ((x - a) / (b - a)).clamp(0.0, 1.0);
     Some(gnm.corners.iter().map(|v| {
-        let (at, open) = (gnm.points[*v as usize], OPEN * (JAW / OPEN).powf(along * by_jaw[*v as usize]));
+        let (at, open) = (gnm.points[*v as usize], JAW + (OPEN - JAW) * (1.0 - along * line::joins()[*v as usize][0]).powi(3));
         Vec3::ONE.extend(1.0 + (open / BEHIND - 1.0) * k(at.y, HEAD - 0.04, HEAD) * k(at.x.abs(), 0.16, 0.12))
     }).collect())
+}
+
+/// How a place is held that is so much of each of these.
+pub(crate) fn together(of: impl Iterator<Item = (Hold, f32)>) -> Hold {
+    let mut all: Vec<(u16, f32)> = Vec::with_capacity(12);
+    for ((bones, weights), k) in of {
+        for (b, w) in bones.iter().zip(weights.to_array()) {
+            match all.iter_mut().find(|x| x.0 == *b) {
+                Some(x) => x.1 += w * k,
+                None => all.push((*b, w * k)),
+            }
+        }
+    }
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.resize(4, (0, 0.0));
+    let sum = all.iter().map(|x| x.1).sum::<f32>().max(1e-6);
+    (std::array::from_fn(|i| all[i].0), Vec4::from_array(std::array::from_fn(|i| all[i].1 / sum)))
 }
 
 impl Shape {
@@ -226,7 +265,6 @@ impl Shape {
             let was = gnm.ours(&points);
             jaw::distinct().iter().for_each(|(i, d)| points[*i as usize] += *d * (much[2] * DISTINCT));
             ours.iter_mut().zip(was.iter().zip(gnm.ours(&points))).for_each(|(p, (a, b))| *p += b - *a);
-            Jaw::find(&points).define(&mut points, much[2]);
         }
         Shape { of: (asked, much), points, ours }
     }
@@ -235,7 +273,7 @@ impl Shape {
 impl Somebody {
     /// Somebody of ours, with nothing on yet and unpainted: [`Somebody::set`] makes them who they are.
     pub fn new(settings: Settings) -> Somebody {
-        Somebody { human: Human::new(settings), settings, wear: Wear::none(), does: Does::default(), googles: None }
+        Somebody { human: Human::new(settings), settings, wear: Wear::none(), does: Does::default(), googles: None, painted: None }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -261,8 +299,9 @@ impl Somebody {
                 self.build();
             } else {
                 self.human.paint();
-                if let Some((g, line)) = self.googles.as_ref().and_then(|g| Some((g, g.line?))) {
-                    self.human.model.meshes[0].prims[line].colors = border(&g.by_jaw, settings.of(LINE));
+                self.paint_line(false);
+                if let Some(line) = self.googles.as_ref().and_then(|g| g.line) {
+                    self.human.model.meshes[0].prims[line].colors = border(settings.of(LINE));
                 }
                 if smiles {
                     self.make_face();
@@ -276,8 +315,33 @@ impl Somebody {
         self.human.dress(wear);
         let wrong = self.human.tattoo(tattoos, dir);
         self.human.paint();
+        self.paint_line(true);
         self.make_face();
         wrong
+    }
+
+    /// Paint the line along their jaw into their skin's picture as it is to be now, in place of the one that is there.
+    /// `anew`: their jaw is another.
+    fn paint_line(&mut self, anew: bool) {
+        let jaw = self.googles.as_ref().and_then(|g| Some((&g.points, &g.jaw.as_ref()?.1)));
+        let thick = jaw.map_or(0.0, |_| self.human.settings().of("outline") * BORDER * self.settings.of(LINE));
+        let picture = &mut self.human.model.images[0];
+        // (On one that was painted again since, there is none.)
+        let was = self.painted.take().filter(|p| picture.as_ref().is_some_and(|t| t.id() == p.on));
+        if was.as_ref().map_or(thick == 0.0, |p| p.thick == thick && !anew) {
+            self.painted = was;
+            return;
+        }
+        let Some(clean) = picture.take() else { return };
+        let mut there = vec![];
+        let skin = clean.drawn_on(|wide, px| {
+            was.iter().flat_map(|p| &p.was).for_each(|(i, c)| px[*i..i + 4].copy_from_slice(c));
+            if let Some((points, line)) = jaw.filter(|_| thick > 0.0) {
+                there = line.paint(points, thick, wide, px);
+            }
+        });
+        self.painted = (thick > 0.0).then_some(Painted { on: skin.id(), thick, was: there });
+        *picture = Some(skin);
     }
 
     /// Have their face do this.
@@ -409,23 +473,8 @@ impl Somebody {
             // Where the skin's edge is drawn in under cloth it goes a long way along itself: that is no pressing.
             points[i] += (0..3).map(|c| pressed(v[c] as usize).clamp_length_max(0.012) * k[c]).sum::<Vec3>();
         }
-        let hold = |(bones, weights): (&[[u16; 4]], &[Vec4]), (v, k): &([u16; 3], Vec3)| -> ([u16; 4], Vec4) {
-            let mut all: Vec<(u16, f32)> = Vec::with_capacity(12);
-            for (v, k) in v.iter().zip(k.to_array()) {
-                let i = at[*v as usize];
-                for (b, w) in bones[i].iter().zip(weights[i].to_array()) {
-                    match all.iter_mut().find(|x| x.0 == *b) {
-                        Some(x) => x.1 += w * k,
-                        None => all.push((*b, w * k)),
-                    }
-                }
-            }
-            all.sort_by(|a, b| b.1.total_cmp(&a.1));
-            all.resize(4, (0, 0.0));
-            let sum = all.iter().map(|x| x.1).sum::<f32>().max(1e-6);
-            (std::array::from_fn(|i| all[i].0), Vec4::from_array(std::array::from_fn(|i| all[i].1 / sum)))
-        };
-        let held: Vec<([u16; 4], Vec4)> = gnm.on.iter().map(|on| hold((bones, weights), on)).collect();
+        let hold = |(bones, weights): (&[[u16; 4]], &[Vec4]), (v, k): &([u16; 3], Vec3)| together(v.iter().zip(k.to_array()).map(|(v, k)| { let i = at[*v as usize]; ((bones[i], weights[i]), k) }));
+        let held: Vec<Hold> = gnm.on.iter().map(|on| hold((bones, weights), on)).collect();
         let plainly: Option<Held> = self.human.held_plainly().map(|(b, w)| gnm.corners.iter().map(|p| hold((b, w), &gnm.on[*p as usize])).unzip());
         let unseen: Vec<bool> = gnm.on.iter().map(|(v, _)| v.iter().all(|v| hidden[*v as usize])).collect();
         let shown: Vec<bool> = unseen.iter().map(|u| !u).collect();
@@ -502,6 +551,10 @@ impl Somebody {
                         (at - middles[usize::from(at.x < 0.0)]).truncate().length() < IRIS
                     };
                     p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|c| on(*c))).flatten().copied().collect();
+                    // Where a light is painted in them it doesn't: from the side one would see two.
+                    if let Some(m) = p.material {
+                        model.materials[m].base.w = (1.0 - 2.0 * look.of("eye_light")).max(0.0);
+                    }
                 }
                 // Black ones that shone would be grey on a shut eye, where they lie to the light.
                 "lashes" => model.materials[i].lit = Lit::Eye,
@@ -522,11 +575,6 @@ impl Somebody {
         };
         // The line round the skin goes round GNM's: the same, a little larger and inside out.
         let line = (model.meshes[0].prims.len() > parts.len()).then_some(parts.len());
-        // (And not at the mouth's corners, which are close to the edge of a short jaw.)
-        let by_jaw: Vec<f32> = from_jaw.iter().zip(&gnm.points).map(|(far, p)| {
-            let off = (Vec3::new((p.x.abs() - 0.02).max(0.0), p.y - teeth.y, 0.0).length() - 0.018) / 0.01;
-            (-((far.abs() - 0.012).max(0.0) / 0.006).powi(2)).exp() * off.clamp(0.0, 1.0)
-        }).collect();
         if let Some(line) = line {
             let skin = model.meshes[0].prims[0].clone();
             let inside = |c: u32| gnm.is_inside(gnm.corners[c as usize] as usize);
@@ -534,7 +582,7 @@ impl Somebody {
             // Drawn some way behind itself, it leaves out what isn't an edge: the folds round a nose and
             // under eyes, which close and open as the face moves.
             let was = model.meshes[0].prims[line].material.and_then(|m| model.materials.get(m)).cloned().unwrap_or_default();
-            let colors = border(&by_jaw, self.settings.of(LINE));
+            let colors = border(self.settings.of(LINE));
             model.meshes[0].prims[line] = Prim { indices, uv0: None, colors, material: Some(model.materials.len()), ..skin };
             model.materials.push(Material { lit: Lit::Shell, metallic: BEHIND, ..was });
         }
@@ -593,6 +641,16 @@ impl Somebody {
         let lining = (model.meshes[0].prims.len(), corners);
         model.meshes[0].prims.push(inside);
         model.materials.push(Material { name: "cheeks".into(), lit: Lit::Eye, double_sided: true, ..Default::default() });
+        let jaw = line.map(|line| {
+            let jaw = Line::on(&points);
+            let ink = model.meshes[0].prims[line].material.map(|m| model.materials[m].clone()).unwrap_or_default();
+            let (positions, normals) = jaw.edge(&points, &normals, 0.0);
+            let (joints, weights) = jaw.held(&held);
+            let at = model.meshes[0].prims.len();
+            model.meshes[0].prims.push(Prim { positions, normals: Some(normals), uv0: None, uv1: None, colors: Some(Line::before(BEFORE[1] / BEFORE[0])), joints: Some(joints), weights: Some(weights), indices: Line::triangles(), material: Some(model.materials.len()), shapes: vec![], told: vec![] });
+            model.materials.push(Material { name: "jaw_line".into(), lit: Lit::Shell, metallic: -BEFORE[0], double_sided: true, ..ink });
+            (at, jaw)
+        });
 
         // What the face takes along.
         let mut moving = vec![false; gnm.skin];
@@ -626,7 +684,8 @@ impl Somebody {
             Goes { prim, on, out, with }
         }).collect();
         let rest = model.meshes[0].prims.iter().enumerate().filter(|(i, _)| *i == 0 || *i >= from || Some(*i) == line || parts.get(*i).is_some_and(|s| matches!(*s, "brows" | "lashes" | "eyes" | "eye_water"))).map(|(i, p)| (i, p.positions.clone(), p.normals.clone())).collect();
-        self.googles = Some(Googles { shape, own, handles, scalp, shut: lashes::shut(&points), points, rest, goes, lashes, mouth: from, drafted: None, over, lips, shine, soft: look.of("soft_face"), line, by_jaw, lining });
+        self.googles = Some(Googles { shape, own, handles, scalp, shut: lashes::shut(&points), points, rest, goes, lashes, mouth: from, drafted: None, over, lips, shine, soft: look.of("soft_face"), line, lining, jaw });
+        self.paint_line(true);
         self.make_face();
     }
 
@@ -674,7 +733,8 @@ impl Somebody {
         }
         behind_lips(&g.lips, &mut now);
         let lit = light::soft(&out, g.soft);
-        let (parts, wide) = (self.human.parts(), self.human.settings().of("outline") * 0.004);
+        let (parts, wide) = (self.human.parts(), self.human.settings().of("outline") * BORDER);
+        let along = self.settings.of(LINE);
         let prims = &mut self.human.model.meshes[0].prims;
         for (i, pos, nrm) in &g.rest {
             let p = &mut prims[*i];
@@ -705,9 +765,14 @@ impl Somebody {
                     for (c, v) in gnm.corners.iter().enumerate() {
                         // It thins out to nothing at the lips and the lids: they have their own.
                         let k = (gnm.from_inside[*v as usize] as f32 / 5.0 - 0.6).clamp(0.0, 1.0);
-                        p.positions[c] = now[*v as usize] + out[*v as usize] * (wide * k - 0.0004 * (1.0 - k));
+                        let thick = wide * (1.0 - along * line::joins()[*v as usize][1]);
+                        p.positions[c] = now[*v as usize] + out[*v as usize] * (thick * k - 0.0004 * (1.0 - k));
                         normals[c] = -out[*v as usize];
                     }
+                }
+                None if let Some((_, jaw)) = g.jaw.as_ref().filter(|j| j.0 == *i) => {
+                    let (at, faces) = jaw.edge(&now, &out, wide * along);
+                    (p.positions, p.normals) = (at, Some(faces));
                 }
                 None if *i == g.lining.0 => {
                     let nrm = p.normals.as_mut().unwrap();
@@ -776,11 +841,11 @@ impl Somebody {
         self.googles.as_ref().map_or_else(|| self.human.scalp(), |g| g.scalp.clone())
     }
 
+    /// How many triangles they have, without those of any line round or on them.
     pub fn triangles(&self) -> usize {
-        match &self.googles {
-            Some(g) => self.human.model.meshes[0].prims.iter().enumerate().filter(|(i, _)| Some(*i) != g.line).map(|(_, p)| p.indices.len() / 3).sum(),
-            None => self.human.triangles(),
-        }
+        let Some(g) = &self.googles else { return self.human.triangles() };
+        let is_line = |i: usize| (self.human.parts().len()..g.mouth).contains(&i) || g.jaw.as_ref().is_some_and(|j| j.0 == i);
+        self.human.model.meshes[0].prims.iter().enumerate().filter(|(i, _)| !is_line(*i)).map(|(_, p)| p.indices.len() / 3).sum()
     }
 }
 
@@ -986,10 +1051,16 @@ fn keep(points: &mut [Vec3], left: &[Vec3]) {
     for _ in 0..40 {
         by = (0..gnm.skin).map(|i| if torn[i] { let (s, n) = sum(&by, i); (by[i] + s) / (1.0 + n) } else { by[i] }).collect();
     }
-    // The rest of a head a little, as no place of ours is quite where GNM's is; most round the nostrils.
+    // The rest of a head a little, as no place of ours is quite where GNM's is; more round the nostrils, and most
+    // where the lips meet: one that stood out from the other there would leave a dark hole at each end of a mouth.
+    let much = |i: usize| match i {
+        _ if nose(i) => 0.45,
+        _ if lips(i) => 0.1 + 1.5 * ease(gnm.points[i].x.abs(), 0.010, 0.018),
+        _ => 0.2,
+    };
     let own = by.clone();
     for _ in 0..30 {
-        by = (0..gnm.skin).map(|i| if may[i] { let k = if nose(i) { 0.45 } else if lips(i) { 0.1 } else { 0.2 }; let (s, n) = sum(&by, i); (own[i] + s * k) / (1.0 + n * k) } else { by[i] }).collect();
+        by = (0..gnm.skin).map(|i| if may[i] { let (k, (s, n)) = (much(i), sum(&by, i)); (own[i] + s * k) / (1.0 + n * k) } else { by[i] }).collect();
     }
     // It goes along with them: from their edge inwards, and evenly.
     let mut known: Vec<bool> = inner.iter().map(|x| !x).collect();

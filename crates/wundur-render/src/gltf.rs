@@ -246,6 +246,13 @@ impl Texture {
         Texture { levels, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
+    /// The same with something drawn on it: `draw` is told how wide it is, and its pixels. It is another picture then.
+    pub fn drawn_on(mut self, draw: impl FnOnce(usize, &mut [u8])) -> Texture {
+        let (w, h, mut px) = self.levels.swap_remove(0);
+        draw(w as usize, &mut px);
+        Texture::new(image::RgbaImage::from_raw(w, h, px).expect("as large as it was"))
+    }
+
     /// Keep at most `max` pixels on the longer side: the larger levels are dropped (the smaller
     /// ones are already there). For a view that never draws it bigger, a quarter or a sixteenth
     /// of the memory.
@@ -955,6 +962,22 @@ fn vec4(v: &Value, d: Vec4) -> Vec4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_drawn_on_a_picture_is_on_all_of_its_sizes_and_makes_it_another() {
+        let t = Texture::new(image::RgbaImage::new(64, 32));
+        let (was, sizes) = (t.id(), t.levels.len());
+        let t = t.drawn_on(|wide, px| {
+            assert_eq!((wide, px.len()), (64, 64 * 32 * 4));
+            px[..64 * 16 * 4].fill(200);
+        });
+        assert!(t.id() != was && t.levels.len() == sizes);
+        // The upper half of each, down to where there is only one row.
+        for (w, h, px) in t.levels.iter().filter(|l| l.1 > 1) {
+            let half = (w * h / 2 * 4) as usize;
+            assert!(px[..half].iter().all(|c| *c == 200) && px[half..].iter().all(|c| *c == 0), "{w} by {h}");
+        }
+    }
 
     #[test]
     fn a_capped_texture_keeps_only_the_levels_that_fit() {
