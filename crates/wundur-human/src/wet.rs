@@ -341,4 +341,27 @@ mod tests {
         let now = top(&h, "eye_water") - top(&h, "blue");
         assert!((now - far).abs() < 1e-4, "{far} to {now}");
     }
+
+    #[test]
+    fn it_goes_with_a_face_put_on_before_it_was_laid() {
+        let doc = crate::people::person("Nora").unwrap().instead_of(&crate::CharacterDoc::default());
+        let made = |first: bool| {
+            let mut h = crate::Human::new(doc.settings.with("eye_wet", 1.0));
+            h.dress(&doc.wear);
+            if first {
+                h.paint();
+            }
+            h.express(&[("Smile", 1.0), ("eyeLookOutLeft", 0.5)]);
+            h.paint();
+            let i = h.model.materials.iter().position(|m| m.name == super::SLOT).unwrap();
+            h.model.meshes[0].prims.iter().find(|p| p.material == Some(i)).unwrap().shapes.clone()
+        };
+        let [after, before] = [true, false].map(made);
+        assert_eq!(after.len(), 2);
+        for (a, b) in after.iter().zip(&before) {
+            let most = a.positions.iter().map(|d| d.length()).fold(0.0, f32::max);
+            assert!(a.name == b.name && (0.0005..0.012).contains(&most), "{}: {most}", a.name);
+            assert!(a.positions.iter().zip(&b.positions).all(|(a, b)| a.distance(*b) < 1e-6), "{}", a.name);
+        }
+    }
 }

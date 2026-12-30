@@ -1752,6 +1752,13 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
             if self.wetted != much {
                 self.model.images[PICTURES + EACH * w] = Some(crate::wet::picture(much));
             }
+            // How it goes with a face is worked out from where it lies: for those that are known, again.
+            if !self.known.is_empty() {
+                self.known.clear();
+                self.model.meshes[0].prims.iter_mut().for_each(|p| p.shapes.clear());
+                let on: Vec<&'static str> = self.face.iter().flatten().map(|f| f.0).collect();
+                self.learn(&on);
+            }
         }
         self.wetted = much;
     }

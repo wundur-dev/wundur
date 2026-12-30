@@ -1340,6 +1340,7 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     // Turning the tab is for the person; the agent looks with the others.
     let Some(shots) = shots(args)?.filter(|_| draws) else { return Ok((out.trim_end().into(), None)) };
     let dir = path.parent().unwrap_or(cwd);
+    human.paint();
     // A blink is no part of the character: only of the picture.
     let theirs = panel.as_ref().map(|p| p.shut).filter(|_| shots.contains(&Shot::Panel));
     let shut = args.get("eyes_shut").and_then(number).or(theirs).unwrap_or(0.0).clamp(0.0, 1.0);
@@ -1358,7 +1359,9 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     let looks = text(args, "face").map(|f| put_on(human.faces(), f)).transpose()?.or(theirs).unwrap_or_default();
     human.express(&looks);
     if !looks.is_empty() {
-        out.push_str(&format!("With the face at {}, as the export's shapes of those names do.\n", looks.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ")));
+        let whole = human.faces().ready();
+        let parts = if looks.iter().all(|l| whole.contains(&l.0)) { "" } else { " (single parts of a face are in it only with capture: true)" };
+        out.push_str(&format!("With the face at {}, as the export's shapes of those names do{parts}.\n", looks.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ")));
     }
     // The animation the call names, or for the person's own view the one in their tab.
     let mut posed = None;
@@ -1383,7 +1386,6 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
             human.pose(Some((&clips, i, time)))
         });
     }
-    human.paint();
     let tall = args.get("size").and_then(number).unwrap_or(640.0).clamp(256.0, 1024.0) as u32;
     let sheet = picture(&human, None, posed, &shots, light(args)?, panel.as_ref(), tall)?;
     let (file, names) = save_sheet(cwd, &path, "character", &sheet, &shots)?;
