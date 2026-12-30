@@ -32,6 +32,9 @@ SHADE = {
     'upper tooth': (9, 46, 0.80, 0.90, 0.85),
     'lower tooth': (6.3, 31, 0.76, 0.86, 0.85),
 }
+# How much of the light doesn't get to what the side teeth chew with: it comes in between the lips, and that faces the
+# other row. As light as the rest of them, the far row would be a white hook in an open mouth seen from one side.
+OFF_THE_CHEWING = 0.6
 
 
 @dataclass
@@ -194,9 +197,16 @@ def paint(mouth, layout, picture, openness):
         dark = smooth(near, far, foremost - pixels.at[:, 2])
         colour = colour * np.stack([1 - red * dark, 1 - others * dark, 1 - others * dark], 1)
         # Light goes through teeth: what is behind their fronts is only a little darker.
-        colours[y, x] = colour * np.stack([1 - 0.11 * behind, 1 - 0.14 * behind, 1 - 0.14 * behind], 1)
+        colour = colour * np.stack([1 - 0.11 * behind, 1 - 0.14 * behind, 1 - 0.14 * behind], 1)
         lit = (0.25 + 0.75 * smooth(0.02, 0.45, pixels.open)) * (1 - all_ * dark) * (1 - 0.10 * behind)
-        light[y, x] = np.clip(lit, 0.34 if on_tooth and what == LOWER else 0, 1)
+        lit = np.clip(lit, 0.34 if on_tooth and what == LOWER else 0, 1)
+        if on_tooth and _from_middle(t) > 2:
+            to_the_other = pixels.out[:, 1] * (1 if what == LOWER else -1)
+            less = OFF_THE_CHEWING * smooth(0.2, 0.75, to_the_other)
+            colour = colour * np.stack([1 - 0.45 * less, 1 - less, 1 - 1.05 * less], 1)
+            # Not so little light that the crate would have them shine as metal does.
+            lit = np.maximum(lit * (1 - less), np.minimum(lit, 0.42))
+        colours[y, x], light[y, x] = colour, lit
         painted[y, x] = True
     # Round each piece its edge goes on, or the colour of nothing would come in from there.
     y, x = distance_transform_edt(~painted, return_distances=False, return_indices=True)

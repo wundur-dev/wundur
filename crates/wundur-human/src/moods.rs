@@ -49,7 +49,7 @@ pub const MOODS: [(&str, &[Part]); 19] = [
     ("Smirk", &[("mouthSmileLeft", 0.75), ("mouthDimpleLeft", 0.3), ("mouthLeft", 0.12), ("eyeSquint*", 0.18), ("browOuterUpLeft", 0.35), ("browDownRight", 0.2)]),
     ("Wink", &[("eyeBlinkLeft", 1.0), ("cheekSquintLeft", 0.45), ("mouthSmileLeft", 0.85), ("mouthSmileRight", 0.45), ("browDownLeft", 0.3), ("browOuterUpRight", 0.35)]),
     ("Surprised", &[("browInnerUp", 0.5), ("browOuterUp*", 0.75), ("eyeWide*", 0.5), ("jawOpen", 0.26), ("mouthPucker", 0.3), ("mouthShrugLower", 0.6)]),
-    ("Shocked", &[("eyeWide*", 0.8), ("browInnerUp", 0.55), ("browOuterUp*", 0.9), ("jawOpen", 0.66), ("mouthPucker", 0.5), ("mouthFunnel", 0.1), ("mouthShrugLower", 0.75), ("mouthUpperUp*", 0.13)]),
+    ("Shocked", &[("eyeWide*", 0.88), ("browInnerUp", 0.55), ("browOuterUp*", 0.9), ("jawOpen", 0.72), ("mouthPucker", 0.85), ("mouthRollLower", 0.35), ("mouthShrugLower", 0.9), ("mouthUpperUp*", 0.3)]),
     ("Afraid", &[("browInnerUp", 0.95), ("browDown*", 0.35), ("browOuterUp*", 0.15), ("eyeWide*", 0.8), ("mouthStretch*", 0.55), ("jawOpen", 0.18), ("mouthLowerDown*", 0.35), ("mouthFrown*", 0.2)]),
     ("Worried", &[("browInnerUp", 0.85), ("browDown*", 0.25), ("eyeSquint*", 0.1), ("mouthFrown*", 0.3), ("mouthPress*", 0.35), ("mouthShrugLower", 0.25)]),
     ("Sad", &[("browInnerUp", 0.8), ("browDown*", 0.15), (NAME, 0.18), ("mouthFrown*", 0.55), ("mouthShrugLower", 0.45)]),

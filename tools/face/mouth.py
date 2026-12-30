@@ -14,6 +14,8 @@ from teeth import Jaw
 UPPER, LOWER, TONGUE = 1, 2, 3
 # How far the jaw is down as it is looked at how open each place is: a mouth is mostly seen a little open.
 AJAR = 0.35
+# How far under the edges of the lower teeth the sides of the tongue are when the mouth is open (mm).
+UNDER_THE_EDGES = 1.2
 
 
 @dataclass
@@ -128,21 +130,29 @@ def tongue_moves(fitted, mouth):
 
 
 def _tongue_low(mouth):
-    """How much lower the tongue lies as the mouth opens: Google's stays as high over the lower teeth as it is at
-    rest."""
+    """How much lower the tongue lies as the mouth opens: Google's stays as high over the lower teeth as it is at rest.
+    Its middle sinks. Its sides stay up at the lower teeth: if they sank too, the whole inner side of the far teeth
+    would be seen from one side, as a white post in the mouth."""
     of = mouth.what == TONGUE
     x, y, z = mouth.at[of].T
     # From its underside, which stays, to its back.
     near = abs(z[:, None] - z) < 3
     high, low = np.where(near, y, -1e9).max(1), np.where(near, y, 1e9).min(1)
     much = ((y - low) / (high - low).clip(4)).clip(0, 1)
-    moves = np.zeros_like(mouth.at)
-    moves[of, 1] = -13.0 * smooth(64, 88, z) * (1 - 0.74 * smooth(106, 139, z)) * much
-    moves[of, 2] = -2.5 * smooth(110, 139, z)
-    # There it lies between the lower teeth, not through them: how far they are from the middle at each z, and how high.
+    # The lower teeth beside it: how far they are from the middle at each z, and how high.
     teeth = [mouth.at[mouth.tooth == t] for t in np.unique(mouth.tooth[mouth.what == LOWER]) if t >= 0]
     beside = np.array([(tooth[:, 2].mean(), abs(tooth[:, 0]).min(), tooth[:, 1].max()) for tooth in teeth])
     beside = beside[beside[:, 0].argsort()]
+    room, top = (np.interp(z, beside[:, 0], beside[:, k]) for k in (1, 2))
+    # Its sides end a little under their edges.
+    at_side = np.where(near & (abs(x) > room[:, None] - 3), y, -1e9).max(1)
+    sides = (at_side - (top - UNDER_THE_EDGES)).clip(0, 13)
+    middle = 13.0 * (1 - 0.74 * smooth(106, 139, z))
+    side = smooth(0.4, 0.95, abs(x) / room)
+    moves = np.zeros_like(mouth.at)
+    moves[of, 1] = -(middle + (np.minimum(sides, middle) - middle) * side) * smooth(64, 88, z) * much
+    moves[of, 2] = -2.5 * smooth(110, 139, z)
+    # There it lies between them, not through them.
     _, y, z = (mouth.at + moves)[of].T
     room, top = (np.interp(z, beside[:, 0], beside[:, k]) for k in (1, 2))
     over = (abs(x) - (room - 0.7)).clip(0) * (1 - smooth(-1, 4, y - top))
