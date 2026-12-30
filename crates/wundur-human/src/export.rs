@@ -354,9 +354,14 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
         let cloth = |i: &usize| is_clothes(names[*i].0) && !crate::doc::is_on_head(names[*i].0);
         let all: Vec<Vec<[Vec3; 3]>> = prims.iter().map(tris).collect();
         let mut covered = vec![];
+        let tucked = human.tucked();
         for i in (0..things).filter(cloth) {
             let over: Vec<[Vec3; 3]> = (0..things).filter(cloth).filter(|j| *j != i).flat_map(|j| all[j].iter().copied()).collect();
-            let by = deeper(&prims[i], &over, &[&all[0][..], &over].concat());
+            let mut by = deeper(&prims[i], &over, &[&all[0][..], &over].concat());
+            if tucked && names[i].0 == "bottom" {
+                // A waistband faces the shirt that is tucked into it: it makes a little room for it.
+                by.iter_mut().for_each(|d| *d *= 0.2);
+            }
             prims[i].positions.iter_mut().zip(&by).for_each(|(p, d)| *p += *d);
             covered.push((i, by));
         }
@@ -488,12 +493,12 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
                 }
             }
         }
-        // What lies over them has fewer triangles now too, and may have come down through them.
+        // What lies over them has fewer triangles now too, and may have come down through them. A
+        // jacket is over all else, a top over a bottom unless it is tucked in, and either over shoes.
+        let rank = |j: usize| match names[j].0 { "outer" => 5, "bottom" if tucked => 4, "top" | "whole" => 3, "bottom" => 2, "shoes" => 1, _ => 0 };
         for (i, by) in covered {
             const BACK: f32 = 0.03;
             const ROOM: f32 = 0.006;
-            // A jacket is over all else, a top over a bottom, and either over shoes.
-            let rank = |j: usize| match names[j].0 { "outer" => 4, "top" | "whole" => 3, "bottom" => 2, "shoes" => 1, _ => 0 };
             let of = |higher: bool| -> Vec<[Vec3; 3]> { (0..things).filter(cloth).filter(|j| *j != i && (rank(*j) > rank(i)) == higher).flat_map(|j| tris(&prims[j])).collect() };
             let (over, lower) = (of(true), of(false));
             let lay = (0..things).filter(cloth).filter(|j| *j != i && rank(*j) > rank(i)).flat_map(|j| all[j].iter().copied()).collect::<Vec<_>>();
@@ -512,7 +517,6 @@ pub fn model(human: &mut Human, clips: &Clips, motion: Option<&Motion>, o: &Opti
                 drop_what_came_through(&mut prims[i], &lay, &over);
             }
         }
-        let rank = |j: usize| match names[j].0 { "outer" => 4, "top" | "whole" => 3, "bottom" => 2, "shoes" => 1, _ => 0 };
         cover(&mut prims, &all, |i, j| cloth(&j) && (i == 0 || cloth(&i) && names[i].0 != "shoes") && rank(j) > rank(i));
     }
     prims.iter_mut().for_each(glb::compact);
@@ -1269,6 +1273,29 @@ mod tests {
         let mut prims = [skin(), sheet(0.0, 0.04), is.clone()];
         cover(&mut prims, &[vec![], vec![], tris(&aside(sheet(-0.03, 0.03)))], |i, j| i > 0 && j > i);
         assert!(prims[2].positions == is.positions);
+    }
+
+    /// A shirt tucked into trousers stays in them in a light file too, all round, and the waistband
+    /// stands off no further than it did.
+    #[test]
+    fn a_tucked_shirt_stays_in_the_trousers() {
+        let doc = CharacterDoc::parse(r##"{ "format": "wundur-character", "version": 1, "settings": {}, "wear": { "top": { "id": "base_top", "tucked": true, "front": "buttons", "fit": -0.2, "length": 0.25, "drape": 0.6 }, "bottom": { "id": "base_bottom", "fit": -0.4, "drape": 0.6 } } }"##).unwrap();
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        let mut wide = None;
+        for triangles in [None, Some(24_000), Some(9_000)] {
+            let m = model(&mut human, &Clips::built_in(), None, &Options { triangles, texture: 64, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
+            let of = |n: &str| &m.meshes[m.nodes[m.node(n).unwrap()].mesh.unwrap()].prims[0];
+            let (shirt, trousers) = (of("Top"), tris(of("Bottom")));
+            let rim = trousers.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
+            let band = |p: &Vec3| (rim - 0.03..rim - 0.008).contains(&p.y);
+            // Past the shirt, away from the middle of the waist, there is still the band.
+            let middle = Vec3::new(0.0, 0.0, 0.04);
+            let on = |t: [Vec3; 3]| SPOTS.map(|k| t[0] * k[0] + t[1] * k[1] + t[2] * k[2]);
+            let out = tris(shirt).into_iter().flat_map(on).filter(band).filter(|p| ahead(&trousers, *p, ((*p - middle) * Vec3::new(1.0, 0.0, 1.0)).normalize(), 0.04).is_none()).count();
+            let far = trousers.iter().flatten().filter(|p| band(p)).map(|p| p.x).fold(0.0, f32::max);
+            assert!(out == 0 && far < *wide.get_or_insert(far) + 0.004, "{triangles:?}: {out} out, {far} of {wide:?}");
+        }
     }
 
     /// Hair a hat has most of takes less of a light file, and the rest of them gets it.
