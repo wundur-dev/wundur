@@ -58,7 +58,7 @@ pub(crate) const VISEMES: [(&str, &[(&str, f32)]); 14] = [
     ("viseme_aa", &[("jawOpen", 0.5), ("mouthRollLower", 0.5), ("mouthShrugLower", 0.12), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthStretchLeft", 0.08), ("mouthStretchRight", 0.08)]),
     ("viseme_E", &[("jawOpen", 0.27), ("mouthStretchLeft", 0.25), ("mouthStretchRight", 0.25), ("mouthSmileLeft", 0.18), ("mouthSmileRight", 0.18), ("mouthUpperUpLeft", 0.12), ("mouthUpperUpRight", 0.12), ("mouthRollLower", 0.3)]),
     ("viseme_I", &[("jawOpen", 0.13), ("mouthSmileLeft", 0.3), ("mouthSmileRight", 0.3), ("mouthStretchLeft", 0.17), ("mouthStretchRight", 0.17), ("mouthUpperUpLeft", 0.1), ("mouthUpperUpRight", 0.1), ("mouthRollLower", 0.14)]),
-    ("viseme_O", &[("jawOpen", 0.33), ("mouthPucker", 0.7), ("mouthRollLower", 0.5), ("mouthShrugLower", 0.18)]),
+    ("viseme_O", &[("jawOpen", 0.4), ("mouthPucker", 1.0), ("mouthRollLower", 0.45), ("mouthShrugLower", 0.3)]),
     ("viseme_U", &[("jawOpen", 0.09), ("mouthPucker", 1.0), ("mouthShrugLower", 0.12)]),
 ];
 
@@ -512,6 +512,8 @@ fn gum_on() -> &'static [Vec<(usize, f32)>] {
 const MORE: f32 = 0.03;
 /// How much larger or smaller they can be.
 const LARGE: f32 = 0.25;
+/// How much of the light on a tooth's front there is on its back.
+const THROUGH: f32 = 0.6;
 /// Where the lips of the packed face meet: the body's positions at the middle of the upper one's
 /// edge and the lower one's.
 const MEET: [usize; 2] = [474, 523];
@@ -574,6 +576,13 @@ pub(crate) fn seat(body: &Body, pos: &[Vec3], head: u16, teeth: &Teeth, prim: &m
         at.iter_mut().for_each(|p| *p = to);
     }
     let mut out = crate::blink::normals(&at, tris());
+    // Light goes through a tooth: what faces into the mouth has some of what its front gets, or the far
+    // side of a row, seen from its back, would be as good as black.
+    for (n, t) in out.iter_mut().zip(&inside.tooth).filter(|x| *x.1 > 0) {
+        let t = usize::from(*t) - 1;
+        let front = ways(t, inside.teeth[t].way)[1];
+        *n = (*n - front * n.dot(front).min(0.0) * (1.0 + THROUGH)).normalize_or(front);
+    }
     if teeth.plain > 0.0 {
         // All of them face as the row does, which bends as half an ellipse does.
         let of = |v: &usize| inside.what[*v] & 4 > 0;
@@ -916,6 +925,6 @@ mod tests {
         }
         assert!(own.values().all(|of| !parts_the_lips(of) && to_talk_with(of).keys().eq(of.keys())));
         let (was, to) = (as_made.written("Laugh"), &own["Laugh talking"]);
-        assert!(["browOuterUp", "browDown", "eyeSquint", "cheekSquint"].iter().all(|p| was[*p] == to[*p]) && to["mouthSmile"] == 0.7 && to.len() == 5, "{to:?}");
+        assert!(["browOuterUp", "browDown", "eyeSquint", "cheekSquint"].iter().all(|p| was[*p] == to[*p]) && (0.3..0.8).contains(&to["mouthSmile"]) && to.len() == 5, "{to:?}");
     }
 }

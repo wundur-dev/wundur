@@ -90,7 +90,8 @@ const ARKIT: [Made; 52] = [
     ("mouthLowerDownRight", &[("lower_lip_depressor_r", 1.0)]),
     ("mouthUpperUpLeft", &[("upper_lip_raiser_l", 1.0)]),
     ("mouthUpperUpRight", &[("upper_lip_raiser_r", 1.0)]),
-    // GNM's lowers both ends as much; a frown pulls the inner one down.
+    // GNM's lowers both ends as much; a frown pulls the inner one down (`tools/face/shapes.py` goes by
+    // these shares: change them there too).
     ("browDownLeft", &[("brow_lowerer_l", 1.0), ("inner_brow_raiser_l", -0.45), ("outer_brow_raiser_l", 0.35)]),
     ("browDownRight", &[("brow_lowerer_r", 1.0), ("inner_brow_raiser_r", -0.45), ("outer_brow_raiser_r", 0.35)]),
     ("browInnerUp", &[("inner_brow_raiser_l", 1.35), ("inner_brow_raiser_r", 1.35)]),

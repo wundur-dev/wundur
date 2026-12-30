@@ -49,7 +49,7 @@ pub const MOODS: [(&str, &[Part]); 19] = [
     ("Smirk", &[("mouthSmileLeft", 0.75), ("mouthDimpleLeft", 0.3), ("mouthLeft", 0.12), ("eyeSquint*", 0.18), ("browOuterUpLeft", 0.35), ("browDownRight", 0.2)]),
     ("Wink", &[("eyeBlinkLeft", 1.0), ("cheekSquintLeft", 0.45), ("mouthSmileLeft", 0.85), ("mouthSmileRight", 0.45), ("browDownLeft", 0.3), ("browOuterUpRight", 0.35)]),
     ("Surprised", &[("browInnerUp", 0.5), ("browOuterUp*", 0.75), ("eyeWide*", 0.5), ("jawOpen", 0.26), ("mouthPucker", 0.3), ("mouthShrugLower", 0.6)]),
-    ("Shocked", &[("eyeWide*", 0.8), ("browInnerUp", 0.55), ("browOuterUp*", 0.9), ("jawOpen", 0.62), ("mouthPucker", 0.27), ("mouthFunnel", 0.1), ("mouthShrugLower", 0.6), ("mouthUpperUp*", 0.13)]),
+    ("Shocked", &[("eyeWide*", 0.8), ("browInnerUp", 0.55), ("browOuterUp*", 0.9), ("jawOpen", 0.66), ("mouthPucker", 0.5), ("mouthFunnel", 0.1), ("mouthShrugLower", 0.75), ("mouthUpperUp*", 0.13)]),
     ("Afraid", &[("browInnerUp", 0.95), ("browDown*", 0.35), ("browOuterUp*", 0.15), ("eyeWide*", 0.8), ("mouthStretch*", 0.55), ("jawOpen", 0.18), ("mouthLowerDown*", 0.35), ("mouthFrown*", 0.2)]),
     ("Worried", &[("browInnerUp", 0.85), ("browDown*", 0.25), ("eyeSquint*", 0.1), ("mouthFrown*", 0.3), ("mouthPress*", 0.35), ("mouthShrugLower", 0.25)]),
     ("Sad", &[("browInnerUp", 0.8), ("browDown*", 0.15), (NAME, 0.18), ("mouthFrown*", 0.55), ("mouthShrugLower", 0.45)]),
@@ -184,7 +184,7 @@ pub fn to_talk_with(of: &Made) -> Made {
     const NONE: [&str; 8] = ["jawOpen", "mouthUpperUp", "mouthLowerDown", "mouthFunnel", "mouthClose", "tongueOut", "grin", "laugh"];
     const LITTLE: [&str; 6] = ["mouthStretch", "mouthPucker", "mouthRollUpper", "mouthRollLower", "mouthShrugUpper", "mouthShrugLower"];
     let far = |n: &str| much(of, n)[0];
-    let smile = 0.7 * (far("grin") + far("laugh"));
+    let smile = 0.5 * (far("grin") + far("laugh"));
     let of = sides(of).into_iter().map(|(n, k)| {
         let one = n.strip_suffix("Left").or(n.strip_suffix("Right")).unwrap_or(n);
         (n, k * if NONE.contains(&one) { 0.0 } else if LITTLE.contains(&one) { 0.3 } else if one == "noseSneer" { 0.7 } else { 1.0 })
