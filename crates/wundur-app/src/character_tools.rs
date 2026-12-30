@@ -274,6 +274,9 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     if let Some(shut) = shares(human.faces(), &faces) {
         out.push_str(&format!("Some of these faces have the lids part of the way down: with one on, blink only the rest of the way (Blink at most {shut}).\n"));
     }
+    if let Some(one) = wordless(human.faces(), &faces).first().filter(|_| speech) {
+        out.push_str(&format!("{} hold the lips apart, so with one on nobody can close them for p, b and m. For somebody who talks with such a face on, give them its version to talk with (character_edit, faces: {{ \"{one} talking\": {{ \"like\": \"{one}\", \"talking\": true }} }}) and export again, or have the game take the face down to a third while they speak.\n", wordless(human.faces(), &faces).join(", ")));
+    }
     no_face.iter().chain(&not_inked).for_each(|e| out.push_str(&format!("{e}\n")));
     if triangles.is_some_and(|t| total > t + t / 50) {
         out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");
@@ -392,7 +395,16 @@ pub(crate) fn put_on(faces: &Faces, list: &str) -> Result<Vec<(&'static str, f32
     Ok(out)
 }
 
-/// Some faces of their own with what a call asks for: `{ "Sly": { "like": "Smirk", "browDown": 0.4 }, "Angry": null }`.
+/// Those of these faces that nobody can speak with (they hold the lips apart), but for one that there is
+/// a version to talk with of.
+fn wordless(all: &Faces, faces: &[&'static str]) -> Vec<&'static str> {
+    let there: Vec<moods::Made> = faces.iter().map(|n| all.written(n)).collect();
+    let has_one = |name: &str, of: &moods::Made| faces.iter().any(|n| n.eq_ignore_ascii_case(&format!("{name} talking"))) || there.contains(&moods::to_talk_with(of));
+    faces.iter().zip(&there).filter(|(n, of)| moods::parts_the_lips(of) && !has_one(n, of)).map(|f| *f.0).collect()
+}
+
+/// Some faces of their own with what a call asks for: `{ "Sly": { "like": "Smirk", "browDown": 0.4 }, "Angry": null }`,
+/// or `{ "Laugh talking": { "like": "Laugh", "talking": true } }`.
 fn with_faces(from: &moods::Own, given: Map<String, Value>) -> Result<moods::Own, String> {
     let mut own = from.clone();
     for (name, v) in given {
@@ -413,7 +425,13 @@ fn with_faces(from: &moods::Own, given: Map<String, Value>) -> Result<moods::Own
             Some(l) => Some(l.as_str().and_then(|l| faces.named(l)).filter(|l| faces.parts(l).is_some()).ok_or_else(|| format!("{name} can be like one of: {} (or none).", faces.ready().join(", ")))?),
         };
         let mut made = like.map(|l| faces.written(l)).unwrap_or_default();
-        for (part, k) in parts.iter().filter(|p| p.0 != "like") {
+        if flag(&v, "talking") == Some(true) {
+            if made.is_empty() {
+                return Err(format!(r#"talking makes the version of a face to speak with: say of which, like {{ "Laugh talking": {{ "like": "Laugh", "talking": true }} }}, not only {name}."#));
+            }
+            made = moods::to_talk_with(&made);
+        }
+        for (part, k) in parts.iter().filter(|p| p.0 != "like" && p.0 != "talking") {
             let k = if k.is_null() { Some(0.0) } else { number(k).filter(|k| (0.0..=moods::FAR).contains(k)) }.ok_or_else(wrong)?;
             if !moods::put(&mut made, part, k) {
                 return Err(format!("A face has no part \"{part}\". They are (add Left or Right for one side): {}.", PARTS.iter().flat_map(|g| g.1).map(|p| p.0).collect::<Vec<_>>().join(", ")));
@@ -1590,6 +1608,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         out.push_str(&format!("What faces are made of, in character_edit's faces: {{ \"Sly\": {{ \"like\": \"Smirk\", \"browDown\": 0.4 }}, \"Angry\": {{ \"jawOpen\": 0.1 }} }}, each 0 to {} (more than 1 is a cartoon's); without a side it is both, with Left or Right one (their own left)\n", moods::FAR));
         out.extend(PARTS.iter().map(|(group, parts)| format!("  {group}: {}\n", parts.iter().map(|(id, _, says)| format!("{id}{} ({})", if moods::part(id).is_some_and(|p| p.len() == 2) || *id == "eyeBlink" { "*" } else { "" }, says)).collect::<Vec<_>>().join("; "))));
         out.push_str("  *: also with Left or Right\n");
+        out.push_str(&format!("Lips can't close for p, b and m with one of these on: {}. {{ \"Laugh talking\": {{ \"like\": \"Laugh\", \"talking\": true }} }} is such a face to speak with: brows and eyes the same, the mouth left to the sounds\n", wordless(&faces, &faces.ready()).join(", ")));
     }
     if matches!(what, "all" | "tattoos") {
         out.push_str(&format!("\nTattoos, in tattoos: a list, each one of\n  design: {}\n  text: up to {} letters (\\n for a new line), with lettering: {}\n  image: a PNG, JPEG or SVG; on white or light paper the paper is left out, so a black drawing on white is best\n  wound: {}; how it has healed is its age, so an old scar is a wound with age 1\nplace: {}\nand numbers:\n", designs(), tattoo::LETTERS, Lettering::ALL.map(|l| l.0).join(", "), wounds(), places()));
@@ -2041,6 +2060,7 @@ mod tests {
             (json!({ "faces": { "Sly": 1 } }), "object"),
             (json!({ "faces": { "jawOpen": {} } }), "can't be called"),
             (json!({ "faces": { "Sly": { "like": "Hungry" } } }), "Determined"),
+            (json!({ "faces": { "Sly": { "talking": true } } }), "say of which"),
             // A picture that can't be drawn leaves nothing changed.
             (json!({ "settings": { "age": 40 }, "face": "Sly" }), "whole face"),
             (json!({ "settings": { "age": 40 }, "mouth": "quack" }), "viseme_PP"),
@@ -2048,6 +2068,12 @@ mod tests {
             let e = try_change(&d, args).unwrap_err();
             assert!(e.contains(says), "{e}");
         }
+        // One to talk with: its mouth is the sounds', and what is given besides is as it is given.
+        let c = try_change(&d, json!({ "faces": { "Laugh talking": { "like": "Laugh", "talking": true, "browDown": 0 } } })).unwrap();
+        let made = &c.faces["Laugh talking"];
+        assert!(made["mouthSmile"] == 0.7 && made["eyeSquint"] == 0.42 && ["laugh", "jawOpen", "browDown"].iter().all(|p| !made.contains_key(*p)), "{made:?}");
+        let all = Faces::read(&c.faces).0;
+        assert!(wordless(&all, &["Laugh", "Smile", "Shocked"]) == ["Laugh", "Shocked"] && wordless(&all, &["Laugh", "Laugh talking"]).is_empty());
         let cwd = std::env::temp_dir().join(format!("wundur-character-faces-{}", std::process::id()));
         std::fs::create_dir_all(&cwd).unwrap();
         let tell = |doc: &CharacterDoc| Job::Tell { path: cwd.join("ada.character.json"), doc: Box::new(doc.clone()), panel: None, said: String::new() };
@@ -2063,7 +2089,7 @@ mod tests {
         assert!(write(json!({ "faces": "jawOpen" })).unwrap_err().contains("Determined") && write(json!({ "faces": 3 })).is_err());
         let _ = std::fs::remove_dir_all(&cwd);
         let all = options(&cwd, &json!({ "what": "faces" })).unwrap();
-        assert!(all.contains("Smirk: ") && all.contains("jawOpen (the jaw down)") && all.contains("browDown* (") && !all.contains("jawOpen*"));
+        assert!(all.contains("with one of these on: Grin, Laugh, Surprised,") && all.contains("Smirk: ") && all.contains("jawOpen (the jaw down)") && all.contains("browDown* (") && !all.contains("jawOpen*"));
     }
 
     #[test]

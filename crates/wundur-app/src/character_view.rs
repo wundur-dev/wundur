@@ -3084,6 +3084,13 @@ mod tests {
         // As everyone has it again, it is nobody's own; and one that is gone is taken off.
         run(&v, "mood part jawOpen 0", cx);
         cx.update(|cx| assert!(v.read(cx).doc.faces.keys().eq(["Foxy"])));
+        // The version of a face to talk with is made once.
+        for _ in 0..2 {
+            run(&v, "mood shocked", cx);
+            run(&v, "mood talk", cx);
+        }
+        cx.update(|cx| assert!(v.read(cx).undo.len() == 8 && v.read(cx).panel_view().looks == [("Shocked talking", 1.0)] && !v.read(cx).doc.faces["Shocked talking"].contains_key("jawOpen")));
+        run(&v, "undo", cx);
         run(&v, "mood foxy", cx);
         (0..5).for_each(|_| drop(run(&v, "undo", cx)));
         cx.update(|cx| assert!(v.read(cx).doc.faces.is_empty() && v.read(cx).panel_view().looks.is_empty() && v.read(cx).undo.len() == 2));

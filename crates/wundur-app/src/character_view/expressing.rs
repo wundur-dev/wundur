@@ -249,6 +249,22 @@ impl CharacterView {
         Ok(())
     }
 
+    /// The version to talk with of the face that is on: made, unless they have it.
+    fn talking_face(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let all = self.all_faces();
+        let face = self.faces.picked.ok_or("no face is on")?;
+        let name = format!("{face} talking");
+        if all.named(&name).is_none() {
+            if let Some(why) = moods::unfit(&name) {
+                return Err(why);
+            }
+            self.set_face(&name, Some(moods::to_talk_with(&all.written(face))), window, cx);
+        }
+        let name = self.all_faces().named(&name);
+        self.pick_face(name, window, cx);
+        Ok(())
+    }
+
     /// Give the face of their own that is on another name.
     fn call_face(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (name, all) = (name.trim(), self.all_faces());
@@ -387,11 +403,19 @@ impl CharacterView {
             v.faces.apart = !apart;
             cx.notify();
         }));
-        rows.push(div().flex_none().px(px(6.)).pt_1().flex().flex_wrap().gap_1().child(add).child(sides).into_any_element());
+        let talking = moods::parts_the_lips(&made).then(|| {
+            Button::new("cv-face-talk").ghost().xsmall().icon(gpui_kit::assets::IconName::Plus).label("One to talk with").tooltip("Lips held apart can't close for p, b and m. This makes the same face with the mouth left to the words").on_click(cx.listener(|v, _, window, cx| {
+                if let Err(e) = v.talking_face(window, cx) {
+                    v.note = Some(e);
+                }
+            }))
+        });
+        rows.push(div().flex_none().px(px(6.)).pt_1().flex().flex_wrap().gap_1().child(add).child(sides).children(talking).into_any_element());
     }
 
-    /// `mood <name> [how far]|rest`, `mood alive on|off`, `mood new [name]`, `mood call <name>`,
-    /// `mood part <id> <value>`, `mood back` (as everyone has it, or gone), `mood apart on|off`.
+    /// `mood <name> [how far]|rest`, `mood alive on|off`, `mood new [name]`, `mood call <name>`, `mood talk`
+    /// (its version to talk with), `mood part <id> <value>`, `mood back` (as everyone has it, or gone),
+    /// `mood apart on|off`.
     pub(super) fn mood_command(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let (what, rest) = arg.split_once(' ').map_or((arg, ""), |(a, b)| (a, b.trim()));
         match what {
@@ -400,6 +424,7 @@ impl CharacterView {
             "apart" => self.faces.apart = rest != "off",
             "new" => self.new_face((!rest.is_empty()).then_some(rest), window, cx)?,
             "call" => self.call_face(rest, window, cx)?,
+            "talk" => self.talking_face(window, cx)?,
             "back" => {
                 let face = self.faces.picked.ok_or("no face is on")?;
                 self.set_face(face, None, window, cx);

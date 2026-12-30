@@ -673,6 +673,10 @@ all of it, of any age, style or type, without anything to set.
 - **Faces of their own** are in the character's file (`faces`): a name, and how far it goes in which parts
   (0 to 1.5; one for both sides, or one side), checked as it is read. One with a ready face's name takes its
   place. "Expressions", in the Face tab, puts on, changes and makes them; `character_edit` has `faces`.
+- **Talking with a face on.** Sounds go on top of a face. Ten of the 19 hold the lips apart (Laugh, Shocked,
+  Furious...), and nobody can say p, b or m with those on. `moods::to_talk_with` makes the same face with the
+  mouth left to the sounds: "One to talk with" in the Face tab, `talking: true` in `character_edit`'s `faces`.
+  It is a face of their own like any other.
 - **Lids that are part of the way down already** (Sad 0.18, Tired 0.42, Crying 0.5, Hurt 0.75, a Wink's
   one side 1) shut at that much less than a whole blink (`Faces::shut`). Here that is taken care of; a game
   has to do it, and the answer to an export says how far for each. With the eyes wide open (Shocked, Afraid)

@@ -739,13 +739,13 @@ mod tests {
 
     /// How many triangles of the teeth and the tongue are seen past the skin, from the front, the
     /// sides, above and below.
-    fn seen(h: &Human, on: Option<&str>) -> usize {
+    fn seen(h: &Human, on: &[&str]) -> usize {
         let prims = &h.model.meshes[0].prims;
         let tris = |i: usize| -> Vec<[Vec3; 3]> {
             let p = &prims[i];
             // What a shape doesn't move has none of that name.
-            let by = on.and_then(|n| p.shapes.iter().find(|s| s.name == n)).map(|s| &s.positions);
-            p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| p.positions[v as usize] + by.map_or(Vec3::ZERO, |b| b[v as usize]))).collect()
+            let by: Vec<&Vec<Vec3>> = p.shapes.iter().filter(|s| on.contains(&s.name.as_str())).map(|s| &s.positions).collect();
+            p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|v| p.positions[v as usize] + by.iter().map(|b| b[v as usize]).sum::<Vec3>())).collect()
         };
         let inside = tris(1 + h.slots().position(|s| s == SLOT).unwrap());
         let c = inside.iter().map(|t| t[0]).sum::<Vec3>() / inside.len() as f32;
@@ -833,7 +833,7 @@ mod tests {
         for (i, s) in faces().into_iter().enumerate() {
             let mut h = Human::new(s);
             h.learn(&["viseme_PP", OPEN, "viseme_aa"]);
-            let (rest, shut, open, a) = (seen(&h, None), seen(&h, Some("viseme_PP")), seen(&h, Some(OPEN)), seen(&h, Some("viseme_aa")));
+            let (rest, shut, open, a) = (seen(&h, &[]), seen(&h, &["viseme_PP"]), seen(&h, &[OPEN]), seen(&h, &["viseme_aa"]));
             assert!(rest <= 50 && shut <= 20 && open > 2000 && a > 1000, "{i}: {rest} {shut} {open} {a}");
         }
     }
@@ -894,5 +894,28 @@ mod tests {
             last = now;
         }
         assert!(said.iter().filter(|s| **s).count() >= 10);
+    }
+
+    /// With a face on that holds the lips apart nobody can say p, b or m; with the same face to talk with
+    /// they can, on every face.
+    #[test]
+    fn faces_to_talk_with_let_the_lips_meet() {
+        use crate::moods::{Faces, MOODS, Own, parts_the_lips, to_talk_with};
+        let as_made = Faces::default();
+        let own: Own = MOODS.iter().map(|m| (format!("{} talking", m.0), to_talk_with(&as_made.written(m.0)))).collect();
+        for (i, s) in faces().into_iter().enumerate() {
+            let mut h = Human::new(s);
+            assert!(h.own_faces(&own).is_empty());
+            let names = h.faces().ready();
+            h.learn(&["viseme_PP"]);
+            h.learn(&names);
+            for (name, _) in MOODS {
+                let (as_it_is, talking) = (seen(&h, &["viseme_PP", name]), seen(&h, &["viseme_PP", &format!("{name} talking")]));
+                assert!(talking <= 60 && if parts_the_lips(&as_made.written(name)) { as_it_is > 250 } else { as_it_is < 700 }, "{name} on {i}: {as_it_is} {talking}");
+            }
+        }
+        assert!(own.values().all(|of| !parts_the_lips(of) && to_talk_with(of).keys().eq(of.keys())));
+        let (was, to) = (as_made.written("Laugh"), &own["Laugh talking"]);
+        assert!(["browOuterUp", "browDown", "eyeSquint", "cheekSquint"].iter().all(|p| was[*p] == to[*p]) && to["mouthSmile"] == 0.7 && to.len() == 5, "{to:?}");
     }
 }

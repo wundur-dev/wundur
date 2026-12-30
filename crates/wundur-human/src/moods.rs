@@ -177,6 +177,27 @@ pub fn much(of: &Made, name: &str) -> [f32; 2] {
     }
 }
 
+/// The same face to talk with: brows, eyes and cheeks as they are, and the mouth free for the sounds, which
+/// go on top of it. Nothing is left of what holds the lips apart, and little of what the sounds do as well;
+/// whole lips of a grin or a laugh are a smile's instead.
+pub fn to_talk_with(of: &Made) -> Made {
+    const NONE: [&str; 8] = ["jawOpen", "mouthUpperUp", "mouthLowerDown", "mouthFunnel", "mouthClose", "tongueOut", "grin", "laugh"];
+    const LITTLE: [&str; 6] = ["mouthStretch", "mouthPucker", "mouthRollUpper", "mouthRollLower", "mouthShrugUpper", "mouthShrugLower"];
+    let far = |n: &str| much(of, n)[0];
+    let smile = 0.7 * (far("grin") + far("laugh"));
+    let of = sides(of).into_iter().map(|(n, k)| {
+        let one = n.strip_suffix("Left").or(n.strip_suffix("Right")).unwrap_or(n);
+        (n, k * if NONE.contains(&one) { 0.0 } else if LITTLE.contains(&one) { 0.3 } else if one == "noseSneer" { 0.7 } else { 1.0 })
+    });
+    joined(&of.chain(["mouthSmileLeft", "mouthSmileRight"].map(|n| (n, smile))).collect::<Vec<_>>())
+}
+
+/// Whether a face holds the lips so far apart that nobody can say p, b or m with it on.
+pub fn parts_the_lips(of: &Made) -> bool {
+    let far = |n: &str| much(of, n).into_iter().fold(0.0, f32::max);
+    ["jawOpen", "mouthUpperUp", "mouthLowerDown", "mouthFunnel", "tongueOut"].map(far).iter().sum::<f32>() + 0.5 * (far("grin") + far("laugh")) > 0.15
+}
+
 /// Why that can't be the name of a face of one's own.
 pub fn unfit(name: &str) -> Option<String> {
     let name = name.trim();
