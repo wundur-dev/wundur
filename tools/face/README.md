@@ -98,6 +98,9 @@ Change it, run `make.py`, look at a face in the builder, and run `cargo test -p 
 - **The teeth**: `MEASURES` in `teeth.py` has the measures of each tooth, `SIZE`, `HIGH`, `LONG` and `wide` how much of
   them our face gets, `ROWS` where the rows stand and `STANDS` how single teeth are turned or stand out. Their colours,
   and those of the gums and the tongue, are in `picture.py`.
+- **An open mouth**: `_tongue_low` in `mouth.py` is how the tongue lies there: its middle sinks, its sides stay up at the
+  lower teeth. `SHADE` and `OFF_THE_CHEWING` in `picture.py` are how dark it gets further in. The crate has what is
+  darkest there shine less, and as metal does, so look at the back teeth in a gasp, from one side, after a change.
 - **The smiles**: `TAKEN` in `smiles.py` says which of the sampler's faces a smile and a grin are the mean of, by how
   far the corners of the mouth and the lips go.
 - **The chin and the eyes in a smile**: `_chin_still` in `smiles.py` keeps the chin where it is, `_below_the_eyes`

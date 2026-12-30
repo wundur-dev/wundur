@@ -702,6 +702,7 @@ all of it, of any age, style or type, without anything to set.
   only face capture and faces put together in the game need. `Blink` is always there.
 - Read without fault by Blender's importer, three.js and Godot; glTFast's source reads sparse shapes too.
   Not tried in Unreal.
+- An agent looks at the faces in a file with `look_at_model` and its `shapes` ("Smile 0.6, viseme_aa").
 - What GNM's licence and that of the tongue in it ask for is in the `.credits.txt` beside each file with
   shapes from it.
 - **Not there:** wrinkles that come and go with a face (a picture for each, blended by the engine), tears,
