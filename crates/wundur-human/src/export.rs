@@ -957,8 +957,8 @@ pub fn ours(path: &Path) -> bool {
     read().unwrap_or(false)
 }
 
-/// Whose the shapes of a face are, to go with a game's licences.
-const FACE_BY: &str = include_str!("../data/face-licence.txt");
+/// Whose the shapes of a face are, and the licences that have to be passed on with them.
+const FACE_BY: [&str; 2] = [include_str!("../data/face-licence.txt"), include_str!("../data/GNM-LICENSE.txt")];
 
 /// Write `doc`'s character to `to` (a `.glb`), and beside it what must be credited, if
 /// anything must. Its settings go inside the file (`asset.extras.character`).
@@ -986,14 +986,15 @@ pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o:
     if !owed.is_empty() {
         said.push(format!("A game (or anything else) with this character in it must credit:\n\n{lines}"));
     }
-    // A blink is worked out here, from this face's own lids.
-    if o.speech || o.capture || o.faces.as_ref().is_none_or(|f| !f.is_empty()) {
-        said.push(format!("Put this with its licences:\n\n{FACE_BY}"));
+    // (A blink is worked out here, from this face's own lids.)
+    let face = o.speech || o.capture || o.faces.as_ref().is_none_or(|f| !f.is_empty());
+    if (face || !said.is_empty()) && !m.animations.is_empty() {
+        said.push(format!("No credit is asked for these animations, unless you added your own: {BUILT_IN_BY}\n"));
+    }
+    if face {
+        said.push(format!("Put this with its licences:\n\n{}", FACE_BY.concat()));
     }
     if !said.is_empty() {
-        if !m.animations.is_empty() {
-            said.push(format!("No credit is asked for these animations, unless you added your own: {BUILT_IN_BY}\n"));
-        }
         put(credit, said.join("\n").as_bytes())?;
     } else if credit.is_file() {
         // From when it had something else in it.
@@ -1020,7 +1021,7 @@ mod tests {
         assert!(ours(&to) && !ours(&dir.join("none.glb")));
         assert_eq!(full.meshes.iter().map(|m| m.1).sum::<usize>(), human.triangles());
         let said = std::fs::read_to_string(&full.files[1]).unwrap();
-        assert!(["Copyright 2026 Google LLC", "Salvador Medina", "Quaternius"].iter().all(|x| said.contains(x)), "{said}");
+        assert!(["Copyright 2026 Google LLC", "Quaternius", "TERMS AND CONDITIONS FOR USE", "Copyright (c) 2022 Salvador Medina"].iter().all(|x| said.contains(x)), "{said}");
 
         let m = wundur_render::gltf::load(&to).unwrap();
         assert_eq!(m.facts.joints, human.joint_names().count() + EYES.len());

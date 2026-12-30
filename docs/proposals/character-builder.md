@@ -96,7 +96,7 @@ and the file read. A new detail slider is a line there and a run of `examples/pa
   be dragged. The picture and its marks are in the character's file (`picture`).
 - The front says nothing about depth: nothing is moved forward or back by a match, except to keep
   room between the nose and the lip.
-- Not there: expressions, and a face that differs from side to side.
+- Not there: a face that differs from side to side at rest. (One that does as it moves: "The face moves", below.)
 
 ## Hair, brows and lashes
 
@@ -645,23 +645,63 @@ through a clip on the body as it is shaped and dressed, 30 times a second of it:
   saved, and an export doesn't take it on.
 - With every eye slider at its end at once and an old face, hairlines of the eyeball (0.1 mm) can
   still be seen from very near, and a lid that is folded at rest shows the folds when shut.
-- Speech (`mouth.rs`, added 2026-12-22) is 15 morph targets of the body and of `Mouth`, the teeth
-  and the tongue: `jawOpen`, and the visemes lip-sync tools know, `viseme_PP`, `FF`, `TH`, `DD`,
-  `kk`, `CH`, `SS`, `nn`, `RR`, `aa`, `E`, `I`, `O` and `U`. There is no `viseme_sil`: that is the
-  resting face, all at 0. A game sets the same weights on both meshes, adding up to about 1, or
-  moves `jawOpen` alone with how loud the voice is. They come from MakeHuman's asset packs
-  visemes02 and faceunits01, the teeth and tongue from its own data, all CC0
-  (`examples/pack_mouth.rs`), made larger or smaller with this face's mouth and chin. The lids
-  don't move, so a blink goes with any of them.
-- The teeth rest out of sight on a face whose lips are a little apart, where they would show as a
-  white line. How deep in the mouth a place is is painted dark, as engines don't shade it.
-- With a triangle budget the lips are kept whole, and the teeth and tongue get a twentieth but
-  1,000 at least: with 500 the teeth are fangs. `speech: false` leaves the mesh and the shapes out,
-  for someone never seen talking up close.
-- "Talk", beside the animations, "Mouth open", in the Face tab's Mouth, and `mouth` in
-  `character_view` show it. The sentence is made up, with no sound. None of it is saved or taken on by an export.
+- Speech and whole faces: "The face moves", below.
 - Looked at in Unity 6000.5 with URP and glTFast 6.22: materials, skeleton and animations come
   through. It is a Generic rig there; Humanoid needs an FBX.
+
+### The face moves
+
+Added 2026-12-29, in place of the speech shapes from MakeHuman's packs (2026-12-22). Every character has
+all of it, of any age, style or type, without anything to set.
+
+- **Where it comes from.** The shapes, the tongue and how the jaw goes are those of Google's GNM head
+  (Apache License 2.0, `NOTICE`): 68 movements, most of them one muscle each. `tools/face` lays that head
+  on the packed body's once and writes `data/face.bin`; its README says how to make it again. A smile
+  and a grin are averages of 61 and 47 natural ones, picked out of 48,000 whole faces from its sampler, and
+  a laugh is put together from both: the muscle that pulls the corners of the mouth, alone and strong, was
+  "creepy as hell".
+- **On another face** each movement is turned and stretched as the skin round it is (`face.rs`). The jaw is
+  not: it is one solid piece that turns 21° about its hinge, with the lower teeth and the chin on it, or
+  chins melt as mouths open.
+- **Skin that can fold.** 1,594 pairs of the face's triangles are drawn as 12,194 (`Face`). The corners
+  between lie flat on the old triangles: a face at rest looks as it did, and hair, brows, beards and
+  masks know nothing of them. With a triangle budget they go first; from 25,000 down only the body's own
+  corners at the lids and the lips are held.
+- **The names in a file** are the ones tools look for: ARKit's 52 (`ARKIT`, each made of those movements),
+  `Blink`, Meta's 14 visemes, and 19 ready faces from Smile to Tired (`moods.rs`), each made of ARKit's.
+  A ready face is one shape, so a game blends to it in one step.
+- **Faces of their own** are in the character's file (`faces`): a name, and how far it goes in which parts
+  (0 to 1.5; one for both sides, or one side), checked as it is read. One with a ready face's name takes its
+  place. "Expressions", in the Face tab, puts on, changes and makes them; `character_edit` has `faces`.
+- **Lids that are part of the way down already** (Sad 0.18, Tired 0.42, Crying 0.5, Hurt 0.75, a Wink's
+  one side 1) shut at that much less than a whole blink (`Faces::shut`). Here that is taken care of; a game
+  has to do it, and the answer to an export says how far for each. With the eyes wide open (Shocked, Afraid)
+  a whole blink leaves a slit: bring the face down as it blinks.
+- **Teeth and gums** are made, not taken: 28 crowns to the measures of a grown person's, set along the
+  jaws' rows, then sized with the mouth they are in (`mouth.rs`). 15 sliders (Teeth): size, how much shows,
+  gaps, crooked, worn, missing, gold and so on, and `teeth_plain` for one clean band, which drawn styles
+  have. The lips are closed to their corners at rest, whatever the sliders say.
+- **Sounds look right when little but the edges of the upper teeth shows**: the lower lip stays up. A mouth
+  that shows both rows on every "e" was the first thing people laughed at.
+- **In a file** every mesh a face moves (Body, Brows, Lashes, Eye water, Mouth, horns) has the same shapes in
+  the same order, so a game sets one number on all of them. They are sparse: only the corners that move.
+  Two bones, `LeftEye` and `RightEye` under the head, turn the eyes; so do the eight `eyeLook` shapes. Use
+  one or the other. Sophia with 1024 px pictures, MB:
+
+  | Triangles | none | sounds | and 19 faces | and ARKit's 52 |
+  |---|---|---|---|---|
+  | 66,691 (all) | 7.8 | 11.4 | 16.0 | 19.5 |
+  | 24,000 | 6.1 | 6.8 | 8.0 | 9.0 |
+  | 10,000 | 5.4 | 5.9 | 6.8 | 7.5 |
+
+- An export says which faces go in (`faces`; all unless told), `speech`, and `capture` for ARKit's 52, which
+  only face capture and faces put together in the game need. `Blink` is always there.
+- Read without fault by Blender's importer, three.js and Godot; glTFast's source reads sparse shapes too.
+  Not tried in Unreal.
+- What GNM's licence and that of the tongue in it ask for is in the `.credits.txt` beside each file with
+  shapes from it.
+- **Not there:** wrinkles that come and go with a face (a picture for each, blended by the engine), tears,
+  and faces from a video or a camera.
 
 ### Ears no person has
 
@@ -757,7 +797,7 @@ page: a type and a style chosen by picture, and the sliders that matter most.
 
 Fitted animations written into the export; FBX export (for Unity's Humanoid rig); clothes of our own, cut from the body's surface by settings
 (hem, sleeves, neckline, width, a picture printed on them); chunky drawn hair; an outer layer (coats, hats); more hair, short natural curls
-and fades first; expressions; long beards and moustaches, as hair of their own; more of men's hair and outfits.
+and fades first; wrinkles that come with an expression, faces from a video; long beards and moustaches, as hair of their own; more of men's hair and outfits.
 
 After animations that fit the body: 2D sprite sheets from a character, so one works in a 2D game.
 Chosen clips drawn from fixed cameras (side-on, top-down, three-quarter, isometric in 4 or 8
