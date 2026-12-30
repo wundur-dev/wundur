@@ -351,6 +351,11 @@ impl<'a> Lids<'a> {
         }).collect()
     }
 
+    /// How far each place of the skin goes as they shut.
+    pub fn by(&self) -> Vec<Vec3> {
+        self.to.iter().zip(self.at).map(|(to, at)| *to - *at).collect()
+    }
+
     /// How far a place on the eyes in the lids' shade goes with them as they shut. `upper`: how far with
     /// the upper lid, not the lower.
     pub fn shade(&self, p: Vec3, upper: f32) -> Vec3 {

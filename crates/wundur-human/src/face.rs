@@ -723,17 +723,21 @@ impl Ball {
     }
 }
 
-/// Lids that go `by` stay off the eyeballs: each place on them ends, and is half way, no nearer to
-/// one than it is at rest. `at`: every place, `eyes`: the eyeballs' triangles, their left's and right's,
-/// `turn`: which of them turns meanwhile, and how.
-pub(crate) fn off_the_eyes(at: &[Vec3], by: &mut [Vec3], eyes: &[Vec<Tri>; 2], balls: &[Option<Ball>; 2], turn: Option<(f32, Quat)>) {
+/// Lids that go `by` stay off the eyeballs: each place on them is, all the way, no nearer to one than it
+/// is at rest, and also as the eyes shut from there. `at`: every place, `blink`: how far each goes in a
+/// whole blink, and how much of that each eye's have in `by`, `eyes`: the eyeballs' triangles, their
+/// left's and right's, `turn`: which of them turns meanwhile, and how.
+pub(crate) fn off_the_eyes(at: &[Vec3], by: &mut [Vec3], (blink, shut): (&[Vec3], [f32; 2]), eyes: &[Vec<Tri>; 2], balls: &[Option<Ball>; 2], turn: Option<(f32, Quat)>) {
     /// How far off the eye skin stays (metres), if it is: several shapes at once may each take it nearer.
     const CLEAR: f32 = 0.0015;
+    /// And with the lids shut on top of it, which lie close.
+    const SHUT: f32 = 0.0008;
+    const WAY: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
     let base = &Face::get().base;
     // Where the iris lay in its hollow the white comes, which is rounder.
     let turns = turn.map(|(side, to)| {
         let k = usize::from(side < 0.0);
-        (k, [0.5, 1.0].map(|t| balls[k].as_ref().map_or_else(|| eyes[k].clone(), |b| { let by = Quat::IDENTITY.slerp(to, t); eyes[k].iter().map(|x| x.map(|p| b.turned(p, by))).collect() })))
+        (k, WAY.map(|t| balls[k].as_ref().map_or_else(|| eyes[k].clone(), |b| { let by = Quat::IDENTITY.slerp(to, t); eyes[k].iter().map(|x| x.map(|p| b.turned(p, by))).collect() })))
     });
     for (v, by) in by.iter_mut().enumerate().filter(|x| turns.is_some() || x.1.length_squared() > 1e-9) {
         let p = base[v];
@@ -751,13 +755,19 @@ pub(crate) fn off_the_eyes(at: &[Vec3], by: &mut [Vec3], eyes: &[Vec<Tri>; 2], b
             continue;
         }
         let off = |q: Vec3, eye: &[Tri]| { let d = q - ball.mid; d.length() - surface(eye, ball.mid, d.normalize_or(Vec3::Z)) };
+        // What is in it already, behind a lid's edge, goes no deeper.
         let was = off(at[v], &eyes[k]);
-        if was < 0.0 {
-            continue;
+        let out = |q: Vec3| (q - ball.mid).normalize_or(Vec3::Z);
+        let more = WAY.iter().enumerate().map(|(i, t)| (was.min(CLEAR) - off(at[v] + *by * *t, turned.map_or(&eyes[k], |x| &x[i]))) / t).fold(0.0, f32::max);
+        *by += out(at[v] + *by) * more;
+        // The lids go the rest of their way.
+        let left = blink[v] * (1.0 - shut[k]).max(0.0);
+        if left.length_squared() > 1e-9 {
+            for t in [0.5, 1.0] {
+                let to = at[v] + *by + left * t;
+                *by += out(to) * (was.min(SHUT) - off(to, turned.map_or(&eyes[k], |x| &x[3]))).max(0.0);
+            }
         }
-        let keep = was.min(CLEAR);
-        let more = [0.5, 1.0].iter().enumerate().map(|(i, t)| (keep - off(at[v] + *by * *t, turned.map_or(&eyes[k], |x| &x[i]))) / t).fold(0.0, f32::max);
-        *by += (at[v] + *by - ball.mid).normalize_or(Vec3::Z) * more;
     }
 }
 
@@ -845,12 +855,43 @@ pub(crate) fn make_room(pos: &mut [Vec3]) {
     }
 }
 
+/// Where across the mouth it is seen how far the lips are apart, from the middle to a corner: closer
+/// together there, where they meet.
+const ACROSS: [f32; 10] = [0.0, 0.15, 0.3, 0.45, 0.6, 0.7, 0.78, 0.84, 0.88, 0.92];
+
+/// How far a mouth's lips are apart (metres) at each of [`ACROSS`] on their left and on their right, as
+/// seen from before it, from above and from below. `tris`: the skin round it, `ends`: its corners, `mid`:
+/// where the lips meet in the middle.
+fn apart(tris: &[Tri], ends: [Vec3; 2], mid: Vec3) -> [[f32; ACROSS.len()]; 2] {
+    let wide = (ends[0].x - ends[1].x) * 0.5;
+    ends.map(|end| ACROSS.map(|t| {
+        let (x, line) = (mid.x + wide * t * (end.x - mid.x).signum(), mid.y + (end.y - mid.y) * t * t);
+        // Where the skin is in this column, from the side.
+        let cuts: Vec<[Vec2; 2]> = tris.iter().filter_map(|t| {
+            let ends: Vec<Vec2> = (0..3).filter_map(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); ((a.x < x) != (b.x < x)).then(|| { let p = a.lerp(b, (x - a.x) / (b.x - a.x)); Vec2::new(p.z, p.y) }) }).collect();
+            ends.try_into().ok()
+        }).collect();
+        // Only the lips themselves, not what is behind them.
+        let front = cuts.iter().flatten().filter(|p| (p.y - line).abs() < 0.25 * wide).map(|p| p.x).fold(f32::MIN, f32::max) - 0.35 * wide;
+        [-0.25f32, 0.0, 0.25].map(|down| {
+            let mut covered: Vec<(f32, f32)> = cuts.iter().filter_map(|[a, b]| {
+                let clip = |a: Vec2, b: Vec2| if a.x < front { a.lerp(b, (front - a.x) / (b.x - a.x)) } else { a };
+                (a.x.max(b.x) > front).then(|| [clip(*a, *b), clip(*b, *a)].map(|p| p.y - (p.x - front) * down)).map(|[a, b]| (a.min(b), a.max(b)))
+            }).collect();
+            covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Above and below them are folds, which are no opening.
+            let near = |y: f32| (y - line).abs() < 0.28 * wide;
+            let mut to = covered.first().map_or(0.0, |c| c.1);
+            covered.iter().map(|(lo, hi)| { let gap = if near(*lo) && near(to) { lo - to } else { 0.0 }; to = to.max(*hi); gap }).fold(0.0, f32::max)
+        }).into_iter().fold(0.0, f32::max)
+    }))
+}
+
 /// Lips that rest a little apart on this face come together: behind them teeth would show as a
 /// line. `pos`: the body's positions in metres.
 pub(crate) fn seal(pos: &mut [Vec3]) {
     /// How much of it the lower lip does.
     const LOWER: f32 = 0.6;
-    const COLUMNS: i32 = 6;
     struct Lips {
         tris: Vec<[usize; 3]>,
         /// The body's positions that move, how far each is across the mouth (-1 to 1) and how much of
@@ -862,7 +903,7 @@ pub(crate) fn seal(pos: &mut [Vec3]) {
         let face = Face::get();
         let body = Body::get();
         let skin = &body.parts[0];
-        let near = |v: &usize| { let p = body.base[*v]; p.x.abs() < 0.45 && (6.1..7.0).contains(&p.y) && p.z > 1.0 };
+        let near = |v: &usize| { let p = body.base[*v]; p.x.abs() < 0.45 && (6.3..6.84).contains(&p.y) && p.z > 1.0 };
         let tris: Vec<[usize; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.verts[i as usize] as usize)).filter(|t| t.iter().any(near)).collect();
         // Packed as a thousand for all of the lower lip and minus a thousand for the upper one.
         let of = face.shapes["mouth_seal"].iter().map(|(v, d)| {
@@ -872,27 +913,18 @@ pub(crate) fn seal(pos: &mut [Vec3]) {
         Lips { tris, of }
     });
     let body = Body::get();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let tris: Vec<Tri> = lips.tris.iter().map(|t| t.map(|v| pos[v])).collect();
         let [a, b, ..] = crate::mouth::marks(body).map(|v| pos[v]);
-        let mid = pos[493];
-        let large = (crate::mouth::size(body, pos).x * 8.0).max(1.0);
-        // How far they are apart in each column, looked at from a little behind them.
-        let apart: Vec<f32> = (-COLUMNS..=COLUMNS).map(|k| {
-            let t = k as f32 / COLUMNS as f32 * 0.92;
-            let x = mid.x + (a.x - b.x) * 0.5 * t;
-            let c = Vec3::new(x, mid.y, mid.z - 0.009 * large - 0.10 * t * t * (a.x - b.x));
-            let deep = 0.011 * large;
-            [-0.002, 0.0, 0.002].iter().filter_map(|y| crate::blink::gap(&tris, c + Vec3::Y * *y * large, x, 0.012)).map(|(lo, hi)| (hi.tan() - lo.tan()) * deep).fold(0.0, f32::max).min(0.006 * large)
-        }).collect();
-        if apart.iter().all(|a| *a <= 0.0) {
+        let gaps = apart(&tris, [a, b], pos[493]).map(|side| side.map(|g| g.min(0.12 * (a.x - b.x))));
+        if gaps.iter().flatten().all(|g| *g < 2e-5) {
             return;
         }
         for (v, across, k) in &lips.of {
-            let at = ((across / 0.92).clamp(-1.0, 1.0) + 1.0) * COLUMNS as f32;
-            let i = (at as usize).min(apart.len() - 2);
-            let gap = apart[i] + (apart[i + 1] - apart[i]) * (at - i as f32);
-            pos[*v].y += (gap + if gap > 0.0 { 0.0002 } else { 0.0 }) * k;
+            let (side, t) = (&gaps[usize::from(*across < 0.0)], across.abs());
+            let Some(i) = ACROSS.iter().rposition(|a| *a <= t).filter(|i| i + 1 < ACROSS.len()) else { continue };
+            let gap = side[i] + (side[i + 1] - side[i]) * (t - ACROSS[i]) / (ACROSS[i + 1] - ACROSS[i]);
+            pos[*v].y += (gap + if gap > 0.0 { 0.0001 } else { 0.0 }) * k;
         }
     }
 }

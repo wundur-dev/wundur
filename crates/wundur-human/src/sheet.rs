@@ -144,11 +144,12 @@ pub fn throat(n: usize) -> &'static [(usize, f32)] {
     AT[usize::from(n != N)].get_or_init(|| {
         let (body, at) = (Body::get(), head());
         let skin = &body.parts[0];
-        // From the line on which the lips part.
+        // From the line on which the lips part, which goes back round the teeth to the corners.
+        let line: Vec<Vec3> = (0..=12).map(|k| k as f32 / 12.0).map(|t| Vec3::new(0.25 * t, 6.6 + 0.01 * t, 1.47 - 0.075 * t * t)).collect();
         let deep = |i: usize| {
             let p = body.base[body.verts[i] as usize];
-            let off = Vec2::new((p.x.abs() - 0.18).max(0.0), p.y - 6.6).length();
-            crate::hairdo::smooth(0.0, 0.34, (off * off + (1.47 - p.z).powi(2)).sqrt())
+            let p = Vec3::new(p.x.abs(), p.y, p.z);
+            crate::hairdo::smooth(0.0, 0.34, line.iter().map(|l| l.distance(p)).fold(f32::MAX, f32::min))
         };
         let mut out = HashMap::new();
         for t in body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().all(|i| in_mouth(*i))) {
