@@ -325,7 +325,7 @@ impl About {
             .flex_col()
             .gap_1()
             .child(head("The character builder"))
-            .child(say("Its body, shapes, skeleton and skins are from the MakeHuman project, which gives them to everyone (CC0). Its animations are Quaternius's Universal Animation Library, both parts (CC0), and a reach overhead made for Wundur. The weaves of Wundur's own clothes are from Poly Haven's scans (CC0). Hair and clothes are by the people below, changed to fit. Click one for the page it comes from."))
+            .child(say("Its body, shapes, skeleton and skins are from the MakeHuman project, which gives them to everyone (CC0). Its animations are Quaternius's Universal Animation Library, both parts (CC0), and a reach overhead made for Wundur. The shapes its faces make, and their tongue, are from the head of Google's GNM (Copyright 2026 Google LLC, Apache License 2.0), fitted to it; that tongue's movements were adapted from work by Salvador Medina (Copyright 2022, MIT License): an export has both licences beside it. The weaves of Wundur's own clothes are from Poly Haven's scans (CC0). Hair and clothes are by the people below, changed to fit. Click one for the page it comes from."))
             .child(head("Must be credited"))
             .child(say("Their licence (CC BY, creativecommons.org/licenses/by/4.0 or the version named) asks for their maker to be named wherever they are used. That goes for your game too: a character wearing one lists the credits to give in its tab."))
             .child(div().flex_none().flex().child(copy))

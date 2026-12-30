@@ -1,0 +1,6 @@
+The shapes this face makes, and its tongue, are from the head of GNM (https://github.com/google/GNM),
+Copyright 2026 Google LLC, under the Apache License, Version 2.0. They have been changed: fitted to this
+face, and joined to one another. The movements of that tongue were adapted from work by Salvador Medina,
+Copyright (c) 2022, under the MIT License. Both ask that their licence is passed on, so here they are,
+as they come with GNM:
+

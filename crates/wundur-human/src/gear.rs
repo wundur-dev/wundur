@@ -1193,7 +1193,7 @@ mod tests {
         h.dress(&d.wear);
         h.paint();
         for most in [None, Some(15_000)] {
-            let m = export::model(&mut h, &crate::Clips::built_in(), None, &export::Options { triangles: most, texture: 256, clips: vec![], fit: false, speech: false, hair: false, helpers: true });
+            let m = export::model(&mut h, &crate::Clips::built_in(), None, &export::Options { triangles: most, texture: 256, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
             for name in ["Hat", "Mask", "Eyewear", LABEL] {
                 let i = m.nodes.iter().position(|n| n.name == name).unwrap_or_else(|| panic!("no {name}"));
                 let p = &m.meshes[m.nodes[i].mesh.unwrap()].prims[0];

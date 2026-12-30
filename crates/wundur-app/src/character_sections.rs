@@ -41,7 +41,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 42] = [
+pub const SECTIONS: [Section; 43] = [
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
     section(Tab::Body, "Torso and hips", &["waist", "hips", "shoulders", "back", "abs", "definition", "seat", "chest_muscle", "lats", "belly", "chest_depth"], false),
     section(Tab::Body, "Arms and legs", &["arms", "forearms", "deltoids", "thighs", "calves", "legs"], true),
@@ -57,6 +57,7 @@ pub const SECTIONS: [Section; 42] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out", "ear_large", "ear_broad", "ear_point", "ear_long", "ear_back", "ear_side", "ear_lobe"], true),
     section(Tab::Face, "Horns", &["horn_long", "horn_middle", "horn_thick", "horn_curl", "horn_side", "horn_rise", "horn_place", "horn_apart", "horn_ridges", "horn_blunt", "horn_light", "horn_hue", "horn_vivid", "horn_tip"], true),
+    section(Tab::Face, "Teeth", &["teeth_size", "teeth_upper", "teeth_lower", "teeth_gap", "teeth_apart", "teeth_crooked", "teeth_eye", "teeth_bite", "teeth_worn", "teeth_missing", "teeth_gold", "teeth_which", "teeth_yellow", "gums_dark", "teeth_plain"], true),
     section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain", "tusk_lip", "tusk_worn", "tusk_uneven"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_narrow", "grey_salt", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
@@ -114,7 +115,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 322] = [
+const ALIASES: [(&str, &str); 337] = [
     ("natural_age", "old aging realistic elderly"),
     ("jowls", "sag sagging old"),
     ("eye_bags", "puffy tired old"),
@@ -352,6 +353,21 @@ const ALIASES: [(&str, &str); 322] = [
     ("tusk_apart", "teeth distance"),
     ("tusk_lip", "teeth mouth bulge gum root"),
     ("tusk_worn", "teeth blunt round point"),
+    ("teeth_size", "tooth mouth smile big small denture"),
+    ("teeth_upper", "tooth mouth smile speaking talking gums"),
+    ("teeth_lower", "tooth mouth jaw speaking talking"),
+    ("teeth_plain", "tooth comic cartoon flat clean gaps lines"),
+    ("teeth_yellow", "tooth stained old smoker white"),
+    ("teeth_gap", "tooth diastema middle front"),
+    ("teeth_apart", "tooth gaps spacing gappy"),
+    ("teeth_crooked", "tooth uneven braces straight turned"),
+    ("teeth_eye", "tooth canines fangs vampire pointed"),
+    ("teeth_worn", "tooth old ground short chipped"),
+    ("teeth_missing", "tooth lost gap pirate old toothless"),
+    ("teeth_bite", "tooth jaw underbite overbite buck"),
+    ("teeth_gold", "tooth golden grill pirate metal"),
+    ("teeth_which", "tooth random seed other pattern"),
+    ("gums_dark", "gum mouth colour color brown"),
     ("tusk_uneven", "teeth asymmetry crooked broken"),
     ("tusk_stain", "teeth dirty brown"),
     ("tail_long", "demon cat dragon lizard fox animal"),

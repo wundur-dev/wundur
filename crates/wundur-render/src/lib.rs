@@ -118,6 +118,8 @@ pub struct Request {
     pub animation: Option<String>,
     /// When in it: seconds ("1.2"), or a share of it ("50%").
     pub time: Option<String>,
+    /// Which of their shapes (morph targets) are on, by name, and how far (0 to 1).
+    pub shapes: Vec<(String, f32)>,
     /// A close-up: a joint or node name (part of it: "hand", "foot_l", "head"), a region
     /// ("front top", "bottom"), or a point in the model's box as fractions ("0.5,0.1,0.9").
     pub focus: Option<String>,
@@ -289,9 +291,20 @@ pub fn render(req: &Request) -> Sheet {
     Sheet { image: img, report: report.trim_end().to_string(), warnings, failed }
 }
 
+/// The names of a model's shapes (morph targets), each once.
+fn shape_names(model: &Model) -> Vec<&str> {
+    let mut names: Vec<&str> = vec![];
+    for shape in model.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.shapes) {
+        if !names.contains(&shape.name.as_str()) {
+            names.push(&shape.name);
+        }
+    }
+    names
+}
+
 fn load_one(it: &Item, req: &Request) -> Result<Loaded, String> {
     let model = gltf::load(&it.path)?;
-    let (anim, pose_text) = match req.animation.as_deref().map(str::trim).filter(|a| !a.is_empty() && !matches!(a.to_ascii_lowercase().as_str(), "rest" | "none")) {
+    let (anim, mut pose_text) = match req.animation.as_deref().map(str::trim).filter(|a| !a.is_empty() && !matches!(a.to_ascii_lowercase().as_str(), "rest" | "none")) {
         None => (None, if model.animations.is_empty() { "rest pose".to_string() } else { "rest pose (no animation asked for)".to_string() }),
         Some(want) => {
             let lw = want.to_lowercase();
@@ -310,7 +323,20 @@ fn load_one(it: &Item, req: &Request) -> Result<Loaded, String> {
             }
         }
     };
-    let mut scene = pose::pose(&model, anim);
+    let (names, mut on, mut gone) = (shape_names(&model), vec![], vec![]);
+    for (want, much) in &req.shapes {
+        match names.iter().find(|n| *n == want).or_else(|| names.iter().find(|n| n.eq_ignore_ascii_case(want))) {
+            Some(name) => on.push((*name, *much)),
+            None => gone.push(format!("\"{want}\"")),
+        }
+    }
+    if !on.is_empty() {
+        pose_text.push_str(&format!(", with {}", on.iter().map(|(n, k)| format!("{n} {k}")).collect::<Vec<_>>().join(", ")));
+    }
+    if !gone.is_empty() {
+        pose_text.push_str(&format!("; it has no shape called {}", gone.join(" or ")));
+    }
+    let mut scene = pose::pose_shaped(&model, anim, &[], &on);
     let facing = it.facing.as_deref().map(str::trim).filter(|f| !f.is_empty()).unwrap_or("+z");
     let turn = facing_turn(facing).ok_or_else(|| format!("facing \"{facing}\" isn't one of +z, -z, +x, -x"))?;
     if turn != 0.0 {
@@ -497,8 +523,12 @@ fn describe(it: &Item, l: &Loaded, req: &Request) -> String {
         let a: Vec<String> = l.model.animations.iter().map(|a| format!("{} {:.2}s", a.name, a.duration)).collect();
         out.push_str(&format!("  animations: {}\n", a.join(", ")));
     }
-    if f.morph_targets > 0 {
-        out.push_str(&format!("  morph targets: {} (drawn without them)\n", f.morph_targets));
+    let names = shape_names(&l.model);
+    if !names.is_empty() {
+        /// More than a face made for a performance has.
+        const MOST: usize = 120;
+        let more = if names.len() > MOST { format!(" and {} more", names.len() - MOST) } else { String::new() };
+        out.push_str(&format!("  shapes (morph targets): {}{more}\n", names[..names.len().min(MOST)].join(", ")));
     }
     out.push_str(&format!("  pose: {}; taken as facing {}{}\n", l.pose, l.facing, if l.facing == "+z" { " (glTF's convention)" } else { ", turned to face the front camera" }));
     if let Some((_, how)) = &l.focus {
@@ -618,7 +648,7 @@ mod tests {
     }
 
     fn request(models: Vec<Item>) -> Request {
-        Request { models, views: vec![View::Front], animation: None, time: None, focus: None, zoom: 3.0, same_scale: false, cell: Some(128) }
+        Request { models, views: vec![View::Front], animation: None, time: None, focus: None, zoom: 3.0, same_scale: false, cell: Some(128), shapes: vec![] }
     }
 
     fn center(sheet: &Sheet, row: u32) -> [u8; 3] {
@@ -665,6 +695,27 @@ mod tests {
         assert!(sheet.report.contains("couldn't be loaded"), "{}", sheet.report);
         let [r, g, _] = center(&sheet, 0);
         assert!(g > r + 40, "green cube: {r} {g}");
+    }
+
+    #[test]
+    fn a_model_is_drawn_with_its_shapes_on() {
+        let dir = scratch("shapes");
+        std::fs::write(dir.join("plain.glb"), test_cube([0.8, 0.05, 0.05], None)).unwrap();
+        let mut model = gltf::load(&dir.join("plain.glb")).unwrap();
+        let prim = &mut model.meshes[0].prims[0];
+        let tall = prim.positions.iter().map(|p| Vec3::Y * p.y.max(0.0) * 6.0).collect();
+        prim.shapes.push(gltf::Shape { name: "Tall one".into(), positions: tall, normals: None });
+        std::fs::write(dir.join("cube.glb"), glb::write(&model, "", serde_json::Value::Null).unwrap()).unwrap();
+        let mut req = request(vec![item(dir.join("cube.glb"))]);
+        let plain = render(&req);
+        assert!(plain.report.contains("shapes (morph targets): Tall one"), "{}", plain.report);
+        assert!(plain.report.contains("1.00 wide, 1.00 tall"), "{}", plain.report);
+        // By its name however it is written, and half way.
+        req.shapes = vec![("tall ONE".into(), 0.5), ("Smile".into(), 1.0)];
+        let on = render(&req);
+        assert!(on.report.contains("1.00 wide, 2.50 tall"), "{}", on.report);
+        assert!(on.report.contains("with Tall one 0.5; it has no shape called \"Smile\""), "{}", on.report);
+        assert!(on.image != plain.image);
     }
 
     #[test]

@@ -2979,9 +2979,6 @@ pub(crate) mod tests {
         prims.iter().for_each(|p| first.push(first.last().unwrap() + p.positions.len()));
         let slots: Vec<&str> = h.slots().collect();
         let into = h.worn.iter().find(|p| p.slot() == "bottom").and_then(|p| p.cut).is_some_and(|c| c.boots);
-        let body = Body::get();
-        let skin = &body.parts[0];
-        let lo = *body.indices[skin.start..skin.start + skin.len].iter().min().unwrap() as usize;
         // Each corner under a piece, with the triangles of it that were near.
         let mut watch: Vec<(usize, Vec<[usize; 3]>)> = vec![];
         let mut edge = vec![f32::MAX; rest.pos.len()];
@@ -3008,7 +3005,7 @@ pub(crate) mod tests {
                     let p = rest.pos[first[q] + v as usize];
                     // Arms are in sleeves and the rest in the shirt: what is under one can be
                     // outside the other and not be seen.
-                    let arm = if q == 0 { parts()[body.verts[lo + v as usize] as usize][0] } else { held_by(&prims[q].joints.as_ref().unwrap()[v as usize], prims[q].weights.as_ref().unwrap()[v as usize])[0] };
+                    let arm = if q == 0 { parts()[crate::face::Face::get().on_body(v as usize)][0] } else { held_by(&prims[q].joints.as_ref().unwrap()[v as usize], prims[q].weights.as_ref().unwrap()[v as usize])[0] };
                     let near: Vec<[usize; 3]> = tris.iter().filter(|t| if arm > 0.8 { t.1 > 0.5 } else if arm < 0.2 { t.1 < 0.5 } else { true }).map(|t| t.0).filter(|t| t.iter().any(|c| rest.pos[*c].distance_squared(p) < 0.01)).collect();
                     if out(&rest.pos, &rest.nrm, &edge, &near, p).is_some_and(|d| d < 0.0) {
                         watch.push((first[q] + v as usize, near));

@@ -257,7 +257,7 @@ pub const STYLES: [Style; 6] = [
         id: "comic",
         name: "Comic",
         sets: &[
-            ("painted", 0.85), ("painted_clothes", 0.8), ("ink", 1.0), ("outline", 0.5), ("bold", 0.6), ("crease_ink", 0.8), ("hair_ink", 0.7), ("hair_ink_width", 0.3), ("paint_crisp", 1.0), ("paint_lines", 1.0), ("paint_hatch", 0.65), ("paint_patches", 0.4), ("paint_marks", 0.3),
+            ("painted", 0.85), ("painted_clothes", 0.8), ("ink", 1.0), ("outline", 0.5), ("bold", 0.6), ("crease_ink", 0.8), ("hair_ink", 0.7), ("hair_ink_width", 0.3), ("paint_crisp", 1.0), ("paint_lines", 1.0), ("paint_hatch", 0.0), ("paint_patches", 0.4), ("paint_marks", 0.3),
             ("paint_brow_shade", 1.0), ("paint_cheek_shade", 1.0), ("paint_jaw_shade", 1.0), ("eye_light", 0.8),
         ],
     },
@@ -266,7 +266,7 @@ pub const STYLES: [Style; 6] = [
         id: "noir",
         name: "Noir",
         sets: &[
-            ("painted", 0.9), ("painted_clothes", 0.9), ("ink", 1.0), ("outline", 0.4), ("bold", 1.0), ("crease_ink", 0.5), ("hair_ink", 0.4), ("hair_ink_width", 0.3), ("paint_crisp", 0.8), ("paint_lines", 0.25), ("paint_patches", 0.7), ("paint_marks", 0.5), ("paint_hatch", 0.25),
+            ("painted", 0.9), ("painted_clothes", 0.9), ("ink", 1.0), ("outline", 0.4), ("bold", 1.0), ("crease_ink", 0.5), ("hair_ink", 0.4), ("hair_ink_width", 0.3), ("paint_crisp", 0.8), ("paint_lines", 0.25), ("paint_patches", 0.7), ("paint_marks", 0.5), ("paint_hatch", 0.0),
             ("paint_brow_shade", 1.0), ("paint_cheek_shade", 1.0), ("paint_jaw_shade", 1.0), ("paint_hair_shade", 1.0), ("eye_light", 0.4),
         ],
     },

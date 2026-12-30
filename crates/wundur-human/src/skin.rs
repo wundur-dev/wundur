@@ -616,7 +616,12 @@ impl Skins {
         // Past its pieces, their usual colour: smaller sizes of it mix with that.
         let at = |x: usize, y: usize| px.as_chunks::<4>().0[y * crate::sheet::N + x];
         let usual = at(crate::sheet::N * 38 / 100, crate::sheet::N * 17 / 100);
-        crate::sheet::lay_out(&px, crate::sheet::N, false, usual)
+        let mut px = crate::sheet::lay_out(&px, crate::sheet::N, false, usual);
+        // Nothing that draws it would shade the inside of a mouth.
+        for (i, k) in crate::sheet::throat(crate::sheet::N) {
+            (0..3).for_each(|c| px[i * 4 + c] = (px[i * 4 + c] as f32 * (1.0 + ([0.42, 0.15, 0.14][c] - 1.0) * k)) as u8);
+        }
+        px
     }
 
     /// How much of a texel of the picture isn't under what is painted on as cloth.
@@ -699,8 +704,15 @@ impl Skins {
             image::Rgba([(flat(to(self.touch.get_pixel(n + x, y)[0], 255.0), 255.0) as f32 * (1.0 - shut)) as u8, if cloth { rough } else { flat(to(rough, 170.0), 215.0) }, 0, 255])
         });
         let mut px = crate::sheet::lay_out(&px, n as usize, false, [255, 200, 0, 255]);
+        for (i, k) in crate::sheet::throat(n as usize) {
+            (px[i * 4], px[i * 4 + 1]) = ((px[i * 4] as f32 * (1.0 - 0.75 * k)) as u8, (px[i * 4 + 1] as f32 + (250.0 - px[i * 4 + 1] as f32) * k) as u8);
+        }
         if look.natural > 0.0 {
             crate::natural::touch(&mut px, look.natural, |i| self.skin(look, i));
+        }
+        // Last, as it is so on glossy lips too.
+        for (i, rough, shut) in crate::sheet::dull(n as usize) {
+            (px[i * 4], px[i * 4 + 1]) = ((px[i * 4] as f32 * (1.0 - shut)) as u8, (px[i * 4 + 1] as f32 + (250.0 - px[i * 4 + 1] as f32) * rough) as u8);
         }
         picture(px)
     }
