@@ -1877,6 +1877,8 @@ impl Workspace {
             // As if "Other model…" were used with `arg` typed.
             "other-model" => self.claude.update(cx, |p, cx| p.test_other_model(arg, cx)),
             "model-focus" => self.claude.update(cx, |p, cx| p.test_focus_model_select(window, cx)),
+            // Tests: asking on the side (see `ChatPanel::test_aside`).
+            "aside" => return self.claude.update(cx, |p, cx| p.test_aside(arg, window, cx)),
             "compose-send" => self.claude.update(cx, |p, cx| p.test_send_composed(window, cx)),
             "send-attached" => {
                 // Tests: send with what is attached.

@@ -98,6 +98,7 @@ impl Backend for ClaudeBackend {
             fork: true,
             subagents: true,
             permission_prompts: true,
+            side_questions: true,
             accept_edits_mode: Some("acceptEdits".into()),
             // Claude Code's aliases, each the latest of its family; any other name is typed in.
             models: ["fable", "opus", "sonnet", "haiku"].map(String::from).into(),
@@ -216,6 +217,7 @@ impl Backend for ClaudeBackend {
         // Not /clear, /resume or /exit (they would leave the conversation Wundur follows), nor
         // /model (the model menu does that, without changing the default for every session).
         &[
+            (crate::aside::COMMAND, crate::aside::DESCRIPTION),
             ("compact", "Summarize the conversation so far to free up context"),
             ("context", "Show how the context window is used"),
             ("init", "Write a CLAUDE.md for this project"),
@@ -399,6 +401,14 @@ impl Agent for ClaudeCode {
 
     fn answer_permission(&mut self, request_id: &str, allow: bool, input: &Value) -> std::io::Result<()> {
         self.process()?.send_line(&stream::permission_response(request_id, allow, input))
+    }
+
+    fn ask_aside(&mut self, id: &str, question: &str, earlier: &[(String, String)]) -> std::io::Result<()> {
+        self.process()?.send_line(&stream::side_question_request(id, question, earlier))
+    }
+
+    fn cancel_aside(&mut self, id: &str) -> std::io::Result<()> {
+        self.process()?.send_line(&stream::cancel_request(id))
     }
 
     fn interrupt(&mut self) -> std::io::Result<()> {

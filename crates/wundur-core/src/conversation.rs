@@ -1135,6 +1135,8 @@ impl Conversation {
                     self.items.push(Item::Error(format!("The turn ended with an error: {}", one_line(&e, 300))));
                 }
             }
+            // Kept apart from the conversation (see `crate::aside`).
+            Event::AsideAnswer { .. } => {}
             Event::UserImages(paths) => {
                 // Above the message's text, as they were in the message box and as the agent
                 // gets them (images first); the text is added first, so they go before it.
