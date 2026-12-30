@@ -299,10 +299,12 @@ fn tools() -> Value {
                     "tattoos": { "description": "Tattoos, wounds and scars: a list replaces them all (null: none); an object changes some by number: { \"1\": { \"size\": 0.12, \"up\": 0.02 }, \"2\": null, \"new\": { \"design\": \"snake\", \"place\": \"left outer forearm\", \"size\": 0.22 } }. Each is a design, text (with lettering), image (a drawing on white or see-through) or a wound (cut, gash, stitches, scratches, scrape, hole, bite, burn, sores, bruise; also depth, blood, sore, vary, and age heals it to a scar), at a place, with size (metres), turn (degrees), right and up (metres from the place, over the skin), bend, strength, age, color and flip. character_options with what: tattoos lists them all; look with views \"tattoo 1\"." },
                     "animations": { "type": "string", "description": "A GLB with animations of your own (a skeleton with Mixamo's bone names, or Unreal's), besides those that come with Wundur." },
                     "motion": { "type": "object", "description": "What hands do in animations, by animation: { \"Sitting\": { \"touch\": { \"left hand\": \"left thigh\" }, \"move\": { \"right hand\": [0, 0.02, 0] } } }. touch: left or right thigh or lower leg, hips, belly, chest or head (add \" when near\" to touch it only while the animation brings the hand there), nothing, or automatic. move: [out from the body, up, forward] in metres on a body 1.7 m tall, through the whole animation. null for an animation: automatic again. Hands are kept out of the body and feet on the floor without any of this; see character_motion for what is left." },
-                    "reset": { "type": "boolean", "description": "Start from the usual sliders, hair, clothes and motion, without tattoos, then apply the rest." },
+                    "faces": { "type": ["object", "null"], "description": "Whole faces of their own, and their own way to have one that everybody has: { \"Sly\": { \"like\": \"Smirk\", \"browDown\": 0.4 }, \"Angry\": { \"jawOpen\": 0.15 } }. Each says how far parts of the face go (0 to 1, up to 1.5 for a cartoon's; ARKit's names, both sides unless Left or Right is said); like starts it from another face, and parts not given stay as they are. null for a face: gone, or as everybody has it again; null for all: none of their own. An export has each as one shape by its name. Look at it with face in the same call. character_options with what: faces lists the parts and what every face is made of." },
+                    "reset": { "type": "boolean", "description": "Start from the usual sliders, hair, clothes, motion and faces, without tattoos, then apply the rest." },
                     "undo": { "type": "boolean", "description": "Take back your last change instead. Refused if the person has changed something since." },
                     "show": { "type": "boolean", "description": "Open it in the person's tab if it isn't (default true)." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view: pick what the change shows in (\"face, face left\" for a nose). none for no picture." },
+                    "face": { "type": "string", "description": "A face to put on them in the pictures, as in character_view: \"Sly\", \"Angry 0.7\"." },
                     "light": { "type": "string", "description": "The light in the pictures, as in character_view." },
                 },
                 "required": ["character"],
@@ -337,6 +339,7 @@ fn tools() -> Value {
                     "animation": { "type": "string", "description": "Pose it from this animation (its name or part of it): Idle, Walk, Jog, Crouch, Sitting, Reach up and others come with Wundur (character_options lists them)." },
                     "time": { "type": "number", "description": "Seconds into the animation (default a quarter of the way)." },
                     "eyes_shut": { "type": "number", "description": "Look at the blink: 0 open (default) to 1 shut. Only in the picture; an export has it as the shape Blink." },
+                    "face": { "type": "string", "description": "A face to put on them in the pictures: a whole one (Smile, Grin, Laugh, Smirk, Wink, Surprised, Shocked, Afraid, Worried, Sad, Crying, Hurt, Angry, Furious, Shouting, Disgusted, Doubtful, Determined, Tired, or one of their own), or parts of one, with how far from 0 to 1 after it if not all the way, and commas between several: \"Angry\", \"Smile 0.6, browOuterUpLeft 0.5\". Only in the picture; an export has each as a shape. character_options with what: faces lists all." },
                     "mouth": { "type": "string", "description": "Look at the mouth speaking: an export's shape for a sound (PP for p b m, FF, TH, DD, kk, CH, SS, nn, RR, aa, E, I, O, U, or jawOpen), with how far from 0 to 1 after it if not all the way, and commas between several: \"aa\", \"jawOpen 0.4, O 0.5\". Only in the picture." },
                     "fit": { "type": "boolean", "description": "Fit the animation to the body (default true); false shows it as it came, to compare." },
                     "light": { "type": "string", "description": "The light in the pictures: neutral (default: colours as they were chosen), studio, portrait (one warm lamp in the dark, for faces), daylight, overcast, sunset, lamplight or night." },
@@ -373,7 +376,7 @@ fn tools() -> Value {
         },
         {
             "name": "character_export",
-            "description": "Write a character as a GLB for a game engine: one skeleton (always named Skeleton) with Mixamo's bone names (mixamorig:Hips...) resting in a T-pose, as tools that carry animations over expect, a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom, shoes and mouth (teeth and tongue), plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), a morph target Blink on body and lashes (0 open, 1 shut) and shapes for speech on body and mouth (jawOpen for a mouth that follows how loud a voice is, and the 14 visemes lip-sync tools know, viseme_PP to viseme_U; set the same weights on both meshes, adding up to about 1; the resting face is all at 0) for the game to move, and the animations you name, each fitted to this body and what it wears as the live view shows it (hands kept out of the body and clothes, feet on the floor, with what character_motion decided), unless fit is false. A drawn style's paint and ink are in the pictures; its outline is not in the file, as a game's toon shader draws its own. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid (converted to FBX, in Blender for one, it can be Humanoid; convert its animations at 60 frames a second, so none change length).",
+            "description": "Write a character as a GLB for a game engine: one skeleton (always named Skeleton) with Mixamo's bone names (mixamorig:Hips...) resting in a T-pose, as tools that carry animations over expect, a skinned mesh each for body, eyes, brows, lashes, hair, top, bottom, shoes and mouth (teeth and tongue), plain materials (colour, normal, roughness and occlusion pictures; no shader of its own), shapes of the face for the game to move (blend shapes, all at 0 at rest: Blink, 0 open to 1 shut; whole faces such as Smile, Angry and Crying, and those of their own; for speech jawOpen, for a mouth that follows how loud a voice is, and the 14 visemes lip-sync tools know, viseme_PP to viseme_U, adding up to about 1; each mesh of the face has them all in the same order, so set the same weights on every one), bones to turn the eyes (mixamorig:LeftEye and RightEye), and the animations you name, each fitted to this body and what it wears as the live view shows it (hands kept out of the body and clothes, feet on the floor, with what character_motion decided), unless fit is false. A drawn style's paint and ink are in the pictures; its outline is not in the file, as a game's toon shader draws its own. Credits a game must give go in a .credits.txt beside it, and its settings inside it. Exporting again writes over the last export. Answers with the facts and pictures of the file read back. GLB only so far; in Unity it needs the glTFast package and comes in as a Generic rig, not Humanoid (converted to FBX, in Blender for one, it can be Humanoid; convert its animations at 60 frames a second, so none change length).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -383,7 +386,9 @@ fn tools() -> Value {
                     "texture": { "type": "integer", "description": "The largest picture's width (256 to 4096, default 2048); the skin's are twice as wide as this, face and body side by side." },
                     "animations": { "type": "string", "description": "Animations to put in it: none (default), all, or names with commas between them (character_options lists them)." },
                     "fit": { "type": "boolean", "description": "Fit the animations to the body (default true); false writes them as they came." },
-                    "speech": { "type": "boolean", "description": "Put the teeth, the tongue and the shapes for speech in it (default true). false for someone never seen talking up close: about 2,000 triangles, a mesh and some megabytes fewer." },
+                    "speech": { "type": "boolean", "description": "Put the teeth, the tongue and the shapes for speech in it (default true). false for someone never seen talking up close: a mesh and some megabytes fewer, and an open mouth shows no teeth." },
+                    "faces": { "type": "string", "description": "Whole faces to put in it, each as one shape: all (default: everybody's 19 and those of their own), none, or names with commas between them. Fewer make a smaller file." },
+                    "capture": { "type": "boolean", "description": "Also put in the 52 shapes of face capture, by ARKit's names (default false), for a game or an animator that plays a performance recorded with a phone or a webcam, or puts faces together itself. Some megabytes more." },
                     "helpers": { "type": "boolean", "description": "Put the bones in it that keep shoulders, elbows, wrists, hips, knees and ankles full as they bend (Helper_*; default true, if the character's natural_joints is on). The animations in the file move them. Any other doesn't, nor does Unity's Humanoid, and joints would then bend worse: in Unity use unity_script, elsewhere say false when the game plays animations that aren't in the file." },
                     "unity_script": { "type": "boolean", "description": "Also write WundurJoints.cs, a component for Unity that moves those bones in any animation (Mixamo's, Humanoid, IK): into Assets/Wundur of the Unity project the file goes in, else beside the file. Add it to the character, on the object with its Animator. Needs natural_joints on." },
                     "views": { "type": "string", "description": "Pictures to answer with, as in character_view (default front, back, face); none for no picture." },
@@ -399,14 +404,14 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "what": { "type": "string", "description": "all (default), types (and styles), sliders, wear, tattoos, one slot (hair, top, shoes...), or animations (each one's length and its speed over the ground, to move a character by in a game)." },
-                    "character": { "type": "string", "description": "For animations: the .character.json path, for its own clips and its own speeds." },
+                    "what": { "type": "string", "description": "all (default), types (and styles), sliders, wear, faces (the whole faces, and the parts they are made of), tattoos, one slot (hair, top, shoes...), or animations (each one's length and its speed over the ground, to move a character by in a game)." },
+                    "character": { "type": "string", "description": "For animations and faces: the .character.json path, for its own clips, speeds and faces." },
                 },
             },
         },
         {
             "name": "show_character",
-            "description": "Bring a character's tab forward for the person and turn it to what you are talking about: a close-up, an angle, an animation. They can turn it themselves afterwards.",
+            "description": "Bring a character's tab forward for the person and turn it to what you are talking about: a close-up, an angle, an animation, a face. They can turn it themselves afterwards.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -414,6 +419,7 @@ fn tools() -> Value {
                     "view": { "type": "string", "description": "What to look at: one view, as in character_view (\"face\", \"back\", \"legs left\")." },
                     "animation": { "type": "string", "description": "Play this animation (its name or part of it); none to stand still." },
                     "time": { "type": "number", "description": "Stop at this many seconds into it instead of playing." },
+                    "face": { "type": "string", "description": "Put this face on them, as in character_view; rest for their own again." },
                     "fit": { "type": "boolean", "description": "Whether their tab fits animations to the body; false shows them as they came." },
                     "light": { "type": "string", "description": "The light in their tab: neutral, studio, portrait (one warm lamp in the dark, for faces), daylight, overcast, sunset, lamplight or night." },
                 },
@@ -690,7 +696,7 @@ mod tests {
 
     /// What an agent isn't offered here it can't ask for.
     #[test]
-    fn every_person_haircut_and_body_is_offered() {
+    fn every_person_haircut_body_and_face_is_offered() {
         let tools = tools();
         for tool in ["character_new", "character_edit"] {
             let of = &tools.as_array().unwrap().iter().find(|t| t["name"] == tool).unwrap()["inputSchema"]["properties"];
@@ -698,6 +704,9 @@ mod tests {
             assert_eq!(of["haircut"]["enum"], json!(wundur_human::people::HAIRCUTS.map(|h| h.name)), "{tool}");
             assert_eq!(of["body"]["enum"], json!(wundur_human::bodies::FIGURES.map(|b| b.name)), "{tool}");
         }
+        let view = &tools.as_array().unwrap().iter().find(|t| t["name"] == "character_view").unwrap()["inputSchema"]["properties"];
+        let faces = view["face"]["description"].as_str().unwrap();
+        assert!(wundur_human::moods::MOODS.iter().all(|m| faces.contains(m.0)), "{faces}");
     }
 
     #[test]

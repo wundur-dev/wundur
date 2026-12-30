@@ -1304,10 +1304,11 @@ impl Piece {
     }
 
     /// How far lashes are as metal is, in a look this painted: what isn't has a grey sheen where light
-    /// falls on it, and dark ones stay dark, those drawn most of all.
+    /// falls on it, and dark ones stay dark, those drawn most of all. Never quite all the way: what
+    /// reads a file takes a metal without a picture of where it is one for a mistake.
     pub(crate) fn sheenless(&self, painted: f32) -> f32 {
         let light = self.color.map_or(1.0, |Color(c)| c.into_iter().map(|c| (c as f32 / 255.0).powf(2.2)).sum::<f32>() / 3.0);
-        (1.0 - crate::hairdo::smooth(0.02, 0.2, light)) * (0.5 + 0.5 * painted)
+        (1.0 - crate::hairdo::smooth(0.02, 0.2, light)) * (0.5 + 0.39 * painted)
     }
 
     /// Its places that are of single hairs.
@@ -2084,7 +2085,7 @@ fn on_head(points: &[Vec3]) -> Vec<Place> {
 fn mouth(to: &Styled) -> Piece {
     let inside = &crate::face::Face::get().inside;
     static ITEM: OnceLock<Item> = OnceLock::new();
-    let item = ITEM.get_or_init(|| Item { slot: crate::mouth::SLOT.into(), id: "teeth_tongue".into(), name: "Teeth, gums and tongue".into(), author: "Google (GNM)".into(), licence: "Apache-2.0".into(), source: "https://github.com/google/gnm".into(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 });
+    let item = ITEM.get_or_init(|| Item { slot: crate::mouth::SLOT.into(), id: "teeth_tongue".into(), name: "Teeth, gums and tongue".into(), author: "Wundur, the tongue by Google (GNM)".into(), licence: "Apache-2.0".into(), source: "https://github.com/google/GNM".into(), after: None, scale: [(0, 0, 0.0); 3], places: 0, verts: 0, indices: 0, mesh: 0, picture: 0, solid: 0, hides: 0, bumps: 0, mid: 0.0, spread: 0.0, at: 0 });
     let uv: Vec<Vec2> = inside.verts.iter().map(|v| v.1).collect();
     let places = uv.iter().map(|_| Place { on: [0; 3], shares: Vec3::X, off: Vec3::ZERO }).collect();
     Piece { item, places, verts: (0..uv.len()).collect(), uv, indices: inside.tris.iter().flatten().copied().collect(), group: 3, hides: vec![], near: vec![], color: None, sits: Fit::default(), trunk: vec![], made: vec![], cut: None, sewn: None, finish: None, styled: *to, first: vec![], clear: OnceLock::new(), shown: vec![], strands: 0.0, barber: Default::default() }

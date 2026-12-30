@@ -20,20 +20,24 @@ pub type Part = (&'static str, f32);
 
 /// Faces of a character's own by their names, each with how far it goes in which of a face's shapes
 /// ([`PARTS`]): both sides of one, for a name without its side.
-pub type Own = BTreeMap<String, BTreeMap<String, f32>>;
+pub type Own = BTreeMap<String, Made>;
+
+/// What such a face is made of.
+pub type Made = BTreeMap<String, f32>;
 
 /// The furthest a face of one's own goes in one of its parts: 1 is as far as people do.
 pub const FAR: f32 = 1.5;
 
 /// What a face is made of, in groups: ARKit's names, without the side for what there is one of each
-/// side, and in words. With them two whole ones of real people's, of which the grin and the laugh are.
+/// side; what a control is called, and in more words. With them two whole ones of real people's, of which
+/// the grin and the laugh are.
 #[rustfmt::skip]
-pub const PARTS: [(&str, &[(&str, &str)]); 5] = [
-    ("Brows", &[("browInnerUp", "Inner brows up"), ("browOuterUp", "Outer brows up"), ("browDown", "Brows down")]),
-    ("Eyes", &[("eyeBlink", "Lids shut"), ("eyeWide", "Eyes wide open"), ("eyeSquint", "Eyes narrowed"), ("eyeLookUp", "Look up"), ("eyeLookDown", "Look down"), ("eyeLookIn", "Look towards the nose"), ("eyeLookOut", "Look away from the nose")]),
-    ("Cheeks and nose", &[("cheekSquint", "Cheeks raised"), ("cheekPuff", "Cheeks blown out"), ("noseSneer", "Nose wrinkled")]),
-    ("Mouth", &[("mouthSmile", "Smile"), ("grin", "Grin, teeth showing"), ("laugh", "Laugh, mouth open"), ("mouthFrown", "Corners down"), ("mouthDimple", "Corners back"), ("mouthStretch", "Corners out"), ("mouthUpperUp", "Upper lip raised"), ("mouthLowerDown", "Lower lip lowered"), ("mouthPress", "Lips pressed together"), ("mouthRollUpper", "Upper lip rolled in"), ("mouthRollLower", "Lower lip rolled in"), ("mouthShrugUpper", "Upper lip pushed up"), ("mouthShrugLower", "Lower lip pushed up"), ("mouthPucker", "Lips as for a kiss"), ("mouthFunnel", "Lips turned out"), ("mouthLeft", "Mouth to their left"), ("mouthRight", "Mouth to their right"), ("mouthClose", "Lips meet over an open jaw")]),
-    ("Jaw and tongue", &[("jawOpen", "Jaw open"), ("jawForward", "Jaw forward"), ("jawLeft", "Jaw to their left"), ("jawRight", "Jaw to their right"), ("tongueOut", "Tongue out")]),
+pub const PARTS: [(&str, &[(&str, &str, &str)]); 5] = [
+    ("Brows", &[("browInnerUp", "Inner brows up", "the inner ends of the brows raised, as in worry"), ("browOuterUp", "Outer brows up", "the outer ends raised"), ("browDown", "Brows down", "drawn down and together, as in anger")]),
+    ("Eyes", &[("eyeBlink", "Lids shut", "the lids shut"), ("eyeWide", "Eyes wide", "the lids wide open"), ("eyeSquint", "Eyes narrowed", "narrowed from below"), ("eyeLookUp", "Look up", "the eye turned up"), ("eyeLookDown", "Look down", "turned down"), ("eyeLookIn", "Look in", "turned to the nose"), ("eyeLookOut", "Look out", "turned away from the nose")]),
+    ("Cheeks and nose", &[("cheekSquint", "Cheeks raised", "the cheeks raised, as in a real smile"), ("cheekPuff", "Cheeks puffed", "blown out"), ("noseSneer", "Nose wrinkled", "wrinkled, the upper lip a little up with it")]),
+    ("Mouth", &[("mouthSmile", "Smile", "the corners up and back"), ("grin", "Grin", "a whole smile that shows the teeth"), ("laugh", "Laugh", "the lips of a whole laugh; it needs jawOpen with it"), ("mouthFrown", "Corners down", "the corners down"), ("mouthDimple", "Corners back", "the corners straight back"), ("mouthStretch", "Corners out", "the corners out and down, as in fear"), ("mouthUpperUp", "Upper lip up", "the upper lip raised off the teeth"), ("mouthLowerDown", "Lower lip down", "the lower lip lowered off the teeth"), ("mouthPress", "Lips pressed", "the lips pressed together"), ("mouthRollUpper", "Upper lip in", "the upper lip rolled in over the teeth"), ("mouthRollLower", "Lower lip in", "the lower lip rolled in over the teeth"), ("mouthShrugUpper", "Upper lip out", "the upper lip pushed up and out"), ("mouthShrugLower", "Lower lip up", "the chin pushes the lower lip up, as in a pout"), ("mouthPucker", "Lips pursed", "as for a kiss or an oo"), ("mouthFunnel", "Lips funnelled", "turned out, as for an oh"), ("mouthLeft", "Mouth to left", "the whole mouth to their left"), ("mouthRight", "Mouth to right", "to their right"), ("mouthClose", "Lips together", "the lips meet over an open jaw")]),
+    ("Jaw and tongue", &[("jawOpen", "Jaw open", "the jaw down"), ("jawForward", "Jaw forward", "pushed forward"), ("jawLeft", "Jaw to left", "to their left"), ("jawRight", "Jaw to right", "to their right"), ("tongueOut", "Tongue out", "the tongue out over the lower lip")]),
 ];
 
 /// The ready faces, by the name they have in a file.
@@ -59,6 +63,29 @@ pub const MOODS: [(&str, &[Part]); 19] = [
     ("Determined", &[("browDown*", 0.6), ("browOuterUp*", 0.15), ("eyeSquint*", 0.3), ("mouthPress*", 0.6), ("jawForward", 0.2), ("mouthShrugLower", 0.2)]),
     ("Tired", &[(NAME, 0.42), ("browInnerUp", 0.25), ("mouthFrown*", 0.15), ("jawOpen", 0.04)]),
 ];
+
+/// How long [`alive`] goes on until it starts over (seconds).
+pub const WHILE: f32 = 13.0;
+
+/// Somebody who stands there blinks and looks about: the shapes that are on `t` seconds into it.
+pub fn alive(t: f32) -> Vec<Part> {
+    use crate::hairdo::smooth;
+    /// When the lids go down: once twice in a row, as people do.
+    const BLINKS: [f32; 5] = [1.1, 4.2, 4.58, 7.72, 11.0];
+    /// Where the eyes go (to their left, and up), from when to when. Many a glance starts with a blink.
+    const GLANCES: [(f32, f32, [f32; 2]); 4] = [(2.4, 4.26, [0.3, -0.06]), (6.0, 7.78, [-0.36, 0.0]), (9.0, 9.9, [0.14, 0.2]), (9.9, 11.06, [-0.1, -0.16])];
+    let t = t.rem_euclid(WHILE);
+    let shut = BLINKS.iter().map(|b| smooth(0.0, 0.07, t - b) * smooth(0.27, 0.1, t - b)).fold(0.0, f32::max);
+    let [aside, up] = GLANCES.iter().fold([0.0f32; 2], |[x, y], (from, to, [a, b])| { let k = smooth(0.0, 0.06, t - from) * smooth(0.06, 0.0, t - to); [x + a * k, y + b * k] });
+    let look = |k: f32, names: [&'static str; 2]| names.map(|n| (n, k));
+    let mut on = vec![(NAME, shut)];
+    on.extend(look(aside.max(0.0), ["eyeLookOutLeft", "eyeLookInRight"]));
+    on.extend(look((-aside).max(0.0), ["eyeLookInLeft", "eyeLookOutRight"]));
+    on.extend(look(up.max(0.0), ["eyeLookUpLeft", "eyeLookUpRight"]));
+    on.extend(look((-up).max(0.0), ["eyeLookDownLeft", "eyeLookDownRight"]));
+    on.retain(|o| o.1 > 0.0);
+    on
+}
 
 /// What one of everyone's ready faces is made of, each side by its own name.
 fn parts(name: &str) -> Option<&'static [Part]> {
@@ -95,6 +122,81 @@ pub fn part(name: &str) -> Option<Vec<&'static str>> {
     PARTS.iter().flat_map(|g| g.1).find(|p| plain(p.0) == name).map(|p| vec![p.0])
 }
 
+/// The lids' two sides, for the one name of both.
+const LIDS: [&str; 2] = ["eyeBlinkLeft", "eyeBlinkRight"];
+
+/// Each side of what a face is made of by its own name; what is no part of a face is left out.
+fn sides(of: &Made) -> Vec<Part> {
+    let mut out: Vec<Part> = vec![];
+    for (s, k) in of.iter().filter_map(|(p, k)| Some((part(p)?, *k))).flat_map(|(all, k)| all.into_iter().map(move |s| (s, k))) {
+        for s in if s == NAME { LIDS.to_vec() } else { vec![s] } {
+            match out.iter_mut().find(|x| x.0 == s) {
+                Some(x) => x.1 += k,
+                None => out.push((s, k)),
+            }
+        }
+    }
+    out
+}
+
+/// And as it is written: one name for both sides where they go as far.
+fn joined(parts: &[Part]) -> Made {
+    let all: Vec<Part> = parts.iter().flat_map(|(n, k)| if *n == NAME { LIDS.map(|n| (n, *k)).to_vec() } else { vec![(*n, *k)] }).collect();
+    let much = |n: &str| all.iter().filter(|p| p.0 == n).map(|p| p.1).sum::<f32>();
+    all.iter().filter(|p| much(p.0) > 0.0).map(|(n, _)| {
+        let (k, one) = (much(n), n.strip_suffix("Left").or(n.strip_suffix("Right")));
+        let both = one.filter(|one| part(one).is_some() && ["Left", "Right"].iter().all(|s| much(&format!("{one}{s}")) == k));
+        (both.unwrap_or(n).to_string(), k)
+    }).collect()
+}
+
+/// Have one part of a face go that far, however it is written: both sides of it, for a name without its
+/// side. False: there is no such part.
+pub fn put(of: &mut Made, name: &str, much: f32) -> bool {
+    let Some(which) = part(name) else { return false };
+    let mut all = sides(of);
+    for s in if which == [NAME] { LIDS.to_vec() } else { which } {
+        match all.iter_mut().find(|x| x.0 == s) {
+            Some(x) => x.1 = much,
+            None => all.push((s, much)),
+        }
+    }
+    *of = joined(&all);
+    true
+}
+
+/// How far a face goes in one part, to its left and to its right: the same, where that has no sides.
+pub fn much(of: &Made, name: &str) -> [f32; 2] {
+    let all = sides(of);
+    let on = |s: &str| all.iter().find(|x| x.0 == s).map_or(0.0, |x| x.1);
+    match part(name).unwrap_or_default()[..] {
+        [NAME] => LIDS.map(on),
+        [one] => [on(one); 2],
+        [left, right] => [on(left), on(right)],
+        _ => [0.0; 2],
+    }
+}
+
+/// Why that can't be the name of a face of one's own.
+pub fn unfit(name: &str) -> Option<String> {
+    let name = name.trim();
+    if plain(name).is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Some(format!("\"{name}\" can't be a face's name: it needs letters, and 40 are enough."));
+    }
+    let shape = crate::face::named(name).is_some_and(|n| !MOODS.iter().any(|m| m.0 == n));
+    shape.then(|| format!("A face can't be called {name}: that is one of the shapes faces are made of."))
+}
+
+/// Give somebody a face of their own, or their own way to have a ready one; for None that is taken away
+/// again.
+pub fn own(all: &mut Own, name: &str, to: Option<Made>) {
+    let name = name.trim();
+    all.retain(|n, _| plain(n) != plain(name));
+    if let Some(to) = to {
+        all.insert(MOODS.iter().map(|m| m.0).find(|n| plain(n) == plain(name)).unwrap_or(name).to_string(), to);
+    }
+}
+
 /// A name that is there from now on: as many are kept as characters have faces of their own.
 fn kept(name: &str) -> &'static str {
     static ALL: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
@@ -118,14 +220,8 @@ impl Faces {
         let (mut faces, mut wrong) = (vec![], vec![]);
         for (name, of) in own {
             let name = name.trim();
-            let known = crate::face::named(name);
-            let ready = known.is_some_and(|n| MOODS.iter().any(|m| m.0 == n));
-            if plain(name).is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
-                wrong.push(format!("\"{name}\" can't be a face's name: it needs letters, and 40 are enough."));
-                continue;
-            }
-            if known.is_some() && !ready {
-                wrong.push(format!("A face can't be called {name}: that is one of the shapes faces are made of."));
+            if let Some(why) = unfit(name) {
+                wrong.push(why);
                 continue;
             }
             let mut parts: Vec<Part> = vec![];
@@ -142,7 +238,7 @@ impl Faces {
                     None => wrong.push(format!("The face {name} can't have {p}: there is no such part of a face.")),
                 }
             }
-            faces.push((known.unwrap_or_else(|| kept(name)), parts));
+            faces.push((crate::face::named(name).unwrap_or_else(|| kept(name)), parts));
         }
         (Faces(faces), wrong)
     }
@@ -172,6 +268,11 @@ impl Faces {
     /// What a ready face is made of, each side by its own name; nothing for a name that isn't one.
     pub fn parts(&self, name: &str) -> Option<&[Part]> {
         self.0.iter().find(|f| f.0 == name).map(|f| f.1.as_slice()).or_else(|| parts(name))
+    }
+
+    /// The same as a file has it: one name for both sides where they are alike.
+    pub fn written(&self, name: &str) -> Made {
+        joined(self.parts(name).unwrap_or_default())
     }
 
     /// How far a ready face has its left eye's lids shut, and its right's: none for a name that isn't one.
@@ -257,6 +358,40 @@ mod tests {
         assert!(h.face_on().is_empty() && shape(&h, "Sly").is_none());
         h.express(&[("Angry", 1.0)]);
         assert!(shape(&h, "Angry").unwrap() == angry);
+    }
+
+    /// A face is changed part by part, both sides in one or each by itself, and taken away again.
+    #[test]
+    fn a_face_is_changed_a_part_at_a_time() {
+        let all = Faces::default();
+        for (name, _) in MOODS {
+            // As it is written it is the same face.
+            let (same, wrong) = Faces::read(&Own::from([(name.to_string(), all.written(name))]));
+            let of = |f: &Faces| { let mut p = sides(&joined(f.parts(name).unwrap())); p.sort_by(|a, b| a.0.cmp(b.0)); p };
+            assert!(wrong.is_empty() && of(&same) == of(&all) && same.shut(name) == all.shut(name), "{name}");
+        }
+        let mut sad = all.written("Sad");
+        assert!(sad["eyeBlink"] == 0.18 && sad["mouthFrown"] == 0.55 && !sad.contains_key(NAME));
+        assert!(put(&mut sad, "mouth frown left", 0.2) && !put(&mut sad, "tail", 1.0));
+        assert!(much(&sad, "mouthFrown") == [0.2, 0.55] && sad["mouthFrownLeft"] == 0.2 && sad["mouthFrownRight"] == 0.55 && !sad.contains_key("mouthFrown"));
+        assert!(put(&mut sad, "mouthFrown", 0.7) && put(&mut sad, "Blink", 0.0) && put(&mut sad, "jawOpen", 0.1));
+        assert!(sad["mouthFrown"] == 0.7 && !sad.contains_key("mouthFrownLeft") && !sad.contains_key("eyeBlink") && much(&sad, "jawOpen") == [0.1; 2]);
+        let mut mine = Own::default();
+        own(&mut mine, " sad", Some(sad.clone()));
+        own(&mut mine, "Sly", Some(Made::from([("grin".into(), 0.3)])));
+        assert!(mine.keys().eq(["Sad", "Sly"]) && unfit("Sly").is_none() && unfit("Sad").is_none() && unfit("jaw open").is_some() && unfit(" ").is_some());
+        own(&mut mine, "SLY", None);
+        assert!(mine == Own::from([("Sad".into(), sad)]));
+    }
+
+    /// Somebody who looks about ends as they began, blinks all the way, and looks one way at a time.
+    #[test]
+    fn who_stands_there_blinks_and_looks_about() {
+        assert!(alive(0.0).is_empty() && alive(WHILE).is_empty() && alive(WHILE - 0.01).is_empty());
+        let all: Vec<Vec<Part>> = (0..1300).map(|i| alive(i as f32 * 0.01)).collect();
+        assert!(all.iter().flatten().all(|(n, k)| *k <= 1.0 && (*n == NAME || *k < 0.4) && crate::face::named(n) == Some(*n)));
+        assert!(all.iter().flatten().filter(|p| p.0 == NAME && p.1 > 0.99).count() >= 5);
+        assert!(all.iter().all(|on| on.iter().filter(|p| p.0.starts_with("eyeLookOut")).count() <= 1));
     }
 
     /// Every part people can choose is one, by the name it is chosen by, and no shape is left out.

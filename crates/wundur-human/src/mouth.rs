@@ -740,7 +740,16 @@ mod tests {
         [(0.0f32, 0.0f32), (35.0, 0.0), (-35.0, 0.0), (0.0, 15.0), (0.0, -15.0)].iter().map(|(yaw, pitch)| {
             let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
             let way = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
-            inside.iter().filter(|t| crate::blink::surface(&skin, (t[0] + t[1] + t[2]) / 3.0, way) == 0.0).count()
+            // The skin by where it is as seen from there (2 mm): little of it is over any one place.
+            let (x, y) = way.any_orthonormal_pair();
+            let cell = |p: Vec3| [p.dot(x), p.dot(y)].map(|d| (d * 500.0).floor() as i32);
+            let mut over: std::collections::HashMap<[i32; 2], Vec<[Vec3; 3]>> = Default::default();
+            for t in &skin {
+                let [a, b, c] = t.map(cell);
+                let ends = |k: usize| a[k].min(b[k]).min(c[k])..=a[k].max(b[k]).max(c[k]);
+                ends(0).flat_map(|i| ends(1).map(move |j| [i, j])).for_each(|at| over.entry(at).or_default().push(*t));
+            }
+            inside.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).filter(|p| over.get(&cell(*p)).is_none_or(|o| crate::blink::surface(o, *p, way) == 0.0)).count()
         }).sum()
     }
 
@@ -805,7 +814,7 @@ mod tests {
     fn lips_open_and_shut_on_every_face() {
         for (i, s) in faces().into_iter().enumerate() {
             let mut h = Human::new(s);
-            h.learn_speech();
+            h.learn(&["viseme_PP", OPEN, "viseme_aa"]);
             let (rest, shut, open, a) = (seen(&h, None), seen(&h, Some("viseme_PP")), seen(&h, Some(OPEN)), seen(&h, Some("viseme_aa")));
             assert!(rest <= 50 && shut <= 20 && open > 2000 && a > 1000, "{i}: {rest} {shut} {open} {a}");
         }

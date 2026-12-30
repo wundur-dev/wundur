@@ -161,7 +161,7 @@ impl Clips {
     /// Those that come with Wundur.
     pub fn built_in() -> Clips {
         static READ: OnceLock<[Arc<Set>; 2]> = OnceLock::new();
-        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(calmer(unpack(b))).expect("the packed animations")))).to_vec())
+        Clips(READ.get_or_init(|| BUILT_IN.map(|b| Arc::new(Set::new(come_round(calmer(unpack(b)))).expect("the packed animations")))).to_vec())
     }
 
     /// Each animation's name and length in seconds.
@@ -316,6 +316,43 @@ fn calmer(mut model: Model) -> Model {
         let was = std::mem::replace(&mut model.animations[i], to);
         if let Some(name) = steps.before {
             model.animations.push(Animation { name: name.into(), ..was });
+        }
+    }
+    model
+}
+
+/// Those that end nearly as they start end just so: played over and over, who stands still would twitch
+/// a little each time round.
+fn come_round(mut model: Model) -> Model {
+    let turn = |c: &Channel, k: usize| Quat::from_slice(&c.values[4 * k..]);
+    let place = |c: &Channel, k: usize| Vec3::from_slice(&c.values[3 * k..]);
+    for a in &mut model.animations {
+        let nearly = a.channels.iter().all(|c| {
+            let last = c.times.len() - 1;
+            match c.path {
+                Path3::Rotation => turn(c, 0).angle_between(turn(c, last)) < 0.1,
+                Path3::Translation => place(c, 0).distance(place(c, last)) < 0.03,
+                _ => false,
+            }
+        });
+        if !nearly {
+            continue;
+        }
+        // Over its last part.
+        let (long, over) = (a.duration, (a.duration / 3.0).min(0.8));
+        for c in &mut a.channels {
+            let last = c.times.len() - 1;
+            let (turns, moves) = match c.path {
+                Path3::Rotation => ((turn(c, last).inverse() * turn(c, 0)).normalize(), Vec3::ZERO),
+                _ => (Quat::IDENTITY, place(c, 0) - place(c, last)),
+            };
+            for k in 0..=last {
+                let much = crate::hairdo::smooth(long - over, long, c.times[k]);
+                match c.path {
+                    Path3::Rotation => (turn(c, k) * Quat::IDENTITY.slerp(turns, much)).normalize().write_to_slice(&mut c.values[4 * k..]),
+                    _ => (place(c, k) + moves * much).write_to_slice(&mut c.values[3 * k..]),
+                }
+            }
         }
     }
     model
@@ -538,6 +575,24 @@ mod tests {
         let hips = h.joint("mixamorig:Hips").unwrap();
         let up = h.world(&clips.pose(&h, n, list[n].1))[hips].0 - h.world(&clips.pose(&h, n, 0.0))[hips].0;
         assert!((0.8..1.2).contains(&up.y) && up.z > 1.0, "{up}");
+    }
+
+    /// Who does one over and over doesn't twitch where it starts again.
+    #[test]
+    fn those_that_come_round_do_so_exactly() {
+        let h = Human::new(Settings::default());
+        // How far the body is from where it started, in millimetres.
+        let gap = |clips: &Clips, i: usize| {
+            let ends = [0.0, clips.list()[i].1].map(|t| h.world(&clips.pose(&h, i, t)));
+            ends[0].iter().zip(&ends[1]).map(|(a, b)| a.0.distance(b.0) * 1000.0).fold(0.0, f32::max)
+        };
+        let clips = Clips::built_in();
+        let of = |n: &str| clips.list().iter().position(|c| c.0 == n).unwrap_or_else(|| panic!("{n}"));
+        for n in ["Idle", "Walk, formal", "Jog", "Sprint", "Sword cut", "Zombie idle"] {
+            assert!(gap(&clips, of(n)) < 0.1, "{n}: {}", gap(&clips, of(n)));
+        }
+        // One that goes from here to there is left as it is.
+        assert!(gap(&clips, of("Sit down")) > 400.0 && gap(&clips, of("Fall dead")) > 1600.0);
     }
 
     #[test]

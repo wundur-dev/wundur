@@ -957,6 +957,9 @@ pub fn ours(path: &Path) -> bool {
     read().unwrap_or(false)
 }
 
+/// Whose the shapes of a face are, to go with a game's licences.
+const FACE_BY: &str = include_str!("../data/face-licence.txt");
+
 /// Write `doc`'s character to `to` (a `.glb`), and beside it what must be credited, if
 /// anything must. Its settings go inside the file (`asset.extras.character`).
 pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o: &Options) -> Result<Exported, String> {
@@ -979,11 +982,21 @@ pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o:
     };
     put(to.to_path_buf(), &bytes)?;
     let credit = to.with_extension("credits.txt");
+    let mut said = vec![];
     if !owed.is_empty() {
-        let animated = if m.animations.is_empty() { String::new() } else { format!("\nNo credit is asked for these animations, unless you added your own: {BUILT_IN_BY}\n") };
-        put(credit, format!("A game (or anything else) with this character in it must credit:\n\n{lines}{animated}").as_bytes())?;
+        said.push(format!("A game (or anything else) with this character in it must credit:\n\n{lines}"));
+    }
+    // A blink is worked out here, from this face's own lids.
+    if o.speech || o.capture || o.faces.as_ref().is_none_or(|f| !f.is_empty()) {
+        said.push(format!("Put this with its licences:\n\n{FACE_BY}"));
+    }
+    if !said.is_empty() {
+        if !m.animations.is_empty() {
+            said.push(format!("No credit is asked for these animations, unless you added your own: {BUILT_IN_BY}\n"));
+        }
+        put(credit, said.join("\n").as_bytes())?;
     } else if credit.is_file() {
-        // From when it wore something else.
+        // From when it had something else in it.
         std::fs::remove_file(&credit).map_err(|e| format!("Couldn't remove {}: {e}", credit.display()))?;
     }
     let meshes = m.nodes.iter().filter_map(|n| Some((n.name.clone(), m.meshes[n.mesh?].prims.iter().map(|p| p.indices.len() / 3).sum())));
@@ -1006,6 +1019,8 @@ mod tests {
         let full = write(&doc, &mut human, &clips, &to, &Options { triangles: None, texture: 512, clips: vec![walk], fit: true, speech: true, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
         assert!(ours(&to) && !ours(&dir.join("none.glb")));
         assert_eq!(full.meshes.iter().map(|m| m.1).sum::<usize>(), human.triangles());
+        let said = std::fs::read_to_string(&full.files[1]).unwrap();
+        assert!(["Copyright 2026 Google LLC", "Salvador Medina", "Quaternius"].iter().all(|x| said.contains(x)), "{said}");
 
         let m = wundur_render::gltf::load(&to).unwrap();
         assert_eq!(m.facts.joints, human.joint_names().count() + EYES.len());
@@ -1086,7 +1101,10 @@ mod tests {
             human.dress(&doc.wear);
             let to = dir.join(format!("{name}.glb"));
             write(&doc, &mut human, &Clips::built_in(), &to, &Options { triangles: None, texture: 512, clips: vec![], fit: true, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true }).unwrap();
+            // Of these nothing has to be credited, and the shapes that are Google's aren't in it.
+            assert!(!to.with_extension("credits.txt").exists());
             let m = wundur_render::gltf::load(&to).unwrap();
+            assert!(!m.facts.warnings.iter().any(|w| w.contains("metallic")), "{:?}", m.facts.warnings);
             for of in ["body", "head", "hair", "top"] {
                 let Some(m) = m.materials.iter().find(|m| m.name.to_lowercase().contains(of)) else { continue };
                 assert_eq!(m.emissive.max_element() > 0.3, flat, "{name} {of}");
