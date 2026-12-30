@@ -4,7 +4,7 @@
 use glam::{Vec3, Vec4};
 use serde_json::{Value, json};
 
-use crate::gltf::{Alpha, Interp, Model, Path3, Prim, TexRef, Texture};
+use crate::gltf::{Alpha, Interp, Model, Path3, Prim, Shape, TexRef, Texture};
 
 /// How strongly a material mirrors, beside how roughly.
 const SPECULAR: &str = "KHR_materials_specular";
@@ -46,6 +46,60 @@ impl Bin {
         self.accessors.len() - 1
     }
 
+    /// Three numbers for each of `all`'s corners, of which only those `on` differ from none
+    /// ("sparse"): `at` is where their indices are, two or four bytes each.
+    fn few(&mut self, all: &[Vec3], on: &[usize], at: usize, bounds: bool) -> usize {
+        let bytes: Vec<u8> = on.iter().flat_map(|i| all[*i].to_array()).flat_map(f32::to_le_bytes).collect();
+        let values = self.view(&bytes, None);
+        let kind = if wide(all.len()) == 2 { 5123 } else { 5125 };
+        let mut a = json!({ "componentType": 5126, "count": all.len(), "type": "VEC3", "sparse": { "count": on.len(), "indices": { "bufferView": at, "componentType": kind }, "values": { "bufferView": values } } });
+        if bounds {
+            // Of all of them, those that stay too.
+            let first = if on.len() < all.len() { Vec3::ZERO } else { all[0] };
+            let (least, most) = on.iter().fold((first, first), |(l, m), i| (l.min(all[*i]), m.max(all[*i])));
+            (a["min"], a["max"]) = (json!(least.to_array()), json!(most.to_array()));
+        }
+        self.accessors.push(a);
+        self.accessors.len() - 1
+    }
+
+    /// A mesh's shapes: how each moves its corners and turns the ways they face. A face has many, and
+    /// each moves a small part of it: only that is written, where it is shorter. If one of them tells
+    /// how corners turn all do, for engines that ask the first alone.
+    fn shapes(&mut self, all: &[Shape]) -> Vec<Value> {
+        /// What no one sees: how far a corner goes (metres), and how much the way it faces changes.
+        const STILL: f32 = 5e-5;
+        const FACES: f32 = 0.01;
+        let turn = all.iter().any(|s| s.normals.is_some());
+        // For all that stay as they are.
+        let mut none = None;
+        all.iter().map(|s| {
+            let n = s.positions.len();
+            let moves = |all: &[Vec3], least: f32| all.iter().map(|d| d.length_squared() > least * least).collect::<Vec<bool>>();
+            let goes = moves(&s.positions, STILL);
+            let turns = s.normals.as_deref().map_or_else(|| vec![false; n], |w| moves(w, FACES));
+            let on: Vec<usize> = (0..n).filter(|i| goes[*i] || turns[*i]).collect();
+            let lists = usize::from(goes.contains(&true)) + usize::from(turns.contains(&true));
+            // (An index, and the three of each.)
+            let few = on.len() * (wide(n) + 12 * lists) < n * 12 * lists;
+            let at = (few && !on.is_empty()).then(|| self.view(&on.iter().flat_map(|i| (*i as u32).to_le_bytes()[..wide(n)].to_vec()).collect::<Vec<u8>>(), None));
+            let mut of = |list: Option<&[Vec3]>, any: &[bool], bounds: bool| match (list.filter(|_| any.contains(&true)), at) {
+                (Some(list), Some(at)) => self.few(list, &on, at, bounds),
+                (Some(list), None) => self.floats(&list.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 3, "VEC3", Some(34962), bounds),
+                (None, _) => *none.get_or_insert_with(|| {
+                    // (Nor may there be no index at all.)
+                    let first = self.view(&[0; 4][..wide(n)], None);
+                    self.few(&vec![Vec3::ZERO; n], &[0], first, true)
+                }),
+            };
+            let mut out = json!({ "POSITION": of(Some(&s.positions), &goes, true) });
+            if turn {
+                out["NORMAL"] = json!(of(s.normals.as_deref(), &turns, false));
+            }
+            out
+        }).collect()
+    }
+
     fn indices(&mut self, all: &[u32], verts: usize) -> usize {
         if verts < 65_535 {
             return self.shorts(&all.iter().map(|i| *i as u16).collect::<Vec<_>>(), 1, "SCALAR", 34963);
@@ -54,6 +108,11 @@ impl Bin {
         self.accessors.push(json!({ "bufferView": view, "componentType": 5125, "count": all.len(), "type": "SCALAR" }));
         self.accessors.len() - 1
     }
+}
+
+/// How many bytes an index takes among so many.
+fn wide(n: usize) -> usize {
+    if n < 65_535 { 2 } else { 4 }
 }
 
 /// A picture's bytes, and what kind they are.
@@ -175,14 +234,7 @@ pub fn write(model: &Model, copyright: &str, extras: Value) -> Result<Vec<u8>, S
                     if let Some(m) = p.material {
                         out["material"] = json!(m);
                     }
-                    let targets: Vec<Value> = p.shapes.iter().map(|s| {
-                        let mut of = |all: &[Vec3], bounds| bin.floats(&all.iter().flat_map(|v| v.to_array()).collect::<Vec<_>>(), 3, "VEC3", verts, bounds);
-                        let mut t = json!({ "POSITION": of(&s.positions, true) });
-                        if let Some(n) = &s.normals {
-                            t["NORMAL"] = json!(of(n, false));
-                        }
-                        t
-                    }).collect();
+                    let targets = bin.shapes(&p.shapes);
                     if !targets.is_empty() {
                         out["targets"] = json!(targets);
                     }
@@ -354,5 +406,64 @@ pub fn compact(p: &mut Prim) {
     for s in &mut p.shapes {
         pick(&mut s.positions, &keep);
         s.normals.iter_mut().for_each(|v| pick(v, &keep));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gltf::{Mesh, Node, Shape};
+    use glam::Quat;
+
+    /// A strip of `n` corners that has these shapes.
+    fn strip(n: usize, shapes: Vec<Shape>) -> Model {
+        let prim = Prim {
+            positions: (0..n).map(|i| Vec3::new(i as f32 * 0.01, (i % 2) as f32 * 0.01, 0.0)).collect(),
+            normals: Some(vec![Vec3::Z; n]),
+            uv0: None,
+            uv1: None,
+            told: vec![],
+            colors: None,
+            joints: None,
+            weights: None,
+            shapes,
+            indices: (0..n as u32 - 2).flat_map(|i| [i, i + 1, i + 2]).collect(),
+            material: None,
+        };
+        let node = Node { name: "Strip".into(), children: vec![], translation: Vec3::ZERO, rotation: Quat::IDENTITY, scale: Vec3::ONE, matrix: None, mesh: Some(0), skin: None, point: false };
+        Model { nodes: vec![node], roots: vec![0], meshes: vec![Mesh { prims: vec![prim] }], skins: vec![], materials: vec![], images: vec![], animations: vec![], facts: Default::default() }
+    }
+
+    /// Shapes come back as they were, but for what no one sees, and take the room of what they move.
+    #[test]
+    fn a_shape_takes_the_room_of_what_it_moves() {
+        let n = 400;
+        let of = |name: &str, on: std::ops::Range<usize>, turns: bool| {
+            let at = |k: f32| (0..n).map(|i| if on.contains(&i) { Vec3::new(0.0, k, -k) } else { Vec3::X * 2e-5 }).collect::<Vec<_>>();
+            Shape { name: name.into(), positions: at(0.004), normals: turns.then(|| at(0.2)) }
+        };
+        let write = |shapes: &[Shape]| write(&strip(n, shapes.to_vec()), "", json!({})).unwrap();
+        let shapes = [of("Few", 20..60, true), of("All", 0..n, true), of("Still", 0..0, false), of("Bare", 390..n, false)];
+        let bytes = write(&shapes);
+        let to = std::env::temp_dir().join(format!("wundur-shapes-{}.glb", std::process::id()));
+        std::fs::write(&to, &bytes).unwrap();
+        let m = crate::gltf::load(&to).unwrap();
+        let _ = std::fs::remove_file(&to);
+        let back = &m.meshes[0].prims[0].shapes;
+        assert_eq!(back.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Few", "All", "Still", "Bare"]);
+        for (was, is) in shapes.iter().zip(back) {
+            let same = |a: &[Vec3], b: &[Vec3], by: f32| a.iter().zip(b).all(|(a, b)| a.distance(*b) <= by);
+            assert!(same(&was.positions, &is.positions, 5e-5), "{}", was.name);
+            // (All of them tell, once one does.)
+            let still = vec![Vec3::ZERO; n];
+            assert!(same(was.normals.as_ref().unwrap_or(&still), is.normals.as_ref().unwrap(), 0.01), "{}", was.name);
+        }
+        let long = |shapes: &[Shape]| write(shapes).len() - write(&[]).len();
+        // (Forty corners' index, place and way, and what the file says about it.)
+        assert!(long(&shapes[..1]) < 40 * 26 + 700, "{}", long(&shapes[..1]));
+        assert!(long(&shapes[1..2]) >= n * 24);
+        // One that does nothing here, but is among another mesh's, is only named.
+        let still = |k: usize| long(&vec![shapes[2].clone(); k]);
+        assert!(still(9) - still(8) < 60, "{}", still(9) - still(8));
     }
 }

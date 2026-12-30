@@ -1645,7 +1645,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         }
     }
 
-    /// The lids shade the eyes: under the upper one, and in the corners. Worked out again when
+    /// The lids shade the eyes: under the upper one. Worked out again when
     /// their shape changes, or what is drawn on them.
     fn shade_eyes(&mut self) {
         let Some(i) = self.worn.iter().position(|p| p.slot() == "eyes") else { return };
@@ -1667,53 +1667,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         if shape == self.eyes.1 && drawn == self.eyes.2 && !dry {
             return;
         }
-        let normals = prim.normals.as_ref().unwrap();
-        // Light from above and in front, over the half of it an eye could see.
-        const N: i32 = 5;
-        let dirs: Vec<(Vec3, f32)> = (-N..=N)
-            .flat_map(|x| (-N..=N).map(move |y| Vec3::new(x as f32, y as f32, 0.0) / N as f32))
-            .filter(|d| d.length_squared() < 0.95)
-            .map(|d| (Vec3::new(d.x, d.y, (1.0 - d.length_squared()).sqrt()), 0.35 + 0.65 * (d.y * 0.5 + 0.5)))
-            .collect();
         let tris: Vec<([Vec3; 3], Vec3)> = lids.iter().map(|t| t.map(|v| self.bare[v])).map(|t| (t, (t[0] + t[1] + t[2]) / 3.0)).collect();
-        const FAR: f32 = 0.012;
-        // The lids' shade goes with the lids (`wet`): then the eyes have none of their own.
-        let open: Vec<f32> = if wet.is_some() { vec![0.87; prim.positions.len()] } else { std::thread::scope(|s| {
-            let run = prim.positions.len().div_ceil(6).max(1);
-            let parts: Vec<_> = prim
-                .positions
-                .chunks(run)
-                .zip(normals.chunks(run))
-                .map(|(pos, nrm)| {
-                    let (tris, dirs) = (&tris, &dirs);
-                    s.spawn(move || {
-                        let one = |(p, n): (&Vec3, &Vec3)| {
-                            if n.z < 0.0 {
-                                return 0.5;
-                            }
-                            let near: Vec<_> = tris.iter().filter(|t| t.1.distance_squared(*p) < (FAR + 0.004).powi(2)).collect();
-                            let (mut sum, mut all) = (0.0, 0.0);
-                            for (d, k) in dirs.iter().filter(|d| d.0.dot(*n) > 0.0) {
-                                let hit = near.iter().any(|([a, b, c], _)| {
-                                    let (e1, e2, o) = (*b - *a, *c - *a, *p - *a);
-                                    let h = d.cross(e2);
-                                    let det = e1.dot(h);
-                                    let q = o.cross(e1);
-                                    let (u, v, t) = (o.dot(h) / det, d.dot(q) / det, e2.dot(q) / det);
-                                    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > -2e-4 && t < FAR
-                                });
-                                let k = k * d.dot(*n);
-                                all += k;
-                                sum += if hit { 0.0 } else { k };
-                            }
-                            sum / all.max(1e-6)
-                        };
-                        pos.iter().zip(nrm).map(one).collect::<Vec<f32>>()
-                    })
-                })
-                .collect();
-            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
-        }) };
         let mut img = self.eyes.0.clone();
         let (w, h) = img.dimensions();
         let uv = self.worn[i].uv();
@@ -1730,13 +1684,17 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                 })
             };
             let (middle, edge) = (place(m, 0.5)?, place(m, 0.5 + iris)?);
-            let mut eye = crate::eyes::Eye { middle, iris: middle.distance(edge), lid: None };
-            if drawn.is_under_lid() || wet.is_some() {
-                let near = |p: &Vec3| p.x * middle.x > 0.0;
-                let ball: Vec<Vec3> = prim.positions.iter().copied().filter(near).collect();
-                let lids: Vec<[Vec3; 3]> = tris.iter().filter(|t| near(&t.1)).map(|t| t.0).collect();
-                eye.lid = Some(crate::eyes::Lid::new(&ball, middle, eye.iris, &lids));
+            let mut eye = crate::eyes::Eye { middle, iris: middle.distance(edge), lid: None, shade: None };
+            let near = |p: &Vec3| p.x * middle.x > 0.0;
+            let ball: Vec<Vec3> = prim.positions.iter().copied().filter(near).collect();
+            let lids: Vec<[Vec3; 3]> = tris.iter().filter(|t| near(&t.1)).map(|t| t.0).collect();
+            let lid = crate::eyes::Lid::new(&ball, middle, eye.iris, &lids);
+            // The lids' shade goes with the lids (`wet`), or the eyes have it painted on.
+            if wet.is_none() {
+                let ball: Vec<[Vec3; 3]> = prim.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| prim.positions[i as usize])).filter(|t| near(&t[0])).collect();
+                eye.shade = Some(crate::eyes::Shade::new(&eye, &lid, &ball, &lids, lid.ends));
             }
+            eye.lid = Some(lid);
             Some(eye)
         });
         let plain = drawn == Default::default();
@@ -1751,7 +1709,6 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         });
         for t in prim.indices.as_chunks::<3>().0 {
             let p = t.map(|i| uv[i as usize] * Vec2::new(w as f32, h as f32));
-            let o = t.map(|i| open[i as usize]);
             let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
             if area.abs() < 1e-6 {
                 continue;
@@ -1763,18 +1720,14 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
                     let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - q).perp_dot(p[(k + 2) % 3] - q) / area);
                     // The edge a texel is on belongs to one side of it.
                     if k.iter().zip([0, 1, 2]).all(|(v, e)| *v > 0.0 || *v == 0.0 && t[(e + 1) % 3] < t[(e + 2) % 3]) {
-                        let open = (0..3).map(|i| o[i] * k[i]).sum::<f32>();
                         let from = self.eyes.0.get_pixel(x, y).0;
-                        // Under the upper lid it is lighter, and behind either as light as the rest: that
-                        // shows as the eyes go wide, or turn.
-                        let up = eyes[(x / h) as usize & 1].as_ref().map_or(0.0, |e| crate::hairdo::smooth(0.2, 0.7, ((0..3).map(|i| prim.positions[t[i] as usize].y * k[i]).sum::<f32>() - e.middle.y) / e.iris));
-                        let most = (0.85 - open).max(0.0);
-                        let open = open + ((0.56 - open).max(0.0) * 0.8 * up + most * crate::hairdo::smooth(0.34, 0.14, open)).min(most);
+                        let eye = eyes[(x / h) as usize & 1].as_ref();
+                        let at = (0..3).map(|i| prim.positions[t[i] as usize] * k[i]).sum::<Vec3>();
+                        let open = eye.map_or(0.87, |e| e.light(at));
                         // What is left is warm: it came through the lid.
                         let left = [0.34, 0.24, 0.22].map(|l| l + (1.0 - l) * (open * 1.15).min(1.0));
-                        let eye = eyes[(x / h) as usize & 1].as_ref().filter(|_| !plain);
+                        let eye = eye.filter(|_| !plain);
                         let mut c = [0, 1, 2].map(|c| from[c] as f32);
-                        let at = (0..3).map(|i| prim.positions[t[i] as usize] * k[i]).sum::<Vec3>();
                         if let Some(eye) = eye {
                             let out = (q / h as f32 - Vec2::new((x / h) as f32 + 0.5, 0.5)).length() / iris;
                             c = drawn.iris(c, at, out, eye);

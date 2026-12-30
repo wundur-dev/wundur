@@ -396,7 +396,7 @@ mod tests {
         let [_, mut h] = both(Settings::default());
         let clips = Clips::built_in();
         let push = clips.list().iter().position(|c| c.0 == "Push").unwrap();
-        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![push], fit: false, speech: false, hair: false, helpers: true };
+        let o = crate::export::Options { triangles: None, texture: 256, clips: vec![push], fit: false, speech: false, moods: false, capture: false, hair: false, helpers: true };
         let with = crate::export::model(&mut h, &clips, None, &o);
         let without = crate::export::model(&mut h, &clips, None, &crate::export::Options { helpers: false, ..o.clone() });
         let count = |m: &wundur_render::gltf::Model| m.nodes.iter().filter(|n| n.name.starts_with("Helper_")).count();
