@@ -236,6 +236,29 @@ fn shut_eyes_are_covered_and_brows_stay_over_the_skin() {
     }
 }
 
+/// On our own lids it is part of the water, and goes with them: GNM's are elsewhere, and go their own way.
+#[test]
+fn the_lids_shade_wet_eyes_as_they_do_dry_ones() {
+    let picture = |wet: f32| {
+        let mut doc = newcomer();
+        assert!(doc.settings.set("gnm_real", 0.0) && doc.settings.set("eye_wet", wet));
+        let s = of(&doc);
+        let model = &s.human.model;
+        let part = |slot: &str| s.human.parts().iter().position(|p| *p == slot).map(|i| &model.meshes[0].prims[i]);
+        assert_eq!(part("eye_water").is_some(), wet > 0.0);
+        if let Some(water) = part("eye_water") {
+            let off = |p: Vec3| s.human.pupils().map(|m| (p - m).truncate().length()).into_iter().fold(f32::MAX, f32::min);
+            let most = water.indices.iter().map(|c| off(water.positions[*c as usize])).fold(0.0, f32::max) * 1000.0;
+            assert!((4.0..7.0).contains(&most), "water up to {most:.1} mm from the pupils, not only on the irises");
+        }
+        let image = model.materials[part("eyes").unwrap().material.unwrap()].base_tex.as_ref().unwrap().image.unwrap();
+        model.images[image].as_ref().unwrap().levels[0].2.clone()
+    };
+    let (dry, wet) = (picture(0.0), picture(1.0));
+    let off = dry.iter().zip(&wet).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+    assert!(off == 0, "{off} of {} differ", dry.len());
+}
+
 #[test]
 fn no_skin_comes_through_clothes() {
     let gnm = Gnm::get();

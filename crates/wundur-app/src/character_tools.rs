@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, EntityId, Global, WeakEntity, Window};
 use serde_json::{Map, Value, json};
 use wundur_human::body::limited;
+use wundur_human::moods::{self, Faces, MOODS, PARTS};
 use wundur_human::mouth;
 use wundur_human::contact::{ClipRules, HANDS, MOST as FURTHEST, Motion, PLACES, touch, touches};
 use wundur_human::wear::{credit_lines, credits, item, items};
@@ -181,6 +182,30 @@ fn chosen_clips(list: &[(String, f32)], v: Option<&Value>) -> Result<Vec<usize>,
     }
 }
 
+/// Which ready faces go with an export: all of them, none, or those named.
+fn chosen_faces(all: &Faces, v: Option<&Value>) -> Result<Vec<&'static str>, String> {
+    let names: Vec<&str> = match v {
+        None | Some(Value::Null | Value::Bool(true)) => vec!["all"],
+        Some(Value::Bool(false)) => vec![],
+        Some(Value::String(s)) => s.split(',').collect(),
+        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().ok_or("faces are names.")).collect::<Result<_, _>>()?,
+        _ => return Err("faces is all, none, or names with commas between them.".into()),
+    };
+    let names: Vec<&str> = names.into_iter().map(str::trim).filter(|n| !n.is_empty()).collect();
+    match names[..] {
+        [one] if one.eq_ignore_ascii_case("none") => Ok(vec![]),
+        [one] if one.eq_ignore_ascii_case("all") => Ok(all.ready()),
+        _ => names.into_iter().map(|n| all.named(n).filter(|n| all.parts(n).is_some()).ok_or_else(|| format!("There is no whole face \"{n}\". There are: {}.", all.ready().join(", ")))).collect(),
+    }
+}
+
+/// How far a blink still has to go with each of those faces that has the lids part of the way down.
+fn shares(all: &Faces, faces: &[&'static str]) -> Option<String> {
+    let of = |n: &&'static str| { let shut = all.shut(n); (shut[0] > 0.0 && shut[0] == shut[1] && shut[0] < 1.0).then(|| format!("{} with {n}", value(1.0 - shut[0]))) };
+    let said: Vec<String> = faces.iter().filter_map(of).collect();
+    (!said.is_empty()).then(|| said.join(", "))
+}
+
 /// Write a character as a GLB, and show what the file holds, read back from it.
 fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>), String> {
     let Job::Tell { path, doc, said, .. } = job else { return Err("Nothing to export.".into()) };
@@ -219,9 +244,12 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
     let clips = clips_of(doc.clips_path(path.parent().unwrap_or(cwd)).as_deref())?;
     let chosen = chosen_clips(&clips.list(), args.get("animations"))?;
     let mut human = Human::new(doc.settings);
+    let no_face = human.own_faces(&doc.faces);
+    let faces = chosen_faces(human.faces(), args.get("faces"))?;
+    let (speech, capture) = (flag(args, "speech").unwrap_or(true), flag(args, "capture").unwrap_or(false));
     human.dress(&doc.wear);
     let not_inked = human.tattoo(&doc.tattoos, path.parent().unwrap_or(cwd));
-    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech: flag(args, "speech").unwrap_or(true), hair: false, helpers })?;
+    let done = export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture, clips: chosen, fit: flag(args, "fit").unwrap_or(true), speech, faces: Some(faces.iter().map(|f| f.to_string()).collect()), capture, hair: false, helpers })?;
     let total: usize = done.meshes.iter().map(|m| m.1).sum();
     let mut out = said;
     out.push_str(&format!("Wrote {}: {:.1} MB, {total} triangles ({}), {} animations, the skeleton with Mixamo's bone names.\n", shown(cwd, &to), done.bytes as f32 / 1e6, done.meshes.iter().map(|m| format!("{} {}", m.0, m.1)).collect::<Vec<_>>().join(", "), done.animations));
@@ -243,12 +271,26 @@ fn export(cwd: &Path, args: &Value, job: Job) -> Result<(String, Option<PathBuf>
             None => out.push_str("For Unity, export with unity_script: true to get a component that moves them in any animation; for another engine put the animations in the file here, or export with helpers: false.\n"),
         }
     }
-    not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
+    out.push_str(&format!("Shapes of the face (blend shapes, 0 to 1), the same on each mesh of the face: set one on all of them. Blink{}{}{}. The eyes also turn on bones, mixamorig:LeftEye and RightEye.\n",
+        if speech { "; jawOpen and 14 visemes for speech" } else { "" },
+        if faces.is_empty() { String::new() } else { format!("; {} whole faces: {}", faces.len(), faces.join(", ")) },
+        if capture { "; the 52 of face capture (ARKit's names)" } else { "" }));
+    if let Some(shut) = shares(human.faces(), &faces) {
+        out.push_str(&format!("Some of these faces have the lids part of the way down: with one on, blink only the rest of the way (Blink at most {shut}).\n"));
+    }
+    if let Some(one) = wordless(human.faces(), &faces).first().filter(|_| speech) {
+        out.push_str(&format!("{} hold the lips apart, so with one on nobody can close them for p, b and m. For somebody who talks with such a face on, give them its version to talk with (character_edit, faces: {{ \"{one} talking\": {{ \"like\": \"{one}\", \"talking\": true }} }}) and export again, or have the game take the face down to a third while they speak.\n", wordless(human.faces(), &faces).join(", ")));
+    }
+    no_face.iter().chain(&not_inked).for_each(|e| out.push_str(&format!("{e}\n")));
     if triangles.is_some_and(|t| total > t + t / 50) {
         out.push_str("That is as few triangles as it goes: hair of many locks needs some for each.\n");
     }
     if let Some(credit) = done.files.get(1) {
-        out.push_str(&format!("Some of what it wears must be credited in the game. The lines are in {}:\n{}", shown(cwd, credit), credit_lines(credits(&doc.wear))));
+        let owed = credits(&doc.wear);
+        if !owed.is_empty() {
+            out.push_str(&format!("Some of what it wears must be credited in the game:\n{}", credit_lines(owed)));
+        }
+        out.push_str(&format!("What to put in the game's credits and with its licences is in {}{}.\n", shown(cwd, credit), if speech || capture || !faces.is_empty() { " (the shapes of the face are partly from Google's GNM head, Apache License 2.0)" } else { "" }));
     }
     if shots.is_empty() {
         return Ok((out.trim_end().into(), None));
@@ -301,7 +343,7 @@ pub struct Panel {
     pub orbit: Option<Orbit>,
     pub face: bool,
     pub clip: Option<(String, f32)>,
-    /// What the face does in it: how far the eyes are shut, what the mouth says, a mood.
+    /// What the face does in it: how far the eyes are shut, what the mouth says, a face put on.
     pub does: Does,
     /// Whether animations are shown made to fit the body.
     pub fit: bool,
@@ -333,9 +375,81 @@ fn said_by(list: &str) -> Result<Vec<(&'static str, f32)>, String> {
     }).collect()
 }
 
+/// The shapes of the face a call names, each with how far when that isn't all the way: "Angry",
+/// "Smile 0.6, browInnerUp 0.3". Whole faces, parts of one (both sides, without a side) and sounds.
+pub(crate) fn put_on(faces: &Faces, list: &str) -> Result<Vec<(&'static str, f32)>, String> {
+    let mut out = vec![];
+    for one in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if matches!(one.to_lowercase().as_str(), "rest" | "at rest" | "none") {
+            continue;
+        }
+        // A face of their own may have a name of several words.
+        let (name, much) = match one.rsplit_once(char::is_whitespace).and_then(|(n, k)| Some((n.trim(), k.parse::<f32>().ok()?))) {
+            Some((n, k)) => (n, k),
+            None => (one, 1.0),
+        };
+        let shapes = faces.named(name).map(|n| vec![n]).or_else(|| moods::part(name)).filter(|_| (0.0..=1.0).contains(&much));
+        let shapes = shapes.ok_or_else(|| format!("{one:?} is no shape of the face. Name one, with how far from 0 to 1 after it if not all the way: a whole face ({}), or a part of one ({}).", faces.ready().join(", "), PARTS.iter().flat_map(|g| g.1).map(|p| p.0).collect::<Vec<_>>().join(", ")))?;
+        out.extend(shapes.into_iter().map(|n| (n, much)));
+    }
+    Ok(out)
+}
+
+/// Those of these faces that nobody can speak with (they hold the lips apart), but for one that there is
+/// a version to talk with of.
+fn wordless(all: &Faces, faces: &[&'static str]) -> Vec<&'static str> {
+    let there: Vec<moods::Made> = faces.iter().map(|n| all.written(n)).collect();
+    let has_one = |name: &str, of: &moods::Made| faces.iter().any(|n| n.eq_ignore_ascii_case(&format!("{name} talking"))) || there.contains(&moods::to_talk_with(of));
+    faces.iter().zip(&there).filter(|(n, of)| moods::parts_the_lips(of) && !has_one(n, of)).map(|f| *f.0).collect()
+}
+
+/// Some faces of their own with what a call asks for: `{ "Sly": { "like": "Smirk", "browDown": 0.4 }, "Angry": null }`,
+/// or `{ "Laugh talking": { "like": "Laugh", "talking": true } }`.
+fn with_faces(from: &moods::Own, given: Map<String, Value>) -> Result<moods::Own, String> {
+    let mut own = from.clone();
+    for (name, v) in given {
+        if let Some(why) = moods::unfit(&name) {
+            return Err(why);
+        }
+        if v.is_null() {
+            moods::own(&mut own, &name, None);
+            continue;
+        }
+        let wrong = || format!(r#"The face {name} must be an object with its parts from 0 to {}, like {{ "mouthSmile": 0.6, "browInnerUp": 0.3 }}, or null: as it comes, or gone."#, moods::FAR);
+        let parts = v.as_object().ok_or_else(wrong)?;
+        let (faces, _) = Faces::read(&own);
+        // Those not given stay: of this one, or of the one it is to be like.
+        let like = match parts.get("like") {
+            None => faces.named(&name),
+            Some(l) if l.is_null() || l.as_str().is_some_and(|l| l.trim().eq_ignore_ascii_case("none")) => None,
+            Some(l) => Some(l.as_str().and_then(|l| faces.named(l)).filter(|l| faces.parts(l).is_some()).ok_or_else(|| format!("{name} can be like one of: {} (or none).", faces.ready().join(", ")))?),
+        };
+        let mut made = like.map(|l| faces.written(l)).unwrap_or_default();
+        if flag(&v, "talking") == Some(true) {
+            if made.is_empty() {
+                return Err(format!(r#"talking makes the version of a face to speak with: say of which, like {{ "Laugh talking": {{ "like": "Laugh", "talking": true }} }}, not only {name}."#));
+            }
+            made = moods::to_talk_with(&made);
+        }
+        for (part, k) in parts.iter().filter(|p| p.0 != "like" && p.0 != "talking") {
+            let k = if k.is_null() { Some(0.0) } else { number(k).filter(|k| (0.0..=moods::FAR).contains(k)) }.ok_or_else(wrong)?;
+            if !moods::put(&mut made, part, k) {
+                return Err(format!("A face has no part \"{part}\". They are (add Left or Right for one side): {}.", PARTS.iter().flat_map(|g| g.1).map(|p| p.0).collect::<Vec<_>>().join(", ")));
+            }
+        }
+        moods::own(&mut own, &name, Some(made));
+    }
+    Ok(own)
+}
+
+/// What a face is made of, in words.
+fn made_of(made: &moods::Made) -> String {
+    if made.is_empty() { "nothing: at rest".into() } else { made.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ") }
+}
+
 /// An object, or one written out as text (some agents send those).
 pub(crate) fn object(args: &Value, key: &str) -> Result<Map<String, Value>, String> {
-    let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else if key == "motion" { r#"{ "Sitting": { "touch": { "left hand": "left thigh" } } }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
+    let wrong = || format!("{key} must be an object, like {}", if key == "wear" { r#"{ "hair": "bob01", "top": null }"# } else if key == "motion" { r#"{ "Sitting": { "touch": { "left hand": "left thigh" } } }"# } else if key == "faces" { r#"{ "Sly": { "like": "Smirk", "browDown": 0.4 } }"# } else { r#"{ "age": 40, "waist": -0.3 }"# });
     match args.get(key) {
         None | Some(Value::Null) => Ok(Map::new()),
         Some(Value::Object(o)) => Ok(o.clone()),
@@ -551,6 +665,10 @@ fn turn(v: &mut CharacterView, args: &Value, window: &mut Window, cx: &mut Conte
     if let Some(fit) = flag(args, "fit") {
         v.set_fit(fit, cx);
     }
+    if let Some(face) = text(args, "face") {
+        let does = faced(v.doc(), face)?;
+        if v.is_googles() { v.google_mood(face, window, cx)? } else { v.wear_faces(does.looks, window, cx) }
+    }
     let time = args.get("time").and_then(number);
     if let Some(name) = text(args, "animation") {
         v.play_named(name, time, window, cx)?;
@@ -618,14 +736,28 @@ fn typed(mut doc: CharacterDoc, args: &Value, dir: &Path) -> Result<CharacterDoc
     Ok(doc)
 }
 
-/// Whether somebody has that slider: those on Google's model have a few of their own. Which model somebody is on
-/// is nobody's to change: a copy is made on the other.
-fn has(googles: bool, s: &wundur_human::Slider) -> bool {
-    s.group != wundur_human::GOOGLES || googles && s.id != "gnm"
+/// Why somebody hasn't that slider. Which model somebody is on is nobody's to change: a copy is made on the other.
+fn lacks(googles: bool, s: &wundur_human::Slider) -> String {
+    match googles {
+        true if s.id == "gnm" => "A character stays on the model it was made on.".into(),
+        true => format!("{} is only for characters on Wundur's own model. This one is on Google's, which has teeth of its own.", s.id),
+        false => format!("{} is only for characters on Google's model, and this one isn't. The person can make a copy that is: Google copy, above the picture in the character's tab.", s.id),
+    }
+}
+
+/// The face a call asks for: of somebody on Google's model one of theirs, with how much of it; of others these
+/// shapes of the face.
+fn faced(doc: &CharacterDoc, face: &str) -> Result<Does, String> {
+    if !doc.settings.is_googles() {
+        return Ok(Does { looks: put_on(&Faces::read(&doc.faces).0, face)?, ..Default::default() });
+    }
+    let (name, much) = wundur_gnm::moves::asked(face).map_err(|e| format!("There is {e}."))?;
+    let moves = wundur_gnm::moves::face(name).unwrap_or_default().iter().map(|(n, k)| (*n, k * much)).collect();
+    Ok(Does { moves, ..Default::default() })
 }
 
 fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result<CharacterDoc, String> {
-    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: bodies::fresh().on_model_of(&from.settings), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], kind: None, ..from.clone() } } else { from.clone() };
+    let mut doc = if flag(args, "reset") == Some(true) { CharacterDoc { settings: bodies::fresh().on_model_of(&from.settings), wear: Default::default(), motion: Default::default(), picture: None, tattoos: vec![], kind: None, faces: Default::default(), ..from.clone() } } else { from.clone() };
     if let Some(name) = text(args, "person") {
         let p = people::person(name).ok_or_else(|| format!("There is no person \"{name}\". There are: {}.", people::PEOPLE.map(|p| p.name).join(", ")))?;
         doc = p.instead_of(&doc);
@@ -646,9 +778,9 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
     }
     let googles = doc.settings.is_googles();
     for (name, value) in object(args, "settings")? {
-        let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().filter(|s| has(googles, s)).map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
-        if !has(googles, s) {
-            return Err(if googles { "A character stays on the model it was made on.".into() } else { format!("{name} is only for characters on Google's model, and this one isn't. The person can make a copy that is: Google copy, above the picture in the character's tab.") });
+        let s = SLIDERS.iter().find(|s| s.id == name || s.label.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("There is no slider \"{name}\". They are: {}.", SLIDERS.iter().filter(|s| s.is_for(googles)).map(|s| s.id).collect::<Vec<_>>().join(", ")))?;
+        if !s.is_for(googles) {
+            return Err(lacks(googles, s));
         }
         let value = if value.is_null() { s.usual } else { number(&value).ok_or_else(|| format!("{name} needs a number from {} to {} (null: its usual {}).", s.min, s.max, s.usual))? };
         if value < s.min || value > s.max {
@@ -677,6 +809,14 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             doc.settings.creases_mut().set(&name, what, v);
         }
     }
+    if args.get("faces").is_some_and(Value::is_null) {
+        doc.faces.clear();
+    }
+    let given = object(args, "faces")?;
+    if googles && !given.is_empty() {
+        return Err(format!("This character is on Google's model, whose faces are its own: face puts one of them on, to look at ({}). faces is for characters on Wundur's own model.", wundur_gnm::FACES.map(|f| f.0).join(", ")));
+    }
+    doc.faces = with_faces(&doc.faces, given)?;
     if let Some(given) = args.get("picture") {
         doc.picture = if given.is_null() { None } else { Some(serde_json::from_value::<Picture>(given.clone()).map_err(|e| format!("picture: {e}"))?) };
     }
@@ -797,6 +937,9 @@ fn changed(from: &CharacterDoc, args: &Value, cwd: &Path, path: &Path) -> Result
             doc.motion_of(clip, |r| *r = rules);
         }
     }
+    // What it is to be looked at with, before anything is changed.
+    text(args, "face").map(|f| faced(&doc, f)).transpose()?;
+    text(args, "mouth").map(said_by).transpose()?;
     Ok(doc)
 }
 
@@ -1126,6 +1269,14 @@ pub fn differences(old: &CharacterDoc, new: &CharacterDoc) -> Vec<String> {
             }
         }
     }
+    let (was, is) = (Faces::read(&old.faces).0, Faces::read(&new.faces).0);
+    let own: std::collections::BTreeSet<&str> = [&was, &is].into_iter().flat_map(|f| f.ready().into_iter().filter(|n| f.is_own(n))).collect();
+    for name in own.into_iter().filter(|_| was != is) {
+        let of = |f: &Faces| if f.is_own(name) { made_of(&f.written(name)) } else if f.parts(name).is_some() { "as it comes".into() } else { "none".into() };
+        if of(&was) != of(&is) {
+            out.push(format!("face {name}: {} → {}", of(&was), of(&is)));
+        }
+    }
     if old.picture != new.picture {
         out.push(match &new.picture {
             Some(p) => format!("the marks on {}", p.file),
@@ -1215,21 +1366,31 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
         Job::Tell { path, doc, panel, said } => (path, doc, panel, said),
     };
     let (mut someone, not_inked) = dressed(&doc, path.parent().unwrap_or(cwd));
+    let (googles, no_face) = (someone.is_googles(), someone.human.own_faces(&doc.faces));
     let mut out = said;
     out.push_str(&format!("{}: {:.2} m tall, {} triangles.\n", shown(cwd, &path), someone.human.height(), someone.triangles()));
-    if someone.is_googles() {
+    if googles {
         out.push_str("On Google's model of a human, in the maker for those: it can't be exported yet.\n");
     }
     if let Some(k) = &doc.kind {
         out.push_str(&format!("Made from the type {}, {} of it.\n", k.name, value(k.much)));
     }
-    let moved: Vec<String> = SLIDERS.iter().filter(|s| doc.settings.of(s.id) != s.usual).map(|s| format!("{} {}", s.id, value(doc.settings.of(s.id)))).collect();
+    let moved: Vec<String> = SLIDERS.iter().filter(|s| s.is_for(googles) && doc.settings.of(s.id) != s.usual).map(|s| format!("{} {}", s.id, value(doc.settings.of(s.id)))).collect();
     out.push_str(&format!("Sliders away from their usual: {}.\n", if moved.is_empty() { "none".into() } else { moved.join(", ") }));
     let wears: Vec<String> = doc.wear.all().map(|w| format!("{} {}{}", w.slot, worn(&w), if item(w.slot, &w.id).is_none() { " (there is no such item: nothing is drawn)" } else { "" })).collect();
     out.push_str(&format!("Wears: {}.\n", if wears.is_empty() { "nothing but a plain cover".into() } else { wears.join(", ") }));
     if !doc.tattoos.is_empty() {
         out.push_str(&format!("Tattoos: {}.\n", doc.tattoos.iter().enumerate().map(|(i, t)| format!("{}: {}", i + 1, inked(t))).collect::<Vec<_>>().join("; ")));
         not_inked.iter().for_each(|e| out.push_str(&format!("{e}\n")));
+    }
+    // Google's model has faces of its own.
+    if !googles {
+        let faces = someone.human.faces();
+        let own: Vec<String> = faces.ready().into_iter().filter(|n| faces.is_own(n)).map(|n| format!("{n} ({})", made_of(&faces.written(n)))).collect();
+        if !own.is_empty() {
+            out.push_str(&format!("Faces of their own, beside the ready ones: {}.\n", own.join("; ")));
+        }
+        no_face.iter().for_each(|e| out.push_str(&format!("{e}\n")));
     }
     let limits = limited(&doc.settings);
     if !limits.held.is_empty() {
@@ -1245,20 +1406,35 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
     // Turning the tab is for the person; the agent looks with the others.
     let Some(shots) = shots(args)?.filter(|_| draws) else { return Ok((out.trim_end().into(), None)) };
     let dir = path.parent().unwrap_or(cwd);
-    // A blink is no part of the character: only of the picture.
-    let theirs = panel.as_ref().map(|p| p.does.shut).filter(|_| shots.contains(&Shot::Panel));
-    let shut = args.get("eyes_shut").and_then(number).or(theirs).unwrap_or(0.0).clamp(0.0, 1.0);
+    if !googles {
+        someone.human.paint();
+    }
+    // What their face does is no part of the character: only of the picture. In the person's own view it is as there.
+    let theirs = panel.as_ref().map(|p| p.does.clone()).filter(|_| shots.contains(&Shot::Panel)).unwrap_or_default();
+    let exported = |what: &str| if googles { String::new() } else { format!(", as the export's {what}") };
+    let shut = args.get("eyes_shut").and_then(number).unwrap_or(theirs.shut).clamp(0.0, 1.0);
     if shut > 0.0 {
-        out.push_str(&format!("Eyes shut {}, as the export's Blink shape does.\n", value(shut)));
+        out.push_str(&format!("Eyes shut {}{}.\n", value(shut), exported("Blink shape does")));
     }
-    let theirs = panel.as_ref().map(|p| p.does.says.clone()).filter(|_| shots.contains(&Shot::Panel));
-    let say = text(args, "mouth").map(said_by).transpose()?.or(theirs).unwrap_or_default();
-    let moves = panel.as_ref().map(|p| p.does.moves.clone()).filter(|_| shots.contains(&Shot::Panel)).unwrap_or_default();
-    someone.act(Does { moves, says: say.clone(), shut, ..Default::default() });
-    if !say.is_empty() {
-        let shapes = say.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ");
-        out.push_str(&format!("The mouth at {shapes}, as the export's shapes of those names do.\n"));
+    let says = text(args, "mouth").map(said_by).transpose()?.unwrap_or(theirs.says);
+    let shapes = |of: &[(&'static str, f32)]| of.iter().map(|(n, k)| format!("{n} {}", value(*k))).collect::<Vec<_>>().join(", ");
+    if !says.is_empty() {
+        out.push_str(&format!("The mouth at {}{}.\n", shapes(&says), exported("shapes of those names do")));
     }
+    let face = text(args, "face").map(|f| faced(&doc, f)).transpose()?.unwrap_or(Does { moves: theirs.moves, looks: theirs.looks, ..Default::default() });
+    if googles {
+        // One of theirs is made of many moves, and goes by the name it was asked for.
+        match text(args, "face") {
+            _ if face.moves.is_empty() => {}
+            Some(f) => out.push_str(&format!("With the face at {f}.\n")),
+            None => out.push_str("With the face they have on in the tab.\n"),
+        }
+    } else if !face.looks.is_empty() {
+        let whole = someone.human.faces().ready();
+        let parts = if face.looks.iter().all(|l| whole.contains(&l.0)) { "" } else { " (single parts of a face are in it only with capture: true)" };
+        out.push_str(&format!("With the face at {}, as the export's shapes of those names do{parts}.\n", shapes(&face.looks)));
+    }
+    someone.act(Does { says, shut, ..face });
     // The animation the call names, or for the person's own view the one in their tab.
     let mut pose: Option<Posing> = None;
     let in_panel = panel.as_ref().and_then(|p| p.clip.clone()).filter(|_| shots.iter().any(|s| matches!(s, Shot::Panel)));
@@ -1282,12 +1458,9 @@ fn finish(cwd: &Path, args: &Value, draws: bool, job: Job) -> Result<(String, Op
             Box::new(move |h| h.pose(Some((&clips, i, time))))
         });
     }
-    if !someone.is_googles() {
-        someone.human.paint();
-    }
     let posed = pose.as_ref().map(|p| p(&someone.human));
     // Tattoos are found on our own skin, whichever is drawn.
-    let marks = (someone.is_googles() && shots.iter().any(|s| matches!(s, Shot::Tattoo(_)))).then(|| someone.with_own_skin(|h| pose.as_ref().map_or_else(|| h.pose(None), |p| p(h))));
+    let marks = (googles && shots.iter().any(|s| matches!(s, Shot::Tattoo(_)))).then(|| someone.with_own_skin(|h| pose.as_ref().map_or_else(|| h.pose(None), |p| p(h))));
     let tall = args.get("size").and_then(number).unwrap_or(640.0).clamp(256.0, 1024.0) as u32;
     let sheet = picture(&someone.human, None, posed, marks.as_ref(), &shots, light(args)?, panel.as_ref(), tall)?;
     let (file, names) = save_sheet(cwd, &path, "character", &sheet, &shots)?;
@@ -1455,9 +1628,13 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
             }
         }
         for group in groups {
-            let only = if group == wundur_human::GOOGLES { ". Only of characters made in the maker on Google's model" } else { "" };
+            let only = match group {
+                wundur_human::GOOGLES => ". Only of characters made in the maker on Google's model",
+                wundur_human::TEETH => ". Not of characters made in the maker on Google's model",
+                _ => "",
+            };
             out.push_str(&format!("\n{group} (slider, from to, usual: what it is){only}\n"));
-            for s in SLIDERS.iter().filter(|s| s.group == group && has(true, s)) {
+            for s in SLIDERS.iter().filter(|s| s.group == group && s.id != "gnm") {
                 out.push_str(&format!("{} {} to {}, {}: {}\n", s.id, s.min, s.max, s.usual, s.label));
             }
         }
@@ -1484,6 +1661,20 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         let (clips, human) = (clips_of(file.as_deref())?, Human::new(settings));
         out.extend(clips.list().iter().enumerate().map(|(i, (n, s))| format!("{n}: {s:.2}{}\n", clips.speed(&human, i).map(|v| format!(", {v:.2} m/s")).unwrap_or_default())));
         out.push_str(&format!("What a hand ({}) can touch in one, in character_edit's motion: {}.\n", HANDS.join(", "), PLACES.join(", ")));
+    }
+    let whose = if matches!(what, "all" | "faces") && text(args, "character").is_some() { Some(CharacterDoc::read(&named(cwd, args)?)?) } else { None };
+    let googles = whose.as_ref().is_some_and(|d| d.settings.is_googles());
+    if matches!(what, "all" | "faces") && googles {
+        out.push_str(&format!("\nFaces of somebody on Google's model, as this one is: put one on to look at with character_view's face, with how much of it from 0 to 1 after it if not all (\"Angry 0.7\"). They can't be changed: {}\n", wundur_gnm::FACES.map(|f| f.0).join(", ")));
+    }
+    if matches!(what, "all" | "faces") && !googles {
+        let faces = whose.map_or_else(Faces::default, |d| Faces::read(&d.faces).0);
+        out.push_str("\nWhole faces, each one shape of an export; look at one with character_view's face (name: what it is made of, 1 being as far as people go)\n");
+        out.extend(faces.ready().iter().map(|n| format!("{n}{}: {}\n", if faces.is_own(n) { if MOODS.iter().any(|m| m.0 == *n) { " (their own way)" } else { " (their own)" } } else { "" }, made_of(&faces.written(n)))));
+        out.push_str(&format!("What faces are made of, in character_edit's faces: {{ \"Sly\": {{ \"like\": \"Smirk\", \"browDown\": 0.4 }}, \"Angry\": {{ \"jawOpen\": 0.1 }} }}, each 0 to {} (more than 1 is a cartoon's); without a side it is both, with Left or Right one (their own left)\n", moods::FAR));
+        out.extend(PARTS.iter().map(|(group, parts)| format!("  {group}: {}\n", parts.iter().map(|(id, _, says)| format!("{id}{} ({})", if moods::part(id).is_some_and(|p| p.len() == 2) || *id == "eyeBlink" { "*" } else { "" }, says)).collect::<Vec<_>>().join("; "))));
+        out.push_str("  *: also with Left or Right\n");
+        out.push_str(&format!("Lips can't close for p, b and m with one of these on: {}. {{ \"Laugh talking\": {{ \"like\": \"Laugh\", \"talking\": true }} }} is such a face to speak with: brows and eyes the same, the mouth left to the sounds\n", wordless(&faces, &faces.ready()).join(", ")));
     }
     if matches!(what, "all" | "tattoos") {
         out.push_str(&format!("\nTattoos, in tattoos: a list, each one of\n  design: {}\n  text: up to {} letters (\\n for a new line), with lettering: {}\n  image: a PNG, JPEG or SVG; on white or light paper the paper is left out, so a black drawing on white is best\n  wound: {}; how it has healed is its age, so an old scar is a wound with age 1\nplace: {}\nand numbers:\n", designs(), tattoo::LETTERS, Lettering::ALL.map(|l| l.0).join(", "), wounds(), places()));
@@ -1576,7 +1767,7 @@ fn options(cwd: &Path, args: &Value) -> Result<String, String> {
         }
     }
     if out.is_empty() {
-        return Err(format!("what is all, types, sliders, wear, tattoos, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
+        return Err(format!("what is all, types, sliders, wear, faces, tattoos, animations, or one of {}.", SLOTS.map(|s| s.0).join(", ")));
     }
     Ok(out.trim().into())
 }
@@ -1766,11 +1957,17 @@ mod tests {
             (&ours, json!({ "settings": { "gnm": 1 } }), "Google copy"),
             (&ours, json!({ "settings": { "gnm_real": 0.5 } }), "Google copy"),
             (&theirs, json!({ "settings": { "gnm": 0 } }), "stays on the model"),
+            // Each has teeth and faces of its own.
+            (&theirs, json!({ "settings": { "teeth_gap": 1 } }), "has teeth of its own"),
+            (&theirs, json!({ "faces": { "Sly": { "like": "Smirk" } } }), "Shocked"),
+            (&theirs, json!({ "face": "Smirk" }), "no face \"Smirk\" on Google's model"),
+            (&ours, json!({ "face": "Glaring" }), "Determined"),
         ] {
             let e = try_change(d, args).unwrap_err();
             assert!(e.contains(says), "{e}");
         }
-        assert_eq!(try_change(&theirs, json!({ "settings": { "gnm_real": 0.5 } })).unwrap().settings.of("gnm_real"), 0.5);
+        assert_eq!(try_change(&theirs, json!({ "settings": { "gnm_real": 0.5 }, "face": "glaring 0.5" })).unwrap().settings.of("gnm_real"), 0.5);
+        assert_eq!(try_change(&ours, json!({ "settings": { "teeth_gap": 1 }, "face": "smirk 0.5" })).unwrap().settings.of("teeth_gap"), 1.0);
         for args in [json!({ "reset": true }), json!({ "person": "kofi" }), json!({ "another": 3 }), json!({ "style": "Comic" }), json!({ "body": "Slim" })] {
             assert!(try_change(&theirs, args.clone()).unwrap().settings.is_googles(), "{args}");
             assert!(!try_change(&ours, args.clone()).unwrap().settings.is_googles(), "{args}");
@@ -1912,8 +2109,12 @@ mod tests {
         assert!(text.contains("ada.character.json: 1.") && text.contains("waist (drawn at") && text.contains("janexx") && text.contains("CC BY"), "{text}");
         assert_eq!(image::image_dimensions(pic.unwrap()).unwrap(), (4 * 204, 512));
         assert!(finish(&cwd, &json!({ "views": "panel" }), true, job(None)).unwrap_err().contains("show_character"));
-        let panel = Panel { orbit: None, face: false, clip: None, does: Does::default(), fit: true, look: Look::default(), size: (800, 400) };
-        assert!(finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap().1.is_some());
+        let panel = Panel { orbit: None, face: false, clip: None, does: Does { looks: vec![("Angry", 0.7)], ..Default::default() }, fit: true, look: Look::default(), size: (800, 400) };
+        let (text, pic) = finish(&cwd, &json!({ "views": "panel", "size": 256 }), true, job(Some(panel))).unwrap();
+        assert!(pic.is_some() && text.contains("With the face at Angry 0.7"), "{text}");
+        let looks = |how: &str| finish(&cwd, &json!({ "face": how, "views": "face", "size": 256 }), true, job(None));
+        assert!(looks("sad 0.5, brow down 0.2").unwrap().0.contains("With the face at Sad 0.5, browDownLeft 0.2, browDownRight 0.2"));
+        assert!(!looks("rest").unwrap().0.contains("With the face") && looks("Hungry").unwrap_err().contains("Determined"));
         assert!(finish(&cwd, &json!({ "animation": "walk", "views": "front", "size": 256 }), true, job(None)).unwrap().0.contains("Posed as in Walk at"));
         let speaks = |how: &str| finish(&cwd, &json!({ "mouth": how, "views": "face", "size": 256 }), true, job(None));
         assert!(speaks("aa 0.5, jawopen").unwrap().0.contains("viseme_aa 0.5, jawOpen 1"));
@@ -1928,6 +2129,57 @@ mod tests {
         // What was replaced isn't offered, and still goes on.
         assert!(hair.contains("ponytail01") && !hair.contains("afro01") && item("hair", "afro01").is_some());
         assert!(options(&cwd, &json!({ "what": "wings" })).unwrap_err().contains("sliders"));
+    }
+
+    /// A face of their own starts from nothing, from the ready one of its name or from another; what is
+    /// given of it changes, the rest stays, and it is told, looked at and taken away.
+    #[test]
+    fn a_face_of_their_own_is_made_told_and_taken_back() {
+        let d = CharacterDoc::default();
+        let a = try_change(&d, json!({ "faces": { "Sly": { "like": "smirk", "browDown": 0.4 }, "angry": { "jawOpen": 0.2 }, "Half awake": { "eyeBlink": 0.5 } }, "face": "Half awake 0.5, sly" })).unwrap();
+        assert!(a.faces.keys().eq(["Angry", "Half awake", "Sly"]) && a.faces["Sly"]["browDown"] == 0.4 && a.faces["Sly"]["mouthSmileLeft"] == 0.75);
+        assert!(a.faces["Angry"]["jawOpen"] == 0.2 && a.faces["Angry"]["browDown"] == 1.0);
+        let said = differences(&d, &a);
+        assert!(said.len() == 3 && said[0].starts_with("face Angry: as it comes → browDown 1, ") && said[1] == "face Half awake: none → eyeBlink 0.5", "{said:?}");
+        let b = try_change(&a, json!({ "faces": { "SLY": { "browDownLeft": 0, "like": null, "browDownRight": 0.3 }, "Angry": null } })).unwrap();
+        assert_eq!((b.faces.keys().cloned().collect::<Vec<_>>(), &b.faces["SLY"]), (vec!["Half awake".to_string(), "SLY".into()], &moods::Made::from([("browDownRight".into(), 0.3)])));
+        assert!(try_change(&b, json!({ "faces": null })).unwrap() == d && try_change(&b, json!({ "reset": true })).unwrap() == d);
+        for (args, says) in [
+            (json!({ "faces": { "Sly": { "tail": 1 } } }), "browInnerUp"),
+            (json!({ "faces": { "Sly": { "jawOpen": 3 } } }), "0 to 1.5"),
+            (json!({ "faces": { "Sly": 1 } }), "object"),
+            (json!({ "faces": { "jawOpen": {} } }), "can't be called"),
+            (json!({ "faces": { "Sly": { "like": "Hungry" } } }), "Determined"),
+            (json!({ "faces": { "Sly": { "talking": true } } }), "say of which"),
+            // A picture that can't be drawn leaves nothing changed.
+            (json!({ "settings": { "age": 40 }, "face": "Sly" }), "whole face"),
+            (json!({ "settings": { "age": 40 }, "mouth": "quack" }), "viseme_PP"),
+        ] {
+            let e = try_change(&d, args).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        // One to talk with: its mouth is the sounds', and what is given besides is as it is given.
+        let c = try_change(&d, json!({ "faces": { "Laugh talking": { "like": "Laugh", "talking": true, "browDown": 0 } } })).unwrap();
+        let made = &c.faces["Laugh talking"];
+        assert!(*made == moods::to_talk_with(&Faces::default().written("Laugh")).into_iter().filter(|p| p.0 != "browDown").collect() && made["eyeSquint"] == 0.42 && ["laugh", "jawOpen", "browDown"].iter().all(|p| !made.contains_key(*p)), "{made:?}");
+        let all = Faces::read(&c.faces).0;
+        assert!(wordless(&all, &["Laugh", "Smile", "Shocked"]) == ["Laugh", "Shocked"] && wordless(&all, &["Laugh", "Laugh talking"]).is_empty());
+        let cwd = std::env::temp_dir().join(format!("wundur-character-faces-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let tell = |doc: &CharacterDoc| Job::Tell { path: cwd.join("ada.character.json"), doc: Box::new(doc.clone()), panel: None, said: String::new() };
+        let (text, pic) = finish(&cwd, &json!({ "face": "sly 0.8", "views": "face", "size": 256 }), true, tell(&a)).unwrap();
+        assert!(text.contains("Faces of their own, beside the ready ones: Angry (") && text.contains("With the face at Sly 0.8") && pic.is_some(), "{text}");
+        // In a file: those asked for, and what a blink then has left to do.
+        let write = |args: Value| export(&cwd, &args, tell(&a));
+        let (text, _) = write(json!({ "faces": "sly, Half awake", "triangles": 9000, "views": "none" })).unwrap();
+        assert!(text.contains("2 whole faces: Sly, Half awake") && text.contains("Blink at most 0.5 with Half awake") && text.contains("mixamorig:LeftEye") && !text.contains("ARKit"), "{text}");
+        let model = wundur_render::gltf::load(&cwd.join("ada.glb")).unwrap();
+        let names: Vec<&str> = model.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.shapes).map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"Sly") && names.contains(&"Half awake") && !names.contains(&"Angry"));
+        assert!(write(json!({ "faces": "jawOpen" })).unwrap_err().contains("Determined") && write(json!({ "faces": 3 })).is_err());
+        let _ = std::fs::remove_dir_all(&cwd);
+        let all = options(&cwd, &json!({ "what": "faces" })).unwrap();
+        assert!(all.contains("with one of these on: Grin, Laugh, Surprised,") && all.contains("Smirk: ") && all.contains("jawOpen (the jaw down)") && all.contains("browDown* (") && !all.contains("jawOpen*"));
     }
 
     #[test]

@@ -25,6 +25,15 @@ pub(crate) struct Eye {
     pub middle: Vec3,
     pub iris: f32,
     pub lid: Option<Lid>,
+    /// None where the shade is not painted on.
+    pub shade: Option<Shade>,
+}
+
+impl Eye {
+    /// How much light comes to a place on it.
+    pub fn light(&self, p: Vec3) -> f32 {
+        self.shade.as_ref().map_or(LIGHT, |s| s.at(self.iris, p))
+    }
 }
 
 /// How high the upper lid's edge is at `EDGES` places across an eye, seen from the front.
@@ -32,20 +41,27 @@ pub(crate) struct Lid {
     from: f32,
     step: f32,
     high: Vec<f32>,
+    /// From where to where it is open.
+    ends: [f32; 2],
 }
 
 const EDGES: usize = 64;
 
 impl Lid {
     /// Of the lids round the eye whose places are `ball`: up from under the iris, the first skin
-    /// after the open eye.
-    pub fn new(ball: &[Vec3], middle: Vec3, iris: f32, lids: &[[Vec3; 3]]) -> Lid {
+    /// after the open eye. That is a little over the edge, where the lid is as thick as what is drawn
+    /// under it was made for; `close`: the edge itself.
+    pub fn new(ball: &[Vec3], middle: Vec3, iris: f32, lids: &[[Vec3; 3]], close: bool) -> Lid {
         let (lo, hi) = ball.iter().fold((Vec3::MAX, Vec3::MIN), |r, p| (r.0.min(*p), r.1.max(*p)));
         let (c, r) = ((lo + hi) * 0.5, (hi.x - lo.x) * 0.5);
         let step = 2.0 * r / (EDGES - 1) as f32;
+        let own = crate::face::Ball::of(ball, middle.x).filter(|_| close);
         let covered = |x: f32, y: f32| {
             let q = Vec2::new(x, y);
-            let front = c.z + (r * r - q.distance_squared(c.truncate())).max(0.0).sqrt();
+            let front = match &own {
+                Some(b) => b.mid.z + b.wide.z * (1.0 - ((q - b.mid.truncate()) / b.wide.truncate()).length_squared()).max(0.0).sqrt(),
+                None => c.z + (r * r - q.distance_squared(c.truncate())).max(0.0).sqrt(),
+            };
             lids.iter().any(|t| {
                 let p = t.map(Vec3::truncate);
                 let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
@@ -65,11 +81,13 @@ impl Lid {
                 })
             })
             .collect();
+        let edge = |i: Option<usize>, or: f32| i.map_or(or, |i| lo.x + step * i as f32);
+        let ends = [edge(high.iter().position(Option::is_some), lo.x), edge(high.iter().rposition(Option::is_some), hi.x)];
         // Where there is no edge, that of the nearest place with one; and smooth.
         let near = |i: usize| (0..EDGES).flat_map(|d| [i.checked_sub(d), Some(i + d)]).flatten().find_map(|j| *high.get(j)?).unwrap_or(f32::MAX);
         let known: Vec<f32> = (0..EDGES).map(near).collect();
         let high = (0..EDGES).map(|i| { let r = i.saturating_sub(2)..(i + 3).min(EDGES); known[r.clone()].iter().sum::<f32>() / r.len() as f32 }).collect();
-        Lid { from: lo.x, step, high }
+        Lid { from: lo.x, step, high, ends: if ends[1] - ends[0] > r * 0.2 { ends } else { [lo.x, hi.x] } }
     }
 
     fn at(&self, x: f32) -> f32 {
@@ -77,6 +95,87 @@ impl Lid {
         let i = (x as usize).min(EDGES - 2);
         self.high[i] + (self.high[i + 1] - self.high[i]) * (x - i as f32)
     }
+}
+
+/// How much light comes to an eye under its upper lid, from one corner to the other. The shade is
+/// painted on and turns with the eye: that of the lower lid and of the corners would show as a line
+/// across the white, so there is none, and above the upper lid's edge it stays as it is right under it.
+pub(crate) struct Shade {
+    lid: Lid,
+    rows: Vec<[f32; UNDER.len()]>,
+}
+
+/// How far under the lid's edge it is worked out, as shares of the iris, and in how many places across.
+const UNDER: [f32; 7] = [0.05, 0.15, 0.3, 0.5, 0.75, 1.1, 1.6];
+const ACROSS: usize = 15;
+/// With nothing over it.
+const LIGHT: f32 = 0.87;
+
+impl Shade {
+    /// `ball`: the eye's triangles, `lids`: those of the skin round it.
+    pub fn new(eye: &Eye, lid: Lid, ball: &[[Vec3; 3]], lids: &[[Vec3; 3]]) -> Shade {
+        /// How far off what is over it counts (metres).
+        const FAR: f32 = 0.012;
+        const N: i32 = 5;
+        // Light from above and in front, over the half of it an eye could see.
+        let ways: Vec<(Vec3, f32)> = (-N..=N)
+            .flat_map(|x| (-N..=N).map(move |y| Vec3::new(x as f32, y as f32, 0.0) / N as f32))
+            .filter(|d| d.length_squared() < 0.95)
+            .map(|d| (Vec3::new(d.x, d.y, (1.0 - d.length_squared()).sqrt()), 0.35 + 0.65 * (d.y * 0.5 + 0.5)))
+            .collect();
+        let upper: Vec<([Vec3; 3], Vec3)> = lids.iter().map(|t| (*t, (t[0] + t[1] + t[2]) / 3.0)).filter(|(_, m)| m.y > lid.at(m.x) - 0.1 * eye.iris).collect();
+        let round = ball.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |r, p| (r.0.min(*p), r.1.max(*p)));
+        let middle = (round.0 + round.1) * 0.5;
+        let light = |x: f32, y: f32| {
+            let on = |t: &[Vec3; 3]| {
+                let p = t.map(Vec3::truncate);
+                let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+                let k = [0, 1, 2].map(|k| (p[(k + 1) % 3] - Vec2::new(x, y)).perp_dot(p[(k + 2) % 3] - Vec2::new(x, y)) / area);
+                (area.abs() > 1e-12 && k.iter().all(|k| *k >= -1e-4)).then(|| t[0].z * k[0] + t[1].z * k[1] + t[2].z * k[2])
+            };
+            let p = Vec3::new(x, y, ball.iter().filter_map(on).fold(middle.z, f32::max));
+            let out = Vec3::new(p.x - middle.x, p.y - middle.y, (p.z - round.0.z).max(1e-4)).normalize();
+            let near: Vec<[Vec3; 3]> = upper.iter().filter(|t| t.1.distance_squared(p) < (FAR + 0.004f32).powi(2)).map(|t| t.0).collect();
+            let (mut sum, mut all) = (0.0, 0.0);
+            for (d, k) in ways.iter().filter(|d| d.0.dot(out) > 0.0) {
+                let k = k * d.dot(out);
+                all += k;
+                sum += if near.iter().any(|t| hits(t, p, *d, FAR)) { 0.0 } else { k };
+            }
+            let open = sum / f32::max(all, 1e-6);
+            // Some of it comes through the lid.
+            (open + (0.56 - open).max(0.0) * 0.8).min(LIGHT)
+        };
+        let rows = (0..ACROSS).map(|i| {
+            let x = lid.ends[0] + (lid.ends[1] - lid.ends[0]) * (i as f32 + 0.5) / ACROSS as f32;
+            UNDER.map(|u| light(x, lid.at(x) - u * eye.iris))
+        }).collect();
+        Shade { lid, rows }
+    }
+
+    /// How light it is at a place on the eye whose iris is so large.
+    pub fn at(&self, iris: f32, p: Vec3) -> f32 {
+        let ends = self.lid.ends;
+        let across = ((p.x - ends[0]) / (ends[1] - ends[0]) * ACROSS as f32 - 0.5).clamp(0.0, (ACROSS - 1) as f32);
+        let i = (across as usize).min(ACROSS - 2);
+        let under = ((self.lid.at(p.x) - p.y) / iris).max(UNDER[0]);
+        let row = |r: &[f32; UNDER.len()]| match UNDER.iter().position(|u| *u >= under) {
+            Some(0) => r[0],
+            Some(j) => r[j - 1] + (r[j] - r[j - 1]) * smooth(UNDER[j - 1], UNDER[j], under),
+            None => r[UNDER.len() - 1] + (LIGHT - r[UNDER.len() - 1]) * smooth(UNDER[UNDER.len() - 1], 2.2, under),
+        };
+        row(&self.rows[i]) + (row(&self.rows[i + 1]) - row(&self.rows[i])) * (across - i as f32)
+    }
+}
+
+/// Whether a line from `p` that way goes through a triangle before it is `far` off.
+fn hits([a, b, c]: &[Vec3; 3], p: Vec3, way: Vec3, far: f32) -> bool {
+    let (e1, e2, o) = (*b - *a, *c - *a, p - *a);
+    let h = way.cross(e2);
+    let det = e1.dot(h);
+    let q = o.cross(e1);
+    let (u, v, t) = (o.dot(h) / det, way.dot(q) / det, e2.dot(q) / det);
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > -2e-4 && t < far
 }
 
 impl Drawn {
@@ -90,11 +189,6 @@ impl Drawn {
             (d.size, d.side) = (s.of("eye_light_size"), s.of("eye_light_side"));
         }
         d
-    }
-
-    /// Whether where the lids are matters.
-    pub fn is_under_lid(&self) -> bool {
-        self.lid > 0.0 || self.catch > 0.0
     }
 
     /// The colour of a place on the eye before the lids shade it: `out` from the middle of the

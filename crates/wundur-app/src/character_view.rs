@@ -21,7 +21,7 @@ use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_human::body::limited;
-use wundur_human::mouth;
+use wundur_human::{moods, mouth};
 use wundur_human::contact::{self, ClipRules, Fitted, HANDS, Held, Moment, PLACES, Solid, touch};
 use wundur_human::wear::{credit_lines, credits, item, items};
 use wundur_human::{bodies, people, CharacterDoc, Clips, Color, Cut, Fabric, Finish, Fit, Front, Human, Neck, Pattern, export, fabric, SLIDERS, SLOTS, STYLES, Settings, Wear, has_fit, is_clothes, is_on_head, is_under, own_colors};
@@ -44,6 +44,7 @@ mod combing;
 mod google;
 mod inking;
 mod wrinkling;
+mod expressing;
 mod matching;
 mod simple;
 mod world_look;
@@ -92,10 +93,12 @@ struct Frame {
     /// And which wrinkle is chosen.
     creased: Option<usize>,
     clip: Option<(usize, f32)>,
-    /// What the face does, to look at: a blink, the shapes for speech, and on Google's model moods.
+    /// What the face does, to look at: a blink, the shapes for speech, and a face put on.
     does: Does,
     /// A slider is being dragged: nearly so and at once will do, where it can be had.
     held: bool,
+    /// Faces of their own.
+    faces: moods::Own,
     /// What is decided about that clip; None: shown as it came, not made to fit the body.
     rules: Option<ClipRules>,
     /// None: frame the whole body.
@@ -349,6 +352,7 @@ pub struct CharacterView {
     matching: matching::State,
     inking: inking::State,
     wrinkles: wrinkling::State,
+    faces: expressing::State,
     combs: combing::State,
     /// Faces to look at them with, of those on Google's model.
     google: google::State,
@@ -376,8 +380,10 @@ pub struct CharacterView {
     /// How far down the panel is.
     scroll: ScrollHandle,
     note: Option<String>,
-    /// Whether an export takes the animations along.
+    /// Whether an export takes the animations along, the ready faces, and the shapes for face capture.
     with_clips: bool,
+    with_faces: bool,
+    with_capture: bool,
     /// A file is being written.
     exporting: bool,
     player: Option<Task<()>>,
@@ -448,6 +454,7 @@ fn draw(asks: mpsc::Receiver<Ask>, answers: async_channel::Sender<Answer>) {
             Human::warm(f.settings, &f.wear);
             Somebody::new(f.settings)
         });
+        someone.human.own_faces(&f.faces);
         someone.act(f.does.clone());
         if !(f.held && someone.draft(f.settings, &f.wear)) {
             wrong = someone.set(f.settings, &f.wear, &f.tattoos, &f.dir);
@@ -510,7 +517,7 @@ impl CharacterView {
         let sliders = SLIDERS
             .iter()
             .map(|s| {
-                let step = if matches!(s.id, "age" | "line_pattern") || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
+                let step = if matches!(s.id, "age" | "line_pattern" | "teeth_which") || s.id.ends_with("_hue") { 1.0 } else { 0.01 };
                 let state = cx.new(|_| SliderState::new().min(s.min).max(s.max).step(step).default_value(doc.settings.get(s.id).unwrap_or(s.usual)));
                 subs.push(cx.subscribe_in(&state, window, move |v, _, ev: &SliderEvent, window, cx| match ev {
                     SliderEvent::Change(x) => v.slide(s.id, x.end(), window, cx),
@@ -612,6 +619,7 @@ impl CharacterView {
         let matching = matching::State::new(&mut subs, window, cx);
         let inking = inking::State::new(&mut subs, window, cx);
         let wrinkles = wrinkling::State::new(&mut subs, window, cx);
+        let faces = expressing::State::new(&mut subs, window, cx);
         let combs = combing::State::new(&mut subs, cx);
         let google = google::State::new(&mut subs, window, cx);
         let googles = doc.settings.is_googles();
@@ -674,6 +682,7 @@ impl CharacterView {
             matching,
             inking,
             wrinkles,
+            faces,
             combs,
             google,
             stage_at: Point::default(),
@@ -690,9 +699,11 @@ impl CharacterView {
             drawn: 0,
             triangles: 0,
             height: 1.65,
-            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES, wrinkling::WRINKLES, google::MUSCLES]).collect(),
+            folded: SECTIONS.iter().filter(|s| s.folded).map(|s| s.title).chain([matching::SHAPE, simple::BESIDES, wrinkling::WRINKLES, expressing::FACES, google::MUSCLES]).collect(),
             note: None,
             with_clips: true,
+            with_faces: true,
+            with_capture: false,
             exporting: false,
             player: None,
             _draw,
@@ -912,6 +923,7 @@ impl CharacterView {
         self.show_shape(window, cx);
         self.show_inks(window, cx);
         self.show_creases(window, cx);
+        self.show_faces(window, cx);
         if self.doc.picture.is_some() && old.picture.is_none() {
             self.folded.retain(|g| *g != matching::MATCH);
         }
@@ -985,14 +997,16 @@ impl CharacterView {
         self.note = Some("Exporting…".into());
         cx.notify();
         let (doc, dir, own, with_clips) = (self.doc.clone(), self.dir(), self.doc.clips_path(&self.dir()), self.with_clips);
+        let (faces, capture) = (if self.with_faces { None } else { Some(vec![]) }, self.with_capture);
         let to = if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) { to } else { PathBuf::from(format!("{}.glb", to.display())) };
         let work = cx.background_spawn(async move {
             let clips = own.map_or(Ok(Clips::built_in()), |f| Clips::load(&f).map_err(|e| format!("couldn't use {}: {e}", f.display())))?;
             let mut human = Human::new(doc.settings);
+            human.own_faces(&doc.faces);
             human.dress(&doc.wear);
             human.tattoo(&doc.tattoos, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, hair: false, helpers: true }).map(|e| (to, e))
+            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, faces, capture, hair: false, helpers: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;
@@ -1222,7 +1236,7 @@ impl CharacterView {
         if width < 2 || height < 2 || self.failed.is_some() {
             return;
         }
-        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), creased: self.wrinkles.picked.filter(|_| self.wrinkling()), inks: self.inking(), clip: self.clip.map(|c| (c, self.time)), does: self.does(), held: self.before.is_some(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
+        let _ = self.ask.send(Ask::Frame(Box::new(Frame { settings: self.doc.settings, wear: self.doc.wear.clone(), tattoos: self.doc.tattoos.clone(), dir: self.dir(), inked: self.inking.picked.filter(|_| self.inking()), creased: self.wrinkles.picked.filter(|_| self.wrinkling()), inks: self.inking(), clip: self.clip.map(|c| (c, self.time)), does: self.does(), held: self.before.is_some(), faces: self.doc.faces.clone(), rules: self.fit.then(|| self.rules()), orbit: self.orbit, from: self.from, long: self.beside(), part: self.part, look: self.look, width, height })));
     }
 
     fn answered(&mut self, a: Answer, window: &mut Window, cx: &mut Context<Self>) {
@@ -1332,7 +1346,9 @@ impl CharacterView {
     /// What the person is looking at.
     pub fn panel_view(&self) -> Seen {
         let clip = self.clip.and_then(|c| self.clips.get(c)).map(|c| (c.0.clone(), self.time));
-        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, does: self.does(), fit: self.fit, look: self.look, size: self.size }
+        // The face they are to have on, not how far it is by now.
+        let does = Does { moves: self.google.to_be(), looks: self.faces.worn().to_vec(), ..self.does() };
+        Seen { orbit: self.orbit, face: self.part == Part::Face, clip, does, fit: self.fit, look: self.look, size: self.size }
     }
 
     pub fn agent_saw(&self) -> Option<&CharacterDoc> {
@@ -1424,8 +1440,8 @@ impl CharacterView {
     /// `redo`, `save`, `state`; `picture <path>|none`, `mark <name> <x> <y>|none`,
     /// `match <mm by hand>`, `over on|off`, `handles on|off`, `shape <handle> <out> <up> <forward>`,
     /// `pull <handle> <px right> <px down>`; `ink …` (tattoos: see `ink_command`), `look …` (see `look_command`);
-    /// `simple on|off`, `type …`, `much`, `another`, `draw` (see `simple_command`);
-    /// `google` (a copy on Google's model), `mood <name> [how much]` (of one on it).
+    /// `mood …` (faces: see `mood_command`, and `google_mood` for one on Google's model); `simple on|off`, `type …`,
+    /// `much`, `another`, `draw` (see `simple_command`); `google` (a copy on Google's model).
     pub fn command(&mut self, line: &str, window: &mut Window, cx: &mut Context<Self>) -> String {
         let (cmd, arg) = line.trim().split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((line.trim(), ""));
         let two = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1458,7 +1474,7 @@ impl CharacterView {
             }
             "talk" => self.set_talk(arg != "off", cx),
             "mood" => {
-                if let Err(e) = self.mood_command(arg, window, cx) {
+                if let Err(e) = if self.is_googles() { self.google_mood(arg, window, cx) } else { self.mood_command(arg, window, cx) } {
                     return e;
                 }
             }
@@ -1728,6 +1744,10 @@ impl CharacterView {
                 .tooltip(if talking { "Stop talking" } else { "Speaks a made-up sentence, without sound, to look at the shapes for speech an export has" })
                 .on_click(cx.listener(move |v, _, _, cx| v.set_talk(!talking, cx))),
         );
+        // Those on Google's model have faces of their own, in the panel.
+        if !googles {
+            left = left.child(self.face_menu(cx));
+        }
         let (look, me) = (self.look, cx.entity().downgrade());
         let light = Button::new("cv-light").ghost().xsmall().label(look.light.label()).dropdown_caret(true).tooltip("The light on them").dropdown_menu(move |mut menu, _, _| {
             let pick = |to: Look| {
@@ -1747,7 +1767,7 @@ impl CharacterView {
                 .item(PopupMenuItem::new("Light stays put as the view turns").checked(look.fixed_light).on_click(pick(Look { fixed_light: !look.fixed_light, ..look })))
                 .item(PopupMenuItem::new("Dark backdrop").checked(look.dark).on_click(pick(Look { dark: !look.dark, ..look })))
         });
-        let (with_clips, me) = (self.with_clips, cx.entity().downgrade());
+        let (with, me) = ([self.with_clips, self.with_faces, self.with_capture], cx.entity().downgrade());
         let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some() || googles).tooltip(if googles { "Those on Google's model can't be exported yet" } else { "Write them as a rigged GLB for a game engine" }).dropdown_menu(move |mut menu, _, _| {
             for (name, triangles) in [("GLB, full detail…", None), ("GLB, 25,000 triangles…", Some(25_000)), ("GLB, 15,000 triangles…", Some(15_000))] {
                 let me = me.clone();
@@ -1755,13 +1775,22 @@ impl CharacterView {
                     let _ = me.update(cx, |v, cx| v.pick_export(triangles, window, cx));
                 }));
             }
-            let me = me.clone();
-            menu.separator().item(PopupMenuItem::new("With all the animations").checked(with_clips).on_click(move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.with_clips = !v.with_clips;
-                    cx.notify();
-                });
-            }))
+            menu = menu.separator();
+            for (i, name) in ["With all the animations", "With whole faces, one shape each", "With the 52 shapes of face capture (ARKit)"].into_iter().enumerate() {
+                let me = me.clone();
+                menu = menu.item(PopupMenuItem::new(name).checked(with[i]).on_click(move |_, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        let with = match i {
+                            0 => &mut v.with_clips,
+                            1 => &mut v.with_faces,
+                            _ => &mut v.with_capture,
+                        };
+                        *with = !*with;
+                        cx.notify();
+                    });
+                }));
+            }
+            menu
         });
         let dirty = self.dirty();
         let right = div()
@@ -1966,7 +1995,12 @@ impl CharacterView {
         if self.simple {
             return self.google_sliders().into_iter().chain(self.simple_sliders()).collect();
         }
-        self.google_sliders().into_iter().chain(SECTIONS.iter().filter(|s| s.tab == self.tab && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied())).collect()
+        self.google_sliders().into_iter().chain(self.sections(self.tab).filter(|s| !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied())).collect()
+    }
+
+    /// The groups of a tab that somebody on this one's model has.
+    fn sections(&self, tab: Tab) -> impl Iterator<Item = &'static Section> + use<> {
+        sections::of(self.is_googles()).filter(move |s| s.tab == tab)
     }
 
     fn panel_text(&self) -> String {
@@ -2024,7 +2058,7 @@ impl CharacterView {
     /// measured).
     fn value_text(&self, sl: &Setting, value: f32, now: bool) -> String {
         match sl.id {
-            id if matches!(id, "age" | "line_pattern") || id.ends_with("_hue") => format!("{value:.0}"),
+            id if matches!(id, "age" | "line_pattern" | "teeth_which") || id.ends_with("_hue") => format!("{value:.0}"),
             "height" if now => format!("{:.2}m", self.height),
             _ if sl.min < 0.0 => format!("{:+.0}", value * 100.0),
             _ => format!("{:.0}", value * 100.0),
@@ -2184,6 +2218,10 @@ impl CharacterView {
             any = true;
             place(rows, "tattoos".into(), format!("Skin › {}", inking::INKS), Tab::Skin, Some(inking::INKS), None, cx);
         }
+        if !self.is_googles() && Self::finds_faces(q) {
+            any = true;
+            place(rows, "faces".into(), format!("Face › {}", expressing::FACES), Tab::Face, Some(expressing::FACES), None, cx);
+        }
         if !any {
             rows.push(div().px(px(6.)).pt_2().text_xs().text_color(muted).child(format!("Nothing is called anything like “{q}”.")).into_any_element());
         }
@@ -2208,7 +2246,11 @@ impl CharacterView {
                 *doc.settings.creases_mut() = *v.saved.settings.creases();
                 v.change(doc, window, cx);
             }))));
-        } else if sliders.is_empty() && slots.is_empty() && self.doc.tattoos == self.saved.tattoos {
+        }
+        if self.doc.faces != self.saved.faces {
+            rows.push(was(format!("Face › {}", expressing::FACES), restore("faces").on_click(cx.listener(|v, _, window, cx| v.change(CharacterDoc { faces: v.saved.faces.clone(), ..v.doc.clone() }, window, cx)))));
+        }
+        if rows.len() == 1 && sliders.is_empty() && slots.is_empty() {
             rows.push(div().px(px(6.)).text_xs().text_color(muted).child("Nothing has changed since it was saved.").into_any_element());
         }
         let limits = limited(&self.doc.settings);
@@ -2238,7 +2280,7 @@ impl CharacterView {
                 }
                 let worn = self.doc.wear.get("hair");
                 // Some hair's own, while it is worn.
-                let shown = SECTIONS.iter().filter(|s| s.tab == Tab::Hair && sections::is_for(s.title, worn.as_ref().map(|w| w.id.as_ref())));
+                let shown = self.sections(Tab::Hair).filter(|s| sections::is_for(s.title, worn.as_ref().map(|w| w.id.as_ref())));
                 // What kind of hair it is, then what is done to it.
                 let (kind, others): (Vec<_>, Vec<_>) = shown.partition(|s| s.title == combing::HAIR_TYPE);
                 kind.into_iter().for_each(|sec| self.section_rows(sec, rows, cx));
@@ -2270,7 +2312,7 @@ impl CharacterView {
                     });
                     rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().gap_1().children(looks).into_any_element());
                 }
-                for sec in SECTIONS.iter().filter(|s| s.tab == Tab::Style) {
+                for sec in self.sections(Tab::Style) {
                     self.section_rows(sec, rows, cx);
                 }
             }
@@ -2281,8 +2323,11 @@ impl CharacterView {
                 if tab == Tab::Face {
                     self.match_rows(rows, cx);
                     self.shape_rows(rows, cx);
+                    if !self.is_googles() {
+                        self.face_rows(rows, cx);
+                    }
                 }
-                for sec in SECTIONS.iter().filter(|s| s.tab == tab && !s.sliders.is_empty()) {
+                for sec in self.sections(tab).filter(|s| !s.sliders.is_empty()) {
                     if sec.title == sections::FIRST_WRINKLES {
                         self.crease_rows(rows, cx);
                     }
@@ -2520,7 +2565,7 @@ impl CharacterView {
                 self.tab_rows(&mut rows, cx);
             }
         }
-        let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos) + usize::from(self.doc.settings.creases() != self.saved.settings.creases());
+        let changes = self.changed_sliders().len() + self.changed_slots().len() + usize::from(self.doc.tattoos != self.saved.tattoos) + usize::from(self.doc.settings.creases() != self.saved.settings.creases()) + usize::from(self.doc.faces != self.saved.faces);
         let changed = Button::new("cv-changed")
             .ghost()
             .xsmall()
@@ -2847,7 +2892,7 @@ mod tests {
     fn the_drawing_thread_draws_the_newest_and_survives_bad_clips() {
         let (ask, asks) = mpsc::channel();
         let (answer, answers) = async_channel::unbounded();
-        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, inks: false, creased: None, clip: Some((3, 0.5)), does: super::Does { shut: 1.0, says: vec![("viseme_aa", 1.0)], ..Default::default() }, held: false, rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
+        let frame = |width| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![], dir: Default::default(), inked: None, inks: false, creased: None, clip: Some((3, 0.5)), does: super::Does { shut: 1.0, says: vec![("viseme_aa", 1.0)], looks: vec![("Angry", 1.0)], ..Default::default() }, held: false, faces: Default::default(), rules: Some(Default::default()), orbit: None, from: HOME, long: false, part: Part::Face, look: Look::default(), width, height: 40 }));
         ask.send(frame(30)).unwrap();
         ask.send(Ask::Clips(Some("/nowhere/walks.glb".into()))).unwrap();
         ask.send(frame(50)).unwrap();
@@ -2867,7 +2912,7 @@ mod tests {
         let (answer, answers) = async_channel::unbounded();
         let t = super::Tattoo::new(wundur_human::tattoo::Art::Design("sun".into()), "chest");
         let (w, h) = (90, 120);
-        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), inks: true, creased: None, clip: None, does: Default::default(), held: false, rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
+        let frame = |from| Ask::Frame(Box::new(Frame { settings: Settings::default(), wear: Default::default(), tattoos: vec![t.clone()], dir: Default::default(), inked: Some(0), inks: true, creased: None, clip: None, does: Default::default(), held: false, faces: Default::default(), rules: None, orbit: None, from, long: false, part: Part::Body, look: Look::default(), width: w, height: h }));
         let thread = std::thread::spawn(move || draw(asks, answer));
         ask.send(frame(HOME)).unwrap();
         let Ok(Answer::Frame { mark: Some(m), wrong, .. }) = answers.recv_blocking() else { panic!("no mark") };
@@ -3059,6 +3104,44 @@ mod tests {
             assert!(v.talk.is_none() && v.talker.is_none() && v.undo.len() == 2);
             assert_eq!(v.panel_view().does.says, [("jawOpen", 0.5)]);
         });
+        // And a face, which comes on little by little; a new one, and one changed, are the character's.
+        run(&v, "mood angry 0.8", cx);
+        cx.update(|cx| {
+            let v = v.read(cx);
+            assert!(v.undo.len() == 2 && v.panel_view().does.looks == [("Angry", 0.8)] && v.looking().is_empty());
+        });
+        run(&v, "mood alive", cx);
+        cx.update_window(handle, |_, _, cx| v.update(cx, |v, cx| {
+            assert!(v.move_on(0.05, cx) && v.looking().iter().any(|f| f.0 == "Angry" && f.1 > 0.2 && f.1 < 0.6));
+            (0..8).for_each(|_| { v.move_on(0.15, cx); });
+            assert!(v.looking().contains(&("Angry", 0.8)) && v.looking().iter().any(|f| f.0 == "Blink"));
+        })).unwrap();
+        run(&v, "mood alive off", cx);
+        cx.update_window(handle, |_, _, cx| v.update(cx, |v, cx| assert!(!v.move_on(0.01, cx)))).unwrap();
+        run(&v, "mood part jawOpen 0.2", cx);
+        run(&v, "mood new Sly one", cx);
+        run(&v, "mood part mouthSmileLeft 0.5", cx);
+        run(&v, "mood call Foxy", cx);
+        cx.update(|cx| {
+            let v = v.read(cx);
+            assert_eq!((v.undo.len(), v.panel_view().does.looks, v.doc.faces.keys().cloned().collect::<Vec<_>>()), (6, vec![("Foxy", 1.0)], vec!["Angry".to_string(), "Foxy".into()]));
+            assert!(v.doc.faces["Foxy"]["mouthSmileLeft"] == 0.5 && v.doc.faces["Foxy"]["jawOpen"] == 0.2 && !v.doc.faces["Angry"].contains_key("mouthSmileLeft"));
+        });
+        assert!(run(&v, "mood call sad", cx).contains("already") && run(&v, "mood hungry", cx).contains("Determined") && run(&v, "mood part tail 1", cx).contains("no part"));
+        run(&v, "mood angry", cx);
+        // As everyone has it again, it is nobody's own; and one that is gone is taken off.
+        run(&v, "mood part jawOpen 0", cx);
+        cx.update(|cx| assert!(v.read(cx).doc.faces.keys().eq(["Foxy"])));
+        // The version of a face to talk with is made once.
+        for _ in 0..2 {
+            run(&v, "mood shocked", cx);
+            run(&v, "mood talk", cx);
+        }
+        cx.update(|cx| assert!(v.read(cx).undo.len() == 8 && v.read(cx).panel_view().does.looks == [("Shocked talking", 1.0)] && !v.read(cx).doc.faces["Shocked talking"].contains_key("jawOpen")));
+        run(&v, "undo", cx);
+        run(&v, "mood foxy", cx);
+        (0..5).for_each(|_| drop(run(&v, "undo", cx)));
+        cx.update(|cx| assert!(v.read(cx).doc.faces.is_empty() && v.read(cx).panel_view().does.looks.is_empty() && v.read(cx).undo.len() == 2));
         run(&v, "save", cx);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("shut"));
         let saved = CharacterDoc::read(&path).unwrap().settings;

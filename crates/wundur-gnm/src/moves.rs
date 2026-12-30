@@ -84,11 +84,21 @@ pub fn face(name: &str) -> Option<Made> {
     FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).map(|f| f.1)
 }
 
-/// What somebody's face does, all at once.
+/// One of [`FACES`] as somebody asks for it, and how much of it where that is said: "Angry 0.7".
+pub fn asked(face: &str) -> Result<(&'static str, f32), String> {
+    let (name, much) = face.trim().rsplit_once(' ').and_then(|(n, k)| Some((n.trim(), k.parse::<f32>().ok()?))).unwrap_or((face.trim(), 1.0));
+    let name = if name.eq_ignore_ascii_case("rest") { FACES[0].0 } else { name };
+    let found = FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).filter(|_| (0.0..=1.0).contains(&much));
+    found.map(|f| (f.0, much)).ok_or_else(|| format!("no face \"{}\" on Google's model: name one, with how much of it from 0 to 1 after it if not all ({})", face.trim(), FACES.map(|f| f.0).join(", ")))
+}
+
+/// What somebody's face does, all at once. Our own model and GNM's have faces of their own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Does {
-    /// So much of each of [`MOVES`].
+    /// So much of each of [`MOVES`], on GNM's.
     pub moves: Vec<(&'static str, f32)>,
+    /// So much of each of our own's ([`wundur_human::moods`]), on that.
+    pub looks: Vec<(&'static str, f32)>,
     /// So much of each of the mouth's shapes for speech.
     pub says: Vec<(&'static str, f32)>,
     /// How far the eyes are shut (0 to 1).
@@ -186,6 +196,8 @@ mod tests {
         assert!(of(&rests, "lip_corner_puller_l") > 0.4);
         let angry = Does { moves: face("angry").unwrap().to_vec(), ..rests.clone() };
         assert_eq!(of(&angry, "lip_corner_puller_l"), 0.0);
+        assert!(asked("angry 0.7") == Ok(("Angry", 0.7)) && asked("rest") == Ok(("At rest", 1.0)) && asked(" Sad ") == Ok(("Sad", 1.0)));
+        assert!(asked("Bored").unwrap_err().contains("Doubtful") && asked("Sad 3").is_err() && asked("").is_err());
         let blinks = Does { shut: 1.0, ..rests };
         assert!(of(&blinks, "lip_corner_puller_l") > 0.4 && of(&blinks, "eyes_closed_r") == 1.0);
     }

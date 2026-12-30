@@ -43,7 +43,7 @@ const fn section(tab: Tab, title: &'static str, sliders: &'static [&'static str]
 }
 
 #[rustfmt::skip]
-pub const SECTIONS: [Section; 44] = [
+pub const SECTIONS: [Section; 45] = [
     section(Tab::Google, "Drawn or real", &["gnm_real", "gnm_jaw", "gnm_line", "gnm_smile"], false),
     section(Tab::Google, "Scanned person or your own", &["gnm_face", "gnm_body"], true),
     section(Tab::Body, "Build", &["masculine", "age", "height", "muscle", "weight", "proportions", "bust", "firmness", "neckline_shape", "neckline_height", "mannequin", "natural_build", "natural_joints"], false),
@@ -61,6 +61,7 @@ pub const SECTIONS: [Section; 44] = [
     section(Tab::Face, "Jaw and cheeks", &["cheek_width", "cheeks", "cheekbones", "cheek_height", "cheek_hollow", "jaw_taper", "jaw", "jaw_width", "jaw_drop", "chin_length", "chin_width", "chin_point", "chin_forward", "chin_cleft"], true),
     section(Tab::Face, "Ears", &["ear_size", "ear_height", "ear_out", "ear_large", "ear_broad", "ear_point", "ear_long", "ear_back", "ear_side", "ear_lobe"], true),
     section(Tab::Face, "Horns", &["horn_long", "horn_middle", "horn_thick", "horn_curl", "horn_side", "horn_rise", "horn_place", "horn_apart", "horn_ridges", "horn_blunt", "horn_light", "horn_hue", "horn_vivid", "horn_tip"], true),
+    section(Tab::Face, "Teeth", &["teeth_size", "teeth_upper", "teeth_lower", "teeth_gap", "teeth_apart", "teeth_crooked", "teeth_eye", "teeth_bite", "teeth_worn", "teeth_missing", "teeth_gold", "teeth_which", "teeth_yellow", "gums_dark", "teeth_plain"], true),
     section(Tab::Face, "Tusks and fangs", &["tusk_long", "fang_long", "tusk_thick", "tusk_curve", "tusk_side", "tusk_apart", "tusk_stain", "tusk_lip", "tusk_worn", "tusk_uneven"], true),
     section(Tab::Hair, "Where the hair sits", &["hair_up", "hair_forward", "hair_turn", "hair_lean", "hair_size", "hair_left", "hair_right", "hair_crown"], false),
     section(Tab::Hair, "Cut and colour", &["hair_length", "hair_front", "hair_mirror", "hair_strands", "hair_ink", "hair_ink_width", "hair_grey", "grey_temples", "grey_narrow", "grey_salt", "grey_streak", "grey_streak_side", "grey_streak_width"], false),
@@ -102,6 +103,11 @@ pub fn is_for(title: &str, hair: Option<&str>) -> bool {
     }
 }
 
+/// The groups somebody on Google's model has (`googles`), or somebody on our own. A group is all of one kind.
+pub fn of(googles: bool) -> impl Iterator<Item = &'static Section> {
+    SECTIONS.iter().filter(move |s| s.sliders.first().and_then(|id| wundur_human::doc::slider(id)).is_none_or(|x| x.is_for(googles)))
+}
+
 /// The tab and group a slider is in.
 pub fn place(id: &str) -> Option<&'static Section> {
     SECTIONS.iter().find(|s| s.sliders.contains(&id))
@@ -118,7 +124,7 @@ pub fn slot_tab(slot: &str) -> Tab {
 
 /// Other words people look for a slider by.
 #[rustfmt::skip]
-const ALIASES: [(&str, &str); 328] = [
+const ALIASES: [(&str, &str); 343] = [
     ("gnm_real", "comic realistic natural photo style cartoon"),
     ("gnm_jaw", "edge chin sharp bone"),
     ("gnm_line", "border outline edge chin ink"),
@@ -362,6 +368,21 @@ const ALIASES: [(&str, &str); 328] = [
     ("tusk_apart", "teeth distance"),
     ("tusk_lip", "teeth mouth bulge gum root"),
     ("tusk_worn", "teeth blunt round point"),
+    ("teeth_size", "tooth mouth smile big small denture"),
+    ("teeth_upper", "tooth mouth smile speaking talking gums"),
+    ("teeth_lower", "tooth mouth jaw speaking talking"),
+    ("teeth_plain", "tooth comic cartoon flat clean gaps lines"),
+    ("teeth_yellow", "tooth stained old smoker white"),
+    ("teeth_gap", "tooth diastema middle front"),
+    ("teeth_apart", "tooth gaps spacing gappy"),
+    ("teeth_crooked", "tooth uneven braces straight turned"),
+    ("teeth_eye", "tooth canines fangs vampire pointed"),
+    ("teeth_worn", "tooth old ground short chipped"),
+    ("teeth_missing", "tooth lost gap pirate old toothless"),
+    ("teeth_bite", "tooth jaw underbite overbite buck"),
+    ("teeth_gold", "tooth golden grill pirate metal"),
+    ("teeth_which", "tooth random seed other pattern"),
+    ("gums_dark", "gum mouth colour color brown"),
     ("tusk_uneven", "teeth asymmetry crooked broken"),
     ("tusk_stain", "teeth dirty brown"),
     ("tail_long", "demon cat dragon lizard fox animal"),
@@ -483,9 +504,7 @@ pub fn finds_slot(query: &str, slot: &str) -> bool {
 /// The sliders a search finds, in the order the tabs show them (`googles`: for somebody on Google's
 /// model, who has a few of their own).
 pub fn search(query: &str, googles: bool) -> Vec<&'static Slider> {
-    SECTIONS
-        .iter()
-        .filter(|s| googles || s.tab != Tab::Google)
+    of(googles)
         .flat_map(|s| s.sliders.iter())
         .filter_map(|id| SLIDERS.iter().find(|s| s.id == *id))
         .filter(|s| finds(query, s))
@@ -505,6 +524,13 @@ mod tests {
         }
         let named: usize = SECTIONS.iter().map(|s| s.sliders.len()).sum();
         assert_eq!(named, SLIDERS.len() - 1, "a group names a slider that isn't there");
+        // One of a group tells whose all of it are.
+        for sec in &SECTIONS {
+            for googles in [false, true] {
+                let whose: Vec<bool> = sec.sliders.iter().filter_map(|id| wundur_human::doc::slider(id)).map(|s| s.is_for(googles)).collect();
+                assert!(whose.iter().all(|w| *w == whose[0]), "{} has some of each", sec.title);
+            }
+        }
         for a in &ALIASES {
             assert!(SLIDERS.iter().any(|s| s.id == a.0), "alias for no slider {}", a.0);
         }
@@ -539,6 +565,7 @@ mod tests {
         assert!(ids("").is_empty() && ids("   ").is_empty());
         assert!(ids("nose zebra").is_empty());
         // What is Google's is found with its people only.
+        assert!(!ids("gums").is_empty() && search("gums", true).is_empty());
         assert!(ids("scan").is_empty() && search("scan", true).len() == 2 && !SLIDERS.iter().any(|s| ids(s.label).iter().any(|id| id.starts_with("gnm"))));
         assert!(finds_slot("jacket", "outer") && finds_slot("clothes", "shoes") && !finds_slot("clothes", "hair"));
     }

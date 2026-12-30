@@ -58,8 +58,13 @@ impl State {
         !there
     }
 
-    fn moves(&self) -> Vec<(&'static str, f32)> {
-        MOVES.iter().zip(&self.now).filter(|m| *m.1 != 0.0).map(|(m, k)| (m.0, *k)).collect()
+    fn moves(so_much: &[f32]) -> Vec<(&'static str, f32)> {
+        MOVES.iter().zip(so_much).filter(|m| *m.1 != 0.0).map(|(m, k)| (m.0, *k)).collect()
+    }
+
+    /// The face there is to be, however far it is by now.
+    pub fn to_be(&self) -> Vec<(&'static str, f32)> {
+        State::moves(&self.to)
     }
 }
 
@@ -71,7 +76,7 @@ impl CharacterView {
 
     /// What their face does in the picture.
     pub(super) fn does(&self) -> Does {
-        Does { moves: self.google.moves(), says: self.saying(), shut: self.shut, ..Default::default() }
+        Does { moves: State::moves(&self.google.now), looks: self.looking(), says: self.saying(), shut: self.shut, ..Default::default() }
     }
 
     /// Have them make a face, so much of it: over a moment, so one sees how it gets there.
@@ -101,21 +106,17 @@ impl CharacterView {
         cx.notify();
     }
 
-    /// `mood <name> [how much]`.
-    pub(super) fn mood_command(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let (name, much) = arg.rsplit_once(' ').and_then(|(n, k)| Some((n, k.parse::<f32>().ok()?))).unwrap_or((arg, 1.0));
-        let mood = FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("no mood {name} ({})", FACES.map(|f| f.0).join(", ")))?;
+    /// `mood <name> [how much]`, or `mood rest`.
+    pub fn google_mood(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let (mood, much) = wundur_gnm::moves::asked(arg)?;
         self.google.much.update(cx, |s, cx| s.set_value(much, window, cx));
-        self.set_mood(mood.0, much, window, cx);
+        self.set_mood(mood, much, window, cx);
         Ok(())
     }
 
     /// The sliders of theirs that are open, by id.
     pub(super) fn google_sliders(&self) -> Vec<&'static str> {
-        if !self.is_googles() {
-            return vec![];
-        }
-        SECTIONS.iter().filter(|s| s.tab == Tab::Google && !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied()).collect()
+        self.sections(Tab::Google).filter(|s| !self.folded.contains(&s.title)).flat_map(|s| s.sliders.iter().copied()).collect()
     }
 
     /// What only they have.
@@ -244,7 +245,7 @@ mod tests {
         cx.run_until_parked();
         assert!(!file.exists());
         // A face is only to look at.
-        assert!(run("mood Bored", cx).starts_with("no mood"));
+        assert!(run("mood Bored", cx).starts_with("no face"));
         run("mood Angry 0.5", cx);
         cx.update(|cx| { let v = theirs.read(cx); assert!(v.google.mood == "Angry" && v.google.to.iter().any(|k| *k > 0.0) && !v.dirty()); });
         // Somebody else, or another style, stays in the maker it is made in.

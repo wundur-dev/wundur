@@ -360,6 +360,7 @@ impl Somebody {
         // Our own face does nothing meanwhile.
         self.human.shut_eyes(0.0);
         self.human.say(&[]);
+        self.human.express(&[]);
         let look = drawn(&self.settings);
         let shape = Shape::of(&self.settings, was);
         let mut points = shape.points.clone();
@@ -377,10 +378,12 @@ impl Somebody {
         let hidden = self.human.unseen().to_vec();
         let places = self.human.places().to_vec();
         let own = self.human.model.meshes[0].prims[0].clone();
-        // How each of its own positions is held, and how far cloth has pressed the skin in there.
-        let first = body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len].iter().min().copied().unwrap_or(0) as usize;
+        // How each of its own positions is held, and how far cloth has pressed the skin in there. (The skin has
+        // more corners after the body's own, in its face.)
+        let run = &body.indices[body.parts[0].start..body.parts[0].start + body.parts[0].len];
+        let (first, last) = run.iter().fold((usize::MAX, 0), |(a, b), i| (a.min(*i as usize), b.max(*i as usize)));
         let mut at = vec![0usize; places.len()];
-        (0..own.positions.len()).for_each(|i| at[body.verts[first + i] as usize] = i);
+        (first..=last).for_each(|c| at[body.verts[c] as usize] = c - first);
         let (bones, weights) = (own.joints.as_ref().unwrap(), own.weights.as_ref().unwrap());
         let pressed = |v: usize| own.positions[at[v]] - places[v];
         for (i, (v, k)) in gnm.on.iter().enumerate() {
@@ -592,6 +595,7 @@ impl Somebody {
         let Some(g) = &self.googles else {
             self.human.shut_eyes(self.does.shut);
             self.human.say(&self.does.says);
+            self.human.express(&self.does.looks);
             return;
         };
         let now = g.drafted.as_ref().map_or(self.settings, |d| d.now);
