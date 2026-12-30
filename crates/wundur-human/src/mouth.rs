@@ -62,26 +62,36 @@ pub(crate) const VISEMES: [(&str, &[(&str, f32)]); 14] = [
     ("viseme_U", &[("jawOpen", 0.09), ("mouthPucker", 1.0), ("mouthShrugLower", 0.12)]),
 ];
 
-/// How far a drawn outline is taken off each of the skin's vertices as it speaks (more than 1:
-/// into the skin). `places`: the body's position each is at; `rest`: the way it faces.
-/// All of it inside the mouth and in the fold under the nose, where a raised lip would bring it
-/// out as a line; most of it where the lips face each other, or it would lie over the teeth. The
-/// lips' own outline, seen from the side, stays.
-pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> {
+/// Which places are inside the mouth: those joined to its back that something of the face lies before.
+pub(crate) fn inside() -> &'static [bool] {
     static INSIDE: OnceLock<Vec<bool>> = OnceLock::new();
-    let inside = INSIDE.get_or_init(|| {
+    INSIDE.get_or_init(|| {
+        let (body, face) = (Body::get(), Face::get());
         let skin = &body.parts[0];
         let near: Vec<[Vec3; 3]> = body.indices[skin.start..skin.start + skin.len].as_chunks::<3>().0.iter().map(|t| t.map(|i| body.base[body.verts[i as usize] as usize])).filter(|t| t[0].x.abs() < 0.9 && (6.0..7.2).contains(&t[0].y)).collect();
-        // Something of the face lies before it.
-        Face::get().base.iter().map(|p| p.x.abs() < 0.6 && (6.2..6.8).contains(&p.y) && p.z > 0.3 && crate::blink::surface(&near, *p, Vec3::Z) > 0.05).collect()
-    });
+        let hid: Vec<bool> = face.base.iter().map(|p| p.x.abs() < 0.6 && (6.2..7.0).contains(&p.y) && p.z > 0.3 && crate::blink::surface(&near, *p, Vec3::Z) > 0.05).collect();
+        let mut inside: Vec<bool> = hid.iter().zip(&face.base).map(|(h, p)| *h && p.z < 1.0 && (6.5..6.7).contains(&p.y)).collect();
+        let tris: Vec<[usize; 3]> = face.tris.iter().map(|t| t.map(|i| face.at[i as usize])).filter(|t| t.iter().any(|v| hid[*v])).collect();
+        loop {
+            let more: Vec<usize> = tris.iter().filter(|t| t.iter().any(|v| inside[*v])).flatten().copied().filter(|v| hid[*v] && !inside[*v]).collect();
+            if more.is_empty() {
+                break inside;
+            }
+            more.into_iter().for_each(|v| inside[v] = true);
+        }
+    })
+}
+
+/// How far a drawn outline is taken off each of the skin's vertices as it speaks (more than 1:
+/// into the skin). `places`: the body's position each is at; `rest`: the way it faces.
+/// All of it in the fold under the nose, where a raised lip would bring it out as a line; most of it
+/// where the lips face each other, or it would lie over the teeth. The lips' own outline, seen from
+/// the side, stays.
+pub(crate) fn unlined(places: &[usize], rest: &[Vec3]) -> Vec<f32> {
     // Between the lips, at their middle.
     const SEAM: f32 = 6.604;
     places.iter().zip(rest).map(|(v, n)| {
         let p = Face::get().base[*v];
-        if inside[*v] {
-            return 1.3;
-        }
         if p.z < 1.1 || p.x.abs() > 0.75 {
             return 0.0;
         }
@@ -94,13 +104,16 @@ pub(crate) fn unlined(body: &Body, places: &[usize], rest: &[Vec3]) -> Vec<f32> 
 }
 
 /// How wide a drawn outline is at each of the skin's vertices, as a share of its width elsewhere: a
-/// line inside the face, where a fold turns away as the mouth moves, is a thin one, and the lids have
-/// none, which would lie over the eyes. `places`: the place each is at.
+/// line inside the face, where a fold turns away as the mouth moves, is a thin one, and the inside of
+/// the mouth has none, nor the lids, where it would lie over the eyes. `places`: the place each is at.
 pub(crate) fn line(places: &[usize]) -> Vec<f32> {
     const THIN: f32 = 0.3;
-    let base = &Face::get().base;
+    let (base, inside) = (&Face::get().base, inside());
     places.iter().map(|v| {
         let p = base[*v];
+        if inside[*v] {
+            return 0.0;
+        }
         if p.z < 0.9 {
             return 1.0;
         }
@@ -788,8 +801,8 @@ mod tests {
         }
     }
 
-    /// As it speaks, a drawn face's outline leaves the mouth and the fold under the nose, and
-    /// stays round the nose and the chin.
+    /// A drawn face has no outline inside its mouth. As it speaks the outline leaves the fold under
+    /// the nose, and stays round the nose and the chin.
     #[test]
     fn the_outline_leaves_the_mouth_as_it_speaks() {
         let mut h = Human::new(Settings::default().with("outline", 1.0));
@@ -800,7 +813,12 @@ mod tests {
         // How far the line is off the skin, at rest and speaking.
         let off = |k: usize, name: &str| { let rest = prims[things].positions[k] - prims[0].positions[k]; (rest.length(), (rest + shape(things, name)[k] - shape(0, name)[k]).dot(rest.normalize_or_zero())) };
         let at = |p: Vec3| (0..places.len()).min_by(|a, b| base[places[*a]].distance_squared(p).total_cmp(&base[places[*b]].distance_squared(p))).unwrap();
-        for (p, stays) in [(Vec3::new(0.0, 6.79, 1.56), false), (Vec3::new(0.0, 6.70, 1.508), false), (Vec3::new(0.0, 6.94, 1.68), true), (Vec3::new(0.0, 6.27, 1.483), true)] {
+        let lining = |k: u32| super::inside()[places[k as usize]];
+        assert!(places.iter().filter(|v| super::inside()[**v]).count() > 700 && prims[things].indices.as_chunks::<3>().0.iter().all(|t| !t.iter().all(|k| lining(*k))));
+        for name in ["viseme_O", OPEN] {
+            assert!((0..places.len()).filter(|k| lining(*k as u32)).all(|k| (prims[things].positions[k] + shape(things, name)[k]).distance(prims[0].positions[k] + shape(0, name)[k]) < 1e-6), "{name}");
+        }
+        for (p, stays) in [(Vec3::new(0.0, 6.79, 1.56), false), (Vec3::new(0.0, 6.94, 1.68), true), (Vec3::new(0.0, 6.27, 1.483), true)] {
             for name in ["viseme_FF", "viseme_aa", OPEN] {
                 let (rest, now) = off(at(p), name);
                 assert!(if stays { rest > 0.003 && (now - rest).abs() < 1e-4 } else { rest < 0.0015 && now < rest * 0.8 && (name == "viseme_FF" || now < 1e-4) }, "{p} {name} {rest} {now}");

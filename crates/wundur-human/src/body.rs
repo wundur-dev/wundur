@@ -929,7 +929,11 @@ impl Human {
             p.positions.iter_mut().zip(&normals).enumerate().for_each(|(k, (p, n))| *p += *n * wide * own(*p) * thin.get(k).unwrap_or(&1.0));
             p.normals = Some(normals.iter().map(|n| -*n).collect());
             if i == 0 {
-                p.colors = Some(crate::mouth::behind(&crate::face::Face::get().at).into_iter().map(|far| Vec4::new(1.0, 1.0, 1.0, 1.0 + far)).collect());
+                let at = &crate::face::Face::get().at;
+                p.colors = Some(crate::mouth::behind(at).into_iter().map(|far| Vec4::new(1.0, 1.0, 1.0, 1.0 + far)).collect());
+                // None in the mouth, whose lining lies close under the skin beside the nose.
+                let inside = crate::mouth::inside();
+                p.indices = p.indices.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|v| inside[at[*v as usize]])).flatten().copied().collect();
             }
             // In a tight corner some turn over as they grow, and would show as dark flecks.
             let grown = &p.positions;
@@ -2416,7 +2420,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         if prims.len() > things {
             // The skin's outline, the first after everything else: what of the line would come out in
             // the wrong places goes back onto the skin.
-            let hidden = crate::mouth::unlined(body, places, &rest);
+            let hidden = crate::mouth::unlined(places, &rest);
             let wide = self.settings.of("outline") * 0.004;
             let line = crate::mouth::line(places);
             let back: Vec<Vec3> = hidden.iter().zip(&rest).zip(&line).map(|((k, n), l)| -*n * wide * *l * *k).collect();
