@@ -21,6 +21,17 @@ BORDER = 3
 # face, what else there is of it, the gum before the teeth and the rest of that, the tongue's back and its underside.
 FRONTS = (11.5, 11.5, 11.5, 9.5, 7, 5, 5)
 CHEWING, REST, GUM, INNER_GUM, TONGUE_BACK, TONGUE_UNDER = 4.5, 2.4, 7.0, 2.2, 4.2, 1.8
+# It gets darker further in: from where to where (mm behind the front teeth), and how much of the red, of the other
+# colours and of the light is gone there. Red goes the furthest. A grin would end before its corners if the upper teeth
+# got dark as soon as the gums do; the sides of the lower ones would be two white spots whenever the lips part if they
+# got dark as late as the upper ones.
+SHADE = {
+    'tongue': (6, 44, 0.74, 0.87, 0.82),
+    'upper gum': (6, 38, 0.80, 0.92, 0.90),
+    'lower gum': (5.4, 34, 0.80, 0.92, 0.90),
+    'upper tooth': (9, 46, 0.80, 0.90, 0.85),
+    'lower tooth': (6.3, 31, 0.76, 0.86, 0.85),
+}
 
 
 @dataclass
@@ -178,15 +189,11 @@ def paint(mouth, layout, picture, openness):
             colour = _tongue_colour(pixels, of_tongue.min(), of_tongue.max())
         else:
             colour = _gum_colour(pixels, near_teeth.query(pixels.at)[0])
-        # Darker further in, and red goes the furthest. Teeth less so, or a row seen from the side would end in the
-        # middle of the mouth; light goes through them, so what is behind their fronts is only a little darker.
-        deep = foremost - pixels.at[:, 2]
-        if what == TONGUE:
-            dark, red, others, all_ = smooth(6, 44, deep), 0.74, 0.87, 0.82
-        else:
-            near, far, red, others, all_ = (9, 46, 0.80, 0.90, 0.85) if on_tooth else (6, 38, 0.80, 0.92, 0.90)
-            dark = smooth(near, far, deep * (1.12 if what == LOWER else 1.0))
+        kind = 'tongue' if what == TONGUE else f"{'lower' if what == LOWER else 'upper'} {'tooth' if on_tooth else 'gum'}"
+        near, far, red, others, all_ = SHADE[kind]
+        dark = smooth(near, far, foremost - pixels.at[:, 2])
         colour = colour * np.stack([1 - red * dark, 1 - others * dark, 1 - others * dark], 1)
+        # Light goes through teeth: what is behind their fronts is only a little darker.
         colours[y, x] = colour * np.stack([1 - 0.11 * behind, 1 - 0.14 * behind, 1 - 0.14 * behind], 1)
         lit = (0.25 + 0.75 * smooth(0.02, 0.45, pixels.open)) * (1 - all_ * dark) * (1 - 0.10 * behind)
         light[y, x] = np.clip(lit, 0.34 if on_tooth and what == LOWER else 0, 1)
