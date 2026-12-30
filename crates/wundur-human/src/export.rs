@@ -1074,6 +1074,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// With as few triangles as may be asked for, and all a face can do, everything is still there:
+    /// what can't come down that far stays rather than goes.
+    #[test]
+    fn the_smallest_file_has_all_of_them() {
+        let doc = crate::people::person("Nora").unwrap().instead_of(&CharacterDoc::default());
+        let mut human = Human::new(doc.settings);
+        human.dress(&doc.wear);
+        let m = model(&mut human, &Clips::built_in(), None, &Options { triangles: Some(3_000), texture: 64, ..Options::default() });
+        let of: Vec<(&str, usize)> = m.nodes.iter().filter_map(|n| Some((n.name.as_str(), m.meshes[n.mesh?].prims[0].indices.len() / 3))).collect();
+        assert!(of.len() > 9 && of.iter().all(|x| x.1 >= 40) && of.iter().find(|x| x.0 == "Body").unwrap().1 > 900, "{of:?}");
+        assert!(of.iter().map(|x| x.1).sum::<usize>() < 7_000, "{of:?}");
+        glb::write(&m, "", json!({})).unwrap();
+    }
+
     /// The undercut's locks can't come down to a small budget, and must not take the body's part.
     #[test]
     fn hair_of_many_locks_leaves_the_body_there() {

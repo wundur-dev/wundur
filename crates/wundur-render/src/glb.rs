@@ -360,8 +360,7 @@ pub fn held(p: &Prim, held: &[bool]) -> usize {
 }
 
 /// Bring `p` down to about `triangles`, keeping its outline, its creases and where its picture
-/// lies. Small loose pieces go too, with `prune`; without it, it may stop short when nothing
-/// more can go. The places that are `held` stay (none, if it is empty): how
+/// lies. Small loose pieces go too, with `prune`. It may stop short when nothing more can go. The places that are `held` stay (none, if it is empty): how
 /// much may go is told from how it rests, and a lid that is right when open may then not close.
 pub fn simplify(p: &mut Prim, triangles: usize, prune: bool, held: &[bool]) {
     if p.indices.len() / 3 <= triangles {
@@ -377,7 +376,10 @@ pub fn simplify(p: &mut Prim, triangles: usize, prune: bool, held: &[bool]) {
     let bytes: Vec<u8> = pos.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
     let Ok(verts) = meshopt::VertexDataAdapter::new(&bytes, 12, 0) else { return };
     let held = if held.is_empty() { vec![false; n] } else { held.to_vec() };
-    p.indices = meshopt::simplify_with_attributes_and_locks(&p.indices, &verts, &about, &[0.5, 0.5, 0.5, 1.0, 1.0], 20, &held, triangles * 3, 1.0, if prune { meshopt::SimplifyOptions::Prune } else { meshopt::SimplifyOptions::None }, None);
+    let left = |o| meshopt::simplify_with_attributes_and_locks(&p.indices, &verts, &about, &[0.5, 0.5, 0.5, 1.0, 1.0], 20, &held, triangles * 3, 1.0, o, None);
+    // Where it can't come down that far a prune takes all of it at last: then it stops short too.
+    let pruned = prune.then(|| left(meshopt::SimplifyOptions::Prune)).filter(|l| l.len() / 3 * 2 >= triangles);
+    p.indices = pruned.unwrap_or_else(|| left(meshopt::SimplifyOptions::None));
 }
 
 /// Drop the vertices no triangle uses.
