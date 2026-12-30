@@ -2,6 +2,7 @@
 //! model picker, and lists that continue on Shift+Enter.
 
 use super::*;
+use gpui_kit::base::input::Backspace;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectGroup, SelectState};
 use gpui_kit::component::searchable_list::SearchableListItem;
@@ -453,23 +454,36 @@ impl ChatPanel {
     /// the chat folds them), and the images whose token is still in it, numbered by where they
     /// are (`[Image 1]`, see `paste::number_images`). The box empties.
     pub(super) fn send_composed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refuse_btw(window, cx) {
+            return;
+        }
+        self.take_btw(true, window, cx);
+        if self.aside.on {
+            self.send_aside(window, cx);
+            return;
+        }
         let typed = self.input.read(cx).value().to_string();
         let (typed, images) = paste::number_images(&typed, &self.attachments);
         if typed.trim().is_empty() && images.is_empty() {
             return;
         }
+        let text = paste::expand(&typed, &self.pastes, true);
+        self.empty_box(window, cx);
+        // Sending goes back to the end and follows it.
+        self.list.set_follow_mode(FollowMode::Tail);
+        self.session.update(cx, |s, cx| s.send_with(&text, images, cx));
+    }
+
+    /// Empty the message box: what it held was sent, so nothing is left to keep.
+    pub(super) fn empty_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.attachments.clear();
-        let text = paste::expand(&typed, &std::mem::take(&mut self.pastes), true);
+        self.pastes.clear();
         self.toggled.retain(|k| !k.starts_with("tray-paste:"));
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
-        // Sent: nothing left to keep.
         self.draft_save = None;
         if let Some(number) = self.draft {
             wundur_core::drafts::set(number, "");
         }
-        // Sending goes back to the end and follows it.
-        self.list.set_follow_mode(FollowMode::Tail);
-        self.session.update(cx, |s, cx| s.send_with(&text, images, cx));
     }
 
     /// A long paste: kept aside, and a token for it put at the cursor. The token is one unit
@@ -630,7 +644,11 @@ impl ChatPanel {
         let undo = self.render_undo_button(cx);
         let attach = self.render_attach(cx);
         let dictate = self.render_dictate(cx);
-        let send = self.render_send(busy, has_text, cx);
+        let aside_card = self.render_aside(cx);
+        let aside_switch = self.render_aside_switch(busy, has_text, cx);
+        let ask_aside = self.render_ask_aside(has_text, cx);
+        // Asking on the side has its own button; Stop stays beside it.
+        let send = (busy || ask_aside.is_none()).then(|| self.render_send(busy, has_text, cx));
         let working = self.render_working_line(cx);
         let paste_target = cx.entity().downgrade();
         let me = paste_target.clone();
@@ -645,6 +663,8 @@ impl ChatPanel {
             .pt_1()
             // The `/` list, above the box it completes.
             .children(slash.map(|s| div().w_full().max_w(px(COLUMN)).child(s)))
+            // Questions on the side, and their answers.
+            .children(aside_card)
             // Messages waiting for the agent to be free: a panel on top of the box.
             .children(waiting)
             // Undoing the last turn, to confirm: a panel on top of the box too.
@@ -692,11 +712,19 @@ impl ChatPanel {
                             cx.stop_propagation();
                         }
                     }))
+                    .capture_action(cx.listener(|p, _: &Backspace, _, cx| {
+                        if p.aside_backspace(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .capture_action(cx.listener(|p, _: &Escape, window, cx| {
                         if p.slash_key("escape", window, cx) {
                             cx.stop_propagation();
                         }
                     }))
+                    // Enter sends (the box says so and passes it on): used here, or the key would
+                    // go on to type a new line, left behind when the message can't go.
+                    .on_action(cx.listener(|_, _: &Enter, _, _| {}))
                     // The spelling items of the box's right-click menu.
                     .on_action(cx.listener(|p, replace: &ReplaceMisspelling, window, cx| p.replace_misspelling(replace, window, cx)))
                     .on_action(cx.listener(|p, a: &LearnSpelling, window, cx| p.accept_spelling(&a.word, true, window, cx)))
@@ -729,7 +757,9 @@ impl ChatPanel {
                             // keeps its place.
                             .child(div().flex_1().min_w_0().h(px(28.)).mr_1().children(working))
                             .children(undo.map(|u| div().flex_none().child(u)))
-                            .child(div().flex_none().child(send)),
+                            .children(aside_switch.map(|a| div().flex_none().child(a)))
+                            .children(ask_aside.map(|a| div().flex_none().child(a)))
+                            .children(send.map(|s| div().flex_none().child(s))),
                     ),
             )
             .into_any_element()

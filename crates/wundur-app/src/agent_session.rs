@@ -14,6 +14,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use wundur_core::summary;
+use wundur_core::aside::Aside;
 use wundur_core::agent::{Agent, Backend, Event, Message, ModelOption, StartOptions};
 use wundur_core::conversation::Conversation;
 use wundur_core::host::Host;
@@ -192,6 +193,9 @@ pub struct AgentSession {
     outbox: Outbox,
     /// The person stopped the turn: what waits stays until they send it, or send another.
     outbox_paused: bool,
+    /// Questions on the side and their answers, apart from the conversation. Not kept over a
+    /// restart.
+    pub aside: Aside,
     /// Turns whose summary was asked for (by key), so a turn's end seen twice asks once.
     summarized: HashSet<String>,
 }
@@ -255,6 +259,7 @@ impl AgentSession {
             git_turn: None,
             outbox: Outbox::default(),
             outbox_paused: false,
+            aside: Aside::default(),
             summarized: HashSet::new(),
         }
     }
@@ -1152,6 +1157,13 @@ impl AgentSession {
 
     fn handle(&mut self, message: Message, cx: &mut Context<Self>) {
         match message {
+            Message::Event(Event::AsideAnswer { id, answer }) => {
+                self.aside.answer(&id, answer);
+                // The agent may have started for this alone.
+                if !self.chat.busy {
+                    self.idle_later(cx);
+                }
+            }
             Message::Event(event) => {
                 if matches!(event, Event::Text { .. } | Event::TextDelta(_) | Event::ToolCall { .. })
                     && let Some(at) = self.sent_at.take()
@@ -1198,6 +1210,7 @@ impl AgentSession {
             Message::Closed => {
                 self.settle_fork();
                 self.agent.stop();
+                self.asides_unanswered();
                 if self.chat.busy {
                     self.chat.push_error(format!("{} stopped before the turn finished.", self.backend.name()));
                 }
@@ -1474,6 +1487,64 @@ impl AgentSession {
         self.stop_turn(cx);
     }
 
+    /// Whether the agent takes questions on the side.
+    pub fn takes_asides(&self) -> bool {
+        self.backend.capabilities().side_questions
+    }
+
+    /// Ask on the side (see [`wundur_core::aside`]), while the agent works or not. `Err`: why it
+    /// can't be asked now, for the person.
+    pub fn ask_aside(&mut self, question: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let name = self.backend.name();
+        if !self.takes_asides() {
+            return Err(format!("Side questions don't work with {name} yet."));
+        }
+        if self.aside.pending().is_some() {
+            return Err(format!("{name} is still answering your last side question."));
+        }
+        if self.loading_chat {
+            return Err("This conversation is still opening. Try again in a moment.".into());
+        }
+        if let Some(pid) = self.waiting_for {
+            return Err(format!("This conversation is still open in another terminal (process {pid})."));
+        }
+        if !self.agent.running() {
+            // Such a start makes a copy of the conversation, which is there only once a message
+            // is in it: were the agent to rest before one, the copy would be lost.
+            if self.fork_next || self.rewind_next.is_some() {
+                return Err("Send a message first: this conversation continues as a copy, which starts with it.".into());
+            }
+            if let Err(e) = self.start(cx) {
+                self.check_sign_in(cx);
+                return Err(e.to_string());
+            }
+        }
+        self.idle_gen += 1;
+        let earlier = self.aside.answered();
+        let id = self.aside.ask(question);
+        if let Err(e) = self.agent.ask_aside(&id, question.trim(), &earlier) {
+            self.aside.answer(&id, Err(format!("Could not ask {name}: {e}")));
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Put the side questions away, calling off one still being answered.
+    pub fn dismiss_aside(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.aside.dismiss() {
+            let _ = self.agent.cancel_aside(&id);
+            if !self.chat.busy {
+                self.idle_later(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The agent's process ended: a side question it was answering gets no answer.
+    fn asides_unanswered(&mut self) {
+        self.aside.agent_ended(&format!("{} stopped before it answered. Ask again.", self.backend.name()));
+    }
+
     /// Stop the current turn, keeping the agent.
     fn stop_turn(&mut self, cx: &mut Context<Self>) {
         // The turn ending in an error now is this stop, not a failure.
@@ -1533,6 +1604,7 @@ impl AgentSession {
         self.agent.running()
             && !self.chat.busy
             && self.outbox.is_empty()
+            && self.aside.pending().is_none()
             && !self.chat.background_work()
     }
 
@@ -1545,6 +1617,7 @@ impl AgentSession {
     fn end_agent(&mut self) {
         if self.agent.running() {
             self.agent.stop();
+            self.asides_unanswered();
             self._reader = None;
             self.chat.process_ended();
         }
@@ -1558,6 +1631,7 @@ impl AgentSession {
     /// Let go of the agent (all a drop can do, with no app at hand).
     fn release(&mut self) {
         self.agent.stop();
+        self.asides_unanswered();
         self._reader = None;
         self.chat.process_ended();
     }

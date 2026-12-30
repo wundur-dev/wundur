@@ -28,6 +28,14 @@ pub enum Block {
     },
 }
 
+/// Why Claude Code refused a request of ours.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ControlError {
+    pub message: String,
+    /// Its code (`unsupported_request`), from versions that give one.
+    pub code: String,
+}
+
 /// One parsed line of output.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -84,6 +92,8 @@ pub enum Event {
         description: Option<String>,
         tool_use_id: Option<String>,
     },
+    /// Claude Code's answer to a request of ours (a `control_request` we sent).
+    ControlResponse { request_id: String, response: Result<Value, ControlError> },
     /// The end of a turn.
     Result {
         is_error: bool,
@@ -263,6 +273,15 @@ pub fn parse_value(v: &Value) -> Event {
                 },
                 other => Event::Other(format!("control_request/{}", other.unwrap_or_default())),
             }
+        }
+        "control_response" => {
+            let r = v.get("response").unwrap_or(&Value::Null);
+            let response = if s(r, "subtype") == "success" {
+                Ok(r.get("response").cloned().unwrap_or(Value::Null))
+            } else {
+                Err(ControlError { message: s(r, "error"), code: s(r, "error_code") })
+            };
+            Event::ControlResponse { request_id: s(r, "request_id"), response }
         }
         "result" => {
             let usage = v.get("usage").unwrap_or(&Value::Null);
@@ -458,6 +477,19 @@ pub fn permission_response(request_id: &str, allow: bool, input: &Value) -> Stri
     };
     json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": response}})
         .to_string()
+}
+
+/// The stdin line that asks a question on the side (Claude Code's `/btw`, found in 2.1.355; it is
+/// not documented): answered with a `control_response` while the turn goes on.
+pub fn side_question_request(request_id: &str, question: &str, earlier: &[(String, String)]) -> String {
+    let history: Vec<Value> = earlier.iter().map(|(q, a)| json!({"question": q, "response": a})).collect();
+    json!({"type": "control_request", "request_id": request_id, "request": {"subtype": "side_question", "question": question, "history": history}})
+        .to_string()
+}
+
+/// The stdin line that calls off a request of ours not answered yet.
+pub fn cancel_request(request_id: &str) -> String {
+    json!({"type": "control_cancel_request", "request_id": request_id}).to_string()
 }
 
 /// The stdin line that stops the current turn.
