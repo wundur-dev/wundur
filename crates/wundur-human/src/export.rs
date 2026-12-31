@@ -183,7 +183,9 @@ fn ahead(tris: &[[Vec3; 3]], p: Vec3, way: Vec3, most: f32) -> Option<f32> {
 /// How each vertex of clothes that lie under other clothes goes deeper, though not into the skin
 /// or the clothes under them: a shirt just inside the edge of a jacket comes through it
 /// otherwise. All at one place go the same way, or it would come apart there.
-fn deeper(own: &Prim, over: &[[Vec3; 3]], under: &[[Vec3; 3]]) -> Vec<Vec3> {
+fn deeper(own: &Prim, over: &[[Vec3; 3]], skin: &[[Vec3; 3]]) -> Vec<Vec3> {
+    /// How far it stays over what is under it.
+    const OVER: f32 = 0.004;
     let mut by = vec![Vec3::ZERO; own.positions.len()];
     let Some(normals) = &own.normals else { return by };
     let place = |i: usize| (own.positions[i] * 1e5).round().as_ivec3();
@@ -196,9 +198,32 @@ fn deeper(own: &Prim, over: &[[Vec3; 3]], under: &[[Vec3; 3]]) -> Vec<Vec3> {
             if way == Vec3::ZERO || ahead(over, p + way * 5e-4, way, 0.04).is_none() {
                 return Vec3::ZERO;
             }
-            let room = ahead(under, p - way * 5e-4, -way, SUNK + 0.004).map_or(SUNK, |far| (far - 0.004).max(0.0));
-            -way * room
+            let under = |of: &[[Vec3; 3]]| ahead(of, p - way * 5e-4, -way, SUNK + OVER);
+            let far = under(skin).into_iter().chain(under(over)).fold(SUNK + OVER, f32::min);
+            -way * (far - OVER).max(0.0)
         });
+    }
+    // Nor into skin that comes up between them, under one of its large triangles: that goes only as deep as there is room.
+    for _ in 0..3 {
+        let mut less = HashMap::<_, f32>::new();
+        for t in own.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().any(|i| by[*i] != Vec3::ZERO)) {
+            let middle = t.iter().map(|i| own.positions[*i]).sum::<Vec3>() / 3.0;
+            let round = t.iter().map(|i| own.positions[*i].distance(middle)).fold(0.0, f32::max) + 0.03;
+            let near: Vec<[Vec3; 3]> = skin.iter().filter(|u| u.iter().any(|p| p.distance_squared(middle) < round * round)).copied().collect();
+            for k in &SPOTS[3..] {
+                let mix = |of: &[Vec3]| (0..3).map(|c| of[t[c]] * k[c]).sum::<Vec3>();
+                let (at, down) = (mix(&own.positions), mix(&by));
+                let deep = down.length();
+                if deep > 1e-4 && let Some(far) = ahead(&near, at + down / deep * 5e-4, down / deep, deep + OVER) {
+                    let share = ((far - OVER) / deep).clamp(0.0, 1.0);
+                    t.iter().for_each(|i| { let l = less.entry(place(*i)).or_insert(1.0); *l = l.min(share); });
+                }
+            }
+        }
+        if less.is_empty() {
+            break;
+        }
+        own.indices.iter().map(|i| *i as usize).collect::<std::collections::BTreeSet<_>>().into_iter().filter_map(|i| Some((i, less.get(&place(i))?))).for_each(|(i, share)| by[i] *= *share);
     }
     by
 }
@@ -454,7 +479,7 @@ impl Things {
             let tucked = human.tucked();
             for i in (0..things).filter(cloth) {
                 let over: Vec<[Vec3; 3]> = (0..things).filter(cloth).filter(|j| *j != i).flat_map(|j| all[j].iter().copied()).collect();
-                let mut by = deeper(&prims[i], &over, &[&all[0][..], &over].concat());
+                let mut by = deeper(&prims[i], &over, &all[0]);
                 if tucked && names[i].0 == "bottom" {
                     // A waistband faces the shirt that is tucked into it: it makes a little room for it.
                     by.iter_mut().for_each(|d| *d *= 0.2);
@@ -1311,6 +1336,22 @@ mod tests {
 
     fn tris(p: &Prim) -> Vec<[Vec3; 3]> {
         p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| p.positions[i as usize])).collect()
+    }
+
+    /// A shirt goes deeper under a jacket, but not into skin that is higher between its corners than right under them.
+    #[test]
+    fn cloth_under_cloth_stays_over_what_is_between_its_corners() {
+        let (shirt, jacket, skin) = (sheet(0.0, 0.04), sheet(0.01, 0.05), sheet(-0.012, 0.05));
+        let mut bump = sheet(-0.002, 0.004);
+        bump.positions.iter_mut().for_each(|p| *p += Vec3::new(0.013, 0.0, -0.013));
+        // How high the shirt then is over the middle of that.
+        let over = |under: &[[Vec3; 3]]| {
+            let by = deeper(&shirt, &tris(&jacket), under);
+            shirt.indices.as_chunks::<3>().0.iter().find_map(|t| hit(t.map(|i| shirt.positions[i as usize] + by[i as usize]), Vec3::new(0.013, -0.1, -0.013), Vec3::Y)).unwrap().0 - 0.1
+        };
+        assert!((-0.009..-0.006).contains(&over(&tris(&skin))), "{}", over(&tris(&skin)));
+        let there = over(&[tris(&skin), tris(&bump)].concat());
+        assert!(there > -0.001, "the shirt is at {there}, and what is under it at -0.002");
     }
 
     /// A closed box, its sides facing out.
