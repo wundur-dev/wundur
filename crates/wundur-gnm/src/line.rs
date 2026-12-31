@@ -51,6 +51,12 @@ const SEEN: f32 = 50.0;
 /// How far from it nothing is drawn any more (metres).
 const FAR: f32 = 0.014;
 
+/// How near the hairs of a beard or a mask are where they are over it (metres), over how many of its places it thins out
+/// before that, and of how many what is left of it is only a scratch, which is left out.
+const UNDER: f32 = 0.009;
+const THINS: usize = 8;
+const SCRATCH: usize = 36;
+
 /// One place of it: the triangle of the skin it lies on, by its points, how much of each, and how far off that it is.
 struct Place {
     on: [usize; 3],
@@ -58,7 +64,11 @@ struct Place {
     off: Vec3,
 }
 
-pub struct Line(Vec<Place>);
+pub struct Line {
+    places: Vec<Place>,
+    /// How much of it is seen at each of them: nothing under a beard.
+    seen: Vec<f32>,
+}
 
 /// How far round it a place is: -1 under their right ear, 0 at the chin, 1 under their left ear.
 fn side(i: usize) -> f32 {
@@ -151,10 +161,10 @@ fn usual() -> &'static [Place] {
 }
 
 /// Where the border comes to it, which seen from the front is at the sides of the jaw: how much each of the skin's points
-/// is where it goes on in front of a neck or a collar, so that the edge of a face is one line with this one; and how
-/// much less thick it is there, where this one takes over.
-pub fn joins() -> &'static [[f32; 2]] {
-    static JOINS: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
+/// is where it goes on in front of a neck or a collar, so that the edge of a face is one line with this one; how much
+/// less thick it is there, where this one takes over; and beside which of its places that is.
+fn joins() -> &'static [([f32; 2], usize)] {
+    static JOINS: OnceLock<Vec<([f32; 2], usize)>> = OnceLock::new();
     JOINS.get_or_init(|| {
         let gnm = Gnm::get();
         let out = crate::body::normals(&gnm.points);
@@ -164,7 +174,7 @@ pub fn joins() -> &'static [[f32; 2]] {
         let mouth = mouth.iter().map(|p| p.y).sum::<f32>() / mouth.len() as f32;
         (0..gnm.skin).map(|v| {
             let p = gnm.points[v];
-            if gnm.from_inside[v] <= 2 || p.z < 0.0 { return [0.0; 2] }
+            if gnm.from_inside[v] <= 2 || p.z < 0.0 { return ([0.0; 2], 0) }
             let (i, far) = at.iter().map(|q| q.distance(p)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
             let (over, side) = ((p - at[i]).dot(out[v].cross(ways[i])), side(i).abs());
             // The corners of a mouth are close to the edge of a short jaw.
@@ -174,26 +184,55 @@ pub fn joins() -> &'static [[f32; 2]] {
             // be a second line beside this one.
             let above = ease(over, 0.002, 0.006) * ease(side, 0.92, 0.78);
             let under = ease(over, -0.008, -0.003) * ease(side, 0.12, 0.3) * ease(side, 0.75, 0.6);
-            [above.max(under) * near, ease(over, 0.014, 0.002) * ease(side, 0.7, 0.4) * near]
+            ([above.max(under) * near, ease(over, 0.014, 0.002) * ease(side, 0.7, 0.4) * near], i)
         }).collect()
     })
 }
 
 impl Line {
-    /// Find it on somebody at rest: it goes where it does on the usual person, on their own skin and in one sweep.
-    pub fn on(points: &[Vec3]) -> Line {
+    /// Find it on somebody at rest: it goes where it does on the usual person, on their own skin and in one sweep. Where
+    /// something is right `over` it, it isn't seen.
+    pub fn on(points: &[Vec3], over: &[Vec3]) -> Line {
         let mut at: Vec<Vec3> = usual().iter().map(|p| of(points, p.on, p.much)).collect();
         even(&mut at, EVEN);
         for _ in 0..3 {
             at.iter_mut().for_each(|p| *p -= Place::at(*p, points).off);
             even(&mut at, 1);
         }
-        Line(at.into_iter().map(|p| Place::at(p, points)).collect())
+        let mut under: Vec<bool> = at.iter().map(|p| over.iter().any(|o| o.distance_squared(*p) < UNDER * UNDER)).collect();
+        if under.contains(&true) {
+            let mut from = 0;
+            for part in under.clone().chunk_by(|a, b| a == b) {
+                if part.len() < SCRATCH {
+                    under[from..from + part.len()].fill(true);
+                }
+                from += part.len();
+            }
+        }
+        let off = |i: usize| (0..PLACES).filter(|j| under[*j]).map(|j| i.abs_diff(j)).min();
+        let seen = (0..PLACES).map(|i| off(i).map_or(1.0, |n| ease(n as f32, 0.0, THINS as f32))).collect();
+        Line { places: at.into_iter().map(|p| Place::at(p, points)).collect(), seen }
+    }
+
+    /// How the border comes to it at one of the skin's points ([`joins`]).
+    pub fn joins(&self, point: usize) -> [f32; 2] {
+        let (much, place) = joins()[point];
+        much.map(|k| k * self.seen[place])
+    }
+
+    /// How hard the brush is pressed at one of its places, or so far on to the next.
+    fn pressed(&self, i: usize, on: f32) -> f32 {
+        let next = (i + 1).min(PLACES - 1);
+        pressed(side(i) + (side(next) - side(i)) * on) * self.seen(i, on)
+    }
+
+    fn seen(&self, i: usize, on: f32) -> f32 {
+        self.seen[i] + (self.seen[(i + 1).min(PLACES - 1)] - self.seen[i]) * on
     }
 
     /// Where it is now that the skin's points are there.
     fn places(&self, points: &[Vec3]) -> Vec<Vec3> {
-        self.0.iter().map(|p| of(points, p.on, p.much) + p.off).collect()
+        self.places.iter().map(|p| of(points, p.on, p.much) + p.off).collect()
     }
 
     /// Paint it on the skin's picture, so `wide`, of somebody at rest with a border so `thick` (metres): which of its
@@ -237,12 +276,12 @@ impl Line {
                 let (side, off) = (side(i) + (side(i + 1) - side(i)) * k, q - on);
                 // How far over it, as it is seen; and under it, as the skin goes.
                 let far = if off.dot(out.cross(ways[i])) >= 0.0 { off.dot(up[i].lerp(up[i + 1], k)).max(off.length() / 3.0) } else { -off.length() };
-                let i = (y * wide + x) * 4;
-                let clean = *was.get(&i).unwrap_or(&<[u8; 4]>::try_from(&px[i..i + 4]).unwrap());
-                let c = stroke(Vec3::new(clean[0] as f32, clean[1] as f32, clean[2] as f32), side, far, thick * THICK * pressed(side), much, soft).round().to_array().map(|c| c as u8);
+                let to = (y * wide + x) * 4;
+                let clean = *was.get(&to).unwrap_or(&<[u8; 4]>::try_from(&px[to..to + 4]).unwrap());
+                let c = stroke(Vec3::new(clean[0] as f32, clean[1] as f32, clean[2] as f32), side, far, thick * THICK * self.pressed(i, k), much * self.seen(i, k), soft).round().to_array().map(|c| c as u8);
                 if c != clean[..3] {
-                    was.insert(i, clean);
-                    px[i..i + 3].copy_from_slice(&c);
+                    was.insert(to, clean);
+                    px[to..to + 3].copy_from_slice(&c);
                 }
             }
         }
@@ -251,7 +290,7 @@ impl Line {
 
     /// How each corner of its edge is held: as the skin under it is.
     pub fn held(&self, skin: &[Hold]) -> (Vec<[u16; 4]>, Vec<Vec4>) {
-        self.0.iter().flat_map(|p| [together(p.on.iter().zip(p.much.to_array()).map(|(v, k)| (skin[*v], k))); ROUND]).unzip()
+        self.places.iter().flat_map(|p| [together(p.on.iter().zip(p.much.to_array()).map(|(v, k)| (skin[*v], k))); ROUND]).unzip()
     }
 
     /// The colours of its edge, which say how far before itself it is drawn: at the sides `more` times as far as at the
@@ -272,9 +311,9 @@ impl Line {
         let at = self.places(points);
         let ways = ways(&at);
         (0..PLACES).flat_map(|i| {
-            let (side, on) = (side(i), &self.0[i]);
+            let (side, on) = (side(i), &self.places[i]);
             // At the ears it goes into the skin before the ink ends.
-            let wide = thick * EDGE * pressed(side) * ease(side.abs(), 1.0, 0.6);
+            let wide = thick * EDGE * self.pressed(i, 0.0) * ease(side.abs(), 1.0, 0.6);
             let up = of(out, on.on, on.much).reject_from(ways[i]).normalize_or(Vec3::Y);
             let (across, middle) = (ways[i].cross(up), at[i] + up * (wide * OUT));
             (0..ROUND).map(move |j| {

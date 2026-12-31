@@ -718,6 +718,12 @@ impl Human {
         std::iter::once("").chain(self.worn.iter().map(Piece::slot)).collect()
     }
 
+    /// Where the hairs of its beard are now: nowhere without one, and where it is only painted.
+    pub fn beard(&self) -> Vec<Vec3> {
+        let grown = self.worn.iter().enumerate().filter(|p| p.1.slot() == "hair" && p.1.has_beard());
+        grown.flat_map(|(k, p)| self.model.meshes[0].prims[OWN + k].positions.iter().enumerate().filter(|x| p.is_beard(x.0)).map(|x| *x.1)).collect()
+    }
+
     /// Wear this (a new human wears nothing but the underwear in its skin).
     pub fn dress(&mut self, wear: &Wear) {
         if *wear != self.wear {

@@ -572,6 +572,77 @@ fn the_line_along_a_jaw_goes_from_lobe_to_lobe_and_is_heaviest_at_the_chin() {
     }
 }
 
+/// A beard and a mask are over the edge of a jaw, and nothing is drawn through them.
+#[test]
+fn the_line_along_a_jaw_stays_under_a_beard_and_a_mask() {
+    let mut man = newcomer();
+    man.settings.set("masculine", 1.0);
+    man.wear.put("hair", Some("base_crop"));
+    let bearded = CharacterDoc { settings: man.settings.with("beard", 1.0).with("beard_length", 0.3), ..man.clone() };
+    let mut masked = man.clone();
+    masked.wear.put("mask", Some("base_mask"));
+    let mut under = masked.clone();
+    let mut cut = under.wear.get("mask").unwrap().cut.unwrap();
+    assert!(cut.set("rise", -1.0));
+    under.wear.recut("mask", cut);
+    for (what, doc) in [("a beard", &bearded), ("a mask", &masked), ("a mask under a chin", &under)] {
+        let s = lined(doc, 0.5, 1.0);
+        let over: Vec<Vec3> = if what != "a beard" { let i = s.human.parts().iter().position(|p| *p == "mask").unwrap(); s.human.model.meshes[0].prims[i].positions.clone() } else { s.human.beard() };
+        let covered = |p: Vec3| over.iter().any(|o| o.distance(p) < 0.006);
+        let (at, thick, _) = jaw_line(&s).unwrap();
+        let under: Vec<f32> = at.iter().zip(&thick).filter(|x| covered(*x.0)).map(|x| x.1 * 1000.0).collect();
+        assert!(under.len() > 30, "{what} is over {} places", under.len());
+        assert!(under.iter().all(|t| *t < 0.01), "{what}: {:.2} mm thick", under.iter().copied().fold(0.0, f32::max));
+        // What is left of it beside that is a line, or nothing: no scratch on a cheek.
+        let mut long = 0.0;
+        for i in 1..=at.len() {
+            if i < at.len() && thick[i] > 1e-5 {
+                long += at[i].distance(at[i - 1]) * 1000.0;
+            } else {
+                assert!(long == 0.0 || long > 60.0, "beside {what} is {long:.0} mm of it");
+                long = 0.0;
+            }
+        }
+        let plain = lined(doc, 0.5, 0.0);
+        let ink = marks(&s, &picture(&plain).2).iter().filter(|m| m.left.max_element() < INK && covered(m.at)).map(|m| m.large).sum::<f32>();
+        assert!(ink < 2.0, "{ink:.1} mm\u{b2} of ink under {what}");
+    }
+    // Stubble is only painted, and hides none of it.
+    let [shaved, stubble] = [0.0, 0.35].map(|k| jaw_line(&lined(&CharacterDoc { settings: man.settings.with("beard", k), ..man.clone() }, 0.5, 1.0)).unwrap().1);
+    assert_eq!(shaved, stubble);
+    assert!(shaved.iter().filter(|t| **t > 1e-4).count() > 80);
+}
+
+/// A mask pulled down under a chin ends there in one even edge, and doesn't go on down the throat.
+#[test]
+fn a_mask_under_a_chin_has_an_even_edge() {
+    let one = |set: &[(&str, f32)]| {
+        let mut doc = newcomer();
+        set.iter().for_each(|(k, v)| assert!(doc.settings.set(k, *v)));
+        doc.wear.put("mask", Some("base_mask"));
+        let mut cut = doc.wear.get("mask").unwrap().cut.unwrap();
+        assert!(cut.set("rise", -1.0));
+        doc.wear.recut("mask", cut);
+        doc
+    };
+    let man = one(&[("masculine", 1.0), ("age", 54.0), ("weight", 0.27), ("neck_length", 0.3), ("neck_width", -0.1), ("chin_length", 0.3), ("jaw_width", 0.1)]);
+    let woman = one(&[("masculine", 0.0), ("age", 72.0), ("weight", 0.66), ("neck_length", 0.1), ("neck_width", -0.05), ("under_chin", 0.3)]);
+    for (who, doc) in [("a man", &man), ("a woman", &woman), ("somebody", &one(&[]))] {
+        let s = of(doc);
+        let cloth = &s.human.model.meshes[0].prims[s.human.parts().iter().position(|p| *p == "mask").unwrap()];
+        let mut sides: HashMap<[u32; 2], usize> = HashMap::new();
+        for t in cloth.indices.as_chunks::<3>().0 {
+            [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]].into_iter().for_each(|[a, b]| *sides.entry([a.min(b), a.max(b)]).or_default() += 1);
+        }
+        // Its lower edge, in the middle.
+        let middle = cloth.positions.iter().map(|p| p.y).sum::<f32>() / cloth.positions.len() as f32;
+        let edge: Vec<f32> = sides.iter().filter(|e| *e.1 == 1).flat_map(|e| e.0).map(|v| cloth.positions[*v as usize]).filter(|p| p.x.abs() < 0.01 && p.y < middle).map(|p| p.y * 1000.0).collect();
+        let (low, high) = edge.iter().fold((f32::MAX, f32::MIN), |r, y| (r.0.min(*y), r.1.max(*y)));
+        assert!(edge.len() > 20, "{who}: {} places", edge.len());
+        assert!(high - low < 8.0, "{who}: the edge of the mask goes {:.1} mm up and down under the chin", high - low);
+    }
+}
+
 /// Not one black line: over the ink is a brown shade, wide at the chin and gone before the ears, and under it a little
 /// of the jaw's shadow on the neck.
 #[test]
