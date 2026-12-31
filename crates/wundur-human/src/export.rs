@@ -206,6 +206,8 @@ fn deeper(own: &Prim, over: &[[Vec3; 3]], under: &[[Vec3; 3]]) -> Vec<Vec3> {
 /// Where on the skin's picture hair lies over it, [`UNDER`] wide and half as high: 1 where nothing
 /// is seen of the skin, down to 0 at the hairline and wherever there is none.
 fn under_hair(skin: &Prim, of: &Skin, laid: &[Vec2], hair: &Prim, picture: &Texture) -> Vec<f32> {
+    /// How near the edge of hair the skin stays as it is, and from where on it is all its colour (metres).
+    const EDGE: (f32, f32) = (0.004, 0.008);
     let mut out = vec![0.0f32; UNDER * UNDER / 2];
     let (Some(normals), Some(uv)) = (&skin.normals, &hair.uv0) else { return out };
     let (w, h, px) = &picture.levels[0];
@@ -213,16 +215,10 @@ fn under_hair(skin: &Prim, of: &Skin, laid: &[Vec2], hair: &Prim, picture: &Text
         let on = |v: f32, n: u32| ((v.rem_euclid(1.0) * n as f32) as u32).min(n - 1) as usize;
         px[(on(at.y, *h) * *w as usize + on(at.x, *w)) * 4 + 3] > 100
     };
-    let mut known = HashMap::new();
-    let mut much = |i: usize| -> f32 {
-        *known.entry(of.at[i]).or_insert_with(|| {
-            let from = of.from(i);
-            let (az, el) = crate::hairdo::round(from);
-            // Not the forehead under a fringe, nor the ears and the neck under long hair.
-            let grows = crate::hairdo::smooth(1.0, 7.0, el - crate::grown::first(az));
-            if !of.head[i] || from.y < 6.6 || grows == 0.0 || crate::hairdo::Skull::get().off(from).abs() > 0.12 {
-                return 0.0;
-            }
+    let known = std::cell::RefCell::new(HashMap::<usize, f32>::new());
+    // How much of a place's surroundings hair takes up.
+    let hidden = |i: usize| -> f32 {
+        *known.borrow_mut().entry(of.at[i]).or_insert_with(|| {
             let (p, out) = (skin.positions[i], normals[i].normalize_or_zero());
             let near: Vec<[usize; 3]> = hair.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).filter(|t| t.iter().any(|i| hair.positions[*i].distance_squared(p) < 0.0036)).collect();
             let (a, b) = out.any_orthonormal_pair();
@@ -230,8 +226,28 @@ fn under_hair(skin: &Prim, of: &Skin, laid: &[Vec2], hair: &Prim, picture: &Text
             let hidden = ways.iter().filter(|way| near.iter().any(|t| {
                 hit(t.map(|i| hair.positions[i]), p - **way * 0.002, **way).is_some_and(|(far, x, y)| far < 0.05 && opaque(uv[t[0]] * (1.0 - x - y) + uv[t[1]] * x + uv[t[2]] * y))
             })).count();
-            grows * crate::hairdo::smooth(0.3, 0.9, hidden as f32 / ways.len() as f32)
+            hidden as f32 / ways.len() as f32
         })
+    };
+    let head: Vec<usize> = (0..skin.positions.len()).filter(|i| of.head[*i]).collect();
+    let much = |i: usize| -> f32 {
+        let from = of.from(i);
+        let (az, el) = crate::hairdo::round(from);
+        // Not the forehead under a fringe, nor the ears and the neck under long hair.
+        let above = el - crate::grown::first(az);
+        let (grows, begins) = (crate::hairdo::smooth(1.0, 7.0, above), crate::hairdo::smooth(0.5, 2.0, above));
+        if !of.head[i] || from.y < 6.6 || begins == 0.0 || crate::hairdo::Skull::get().off(from).abs() > 0.12 {
+            return 0.0;
+        }
+        let over = grows * crate::hairdo::smooth(0.3, 0.9, hidden(i));
+        if grows == 1.0 || hidden(i) < 1.0 {
+            return over;
+        }
+        // Where it only just begins, what has hair well past it on all sides. Nearer to its edge the skin would be dark in
+        // front of what is left of the hair.
+        let far = |j: &usize| skin.positions[*j].distance(skin.positions[i]);
+        let edge = head.iter().filter(|j| far(j) < EDGE.1 && hidden(**j) < 1.0).map(far).fold(EDGE.1, f32::min);
+        over.max(begins * crate::hairdo::smooth(EDGE.0, EDGE.1, edge))
     };
     for t in skin.indices.as_chunks::<3>().0 {
         let k = t.map(|i| much(i as usize));
@@ -526,7 +542,9 @@ impl Things {
             // as its share. The rest share what it leaves.
             for hair in [true, false] {
                 if hair && grown {
-                    prims.iter_mut().zip(&*names).filter(|x| x.1.0 == "hair").for_each(|(p, _)| glb::simplify(p, for_hair, false, &[]));
+                    // Strips of it that begin at the hairline stay there, or that would move up the forehead.
+                    let held = human.worn.iter().find(|w| w.slot() == "hair").map_or_else(Vec::new, crate::wear::Piece::hairline);
+                    prims.iter_mut().zip(&*names).filter(|x| x.1.0 == "hair").for_each(|(p, _)| glb::simplify(p, for_hair, false, &held));
                     continue;
                 }
                 let cut = |slot: &str| !small(slot) && (hair || slot != "hair");
@@ -1383,6 +1401,80 @@ mod tests {
             let out = tris(shirt).into_iter().flat_map(on).filter(band).filter(|p| ahead(&trousers, *p, ((*p - middle) * Vec3::new(1.0, 0.0, 1.0)).normalize(), 0.04).is_none()).count();
             let far = trousers.iter().flatten().filter(|p| band(p)).map(|p| p.x).fold(0.0, f32::max);
             assert!(out == 0 && far < *wide.get_or_insert(far) + 0.004, "{triangles:?}: {out} out, {far} of {wide:?}");
+        }
+    }
+
+    /// How many places there are across a head, a millimetre each.
+    const WIDE: usize = 260;
+
+    /// What is in front at each of them, looked down on from so many degrees up: which mesh, and the colour there.
+    fn in_front(m: &Model, down: f32) -> Vec<Option<(usize, Vec3)>> {
+        const CELL: f32 = 0.001;
+        let (sin, cos) = down.to_radians().sin_cos();
+        let from = wundur_render::pose::pose(m, None).world[m.node("mixamorig:Head").unwrap()].w_axis.truncate() + Vec3::Y * 0.1;
+        let turned = |p: Vec3| { let p = p - from; Vec3::new(p.x / CELL + WIDE as f32 / 2.0, (p.y * cos - p.z * sin) / CELL + WIDE as f32 / 2.0, p.y * sin + p.z * cos) };
+        let (mut depth, mut on) = (vec![f32::MIN; WIDE * WIDE], vec![None; WIDE * WIDE]);
+        for (k, p) in m.meshes.iter().map(|m| &m.prims[0]).enumerate() {
+            let picture = m.materials[p.material.unwrap()].base_tex.as_ref().and_then(|t| m.images[t.image?].as_ref());
+            let at: Vec<Vec3> = p.positions.iter().map(|p| turned(*p)).collect();
+            for t in p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)) {
+                let [a, b, c] = t.map(|i| at[i]);
+                let area = (b - a).truncate().perp_dot((c - a).truncate());
+                let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+                if area.abs() < 1e-6 || hi.x < 0.0 || hi.y < 0.0 || lo.x >= WIDE as f32 || lo.y >= WIDE as f32 {
+                    continue;
+                }
+                for (x, y) in (lo.y.max(0.0) as usize..=(hi.y as usize).min(WIDE - 1)).flat_map(|y| (lo.x.max(0.0) as usize..=(hi.x as usize).min(WIDE - 1)).map(move |x| (x, y))) {
+                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let k3 = [(b, c), (c, a), (a, b)].map(|(u, v)| (u.truncate() - q).perp_dot(v.truncate() - q) / area);
+                    let z = a.z * k3[0] + b.z * k3[1] + c.z * k3[2];
+                    if k3.iter().any(|k| *k < 0.0) || z <= depth[y * WIDE + x] {
+                        continue;
+                    }
+                    let color = picture.zip(p.uv0.as_ref()).map(|(t2, uv)| {
+                        let (w, h, px) = &t2.levels[0];
+                        let uv = (0..3).map(|i| uv[t[i]] * k3[i]).sum::<Vec2>();
+                        let i = |v: f32, n: u32| ((v.rem_euclid(1.0) * n as f32) as u32).min(n - 1) as usize;
+                        let i = (i(uv.y, *h) * *w as usize + i(uv.x, *w)) * 4;
+                        [px[i], px[i + 1], px[i + 2], px[i + 3]]
+                    });
+                    if color.is_none_or(|c| c[3] > 100) {
+                        (depth[y * WIDE + x], on[y * WIDE + x]) = (z, Some((k, color.map_or(Vec3::ONE, |c| Vec3::new(c[0].into(), c[1].into(), c[2].into())))));
+                    }
+                }
+            }
+        }
+        on
+    }
+
+    /// Hair of fewer triangles has gaps, and its edge would be further up the forehead. No light patch of skin is seen in
+    /// it, which is seen from far off, nor skin in the hair's colour in front of it.
+    #[test]
+    fn no_skin_is_seen_through_hair_that_is_thinned_out() {
+        let cut = |hair: &str| CharacterDoc::parse(&format!(r##"{{ "format": "wundur-character", "version": 1, "settings": {{ "head": 0.6, "head_forward": 0.15, "cut_real": 1.0, "cut_length": 0.9, "cut_volume": 0.9, "cut_part": 0.5, "cut_lift": 0.1, "cut_wave": 1.0, "cut_curl": 0.1, "cut_uneven": 0.35, "cut_sweep": 0.2, "cut_across": 0.2, "cut_detail": 0.8 }}, "wear": {{ "hair": {{ "id": "{hair}", "color": "#4e3e31" }}, "top": {{ "id": "base_top" }} }} }}"##)).unwrap();
+        for id in ["base_bob", "base_side_part", "base_crop"] {
+            let doc = cut(id);
+            let mut human = Human::new(doc.settings);
+            human.dress(&doc.wear);
+            let mut of = |triangles| model(&mut human, &Clips::built_in(), None, &Options { triangles, texture: 1024, clips: vec![], fit: false, speech: false, faces: Some(vec![]), capture: false, hair: false, helpers: true });
+            let full = of(None);
+            let mesh = |name: &str| full.nodes[full.node(name).unwrap()].mesh.unwrap();
+            let (hair, body) = (mesh("Hair"), mesh("Body"));
+            for (most, one_in) in [(30_000, 2500), (18_000, 700)] {
+                let light = of(Some(most));
+                for down in [0.0, 25.0, 50.0] {
+                    let (was, is) = (in_front(&full, down), in_front(&light, down));
+                    let usual = |k: usize| { let all: Vec<f32> = was.iter().flatten().filter(|x| x.0 == k).map(|x| x.1.element_sum()).collect(); all.iter().sum::<f32>() / all.len() as f32 };
+                    let (between, all) = ((usual(hair) + usual(body)) / 2.0, was.iter().flatten().filter(|x| x.0 == hair).count());
+                    // Where hair was, and all round there for a few millimetres.
+                    let well_in = |i: usize| (0..81).all(|k| was.get((i + k / 9 * WIDE + k % 9).wrapping_sub(4 * WIDE + 4)).is_some_and(|x| x.is_some_and(|x| x.0 == hair)));
+                    let skin = |light: bool, inside: bool| (0..is.len()).filter(|i| was[*i].is_some_and(|x| x.0 == hair) && is[*i].is_some_and(|x| x.0 == body && (x.1.element_sum() > between) == light) && well_in(*i) == inside).count();
+                    assert!(skin(true, true) * one_in < all, "{id}, {most}, from {down}: {} mm² of bare skin in {all} of hair", skin(true, true));
+                    if down == 0.0 && id != "base_bob" {
+                        assert!(skin(false, false) * 120 < all, "{id}, {most}: {} mm² of dark skin in front of {all} of hair", skin(false, false));
+                    }
+                }
+            }
         }
     }
 

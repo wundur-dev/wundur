@@ -1317,6 +1317,19 @@ impl Piece {
         c.strips().runs.iter().filter(|r| r.single).map(|r| r.first..r.first + r.rows * 2).collect()
     }
 
+    /// Which of its places are where a strip of hair begins at the hairline (none, if it isn't made of strips).
+    pub(crate) fn hairline(&self) -> Vec<bool> {
+        let Some(c) = self.barber.grown.as_ref().and_then(|s| s.groom.as_ref()) else { return vec![] };
+        let (strips, mut at) = (c.strips(), vec![false; self.verts.len()]);
+        for run in &strips.runs {
+            let (az, el) = crate::hairdo::round(strips.made.at[run.first]);
+            if (-4.0..8.0).contains(&(el - crate::grown::first(az))) {
+                at[run.first..run.first + 2].fill(true);
+            }
+        }
+        at
+    }
+
     /// What a game is told of its hair ([`crate::groom::told`]).
     pub(crate) fn told(&self) -> Option<Vec<Vec<Vec2>>> {
         let c = self.barber.grown.as_ref()?.groom.as_ref()?;
