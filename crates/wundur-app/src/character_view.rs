@@ -60,6 +60,8 @@ pub enum CharacterEvent {
     Closed,
     /// A copy of it was written there.
     Cloned(PathBuf),
+    /// It was written there for a game.
+    Exported(PathBuf),
     /// Its file has another name or place.
     Moved,
 }
@@ -924,6 +926,9 @@ impl CharacterView {
         self.show_inks(window, cx);
         self.show_creases(window, cx);
         self.show_faces(window, cx);
+        if self.is_googles() && self.doc.faces != old.faces {
+            self.show_mood(window, cx);
+        }
         if self.doc.picture.is_some() && old.picture.is_none() {
             self.folded.retain(|g| *g != matching::MATCH);
         }
@@ -990,23 +995,21 @@ impl CharacterView {
     }
 
     fn export(&mut self, to: PathBuf, triangles: Option<usize>, cx: &mut Context<Self>) {
-        if self.exporting || self.failed.is_some() || self.is_googles() {
+        if self.exporting || self.failed.is_some() {
             return;
         }
         self.exporting = true;
         self.note = Some("Exporting…".into());
         cx.notify();
         let (doc, dir, own, with_clips) = (self.doc.clone(), self.dir(), self.doc.clips_path(&self.dir()), self.with_clips);
-        let (faces, capture) = (if self.with_faces { None } else { Some(vec![]) }, self.with_capture);
+        // The shapes of face capture are only there on our own model.
+        let (faces, capture) = (if self.with_faces { None } else { Some(vec![]) }, self.with_capture && !self.is_googles());
         let to = if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) { to } else { PathBuf::from(format!("{}.glb", to.display())) };
         let work = cx.background_spawn(async move {
             let clips = own.map_or(Ok(Clips::built_in()), |f| Clips::load(&f).map_err(|e| format!("couldn't use {}: {e}", f.display())))?;
-            let mut human = Human::new(doc.settings);
-            human.own_faces(&doc.faces);
-            human.dress(&doc.wear);
-            human.tattoo(&doc.tattoos, &dir);
+            let (mut someone, _) = crate::character_tools::dressed(&doc, &dir);
             let chosen = if with_clips { (0..clips.list().len()).collect() } else { vec![] };
-            export::write(&doc, &mut human, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, faces, capture, hair: false, helpers: true }).map(|e| (to, e))
+            wundur_gnm::export::write(&doc, &mut someone, &clips, &to, &export::Options { triangles, texture: 2048, clips: chosen, fit: true, speech: true, faces, capture, hair: false, helpers: true }).map(|e| (to, e))
         });
         cx.spawn(async move |this, cx| {
             let done: Result<_, String> = work.await;
@@ -1014,7 +1017,7 @@ impl CharacterView {
                 v.exporting = false;
                 v.note = Some(match done {
                     Ok((to, e)) => {
-                        cx.reveal_path(&to);
+                        cx.emit(CharacterEvent::Exported(to.clone()));
                         let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let credits = if e.files.len() > 1 { ", with the credits its game must give beside it" } else { "" };
                         let motion = if e.animations > 0 { format!(", {} animations fitted to the body", e.animations) } else { String::new() };
@@ -1768,7 +1771,7 @@ impl CharacterView {
                 .item(PopupMenuItem::new("Dark backdrop").checked(look.dark).on_click(pick(Look { dark: !look.dark, ..look })))
         });
         let (with, me) = ([self.with_clips, self.with_faces, self.with_capture], cx.entity().downgrade());
-        let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some() || googles).tooltip(if googles { "Those on Google's model can't be exported yet" } else { "Write them as a rigged GLB for a game engine" }).dropdown_menu(move |mut menu, _, _| {
+        let export = Button::new("cv-export").ghost().xsmall().label("Export").dropdown_caret(true).disabled(self.exporting || self.failed.is_some()).tooltip("Write them as a rigged GLB for a game engine").dropdown_menu(move |mut menu, _, _| {
             for (name, triangles) in [("GLB, full detail…", None), ("GLB, 25,000 triangles…", Some(25_000)), ("GLB, 15,000 triangles…", Some(15_000))] {
                 let me = me.clone();
                 menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
@@ -1776,7 +1779,8 @@ impl CharacterView {
                 }));
             }
             menu = menu.separator();
-            for (i, name) in ["With all the animations", "With whole faces, one shape each", "With the 52 shapes of face capture (ARKit)"].into_iter().enumerate() {
+            // The last is only there on our own model.
+            for (i, name) in ["With all the animations", "With whole faces, one shape each", "With the 52 shapes of face capture (ARKit)"].into_iter().enumerate().take(if googles { 2 } else { 3 }) {
                 let me = me.clone();
                 menu = menu.item(PopupMenuItem::new(name).checked(with[i]).on_click(move |_, _, cx| {
                     let _ = me.update(cx, |v, cx| {

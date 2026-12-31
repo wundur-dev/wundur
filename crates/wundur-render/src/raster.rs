@@ -4,7 +4,7 @@
 
 use glam::{Mat3, Vec2, Vec3, Vec4};
 
-use crate::gltf::{Alpha, Drawn, Material, Model, TexRef, Texture};
+use crate::gltf::{Alpha, Material, Model, TexRef, Texture};
 use crate::pose::Scene;
 
 #[derive(Clone, Copy)]
@@ -45,7 +45,6 @@ struct RasterTri {
 
 static DEFAULT_MATERIAL: Material = Material {
     lit: crate::gltf::Lit::Plain,
-    drawn: None,
     name: String::new(),
     base: Vec4::ONE,
     base_tex: None,
@@ -717,16 +716,6 @@ fn shade(model: &Model, scene: &Scene, m: &Material, rt: &RasterTri, b: Vec3, ca
     let p = interp(&scene.pos, tri, b);
     let clay = l.shading == Shading::Clay;
     let base = if clay { CLAY.extend(1.0) } else { base_color(model, scene, m, rt, b) };
-    let line = m.drawn.filter(|_| !clay).map(|d| (d, interp(&scene.uv1, tri, b)));
-    if let Some((d, at)) = line {
-        // About how far it is from one pixel to the next here.
-        let [w, s] = [tri.map(|i| scene.pos[i as usize]), rt.s.map(|s| s.extend(0.0))].map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length());
-        let step = |a: f32, b: f32| { let k = ((at.x - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
-        let (px, half) = ((w / s.max(1e-6)).sqrt().max(1e-6), d.half * Drawn::wide(at.y));
-        if half > 0.0 && step(half - px * 0.5, half + px * 0.5) < 0.5 && step(-half - px * 0.5, -half + px * 0.5) > 0.5 {
-            return d.color.map(linear_to_srgb);
-        }
-    }
     let emissive = || {
         let mut e = m.emissive;
         if let Some(r) = &m.emissive_tex {

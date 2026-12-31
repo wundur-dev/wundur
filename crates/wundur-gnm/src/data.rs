@@ -17,12 +17,21 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use wundur_render::glam::{Vec2, Vec3};
 
+use crate::light::ease;
+
 static GNM: &[u8] = include_bytes!("../data/gnm.bin");
 
 /// The shapes' unit in metres.
 const UNIT: f32 = 1e-5;
 /// How many of the numbers that say who somebody is are their bones'.
 pub const BONES: usize = 61;
+
+/// Between the lips of the usual person, at the front (metres).
+const BETWEEN_LIPS: Vec3 = Vec3::new(0.0, 1.5335, 0.145);
+
+/// The red of our picture's lips ends before GNM's lips do, which bend into the skin round them a step further out. By
+/// how many steps it is from a mouth's inside, how much of what is a step further in each place shows.
+const REDDER: [f32; 9] = [0.0, 0.0, 0.0, 0.6, 0.95, 0.85, 0.6, 0.35, 0.15];
 
 #[derive(Deserialize)]
 struct Header {
@@ -81,6 +90,26 @@ pub struct Gnm {
     pub beside: Vec<Vec<u16>>,
     /// How many steps each point of the skin is from what is inside, up to 9.
     pub from_inside: Vec<u8>,
+}
+
+/// Lay the picture on the lips as far out as those go ([`REDDER`]). `of` says of a corner where it is, and how many
+/// steps from a mouth's inside.
+fn redden_lips(uv: &mut [Vec2], triangles: &[u32], of: impl Fn(usize) -> (Vec3, u8)) {
+    let mut further_in: HashMap<usize, (Vec2, f32)> = HashMap::new();
+    for t in triangles.as_chunks::<3>().0.iter().map(|t| t.map(|c| c as usize)) {
+        for (a, b) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)].map(|(a, b)| (t[a], t[b])) {
+            let ((at, steps), (_, other)) = (of(a), of(b));
+            if other + 1 == steps && REDDER.get(steps as usize).is_some_and(|k| *k > 0.0) && at.distance(BETWEEN_LIPS) < 0.045 {
+                let sum = further_in.entry(a).or_default();
+                *sum = (sum.0 + uv[b], sum.1 + 1.0);
+            }
+        }
+    }
+    for (c, (sum, n)) in further_in {
+        let (at, steps) = of(c);
+        // Less and less of it towards the corners: there the red comes to a point.
+        uv[c] = uv[c].lerp(sum / n, REDDER[steps as usize] * ease(at.x.abs(), 0.02, 0.008));
+    }
 }
 
 impl Gnm {
@@ -160,6 +189,8 @@ impl Gnm {
                 }
             }
         }
+        let mut uv = uv;
+        redden_lips(&mut uv, &triangles, |c| (points[corners[c] as usize], from_inside[corners[c] as usize]));
         Gnm { inside, beside, from_inside, points, skin: h.skin, corners, uv, triangles, mouth, parts, on, follows, shares: which.into_iter().zip(far).collect(), shapes, order: h.order, bones, mix: h.mix }
     }
 
@@ -218,6 +249,13 @@ impl Gnm {
         // The tongue lies between them.
         let upper = self.parts.iter().rposition(|p| *p == Part::Tongue).map_or(0, |i| i + 1);
         [0..upper, upper..self.parts.len()]
+    }
+
+    /// Where the lips meet in the middle: a point of the upper one, and one of the lower, which goes down with the jaw.
+    pub fn lips(&self) -> [usize; 2] {
+        let falls = |p: usize| self.expression("jaw_drop").into_iter().flatten().any(|(i, by)| usize::from(*i) == p && by.y < -0.01);
+        let from = |p: &usize| self.points[*p].distance(BETWEEN_LIPS);
+        [false, true].map(|lower| (0..self.skin).filter(|p| self.from_inside[*p] == 1 && from(p) < 0.01 && falls(*p) == lower).min_by(|a, b| from(a).total_cmp(&from(b))).expect("it has two lips"))
     }
 
     /// Whether a point of the skin is in the mouth, or behind the eyes: in the red of the picture.

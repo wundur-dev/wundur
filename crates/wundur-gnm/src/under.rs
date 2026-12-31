@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use wundur_render::glam::{IVec3, Vec3};
+use wundur_render::glam::{IVec2, IVec3, Vec2, Vec3};
 
 use crate::data::Gnm;
 
@@ -96,8 +96,11 @@ pub fn tuck_in(points: &mut [Vec3], cloth: &[[Vec3; 3]], shown: &[bool]) {
         return;
     }
     let gnm = Gnm::get();
+    // The same way each time: out of skin that is pressed in already it goes to all sides, and would crease it. And no
+    // further in all than it may have come out: where cloth lies in layers it would go in under one after the other.
+    let out = crate::body::normals(points);
+    let mut all = vec![0.0f32; points.len()];
     for _ in 0..3 {
-        let out = crate::body::normals(points);
         let mut by = through(points, &out, cloth, shown);
         if by.iter().all(|b| *b < 1e-5) {
             break;
@@ -108,7 +111,11 @@ pub fn tuck_in(points: &mut [Vec3], cloth: &[[Vec3; 3]], shown: &[bool]) {
                 *b = near.iter().map(|n| was[*n as usize] * 0.6).fold(*b, f32::max);
             }
         }
-        points.iter_mut().zip(&out).zip(&by).for_each(|((p, n), b)| *p -= *n * *b);
+        for (((p, n), all), by) in points.iter_mut().zip(&out).zip(&mut all).zip(&by) {
+            let by = by.min(OUT + GAP - *all);
+            *p -= *n * by;
+            *all += by;
+        }
     }
 }
 
@@ -143,6 +150,30 @@ impl Ground {
 
     fn now(&self, points: &[Vec3]) -> Vec<[Vec3; 3]> {
         self.skin.iter().map(|t| t.map(|i| points[i])).collect()
+    }
+
+    /// How much further out to the front the skin is than each of these places, seen from there (metres; 0 where there is
+    /// none).
+    pub fn before(&self, at: &[Vec3], points: &[Vec3]) -> Vec<f32> {
+        const WIDE: f32 = 0.004;
+        let cell = |p: Vec2| (p / WIDE).floor().as_ivec2();
+        let mut there: HashMap<IVec2, Vec<[Vec3; 3]>> = HashMap::new();
+        for t in self.now(points) {
+            let flat = t.map(|p| p.truncate());
+            let (low, high) = (cell(flat[0].min(flat[1]).min(flat[2])), cell(flat[0].max(flat[1]).max(flat[2])));
+            for (x, y) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |y| (x, y))) {
+                there.entry(IVec2::new(x, y)).or_default().push(t);
+            }
+        }
+        at.iter().map(|p| {
+            let on = there.get(&cell(p.truncate())).into_iter().flatten().filter_map(|[a, b, c]| {
+                let (u, v, w) = ((*b - *a).truncate(), (*c - *a).truncate(), (*p - *a).truncate());
+                let all = u.perp_dot(v);
+                let (s, t) = (w.perp_dot(v) / all, u.perp_dot(w) / all);
+                (all > 1e-12 && s >= 0.0 && t >= 0.0 && s + t <= 1.0).then_some(a.z + (b.z - a.z) * s + (c.z - a.z) * t - p.z)
+            });
+            on.reduce(f32::max).unwrap_or(0.0)
+        }).collect()
     }
 
     /// Put each of these that is lower than so far `over` the skin up the way that is said with it, by that much of

@@ -97,6 +97,7 @@ impl Ball {
     const UPS: usize = 44;
     const LOW: f32 = -1.5;
     const STEP: f32 = 0.065;
+    const STEEP: usize = 4;
 
     fn new(from: Vec3, tris: &[[Vec3; 3]]) -> Ball {
         let rows: Vec<usize> = (0..Self::UPS).collect();
@@ -110,6 +111,14 @@ impl Ball {
             }).collect::<Vec<_>>()
         });
         let mut far: Vec<f32> = rows.into_iter().flatten().collect();
+        // Straight down the ways out, if there are any, are of the throat, far below the chin. What is under a chin goes
+        // back to the neck instead: only a little further there than where it is less steep.
+        for i in (0..Self::STEEP * Self::WAYS).rev() {
+            let most = far[i + Self::WAYS] * 1.03;
+            if far[i] <= 0.0 || far[i] > most {
+                far[i] = most;
+            }
+        }
         // Where there is no way out, as beside it.
         for i in 0..far.len() {
             if far[i] <= 0.0 {
@@ -1119,6 +1128,23 @@ mod tests {
         let mut h = Human::new(d.settings);
         h.dress(&d.wear);
         h
+    }
+
+    /// Pulled down, a mask ends under the chin in one even edge: it goes neither down the throat nor up into the neck.
+    #[test]
+    fn a_mask_ends_evenly_under_a_chin() {
+        for person in ["Daniel", "Omar", "Mei", "Priya", "Walter"] {
+            for (id, rise) in [("base_mask", -0.5), ("base_mask", -1.0), ("base_cup_mask", -1.0)] {
+                let h = wearing(person, MASK, id, &[("rise", rise)]);
+                let g = &h.gear[0].1;
+                // Its first row is the lowest. From the middle it goes up a little to both sides.
+                let low: Vec<f32> = g.sheets[0].at[14..31].iter().map(|p| p.y * 1000.0).collect();
+                for (i, w) in low.windows(2).enumerate() {
+                    let up = (w[1] - w[0]) * if i < 8 { -1.0 } else { 1.0 };
+                    assert!((-0.6..4.0).contains(&up), "{person} {id} {rise}: from {:.1} to {:.1} mm", w[0], w[1]);
+                }
+            }
+        }
     }
 
     /// The face is under a mask, up or down: no skin that is drawn, and no beard, is out through it.

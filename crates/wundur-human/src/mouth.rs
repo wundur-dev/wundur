@@ -511,7 +511,7 @@ fn gum_on() -> &'static [Vec<(usize, f32)>] {
 /// How much more or less of them can show (decimetres of the packed face).
 const MORE: f32 = 0.03;
 /// How much larger or smaller they can be.
-const LARGE: f32 = 0.25;
+pub const LARGE: f32 = 0.25;
 /// How much of the light on a tooth's front there is on its back.
 const THROUGH: f32 = 0.6;
 /// Where the lips of the packed face meet: the body's positions at the middle of the upper one's
@@ -671,14 +671,10 @@ pub(crate) fn within(body: &Body, pos: &[Vec3], prim: &Prim, like: &crate::face:
     }).collect()
 }
 
-/// Whether each of the skin's vertices is one of the lips or in the mouth, which must stay whole
-/// to open and shut. `places`: the place each is at.
-pub(crate) fn lips(places: &[usize]) -> Vec<bool> {
-    let base = &Face::get().base;
-    places.iter().map(|v| {
-        let p = base[*v];
-        p.x.abs() < 0.33 && (6.42..6.78).contains(&p.y) && p.z > 1.1
-    }).collect()
+/// Whether a place, where it is on the body everyone is made from, is one of the lips' or in the mouth:
+/// all of those must stay to open and shut.
+pub(crate) fn is_lip(p: Vec3) -> bool {
+    p.x.abs() < 0.33 && (6.42..6.78).contains(&p.y) && p.z > 1.1
 }
 
 /// A face speaking a made-up sentence, `t` seconds in: how far it has each shape on. It goes

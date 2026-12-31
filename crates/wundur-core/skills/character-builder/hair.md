@@ -43,7 +43,7 @@ Choose the hair as it is without the hat, then put the hat on. Hair under it is 
 
 ## The undercut
 
-`base_undercut` has sliders of its own (`hairline`, `sweep`, `lock_tip`, `stubble`...). `lock_separation` 0.5 makes separate locks, and `front_variety` 1 and `full_sides` 1 only work with it.
+`base_undercut` has sliders of its own (`hairline`, `sweep`, `lock_tip`, `stubble`...). `lock_separation` 0.5 makes separate locks, and `front_variety` 1 and `full_sides` 1 only work with it. Its shaved side, and that of the ready-made Undercut, ends over the ear in a point: `stubble_ear` 1 takes it on down in front of the ear, rounded at the temple.
 
 ## Before you call it done
 

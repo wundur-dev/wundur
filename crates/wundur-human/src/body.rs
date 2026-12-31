@@ -483,6 +483,9 @@ pub struct Human {
     pub(crate) worn: Vec<Piece>,
     /// The positions nobody sees under what is worn.
     pub(crate) hidden: Vec<bool>,
+    /// Those of them the skin's edge is drawn at all the same, in under cloth: the position each goes towards for that,
+    /// and how far of the way.
+    ends: HashMap<usize, (usize, f32)>,
     /// The rim of a bottom with a top tucked into it, and how far that goes in.
     waist: Option<(Rim, f32)>,
     /// The positions before the suit smooths them: what is worn sits on these.
@@ -627,7 +630,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: Default::default(), known: vec![], faces: Default::default(), skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, toothed: Default::default(), given: None, waits: false };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], ends: HashMap::new(), waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: Default::default(), known: vec![], faces: Default::default(), skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, toothed: Default::default(), given: None, waits: false };
         h.put_on(&Wear::none());
         h
     }
@@ -713,9 +716,21 @@ impl Human {
         &self.hidden
     }
 
+    /// Where the skin's edge is, in under cloth: each position it is drawn at that would be further in, with the one it
+    /// goes towards and how far of the way.
+    pub fn skin_ends(&self) -> &HashMap<usize, (usize, f32)> {
+        &self.ends
+    }
+
     /// What each part of the model is, by its slot: the skin first (""), then what is worn.
     pub fn parts(&self) -> Vec<&'static str> {
         std::iter::once("").chain(self.worn.iter().map(Piece::slot)).collect()
+    }
+
+    /// Where the hairs of its beard are now: nowhere without one, and where it is only painted.
+    pub fn beard(&self) -> Vec<Vec3> {
+        let grown = self.worn.iter().enumerate().filter(|p| p.1.slot() == "hair" && p.1.has_beard());
+        grown.flat_map(|(k, p)| self.model.meshes[0].prims[OWN + k].positions.iter().enumerate().filter(|x| p.is_beard(x.0)).map(|x| *x.1)).collect()
     }
 
     /// Wear this (a new human wears nothing but the underwear in its skin).
@@ -1557,6 +1572,11 @@ impl Human {
         });
     }
 
+    /// Have all of the skin's pictures made anew when it is next painted: somebody drew on them.
+    pub fn unpaint(&mut self) {
+        (self.painted, self.unhurt) = (None, [None, None]);
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
@@ -2056,6 +2076,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.bare_skin();
         let up = self.end_skin();
         let sunk = self.under_cloth(&up);
+        self.ends.clone_from(&up);
         // It stands on its soles.
         let own = OWN;
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");
@@ -2824,13 +2845,18 @@ fn shade_crease(px: &mut [u8], much: f32, up: f32) {
     }
 }
 
+/// How much of an ear a place of the packed body is.
+pub fn ear(p: Vec3) -> f32 {
+    use crate::hairdo::smooth;
+    smooth(0.66, 0.74, p.x.abs()) * smooth(6.6, 6.72, p.y) * smooth(7.55, 7.42, p.y) * smooth(-0.3, -0.18, p.z) * smooth(0.92, 0.8, p.z)
+}
+
 /// How far the light on the head is evened out at a place of the packed body: over the cheeks,
 /// the jaw, the skull and the neck; not the eyes, the nose, the lips, the chin or the ears.
 fn evened(p: Vec3) -> f32 {
     use crate::hairdo::smooth;
-    let ear = smooth(0.66, 0.74, p.x.abs()) * smooth(6.6, 6.72, p.y) * smooth(7.55, 7.42, p.y) * smooth(-0.3, -0.18, p.z) * smooth(0.92, 0.8, p.z);
     let features = smooth(0.62, 0.5, p.x.abs()) * smooth(0.95, 1.2, p.z) * smooth(5.95, 6.15, p.y) * smooth(7.75, 7.6, p.y);
-    smooth(5.5, 6.0, p.y) * (1.0 - ear) * (1.0 - features)
+    smooth(5.5, 6.0, p.y) * (1.0 - ear(p)) * (1.0 - features)
 }
 
 /// The skin of the head takes the light as if small dents weren't there, by `much`: only which

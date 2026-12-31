@@ -219,6 +219,20 @@ mod tests {
     }
 
     #[test]
+    fn a_slider_called_after_a_corner_of_the_eye_moves_that_one() {
+        let was = crate::body::places_of(&Settings::default());
+        for (corner, other) in [("eye_inner", "eye_outer"), ("eye_outer", "eye_inner")] {
+            let label = HANDLES[find(corner).unwrap()].label;
+            let slider = crate::SLIDERS.iter().find(|s| s.label == label).unwrap().id;
+            for to in [-1.0, 1.0] {
+                let now = crate::body::places_of(&Settings::default().with(slider, to));
+                let up = |id: &str| places()[find(id).unwrap()].map(|i| (now[i].y - was[i].y) * to * 1000.0);
+                assert!(up(corner).iter().all(|y| *y > 1.5) && up(other).iter().all(|y| y.abs() < 0.5), "{label} at {to} moves it by {:.1?} mm, the other one by {:.1?}", up(corner), up(other));
+            }
+        }
+    }
+
+    #[test]
     fn a_handle_goes_where_it_is_put_and_the_others_stay() {
         let base = &Body::get().base;
         let mut ids = std::collections::HashSet::new();

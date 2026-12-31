@@ -3,6 +3,7 @@
 //! at them with, and how much of a scanned person they are. Our own maker has none of it.
 
 use super::*;
+use wundur_gnm::moves::Faces;
 use wundur_gnm::{Does, FACES, MOVES};
 
 pub(super) const DRAWN: &str = "Drawn or real";
@@ -19,7 +20,7 @@ pub(super) struct State {
     now: Vec<f32>,
     to: Vec<f32>,
     /// The mood chosen, and how much of it.
-    mood: &'static str,
+    mood: String,
     much: Entity<SliderState>,
     muscles: Vec<Entity<SliderState>>,
     goes: Option<Task<()>>,
@@ -30,7 +31,7 @@ impl State {
         let much = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(1.));
         subs.push(cx.subscribe_in(&much, window, |v, _, ev: &SliderEvent, window, cx| {
             let (SliderEvent::Change(x) | SliderEvent::Release(x)) = ev;
-            v.set_mood(v.google.mood, x.end(), window, cx);
+            v.set_mood(&v.google.mood.clone(), x.end(), window, cx);
         }));
         let muscles = (0..MOVES.len())
             .map(|i| {
@@ -44,7 +45,7 @@ impl State {
                 state
             })
             .collect();
-        State { now: vec![0.0; MOVES.len()], to: vec![0.0; MOVES.len()], mood: FACES[0].0, much, muscles, goes: None }
+        State { now: vec![0.0; MOVES.len()], to: vec![0.0; MOVES.len()], mood: FACES[0].0.into(), much, muscles, goes: None }
     }
 
     /// A little nearer to the face there is to be. Whether there is more to come.
@@ -79,10 +80,16 @@ impl CharacterView {
         Does { moves: State::moves(&self.google.now), looks: self.looking(), says: self.saying(), shut: self.shut, ..Default::default() }
     }
 
+    /// The whole faces they have: everyone's on Google's model, and their own.
+    fn their_faces(&self) -> Faces {
+        Faces::read(&self.doc.faces).0
+    }
+
     /// Have them make a face, so much of it: over a moment, so one sees how it gets there.
-    fn set_mood(&mut self, mood: &'static str, much: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let of = wundur_gnm::moves::face(mood).unwrap_or_default();
-        self.google.mood = mood;
+    fn set_mood(&mut self, mood: &str, much: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let faces = self.their_faces();
+        let of = faces.moves(mood).unwrap_or_default();
+        self.google.mood = mood.into();
         self.google.to = MOVES.iter().map(|m| of.iter().find(|x| x.0 == m.0).map_or(0.0, |x| x.1 * much)).collect();
         for (state, to) in self.google.muscles.iter().zip(&self.google.to) {
             state.update(cx, |s, cx| s.set_value(*to, window, cx));
@@ -106,9 +113,17 @@ impl CharacterView {
         cx.notify();
     }
 
+    /// The mood that is on, as their faces have it by now: none, where it was one of their own that is gone.
+    pub(super) fn show_mood(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mood = self.their_faces().named(&self.google.mood).unwrap_or(FACES[0].0).to_string();
+        let much = self.google.much.read(cx).value().end();
+        self.set_mood(&mood, much, window, cx);
+    }
+
     /// `mood <name> [how much]`, or `mood rest`.
     pub fn google_mood(&mut self, arg: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let (mood, much) = wundur_gnm::moves::asked(arg)?;
+        let faces = self.their_faces();
+        let (mood, much) = faces.asked(arg)?;
         self.google.much.update(cx, |s, cx| s.set_value(much, window, cx));
         self.set_mood(mood, much, window, cx);
         Ok(())
@@ -138,11 +153,14 @@ impl CharacterView {
                 rows.extend(row(id, label, cx));
             }
         }
-        if self.group(MOODS, FACES.len(), &[], rows, cx) {
-            let moods = FACES.iter().enumerate().map(|(i, (name, _))| {
-                Button::new(("cv-mood", i)).ghost().xsmall().label(*name).selected(self.google.mood == *name).on_click(cx.listener(move |v, _, window, cx| {
+        let faces = self.their_faces();
+        let moods: Vec<&str> = [FACES[0].0].into_iter().chain(faces.ready()).collect();
+        if self.group(MOODS, moods.len(), &[], rows, cx) {
+            let moods = moods.into_iter().enumerate().map(|(i, name)| {
+                let mood = name.to_string();
+                Button::new(("cv-mood", i)).ghost().xsmall().label(mood.clone()).selected(self.google.mood == name).on_click(cx.listener(move |v, _, window, cx| {
                     let much = v.google.much.read(cx).value().end();
-                    v.set_mood(name, much, window, cx)
+                    v.set_mood(&mood, much, window, cx)
                 }))
             });
             rows.push(div().flex_none().px(px(6.)).flex().flex_wrap().gap_1().children(moods).into_any_element());
@@ -172,7 +190,7 @@ impl CharacterView {
         let to = copies::beside(&self.path, "google", |p| p.exists());
         let done = wundur_gnm::taken_in(&self.doc).write(&to);
         self.note = Some(match &done {
-            Ok(()) => format!("Copied to Google's model as {}. This one stays as it is.", copies::stem(&to)),
+            Ok(()) => format!("Copied to Google's model as {}. This one stays as it is.{}", copies::stem(&to), if self.doc.faces.is_empty() { "" } else { " Its own faces aren't on the copy: there a face is made of other things." }),
             Err(e) => format!("Couldn't copy: {e}"),
         });
         cx.notify();
@@ -198,7 +216,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ada = dir.join("ada.character.json");
-        CharacterDoc { settings: Settings::default().with("waist", -0.35), ..CharacterDoc::default() }.write(&ada).unwrap();
+        let face = |name: &str, of: &str, k: f32| [(name.to_string(), [(of.to_string(), k)].into())].into();
+        CharacterDoc { settings: Settings::default().with("waist", -0.35), faces: face("Sly", "browDown", 0.4), ..CharacterDoc::default() }.write(&ada).unwrap();
         let written = std::fs::read(&ada).unwrap();
         let open = |path: std::path::PathBuf, cx: &mut TestAppContext| {
             let mut views: Vec<Entity<CharacterView>> = vec![];
@@ -215,9 +234,9 @@ mod tests {
             });
             cx.run_until_parked();
             let v = views.remove(0);
-            (v.clone(), move |line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap())
+            (v.clone(), handle, move |line: &str, cx: &mut TestAppContext| cx.update_window(handle, |_, window, cx| v.update(cx, |v, cx| v.command(line, window, cx))).unwrap())
         };
-        let (ours, run) = open(ada.clone(), cx);
+        let (ours, _, run) = open(ada.clone(), cx);
         // What is seen goes, saved or not.
         run("set hips 0.4", cx);
         let copy = std::path::PathBuf::from(run("google", cx));
@@ -226,6 +245,9 @@ mod tests {
         assert_eq!(std::fs::read(&ada).unwrap(), written);
         let doc = CharacterDoc::read(&copy).unwrap();
         assert!(doc.settings.is_googles() && (doc.settings.of("waist"), doc.settings.of("hips")) == (-0.35, 0.4));
+        // A face of ours is made of other things than Google's, and that it stayed behind is said.
+        cx.update(|cx| { let note = ours.read(cx).note.clone().unwrap(); assert!(doc.faces.is_empty() && note.contains("faces"), "{note}"); });
+        CharacterDoc { faces: face("Mood_Calm", "Smile", 0.3), ..doc }.write(&copy).unwrap();
         let shows = |text: String| text.rsplit_once("shows ").map(|x| x.1.contains("gnm_")).unwrap();
         for view in ["simple on", "simple off", "find jaw", "find"] {
             run(view, cx);
@@ -233,21 +255,35 @@ mod tests {
         }
         cx.update(|cx| assert!(!ours.read(cx).is_googles()));
 
-        let (theirs, run) = open(copy.clone(), cx);
+        let (theirs, window, run) = open(copy.clone(), cx);
         for view in ["simple on", "simple off", "find jaw", "find"] {
             run(view, cx);
             assert!(shows(run("panel", cx)), "{view}");
         }
-        // They are of it already, and there is no file to be had of them yet.
+        // They are of it already.
         assert_eq!(run("google", cx), "not copied");
-        let file = dir.join("ada.glb");
-        run(&format!("export {}", file.display()), cx);
-        cx.run_until_parked();
-        assert!(!file.exists());
-        // A face is only to look at.
+        // A face is only to look at, one of everyone's or their own.
         assert!(run("mood Bored", cx).starts_with("no face"));
-        run("mood Angry 0.5", cx);
-        cx.update(|cx| { let v = theirs.read(cx); assert!(v.google.mood == "Angry" && v.google.to.iter().any(|k| *k > 0.0) && !v.dirty()); });
+        for (asked, mood) in [("mood Angry 0.5", "Angry"), ("mood mood calm", "Mood_Calm")] {
+            run(asked, cx);
+            cx.update(|cx| { let v = theirs.read(cx); assert!(v.google.mood == mood && v.google.to.iter().any(|k| *k > 0.0) && !v.dirty(), "{mood}: {}", v.google.mood); });
+        }
+        // They go into a file as anybody does, with whole faces, but for what only our own model has.
+        let file = dir.join("ada.glb");
+        cx.update(|cx| theirs.update(cx, |v, _| (v.with_clips, v.with_capture) = (false, true)));
+        run(&format!("export {} 9000", file.display()), cx);
+        cx.run_until_parked();
+        cx.update(|cx| { let note = theirs.read(cx).note.clone().unwrap(); assert!(note.starts_with("Exported ada.glb"), "{note}"); });
+        let model = wundur_render::gltf::load(&file).unwrap();
+        let shapes: Vec<&str> = model.meshes.iter().flat_map(|m| &m.prims).flat_map(|p| &p.shapes).map(|s| s.name.as_str()).collect();
+        assert!(["Blink", "Angry", "Mood_Calm"].iter().all(|n| shapes.contains(n)) && !shapes.contains(&"browInnerUp"), "{shapes:?}");
+        // A face that is on changes and goes with the one it is.
+        let have = |faces, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| theirs.update(cx, |v, cx| v.change(CharacterDoc { faces, ..v.doc.clone() }, window, cx))).unwrap();
+            cx.update(|cx| { let v = theirs.read(cx); (v.google.mood.clone(), v.google.to.iter().copied().fold(0.0, f32::max)) })
+        };
+        assert_eq!(have(face("Mood_Calm", "Smile", 0.7), cx), ("Mood_Calm".into(), 0.7));
+        assert_eq!(have(Default::default(), cx), ("At rest".into(), 0.0));
         // Somebody else, or another style, stays in the maker it is made in.
         for line in ["person Kofi", "another 3", "body Slim", "haircut Buzz cut", "type Orc", "draw Comic"] {
             let said = run(line, cx);

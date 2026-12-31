@@ -21,7 +21,7 @@ With nothing on they wear plain underwear; `mannequin` 1 makes the bare body a g
 Work with the hair off (`"hair": null`) when the shape matters, as hair hides the outline. Views: `face, face left, face three-quarter`.
 
 1. **Outline:** `round`, `oval`, `jaw`, `jaw_width`, `chin_width`, `chin_length`, `cheeks`, `cheekbones`.
-2. **Eyes and brows:** `eye_size`, `eye_spacing`, `eye_tilt`, `lid_heavy`, `eye_fold`; `brow_thick`, `brow_lift`, `brow_arch`.
+2. **Eyes and brows:** `eye_size`, `eye_spacing`, `eye_inner` (the outer corners up or down; `eye_tilt` is the inner ones), `lid_heavy`, `eye_fold`; `brow_thick`, `brow_lift`, `brow_arch`.
 3. **Nose:** `nose_length`, `nose_width`, `nose_bridge`, `nose_hump`, and `nose_forward` from the side.
 4. **Mouth:** `mouth_width`, `upper_lip`, `lower_lip`, `mouth_corners`.
 5. **From the side:** `chin_forward`, `forehead_forward`, `brow_ridge`, `mouth_forward`. A face that is only right from the front looks flat in a game.

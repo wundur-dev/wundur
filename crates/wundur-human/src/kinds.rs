@@ -42,7 +42,7 @@ pub const KINDS: [Kind; 5] = [
         id: "human",
         name: "Human",
         sets: &[],
-        shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_tilt", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "natural_age", "wrinkles", "freckles", "beard"],
+        shows: &["skin_warmth", "oval", "jaw", "cheekbones", "eye_size", "eye_inner", "nose_width", "nose_length", "mouth_width", "lower_lip", "ear_size", "natural_age", "wrinkles", "freckles", "beard"],
         varies: &[],
     },
     Kind {

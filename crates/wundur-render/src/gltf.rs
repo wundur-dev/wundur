@@ -154,30 +154,9 @@ impl Lit {
     }
 }
 
-/// A line along an edge of a surface, where the second texture coordinate's x is 0, as comics draw a jaw: x is
-/// how far each place is from it (less than nothing: under it), and y how far along it that is, from 0 in its
-/// middle to 1 where it has thinned out to nothing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drawn {
-    /// Half as wide as it is.
-    pub half: f32,
-    /// In linear light, and lit by nothing.
-    pub color: Vec3,
-}
-
-impl Drawn {
-    /// How much of its width it has, so far along.
-    pub fn wide(along: f32) -> f32 {
-        let ease = |a: f32, b: f32| { let k = ((along - a) / (b - a)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
-        (0.85 + 0.15 * ease(0.05, 0.3)) * (1.0 - ease(0.86, 1.0))
-    }
-}
-
 #[derive(Clone, PartialEq)]
 pub struct Material {
     pub lit: Lit,
-    /// A line drawn on it.
-    pub drawn: Option<Drawn>,
     pub name: String,
     pub base: Vec4,
     pub base_tex: Option<TexRef>,
@@ -197,7 +176,6 @@ impl Default for Material {
     fn default() -> Self {
         Material {
             lit: Lit::Plain,
-            drawn: None,
             name: String::new(),
             base: Vec4::ONE,
             base_tex: None,
@@ -266,6 +244,13 @@ impl Texture {
     pub fn of(levels: Vec<(u32, u32, Vec<u8>)>) -> Texture {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Texture { levels, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    /// The same with something drawn on it: `draw` is told how wide it is, and its pixels. It is another picture then.
+    pub fn drawn_on(mut self, draw: impl FnOnce(usize, &mut [u8])) -> Texture {
+        let (w, h, mut px) = self.levels.swap_remove(0);
+        draw(w as usize, &mut px);
+        Texture::new(image::RgbaImage::from_raw(w, h, px).expect("as large as it was"))
     }
 
     /// Keep at most `max` pixels on the longer side: the larger levels are dropped (the smaller
@@ -977,6 +962,22 @@ fn vec4(v: &Value, d: Vec4) -> Vec4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_drawn_on_a_picture_is_on_all_of_its_sizes_and_makes_it_another() {
+        let t = Texture::new(image::RgbaImage::new(64, 32));
+        let (was, sizes) = (t.id(), t.levels.len());
+        let t = t.drawn_on(|wide, px| {
+            assert_eq!((wide, px.len()), (64, 64 * 32 * 4));
+            px[..64 * 16 * 4].fill(200);
+        });
+        assert!(t.id() != was && t.levels.len() == sizes);
+        // The upper half of each, down to where there is only one row.
+        for (w, h, px) in t.levels.iter().filter(|l| l.1 > 1) {
+            let half = (w * h / 2 * 4) as usize;
+            assert!(px[..half].iter().all(|c| *c == 200) && px[half..].iter().all(|c| *c == 0), "{w} by {h}");
+        }
+    }
 
     #[test]
     fn a_capped_texture_keeps_only_the_levels_that_fit() {

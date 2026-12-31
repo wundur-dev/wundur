@@ -27,6 +27,8 @@ pub fn taken_in(doc: &CharacterDoc) -> CharacterDoc {
     }
     let drawn = is_drawn(&doc.settings);
     out.settings.set("gnm", 1.0);
+    // Faces of its own are made of what our model's do.
+    out.faces.clear();
     // Its lashes fold down as an eye shuts: a painted line of them would stay up beside it.
     out.settings.set("paint_lash", 0.0);
     out.settings.set("gnm_real", if drawn { BETWEEN } else { 1.0 });
@@ -60,6 +62,11 @@ mod tests {
         let copy = taken_in(&bo);
         assert!(copy.settings.of("outline") == 0.2 && copy.settings.of("painted") == 0.0 && copy.settings.of("paint_lash") == 0.0 && copy.settings.of("gnm_real") < 1.0);
         assert_eq!(taken_in(&copy), copy);
+        // Faces of ours are made of other things than Google's, and stay behind.
+        let sly = CharacterDoc { faces: [("Angry".to_string(), [("browDown".to_string(), 1.0)].into_iter().collect())].into_iter().collect(), ..ada };
+        assert!(taken_in(&sly).faces.is_empty() && !sly.faces.is_empty());
+        let theirs = CharacterDoc { faces: [("Sly".to_string(), [("Smile, one side".to_string(), 0.6)].into_iter().collect())].into_iter().collect(), ..copy };
+        assert_eq!(taken_in(&theirs), theirs);
         assert!(CLEAN.iter().all(|(id, _)| wundur_human::doc::slider(id).is_some()));
     }
 }
