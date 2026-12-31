@@ -187,8 +187,13 @@ fn the_border_goes_on_to_the_line_along_a_jaw() {
             (on.distance(skin[v]) < 0.04).then_some((v, skin[v].y - on.y, i))
         }).collect();
         let chin = line.len() / 2;
-        let under = near.iter().filter(|(v, over, i)| *over < 0.0 && (i.abs_diff(chin) * 10 < chin || line[*i].distance(skin[*v]) > 0.01)).map(|(v, ..)| (usual[*v] - now[*v]).abs()).fold(0.0, f32::max);
+        // How far round it is, from the chin (0) to a lobe (1).
+        let round = |i: usize| i.abs_diff(chin) as f32 / chin as f32;
+        let under = near.iter().filter(|(v, over, i)| *over < 0.0 && (!(0.1..0.6).contains(&round(*i)) || line[*i].distance(skin[*v]) > 0.01)).map(|(v, ..)| (usual[*v] - now[*v]).abs()).fold(0.0, f32::max);
         assert!(under < 0.001, "{name}: under it the border is drawn {:.0} mm less far behind", under * 1000.0);
+        // Beside the chin, where that takes over from it, it goes on just under it too, or they would hardly touch.
+        let meet = near.iter().filter(|(_, over, i)| (0.32..0.42).contains(&round(*i)) && (-0.003..0.0).contains(over)).map(|(v, ..)| now[*v]).collect::<Vec<_>>();
+        assert!(!meet.is_empty() && meet.iter().all(|far| *far < 0.0), "{name}: where they meet it is drawn so far behind: {meet:.3?}");
         let mut seen = 0;
         for turned in [-12.0f32, 0.0, 12.0] {
             let by = Quat::from_rotation_y(turned.to_radians());
@@ -730,6 +735,68 @@ fn the_line_along_a_jaw_is_one_even_line_in_every_face() {
             assert!(kink < 32.0, "{name}, {face}: it turns by {kink:.0} degrees at once");
             let off = at.iter().map(|p| skin.iter().map(|q| q.distance_squared(*p)).fold(f32::MAX, f32::min).sqrt()).fold(0.0, f32::max) * 1000.0;
             assert!(off < 5.0, "{name}, {face}: {off:.1} mm from the skin");
+        }
+    }
+}
+
+/// What is behind a pixel of a picture of somebody's head.
+#[derive(Clone, Copy, PartialEq)]
+enum Seen { Nothing, Skin, Border, Line }
+
+/// Their skin with the border and the line along the jaw as they are drawn, seen from so far round them (degrees), and
+/// how large a pixel is on it (millimetres).
+fn seen_from(s: &mut Somebody, yaw: f32) -> (Vec<Seen>, usize, f32) {
+    use wundur_render::gltf::Lit;
+    use wundur_render::glam::Vec4;
+    use wundur_render::view::{CpuRenderer, FrameRenderer, FrameSpec, Orbit};
+    const WIDE: usize = 900;
+    let m = &mut s.human.model;
+    for (i, p) in m.meshes[0].prims.iter_mut().enumerate() {
+        let Some(of) = p.material.map(|i| &mut m.materials[i]) else { continue };
+        match (i, of.lit, of.name.as_str()) {
+            (0, ..) => (of.base, of.base_tex) = (Vec4::ONE, None),
+            (_, Lit::Shell, "jaw_line") => of.base = Vec4::new(0.0, 1.0, 0.0, 1.0),
+            (_, Lit::Shell, _) if p.positions.len() == Gnm::get().corners.len() => of.base = Vec4::new(1.0, 0.0, 0.0, 1.0),
+            _ => { p.indices.clear(); continue }
+        }
+        of.unlit = true;
+    }
+    let [l, r] = s.human.pupils();
+    let (target, distance) = ((l + r) * 0.5 - Vec3::Y * 0.06, 0.42);
+    let cam = Orbit { yaw, pitch: 0.0, distance, target }.camera();
+    let picture = CpuRenderer.render(&s.human.model, &s.human.pose(None), &cam, &FrameSpec { width: WIDE as u32, height: WIDE as u32, look: Default::default(), best: false });
+    let seen = picture.pixels().map(|p| match p.0 { [255, 255, 255, _] => Seen::Skin, [255, 0, 0, _] => Seen::Border, [0, 255, 0, _] => Seen::Line, _ => Seen::Nothing }).collect();
+    (seen, WIDE, (cam.fov * 0.5).tan() * (distance - 0.08) * 2000.0 / WIDE as f32)
+}
+
+/// When a head turns, the corner of its jaw comes in front of the neck, and there the line along it is seen: the border
+/// isn't drawn right beside that as well, and still goes on to where it starts. (What is firm under its chin has its
+/// edge there soonest.)
+#[test]
+fn a_jaw_has_no_second_line_beside_the_one_along_it() {
+    let firm = CharacterDoc { settings: drawn().settings.with("under_chin", -0.8), ..drawn() };
+    for (name, doc) in [("drawn", drawn()), ("firm", firm), ("new", newcomer())] {
+        let mut s = lined(&doc, 0.5, 1.0);
+        for yaw in [5.0f32, 0.0, -5.0, -10.0, -15.0, -20.0] {
+            let (seen, wide, mm) = seen_from(&mut s, yaw);
+            let at = |x: i32, y: i32| seen[y as usize * wide + x as usize];
+            let border: Vec<(i32, i32)> = (0..seen.len()).filter(|i| seen[*i] == Seen::Border).map(|i| ((i % wide) as i32, (i / wide) as i32)).collect();
+            // The middle of the line in each column of the picture, from where it starts at that side to the chin.
+            let line: Vec<(f32, f32)> = (0..wide as i32 / 2).filter_map(|x| {
+                let on: Vec<i32> = (0..wide as i32).filter(|y| at(x, *y) == Seen::Line).collect();
+                (!on.is_empty()).then(|| (x as f32, on.iter().sum::<i32>() as f32 / on.len() as f32))
+            }).collect();
+            let off = |(x, y): (i32, i32), q: &(f32, f32)| (q.0 - x as f32).hypot(q.1 - y as f32) * mm;
+            let start = border.iter().map(|p| off(*p, &line[0])).fold(f32::MAX, f32::min);
+            assert!(start < 1.5, "{name}, seen from {yaw}: the line starts {start:.1} mm from the border");
+            // Beside it and not where it starts, and no edge of the neck: that has nothing behind it.
+            let edge = (2.4 / mm) as i32;
+            let inside = |(x, y): (i32, i32)| !(-edge..=edge).flat_map(|j| (-edge..=edge).map(move |i| (i, j))).filter(|(i, j)| i * i + j * j <= edge * edge).any(|(i, j)| at(x + i, y + j) == Seen::Nothing);
+            let second = border.iter().filter(|p| p.0 > edge && p.0 < wide as i32 / 2 && p.1 > edge && p.1 < wide as i32 - edge).filter(|p| {
+                let (i, off) = line.iter().map(|q| off(**p, q)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                i > 3 && (0.8..6.0).contains(&off) && inside(**p)
+            }).count() as f32 * mm * mm;
+            assert!(second < 1.0, "{name}, seen from {yaw}: {second:.1} square millimetres of a second one");
         }
     }
 }

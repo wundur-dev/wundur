@@ -183,10 +183,12 @@ fn joins() -> &'static [([f32; 2], usize)] {
             // The corners of a mouth are close to the edge of a short jaw.
             let mouth = Vec3::new((p.x.abs() - 0.02).max(0.0), p.y - mouth, 0.0).length();
             let near = ease(far, 0.045, 0.03) * ease(mouth, 0.018, 0.028);
-            // Over it, but for the lobes that hang beside its ends. Under the chin and the corners of the jaw it would
-            // be a second line beside this one.
-            let above = ease(over, 0.002, 0.006) * ease(side, 0.92, 0.78);
-            let under = ease(over, -0.008, -0.003) * ease(side, 0.12, 0.3) * ease(side, 0.75, 0.6);
+            // Over it, but for the lobes that hang beside its ends. At the corners of a jaw not so close over it: there
+            // the skin turns down to the neck already. Under it only where they meet, beside the chin; under that and
+            // under the corners it would be a second line beside this one.
+            let from = 0.002 + 0.002 * ease(side, 0.5, 0.7);
+            let above = ease(over, from, from + 0.004) * ease(side, 0.92, 0.78);
+            let under = ease(over, -0.008, -0.003) * ease(side, 0.12, 0.3) * ease(side, 0.6, 0.45);
             ([above.max(under) * near, ease(over, 0.014, 0.002) * ease(side, 0.7, 0.4) * near], i)
         }).collect()
     })
