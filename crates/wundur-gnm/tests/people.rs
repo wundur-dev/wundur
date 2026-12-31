@@ -7,7 +7,8 @@ use wundur_gnm::data::Part;
 use wundur_gnm::{Does, FACES, Gnm, Somebody, moves, newcomer, taken_in, under};
 use wundur_human::mouth::SOUNDS;
 use wundur_human::{CharacterDoc, Human, Settings};
-use wundur_render::glam::{Vec2, Vec3};
+use wundur_render::glam::{Quat, Vec2, Vec3};
+use wundur_render::pose::{Trs, pose_with};
 
 fn far(a: &[Vec3], b: &[Vec3]) -> f32 {
     a.iter().zip(b).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max)
@@ -95,7 +96,10 @@ fn somebody_new_and_a_copy_of_ours_can_be_drawn_and_go_back_to_ours() {
         let materials = |h: &Human| h.parts().into_iter().zip(&h.model.materials).map(|(p, m)| (p, m.lit, m.base, m.roughness)).collect::<Vec<_>>();
         assert_eq!(materials(&s.human), materials(&only));
         assert_eq!(s.human.model.meshes[0].prims.len(), only.model.meshes[0].prims.len());
-        assert!(picture(&s).2 == only.model.images[0].as_ref().unwrap().levels[0].2, "what was drawn on their skin is still there");
+        for i in 0..3 {
+            let of = |h: &Human| h.model.images[i].as_ref().unwrap().levels[0].2.clone();
+            assert!(of(&s.human) == of(&only), "what was drawn on their skin is still there, in picture {i}");
+        }
     }
 }
 
@@ -329,6 +333,67 @@ fn a_defined_jaw_has_no_folds_under_it() {
     }
 }
 
+/// Which of GNM's points are the skin under a chin: inside the edge of the jaw, and in front of the neck.
+fn under_chin(v: usize) -> bool {
+    let p = Gnm::get().points[v];
+    Gnm::get().from_inside[v] > 4 && p.x.abs() < 0.034 && (1.474..1.496).contains(&p.y) && (0.072..0.13).contains(&p.z)
+}
+
+#[test]
+fn the_skin_under_a_chin_is_as_firm_or_as_full_as_asked() {
+    let gnm = Gnm::get();
+    let eyes = gnm.points[gnm.points.len() - 1].y;
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let with = |k: f32| points(&of(&CharacterDoc { settings: doc.settings.with("under_chin", k), ..doc.clone() })).0;
+        let usual = with(0.0);
+        for (k, least) in [(-1.0, 0.006), (1.0, 0.005)] {
+            let now = with(k);
+            let up = |v: usize| now[v].y - usual[v].y;
+            let under: Vec<usize> = (0..gnm.skin).filter(|v| under_chin(*v)).collect();
+            let lifted = under.iter().map(|v| up(*v)).sum::<f32>() / under.len() as f32 * -k;
+            // The face, the chin and the edge of the jaw under it, and a neck from behind.
+            let most = |on: &dyn Fn(Vec3) -> bool| (0..gnm.skin).filter(|v| gnm.from_inside[*v] > 2 && on(gnm.points[*v])).map(|v| now[v].distance(usual[v])).fold(0.0, f32::max);
+            let face = most(&|p| p.y > eyes - 0.09 && p.y < eyes + 0.06 && p.z > 0.09);
+            let edge = most(&|p| p.y > eyes - 0.108 && p.y < eyes + 0.06 && p.z > 0.13);
+            let behind = most(&|p| p.y > eyes - 0.17 && p.y < eyes + 0.02 && p.z < -0.01 && p.x.abs() < 0.08);
+            assert!(lifted > least && face < 0.0013 && edge < 0.0025 && behind < 0.002, "{name} at {k}: {:.1} mm under the chin, {:.1} in the face, {:.1} at the chin, {:.1} behind", lifted * 1000.0, face * 1000.0, edge * 1000.0, behind * 1000.0);
+        }
+    }
+}
+
+/// These people with their neck bent forward and their head raised again, so far (degrees): as one stands and looks
+/// ahead.
+fn looking_up(s: &Somebody, by: f32) -> Vec<Vec3> {
+    let m = &s.human.model;
+    let mut set: Vec<Option<Trs>> = vec![None; m.nodes.len()];
+    for (name, turn) in [("mixamorig:Neck", by), ("mixamorig:Head", -by)] {
+        let i = m.nodes.iter().position(|n| n.name == name).unwrap();
+        let n = &m.nodes[i];
+        // (Their bones all stand as the world does.)
+        set[i] = Some((n.translation, Quat::from_rotation_x(turn.to_radians()) * n.rotation, n.scale));
+    }
+    let gnm = Gnm::get();
+    let mut at = vec![Vec3::ZERO; gnm.skin];
+    gnm.corners.iter().zip(&pose_with(m, None, &set).pos).for_each(|(p, to)| at[*p as usize] = *to);
+    at
+}
+
+/// The skin between a jaw and a neck goes with the head less and less, from one to the other. Where that went in steps,
+/// a raised head left a bag hanging under its chin.
+#[test]
+fn a_raised_head_leaves_no_bag_under_its_chin() {
+    let gnm = Gnm::get();
+    for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
+        let s = of(&doc);
+        let (rest, up) = (points(&s).0, looking_up(&s, 20.0));
+        // How much further down one place goes than another some 8 mm from it.
+        let under: Vec<usize> = (0..gnm.skin).filter(|v| under_chin(*v)).collect();
+        let steps = under.iter().flat_map(|a| under.iter().map(move |b| (*a, *b))).filter(|(a, b)| (0.006..0.01).contains(&rest[*a].distance(rest[*b])));
+        let most = steps.map(|(a, b)| ((up[a] - rest[a]) - (up[b] - rest[b])).y / rest[a].distance(rest[b])).fold(0.0, f32::max);
+        assert!((0.1..0.75).contains(&most), "{name}: of two places one goes {most:.2} mm further down for each that is between them");
+    }
+}
+
 /// Where the lips of a mouth meet, what is made of them goes evenly from place to place: a lip that stood out from
 /// the other there left a dark hole at each end.
 #[test]
@@ -419,6 +484,40 @@ fn wide(s: &Somebody, marks: &[Mark], from: f32, to: f32, which: impl Fn(&Mark) 
     let side = |i: usize| (i as f32 / (line.len() - 1) as f32 * 2.0 - 1.0).abs();
     let long = (1..line.len()).filter(|i| (from..to).contains(&side(*i))).map(|i| line[i].distance(line[i - 1]) * 1000.0).sum::<f32>();
     marks.iter().filter(|m| (from..to).contains(&m.side.abs()) && which(m)).map(|m| m.large).sum::<f32>() / long
+}
+
+/// The colour of the skin's picture at a place on it, 0 to 255.
+fn color(s: &Somebody, uv: Vec2) -> Vec3 {
+    let (w, h, px) = picture(s);
+    let p = (uv * Vec2::new(*w as f32, *h as f32) - 0.5).max(Vec2::ZERO);
+    let at = |x: f32, y: f32| { let i = ((p.y + y) as u32).min(h - 1) * w + ((p.x + x) as u32).min(w - 1); Vec3::from(std::array::from_fn(|c| f32::from(px[i as usize * 4 + c]))) };
+    at(0.0, 0.0).lerp(at(1.0, 0.0), p.x.fract()).lerp(at(0.0, 1.0).lerp(at(1.0, 1.0), p.x.fract()), p.y.fract())
+}
+
+/// Our skin's picture is in pieces, and GNM's skin isn't cut where they end.
+#[test]
+fn no_line_is_seen_where_two_pieces_of_the_skins_picture_meet() {
+    let gnm = Gnm::get();
+    let point = |c: u32| gnm.corners[c as usize] as usize;
+    let mut sides: HashMap<[usize; 2], Vec<[u32; 2]>> = HashMap::new();
+    for t in gnm.triangles.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let [a, b] = if point(a) < point(b) { [a, b] } else { [b, a] };
+            sides.entry([point(a), point(b)]).or_default().push([a, b]);
+        }
+    }
+    // Where two of its triangles beside each other have their colours from different pieces. (Toes and fingers have nails,
+    // which end there too.)
+    let seen = |v: usize| gnm.from_inside[v] > 3 && gnm.points[v].y > 0.05 && gnm.points[v].x.abs() < 0.48;
+    let seams: Vec<_> = sides.iter().filter(|(v, s)| s.len() == 2 && gnm.uv[s[0][0] as usize].distance(gnm.uv[s[1][0] as usize]) > 0.03 && v.iter().all(|v| seen(*v))).map(|s| s.1).collect();
+    assert!(seams.len() > 300, "{}", seams.len());
+    let s = of(&newcomer());
+    let at = |[a, b]: [u32; 2], k: f32| color(&s, gnm.uv[a as usize].lerp(gnm.uv[b as usize], k));
+    let mut off: Vec<f32> = seams.iter().flat_map(|s| [0.1, 0.3, 0.5, 0.7, 0.9].map(|k| (at(s[0], k) - at(s[1], k)).abs().max_element())).collect();
+    off.sort_by(f32::total_cmp);
+    let of = |k: f32| off[(k * (off.len() - 1) as f32) as usize];
+    println!("{} seams: half within {}, 90 % within {}, 99 % within {}, all within {}", seams.len(), of(0.5), of(0.9), of(0.99), of(1.0));
+    assert!(of(0.99) < 6.0, "{}", of(0.99));
 }
 
 #[test]

@@ -300,12 +300,7 @@ struct Moves {
 impl Moves {
     /// Which way its picture goes to the right, and up, on the skin.
     fn ways(&self, uv: &[Vec2; 3]) -> [Vec3; 2] {
-        let ([p, q], [a, b]) = ([self.at[1] - self.at[0], self.at[2] - self.at[0]], [uv[1] - uv[0], uv[2] - uv[0]]);
-        let det = a.perp_dot(b);
-        let right = ((p * b.y - q * a.y) * det.signum()).reject_from(self.faces).normalize_or(Vec3::X);
-        let down = (q * a.x - p * b.x) * det.signum();
-        let up = self.faces.cross(right);
-        [right, if up.dot(down) > 0.0 { -up } else { up }]
+        crate::seams::ways(self.at, self.faces, *uv)
     }
 }
 

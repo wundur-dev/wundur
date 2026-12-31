@@ -16,6 +16,8 @@
 //! - [`lashes`]: lashes, which turn over with their lids.
 //! - [`light`]: the soft light on a drawn face.
 //! - [`jaw`]: where the edge of a jaw is, and how distinct; [`line`]: what is drawn along it.
+//! - [`throat`]: the skin between a jaw and a neck, how firm it is and how it goes with the head.
+//! - [`seams`]: where the skin goes over an edge between two pieces of its picture.
 //! - [`under`]: the skin kept under what they wear, and brows over it.
 //! - [`export`]: them as a file for a game.
 
@@ -28,7 +30,9 @@ pub mod light;
 pub mod line;
 pub mod moves;
 pub mod near;
+pub mod seams;
 pub mod start;
+pub mod throat;
 pub mod under;
 
 pub use body::Somebody;

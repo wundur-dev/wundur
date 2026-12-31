@@ -87,7 +87,7 @@ fn points_of(t: [u32; 3]) -> [usize; 3] {
 }
 
 /// How much of each corner of a triangle its place nearest to `p` is.
-fn nearest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
+pub(crate) fn nearest(p: Vec3, [a, b, c]: [Vec3; 3]) -> Vec3 {
     let n = (b - a).cross(c - a);
     let k = Vec3::new((c - b).cross(p - b).dot(n), (a - c).cross(p - c).dot(n), (b - a).cross(p - a).dot(n)) / n.length_squared().max(1e-18);
     if k.min_element() >= 0.0 {

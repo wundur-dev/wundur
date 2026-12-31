@@ -101,19 +101,22 @@ const FAR: [f32; 2] = [-1.0, 1.5];
 
 /// The whole faces somebody has: everyone's ([`FACES`]), and those their file has, which are made of [`MOVES`] and of
 /// everyone's faces.
-pub struct Faces(Vec<(String, Vec<(&'static str, f32)>)>);
+pub struct Faces(Vec<(String, Mixed)>);
+
+/// The moves a face of one's own is made of, and how much of each.
+type Mixed = Vec<(&'static str, f32)>;
 
 impl Faces {
     /// Those that a character's file has, and in words what in it is none.
     pub fn read(own: &Own) -> (Faces, Vec<String>) {
-        let (mut faces, mut wrong): (Vec<(String, Vec<(&'static str, f32)>)>, Vec<String>) = (vec![], vec![]);
+        let (mut faces, mut wrong): (Vec<(String, Mixed)>, Vec<String>) = (vec![], vec![]);
         for (name, of) in own {
             let name = name.trim();
             if let Some(why) = unfit(name) {
                 wrong.push(why);
                 continue;
             }
-            let mut moves: Vec<(&'static str, f32)> = vec![];
+            let mut moves = Mixed::new();
             for (part, k) in of {
                 let k = if k.is_finite() { k.clamp(FAR[0], FAR[1]) } else { 0.0 };
                 let one = MOVES.iter().find(|m| m.0.eq_ignore_ascii_case(part.trim())).map(|m| vec![(m.0, 1.0)]);

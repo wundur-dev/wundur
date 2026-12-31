@@ -155,37 +155,44 @@ pub fn distinct() -> &'static [(u16, Vec3)] {
         }
         // What stays: the face above the chin, and the ears.
         let front = gnm.points[gnm.skin..n - 2].iter().map(|p| p.z).fold(f32::MIN, f32::max);
-        let stays: Vec<bool> = gnm.points[..gnm.skin].iter().map(|p| p.y > teeth.y - 0.012 && p.y < teeth.y + 0.13 && p.z > front - 0.055 && p.x.abs() < 0.05).collect();
-        let mut place = vec![usize::MAX; n];
-        let mut count = 0;
-        for i in (0..gnm.skin).filter(|i| stays[*i]).step_by(5) { place[i] = count; count += 1 }
-        // Of a body only what it does to a neck, and less and less of that further down.
-        let numbers: Vec<usize> = (BONES..gnm.numbers()).filter(|i| gnm.is_face(*i) || !gnm.order[*i - BONES].starts_with("hand")).collect();
-        let low = teeth.y - 0.115;
-        let kept = |i: usize, p: u16| if gnm.is_face(i) { 1.0 } else { let k = ((gnm.points[p as usize].y - low) / 0.06).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) * f32::from(gnm.points[p as usize].x.abs() < 0.12) };
-        let ways: Vec<Vec<f32>> = numbers.iter().map(|i| {
-            let mut v = vec![0.0f32; count * 3];
-            for (p, d) in gnm.number(*i).iter().filter(|r| place[r.0 as usize] != usize::MAX) {
-                (0..3).for_each(|c| v[place[*p as usize] * 3 + c] = d[c] * 1000.0 * kept(*i, *p));
-            }
-            v
-        }).collect();
-        let stiff = 3.0 / count as f64;
-        let m = numbers.len();
-        let mut a = vec![0.0f64; m * m];
-        for i in 0..m {
-            for j in 0..=i {
-                let d = ways[i].iter().zip(&ways[j]).map(|(x, y)| (x * y) as f64).sum::<f64>() * stiff + f64::from(i == j);
-                (a[i * m + j], a[j * m + i]) = (d, d);
-            }
-        }
-        let b: Vec<f64> = numbers.iter().map(|i| gnm.number(*i).iter().map(|(p, d)| pull[*p as usize].dot(*d) * kept(*i, *p)).sum::<f32>() as f64 * 1000.0).collect();
-        let w = crate::near::solved(a, b);
-        let long = w.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let mut by = vec![Vec3::ZERO; n];
-        for (i, k) in numbers.iter().zip(&w) {
-            gnm.number(*i).iter().for_each(|(p, d)| by[*p as usize] += *d * (*k / long) as f32 * kept(*i, *p));
-        }
-        by.iter().enumerate().filter(|(_, d)| d.length() > 1e-6).map(|(i, d)| (i as u16, *d)).collect()
+        let stays = |i: usize| { let p = gnm.points[i]; p.y > teeth.y - 0.012 && p.y < teeth.y + 0.13 && p.z > front - 0.055 && p.x.abs() < 0.05 };
+        differing(&pull, stays, 3.0, teeth.y - 0.115)
     })
+}
+
+/// How those of GNM's people differ from the rest whose points go the furthest the way each is to be pulled, while what
+/// `stays` is where it was, the more so the more that is `held`: how far each point goes, for as much of it as one in six
+/// has. Of a body only what it does to a neck, and less and less of that down to `low`.
+pub(crate) fn differing(pull: &[Vec3], stays: impl Fn(usize) -> bool, held: f64, low: f32) -> Vec<(u16, Vec3)> {
+    let gnm = Gnm::get();
+    let n = gnm.points.len();
+    let mut place = vec![usize::MAX; n];
+    let mut count = 0;
+    for i in (0..gnm.skin).filter(|i| stays(*i)).step_by(5) { place[i] = count; count += 1 }
+    let numbers: Vec<usize> = (BONES..gnm.numbers()).filter(|i| gnm.is_face(*i) || !gnm.order[*i - BONES].starts_with("hand")).collect();
+    let kept = |i: usize, p: u16| if gnm.is_face(i) { 1.0 } else { let k = ((gnm.points[p as usize].y - low) / 0.06).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) * f32::from(gnm.points[p as usize].x.abs() < 0.12) };
+    let ways: Vec<Vec<f32>> = numbers.iter().map(|i| {
+        let mut v = vec![0.0f32; count * 3];
+        for (p, d) in gnm.number(*i).iter().filter(|r| place[r.0 as usize] != usize::MAX) {
+            (0..3).for_each(|c| v[place[*p as usize] * 3 + c] = d[c] * 1000.0 * kept(*i, *p));
+        }
+        v
+    }).collect();
+    let stiff = held / count as f64;
+    let m = numbers.len();
+    let mut a = vec![0.0f64; m * m];
+    for i in 0..m {
+        for j in 0..=i {
+            let d = ways[i].iter().zip(&ways[j]).map(|(x, y)| (x * y) as f64).sum::<f64>() * stiff + f64::from(i == j);
+            (a[i * m + j], a[j * m + i]) = (d, d);
+        }
+    }
+    let b: Vec<f64> = numbers.iter().map(|i| gnm.number(*i).iter().map(|(p, d)| pull[*p as usize].dot(*d) * kept(*i, *p)).sum::<f32>() as f64 * 1000.0).collect();
+    let w = crate::near::solved(a, b);
+    let long = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let mut by = vec![Vec3::ZERO; n];
+    for (i, k) in numbers.iter().zip(&w) {
+        gnm.number(*i).iter().for_each(|(p, d)| by[*p as usize] += *d * (*k / long) as f32 * kept(*i, *p));
+    }
+    by.iter().enumerate().filter(|(_, d)| d.length() > 1e-6).map(|(i, d)| (i as u16, *d)).collect()
 }

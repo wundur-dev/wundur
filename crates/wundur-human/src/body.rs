@@ -1557,6 +1557,11 @@ impl Human {
         });
     }
 
+    /// Have all of the skin's pictures made anew when it is next painted: somebody drew on them.
+    pub fn unpaint(&mut self) {
+        (self.painted, self.unhurt) = (None, [None, None]);
+    }
+
     /// Paint the skin for the settings: before drawing it. Nothing is done when it hasn't
     /// changed.
     pub fn paint(&mut self) {
