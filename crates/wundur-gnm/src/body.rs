@@ -150,6 +150,8 @@ struct Googles {
     lashes: Vec<Lashes>,
     /// How each eye shuts.
     shut: [Vec<(usize, Vec3)>; 2],
+    /// The skin between the eyes, which slides over what is there at rest.
+    bone: Ground,
     /// From which part of the model on it is GNM's mouth: after ours, and their outlines.
     mouth: usize,
     drafted: Option<Draft>,
@@ -753,7 +755,8 @@ impl Somebody {
             Goes { prim, on, out, with }
         }).collect();
         let rest = model.meshes[0].prims.iter().enumerate().filter(|(i, _)| *i == 0 || *i >= from || Some(*i) == line || parts.get(*i).is_some_and(|s| matches!(*s, "brows" | "lashes" | "eyes" | "eye_water"))).map(|(i, p)| (i, p.positions.clone(), p.normals.clone())).collect();
-        self.googles = Some(Googles { shape, own, handles, scalp, shut: lashes::shut(&points), points, rest, goes, lashes, mouth: from, drafted: None, over, lips, shine, soft: look.of("soft_face"), line, lining, jaw });
+        let bone = Ground::round(&Slides::get().on_bone.iter().map(|(i, _)| points[*i]).collect::<Vec<_>>(), &points);
+        self.googles = Some(Googles { shape, own, handles, scalp, shut: lashes::shut(&points), bone, points, rest, goes, lashes, mouth: from, drafted: None, over, lips, shine, soft: look.of("soft_face"), line, lining, jaw });
         self.paint_over(true);
         self.make_face();
     }
@@ -786,7 +789,7 @@ impl Somebody {
                 None => gnm.expression(name).into_iter().flatten().for_each(|(i, d)| by[*i as usize] += *d * *k),
             }
         }
-        slide(&mut by);
+        slide(&g.bone, &g.points, &mut by);
         let mut now: Vec<Vec3> = g.points.iter().zip(&by).map(|(p, d)| *p + *d).collect();
         let out = normals(&now);
         // In the jaw of one of our builder's people, which GNM never had teeth for, the back teeth and
@@ -989,23 +992,57 @@ fn find_over(points: &[Vec3]) -> (Vec<Over>, Vec<([usize; 3], bool)>) {
     (over, lips)
 }
 
-/// Between the eyes the skin slides over the bone with the brows. In GNM's moves it stands still there, and brows
-/// drawn far down would lay it in a fold across the nose: how it moves is spread from the brows down the bridge.
-fn slide(by: &mut [Vec3]) {
-    static BRIDGE: std::sync::OnceLock<Vec<(usize, f32)>> = std::sync::OnceLock::new();
-    let gnm = Gnm::get();
-    let bridge = BRIDGE.get_or_init(|| {
-        let eyes = gnm.points[gnm.points.len() - 1];
-        (0..gnm.skin).filter_map(|i| {
-            let p = gnm.points[i];
-            let k = ease(p.x.abs(), 0.018, 0.01) * ease(p.y - eyes.y, -0.026, -0.014) * ease(p.y - eyes.y, 0.024, 0.012);
-            (k > 0.0 && p.z > eyes.z && gnm.from_inside[i] > 2).then_some((i, k))
-        }).collect()
-    });
-    for _ in 0..60 {
-        let to: Vec<Vec3> = bridge.iter().map(|(i, k)| by[*i].lerp(gnm.beside[*i].iter().map(|b| by[*b as usize]).sum::<Vec3>() / gnm.beside[*i].len().max(1) as f32, *k)).collect();
-        bridge.iter().zip(to).for_each(|((i, _), d)| by[*i] = d);
+/// How much of the way back to the face at rest the skin that slides between the eyes stays: with all of it a frown would
+/// have no bulge, and with none a fold across the nose.
+const ON_BONE: f32 = 0.35;
+
+/// A point that goes along with those beside it: how much, and how much of that is as each of them goes, the more the
+/// nearer that is.
+type Along = (usize, f32, Vec<(usize, f32)>);
+
+/// The skin between the eyes that goes along with the brows, and that round there which stays on the bone as it goes.
+struct Slides {
+    along: Vec<Along>,
+    on_bone: Vec<(usize, f32)>,
+}
+
+impl Slides {
+    fn get() -> &'static Slides {
+        static ALL: std::sync::OnceLock<Slides> = std::sync::OnceLock::new();
+        ALL.get_or_init(|| {
+            let gnm = Gnm::get();
+            let eyes = gnm.points[gnm.points.len() - 1];
+            // From and to where it is less and less: out to the sides, down from the eyes, and up.
+            let round = |out: [f32; 2], down: [f32; 2], up: [f32; 2]| (0..gnm.skin).filter_map(move |i| {
+                let p = gnm.points[i];
+                let k = ease(p.x.abs(), out[0], out[1]) * ease(p.y - eyes.y, down[0], down[1]) * ease(p.y - eyes.y, up[0], up[1]);
+                (k > 0.0 && p.z > eyes.z && gnm.from_inside[i] > 2).then_some((i, k))
+            });
+            let along = round([0.018, 0.01], [-0.026, -0.014], [0.024, 0.012]).map(|(i, k)| {
+                let mut beside: Vec<(usize, f32)> = gnm.beside[i].iter().map(|b| (*b as usize, 1.0 / gnm.points[i].distance(gnm.points[*b as usize]).max(1e-4))).collect();
+                let all = beside.iter().map(|b| b.1).sum::<f32>();
+                beside.iter_mut().for_each(|b| b.1 /= all);
+                (i, k, beside)
+            }).collect();
+            Slides { along, on_bone: round([0.026, 0.016], [-0.032, -0.022], [0.04, 0.026]).collect() }
+        })
     }
+}
+
+/// Between the eyes the skin slides over the bone with the brows. In GNM's moves it stands still there, and brows drawn
+/// far down would lay it in a fold across the nose: how it moves is spread from the brows down the bridge, and it stays
+/// nearer to the face at rest (`points`, of which `bone` is what is round there).
+fn slide(bone: &Ground, points: &[Vec3], by: &mut [Vec3]) {
+    let Slides { along, on_bone } = Slides::get();
+    let mut to = vec![Vec3::ZERO; along.len()];
+    for _ in 0..200 {
+        for (to, (i, k, beside)) in to.iter_mut().zip(along) {
+            *to = by[*i].lerp(beside.iter().map(|(b, much)| by[*b] * *much).sum::<Vec3>(), *k);
+        }
+        along.iter().zip(&to).for_each(|(a, d)| by[a.0] = *d);
+    }
+    let at: Vec<Vec3> = on_bone.iter().map(|(i, _)| points[*i] + by[*i]).collect();
+    on_bone.iter().zip(bone.before(&at, points)).for_each(|((i, k), d)| by[*i].z += d * k * ON_BONE);
 }
 
 /// Let the skin run straight from the lower lids down to the cheeks, so much of it, without the roll and the hollow

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use wundur_render::glam::{IVec3, Vec3};
+use wundur_render::glam::{IVec2, IVec3, Vec2, Vec3};
 
 use crate::data::Gnm;
 
@@ -150,6 +150,30 @@ impl Ground {
 
     fn now(&self, points: &[Vec3]) -> Vec<[Vec3; 3]> {
         self.skin.iter().map(|t| t.map(|i| points[i])).collect()
+    }
+
+    /// How much further out to the front the skin is than each of these places, seen from there (metres; 0 where there is
+    /// none).
+    pub fn before(&self, at: &[Vec3], points: &[Vec3]) -> Vec<f32> {
+        const WIDE: f32 = 0.004;
+        let cell = |p: Vec2| (p / WIDE).floor().as_ivec2();
+        let mut there: HashMap<IVec2, Vec<[Vec3; 3]>> = HashMap::new();
+        for t in self.now(points) {
+            let flat = t.map(|p| p.truncate());
+            let (low, high) = (cell(flat[0].min(flat[1]).min(flat[2])), cell(flat[0].max(flat[1]).max(flat[2])));
+            for (x, y) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |y| (x, y))) {
+                there.entry(IVec2::new(x, y)).or_default().push(t);
+            }
+        }
+        at.iter().map(|p| {
+            let on = there.get(&cell(p.truncate())).into_iter().flatten().filter_map(|[a, b, c]| {
+                let (u, v, w) = ((*b - *a).truncate(), (*c - *a).truncate(), (*p - *a).truncate());
+                let all = u.perp_dot(v);
+                let (s, t) = (w.perp_dot(v) / all, u.perp_dot(w) / all);
+                (all > 1e-12 && s >= 0.0 && t >= 0.0 && s + t <= 1.0).then_some(a.z + (b.z - a.z) * s + (c.z - a.z) * t - p.z)
+            });
+            on.reduce(f32::max).unwrap_or(0.0)
+        }).collect()
     }
 
     /// Put each of these that is lower than so far `over` the skin up the way that is said with it, by that much of

@@ -34,10 +34,19 @@ fn wears(face: &str) -> Does {
     Does { moves: moves::face(face).unwrap().to_vec(), ..Default::default() }
 }
 
+/// A face of somebody's own for a game that shows half to three quarters of it: more than any of everyone's.
+fn furious() -> Does {
+    let of = [("Glaring", 1.2), ("Brows down", 0.5), ("Inner brows up", -1.0), ("Outer brows up", 0.1), ("Eyes wide", 0.3), ("Mouth corners down", -0.3), ("Mouth, sulking", -0.3), ("Lips pressed", 0.3)];
+    let own = [("Furious".to_string(), of.map(|(part, k)| (part.to_string(), k)).into_iter().collect())];
+    let (faces, wrong) = moves::Faces::read(&own.into_iter().collect());
+    assert!(wrong.is_empty(), "{wrong:?}");
+    Does { moves: faces.moves("Furious").unwrap().to_vec(), ..Default::default() }
+}
+
 /// Every face there is, and every sound.
 fn everything() -> Vec<(&'static str, Does)> {
     let sounds = SOUNDS.iter().map(|(name, ..)| (*name, Does { says: vec![(*name, 1.0)], ..Default::default() }));
-    FACES.iter().map(|(name, _)| (*name, wears(name))).chain(sounds).chain([("shut", Does { shut: 1.0, ..Default::default() })]).collect()
+    FACES.iter().map(|(name, _)| (*name, wears(name))).chain([("furious", furious())]).chain(sounds).chain([("shut", Does { shut: 1.0, ..Default::default() })]).collect()
 }
 
 fn skin(s: &Somebody) -> &[Vec3] {
@@ -830,23 +839,30 @@ fn shut_eyes_are_covered_and_brows_stay_over_the_skin() {
     }
 }
 
+/// How far down brows are (millimetres): at the nose, in the middle and at the end.
+fn brows_down(rest: &[Vec3], now: &[Vec3]) -> [f32; 3] {
+    let (from, to) = rest.iter().map(|p| p.x).filter(|x| *x > 0.0).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+    [(-0.01, 0.12), (0.4, 0.6), (0.85, 1.01)].map(|(a, b)| {
+        let on: Vec<f32> = rest.iter().zip(now).filter(|(p, _)| p.x > from + (to - from) * a && p.x < from + (to - from) * b).map(|(p, q)| p.y - q.y).collect();
+        on.iter().sum::<f32>() / on.len() as f32 * 1000.0
+    })
+}
+
 #[test]
 fn angry_brows_slant_down_to_the_nose() {
     let mut s = of(&newcomer());
     let at = s.human.parts().iter().position(|p| *p == "brows").unwrap();
     let brow = |s: &Somebody| s.human.model.meshes[0].prims[at].positions.clone();
     let rest = brow(&s);
-    let (from, to) = rest.iter().map(|p| p.x).filter(|x| *x > 0.0).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
     for face in ["Glaring", "Angry"] {
         s.act(wears(face));
-        let now = brow(&s);
-        let down = |a: f32, b: f32| {
-            let on: Vec<f32> = rest.iter().zip(&now).filter(|(p, _)| p.x > from + (to - from) * a && p.x < from + (to - from) * b).map(|(p, q)| p.y - q.y).collect();
-            on.iter().sum::<f32>() / on.len() as f32 * 1000.0
-        };
-        let (inner, middle, outer) = (down(-0.01, 0.12), down(0.4, 0.6), down(0.85, 1.01));
+        let [inner, middle, outer] = brows_down(&rest, &brow(&s));
         assert!(inner > 5.0 && inner > middle + 0.8 && inner > outer + 5.0, "{face}: {inner:.1} mm down at the nose, {middle:.1} in the middle, {outer:.1} at the end");
     }
+    // Right down to the eyes, and as straight as they are at rest.
+    s.act(furious());
+    let [inner, middle, outer] = brows_down(&rest, &brow(&s));
+    assert!(inner > 10.5 && (5.0..9.0).contains(&middle) && outer.abs() < 3.0, "furious: {inner:.1} mm down at the nose, {middle:.1} in the middle, {outer:.1} at the end");
 }
 
 /// How far their eyes are open round the pupils (millimetres): where nothing of the skin is before them.
@@ -901,8 +917,8 @@ fn no_face_folds_the_skin_over_the_nose() {
     let between = |v: usize| gnm.points[v].x.abs() < 0.012 && from_eye(v).y.abs() < 0.02 && from_eye(v).z > 0.0 && gnm.from_inside[v] > 2;
     for (name, doc) in [("drawn", drawn()), ("new", newcomer())] {
         let mut s = of(&doc);
-        for (face, _) in FACES {
-            s.act(wears(face));
+        for (face, does) in FACES.map(|f| (f.0, wears(f.0))).into_iter().chain([("furious", furious())]) {
+            s.act(does);
             let most = bends(&points(&s).0, between).into_iter().fold(0.0, f32::max);
             assert!(most < 60.0, "{name}, {face}: the skin between the eyes bends by {most:.0} degrees");
         }
