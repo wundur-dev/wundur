@@ -427,7 +427,7 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     // And level across the nape under separate locks, not down to a point.
     let low = if shape.apart > 0.0 && az.abs() > 100.0 { low.max(-47.0) } else { low };
     // Not the face below the brow, nor the ears. (They end a little further back than where it does in front of them.)
-    let front = 0.8 - 0.13 * shape.ear;
+    let front = 0.8 - 0.2 * shape.ear;
     let ear = p.x.abs() > 0.74 - 0.06 * shape.ear && (6.75..7.37).contains(&p.y) && (-0.15..front).contains(&p.z);
     if el < low || ear || (d.z > 0.62 && p.y < 7.6) {
         return Scalp::Bare;
@@ -440,8 +440,8 @@ pub(crate) fn scalp(p: Vec3, near: f32, shape: Shape) -> Scalp {
     let grown = smooth(0.0, if az.abs() > 100.0 { 14.0 + soft * 3.0 } else { 1.6 + soft + 14.0 * shape.fade }, el - low);
     // And behind the ear, where that is left out, into the skin round it.
     let round_ear = if p.x.abs() > 0.74 && p.y > 6.75 && p.z < front { ((-0.15 - p.z).max(0.0)).hypot((p.y - 7.37).max(0.0) * 3.0) } else { 1.0 };
-    // So it does in front of it.
-    let before = if shape.ear > 0.0 && p.x < 0.0 && p.y < 7.45 { 1.0 - shape.ear * smooth(7.45, 7.37, p.y) * smooth(front + 0.09, front, p.z) * smooth(-0.15, 0.3, p.z) } else { 1.0 };
+    // So it does in front of it, over a few millimetres.
+    let before = if shape.ear > 0.0 && p.x < 0.0 && p.y < 7.45 { 1.0 - shape.ear * smooth(7.45, 7.37, p.y) * smooth(front + 0.07, front, p.z) * smooth(-0.15, 0.3, p.z) } else { 1.0 };
     let grown = grown * smooth(0.0, 0.16, round_ear) * before;
     // The shaved side reaches a little past the middle of the back, low down. Where the locks
     // leave it, it is shaved; a little way under them it runs together into their dark.
@@ -856,8 +856,12 @@ mod tests {
             let [usual, half, all] = [0.0, 0.5, 1.0].map(|k| (0..100).map(|i| 7.6 - i as f32 * 0.01).take_while(|y| much(k, [-0.75, *y, 0.81]) > 0.5).last().unwrap());
             assert!(usual > 7.25 && (6.95..7.15).contains(&all) && half < usual - 0.05 && half > all + 0.05, "{hair}: down to {usual:.2}, {half:.2} and {all:.2}");
             // Not on the ear, the cheek and the jaw.
-            for p in [[-0.85, 7.2, 0.5], [-0.76, 7.2, 0.66], [-0.72, 7.1, 1.05], [-0.7, 6.8, 0.8]] {
+            for p in [[-0.85, 7.2, 0.5], [-0.76, 7.2, 0.54], [-0.77, 7.3, 0.57], [-0.72, 7.1, 1.05], [-0.7, 6.8, 0.8]] {
                 assert_eq!((much(0.0, p), much(1.0, p)), (0.0, 0.0), "{hair} at {p:?}");
+            }
+            // But up to the ear: with bare skin between the two, it is a tongue on the cheek.
+            for p in [[-0.72, 7.29, 0.65], [-0.72, 7.21, 0.66], [-0.71, 7.14, 0.65]] {
+                assert!(much(1.0, p) > 0.5, "{hair}: {:.2} at {p:?}", much(1.0, p));
             }
             // It comes in softly beside the ear, with no edge.
             for y in [7.15, 7.25, 7.33] {
