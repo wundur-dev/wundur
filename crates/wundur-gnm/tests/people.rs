@@ -6,7 +6,7 @@ use std::path::Path;
 use wundur_gnm::data::Part;
 use wundur_gnm::{Does, FACES, Gnm, Somebody, moves, newcomer, taken_in, under};
 use wundur_human::mouth::SOUNDS;
-use wundur_human::{CharacterDoc, Human, Settings};
+use wundur_human::{CharacterDoc, Human, Settings, Wear};
 use wundur_render::glam::{Quat, Vec2, Vec3};
 use wundur_render::pose::{Trs, pose_with};
 
@@ -619,6 +619,25 @@ fn the_line_along_a_jaw_stays_under_a_beard_and_a_mask() {
     let (thick, hairs) = with(&[("beard", 0.6), ("beard_length", 0.2), ("beard_chin", 0.0), ("beard_sides", 0.0), ("weight", 0.8)]);
     assert!(!hairs.is_empty() && same(&shaved, &thick));
     assert!(shaved.iter().filter(|t| **t > 1e-4).count() > 80);
+}
+
+/// Skin ends a little way in under a collar. Nothing of it is creased there, however fine its mesh is: a crease comes
+/// through as cloth moves, and in a light file cloth is laid over it.
+#[test]
+fn skin_under_a_collar_is_not_creased() {
+    let wears = |of: &[(&str, &str)]| of.iter().fold(Wear::none(), |mut wear, (slot, id)| { wear.put(slot, Some(id)); wear });
+    let way = |s: &Somebody, t: &[u32; 3]| { let [a, b, c] = t.map(|c| skin(s)[c as usize]); (b - a).cross(c - a) };
+    for (who, sex, weight) in [("a man", 1.0, 0.45), ("a woman", 0.0, 0.5), ("a heavy man", 1.0, 0.8)] {
+        let mut doc = newcomer();
+        doc.settings = doc.settings.with("masculine", sex).with("weight", weight).with("natural_joints", 1.0);
+        let bare = of(&CharacterDoc { wear: Wear::none(), ..doc.clone() });
+        for outer in ["base_hoodie", "base_jacket"] {
+            doc.wear = wears(&[("top", "base_top"), ("bottom", "base_bottom"), ("outer", outer)]);
+            let s = of(&doc);
+            let over = s.human.model.meshes[0].prims[0].indices.as_chunks::<3>().0.iter().filter(|t| way(&s, t).dot(way(&bare, t)) < 0.0).count();
+            assert!(over == 0, "{who}, {outer}: {over} triangles of skin are turned over");
+        }
+    }
 }
 
 /// A mask pulled down under a chin ends there in one even edge, and doesn't go on down the throat.

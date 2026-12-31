@@ -234,6 +234,27 @@ pub(crate) fn lit(part: Part, k: f32) -> Vec3 {
     }
 }
 
+/// How much each point of the skin is of our own body's positions, as our skin is drawn, and whether nobody sees it under
+/// what is worn. In under cloth our skin's edge is drawn by having its last positions come along to there, in a few large
+/// triangles. GNM's points stay where they are: they are the more of those the nearer these have come, and what is
+/// further in than that edge isn't seen.
+pub(crate) fn laid(human: &Human) -> Vec<(([u16; 3], Vec3), bool)> {
+    let (hidden, ends) = (human.unseen(), human.skin_ends());
+    Gnm::get().on.iter().map(|(v, k)| {
+        let come = v.map(|v| ends.get(&usize::from(v)).map(|(_, far)| *far));
+        let much: [f32; 3] = std::array::from_fn(|c| come[c].map_or(0.0, |far| k[c] / (1.0 - far)));
+        let edge = much.iter().sum::<f32>();
+        let unseen = edge >= 1.0 || v.iter().all(|v| hidden[*v as usize]);
+        let rest = (0..3).filter(|c| come[*c].is_none()).map(|c| k[c]).sum::<f32>();
+        let k = match edge {
+            0.0 => *k,
+            _ if edge >= 1.0 => Vec3::from_array(much) / edge,
+            _ => Vec3::from_array(std::array::from_fn(|c| if come[c].is_some() { much[c] } else { k[c] * (1.0 - edge) / rest })),
+        };
+        ((*v, k), unseen)
+    }).collect()
+}
+
 /// How a place is held that is so much of each of these.
 pub(crate) fn together(of: impl Iterator<Item = (Hold, f32)>) -> Hold {
     let mut all: Vec<(u16, f32)> = Vec::with_capacity(12);
@@ -504,8 +525,8 @@ impl Somebody {
         points.iter_mut().for_each(|p| *p += up);
 
         let parts = self.human.parts();
-        let hidden = self.human.unseen().to_vec();
         let places = self.human.places().to_vec();
+        let on = laid(&self.human);
         let own = self.human.model.meshes[0].prims[0].clone();
         // How each of its own positions is held, and how far cloth has pressed the skin in there. (The skin has
         // more corners after the body's own, in its face.)
@@ -514,22 +535,23 @@ impl Somebody {
         let mut at = vec![0usize; places.len()];
         (first..=last).for_each(|c| at[body.verts[c] as usize] = c - first);
         let (bones, weights) = (own.joints.as_ref().unwrap(), own.weights.as_ref().unwrap());
-        let pressed = |v: usize| own.positions[at[v]] - places[v];
-        for (i, (v, k)) in gnm.on.iter().enumerate() {
+        // Where the skin's edge is drawn in under cloth it goes a long way along itself: that is no pressing.
+        let ends = self.human.skin_ends();
+        let pressed = |v: usize| own.positions[at[v]] - ends.get(&v).map_or(places[v], |(n, k)| places[v].lerp(places[*n], *k));
+        for (p, ((v, k), _)) in points.iter_mut().zip(&on) {
             let k = k.to_array();
-            // Where the skin's edge is drawn in under cloth it goes a long way along itself: that is no pressing.
-            points[i] += (0..3).map(|c| pressed(v[c] as usize).clamp_length_max(0.012) * k[c]).sum::<Vec3>();
+            *p += (0..3).map(|c| pressed(v[c] as usize).clamp_length_max(0.012) * k[c]).sum::<Vec3>();
         }
         let hold = |(bones, weights): (&[[u16; 4]], &[Vec4]), (v, k): &([u16; 3], Vec3)| together(v.iter().zip(k.to_array()).map(|(v, k)| { let i = at[*v as usize]; ((bones[i], weights[i]), k) }));
         let [head, neck] = ["mixamorig:Head", "mixamorig:Neck"].map(|n| body.joint(n).expect("a head on a neck") as u16);
         let all = |of: (&[[u16; 4]], &[Vec4])| -> Vec<Hold> {
-            let mut held = gnm.on.iter().map(|on| hold(of, on)).collect::<Vec<Hold>>();
+            let mut held = on.iter().map(|(on, _)| hold(of, on)).collect::<Vec<Hold>>();
             throat::evenly(&mut held, head, neck);
             held
         };
         let held = all((bones, weights));
         let plainly: Option<Held> = self.human.held_plainly().map(|(b, w)| { let held = all((b, w)); gnm.corners.iter().map(|p| held[*p as usize]).unzip() });
-        let unseen: Vec<bool> = gnm.on.iter().map(|(v, _)| v.iter().all(|v| hidden[*v as usize])).collect();
+        let unseen: Vec<bool> = on.iter().map(|on| on.1).collect();
         let shown: Vec<bool> = unseen.iter().map(|u| !u).collect();
         crate::under::tuck_in(&mut points, &self.human.cloth(), &shown);
         let n = gnm.parts.len();

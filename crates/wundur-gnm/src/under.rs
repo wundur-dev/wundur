@@ -96,8 +96,11 @@ pub fn tuck_in(points: &mut [Vec3], cloth: &[[Vec3; 3]], shown: &[bool]) {
         return;
     }
     let gnm = Gnm::get();
+    // The same way each time: out of skin that is pressed in already it goes to all sides, and would crease it. And no
+    // further in all than it may have come out: where cloth lies in layers it would go in under one after the other.
+    let out = crate::body::normals(points);
+    let mut all = vec![0.0f32; points.len()];
     for _ in 0..3 {
-        let out = crate::body::normals(points);
         let mut by = through(points, &out, cloth, shown);
         if by.iter().all(|b| *b < 1e-5) {
             break;
@@ -108,7 +111,11 @@ pub fn tuck_in(points: &mut [Vec3], cloth: &[[Vec3; 3]], shown: &[bool]) {
                 *b = near.iter().map(|n| was[*n as usize] * 0.6).fold(*b, f32::max);
             }
         }
-        points.iter_mut().zip(&out).zip(&by).for_each(|((p, n), b)| *p -= *n * *b);
+        for (((p, n), all), by) in points.iter_mut().zip(&out).zip(&mut all).zip(&by) {
+            let by = by.min(OUT + GAP - *all);
+            *p -= *n * by;
+            *all += by;
+        }
     }
 }
 

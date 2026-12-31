@@ -293,7 +293,7 @@ fn a_light_file_is_as_light_as_asked_and_nothing_comes_through() {
     let full = file(&doc, &mut s, &whole());
     let all = |m: &Model| m.meshes.iter().map(|m| m.prims[0].indices.len() / 3).sum::<usize>();
     let body = |m: &Model| parts(m).iter().position(|n| *n == "Body").unwrap();
-    for most in [50_000, 25_000] {
+    for most in [50_000, 25_000, 18_000] {
         let light = file(&doc, &mut s, &Options { triangles: Some(most), ..whole() });
         assert_eq!(parts(&light), parts(&full));
         assert!((most * 9 / 10..most * 51 / 50).contains(&all(&light)), "{} of {most}", all(&light));

@@ -483,6 +483,9 @@ pub struct Human {
     pub(crate) worn: Vec<Piece>,
     /// The positions nobody sees under what is worn.
     pub(crate) hidden: Vec<bool>,
+    /// Those of them the skin's edge is drawn at all the same, in under cloth: the position each goes towards for that,
+    /// and how far of the way.
+    ends: HashMap<usize, (usize, f32)>,
     /// The rim of a bottom with a top tucked into it, and how far that goes in.
     waist: Option<(Rim, f32)>,
     /// The positions before the suit smooths them: what is worn sits on these.
@@ -627,7 +630,7 @@ impl Human {
         let joints = (0..body.joints.len()).map(node_of).collect();
         let skins = vec![Skin { joints, inverse_bind: vec![Mat4::IDENTITY; body.joints.len()] }];
         let model = Model { nodes, roots, meshes: vec![Mesh { prims }], skins, materials, images: vec![None; PICTURES], animations: vec![], facts: Facts::default() };
-        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: Default::default(), known: vec![], faces: Default::default(), skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, toothed: Default::default(), given: None, waits: false };
+        let mut h = Human { body, cloth: neighbours(body, &body.suit), flat: filled(body), settings, wear: Wear::none(), worn: vec![], hidden: vec![], ends: HashMap::new(), waist: None, bare: vec![], ears: vec![], model, rest: vec![], strands: vec![], swung: Default::default(), helpers: vec![], plain: vec![], dip: 0.0, face: Default::default(), known: vec![], faces: Default::default(), skins: None, inks: Default::default(), inked: false, unhurt: [None, None], under: None, painted: None, cast: None, drawn: None, laid: None, finished: vec![], grown: None, hat: None, gear: vec![], tail: vec![], eyes: Default::default(), wetted: 0.0, toothed: Default::default(), given: None, waits: false };
         h.put_on(&Wear::none());
         h
     }
@@ -711,6 +714,12 @@ impl Human {
     /// The positions nobody sees under what is worn.
     pub fn unseen(&self) -> &[bool] {
         &self.hidden
+    }
+
+    /// Where the skin's edge is, in under cloth: each position it is drawn at that would be further in, with the one it
+    /// goes towards and how far of the way.
+    pub fn skin_ends(&self) -> &HashMap<usize, (usize, f32)> {
+        &self.ends
     }
 
     /// What each part of the model is, by its slot: the skin first (""), then what is worn.
@@ -2067,6 +2076,7 @@ let cast = crate::painting::Cast::new(&self.settings, ids[0].as_deref().filter(|
         self.bare_skin();
         let up = self.end_skin();
         let sunk = self.under_cloth(&up);
+        self.ends.clone_from(&up);
         // It stands on its soles.
         let own = OWN;
         let soles = self.worn.iter().zip(&self.model.meshes[0].prims[own..]).filter(|x| x.0.slot() == "shoes");

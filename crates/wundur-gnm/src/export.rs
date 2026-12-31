@@ -16,7 +16,7 @@ use wundur_human::{BLINK, CharacterDoc, Clips};
 use wundur_render::glam::{Vec2, Vec3, Vec4Swizzles};
 use wundur_render::gltf::{Material, Model, Prim, Shape, TexRef, Texture};
 
-use crate::body::{Somebody, lit};
+use crate::body::{Somebody, laid, lit};
 use crate::data::{Gnm, Part};
 use crate::moves::{Does, Faces};
 
@@ -140,13 +140,13 @@ fn gather(doc: &CharacterDoc, who: &mut Somebody, o: &Options) -> Things {
     (0..images.len()).filter(|i| !shows(*i)).for_each(|i| images[i] = None);
 
     // What a corner of its skin is, is settled by the point it is at.
-    let (base, unseen) = (&Body::get().base, who.human.unseen());
+    let (base, on) = (&Body::get().base, laid(&who.human));
     let head: Vec<bool> = skin.iter().map(|c| gnm.uv[*c as usize].x > 0.5).collect();
     let point = |c: &u32| gnm.corners[*c as usize] as usize;
     let known = Skin {
         at: skin.iter().map(point).collect(),
         from: gnm.on.iter().map(|(v, k)| v.iter().zip(k.to_array()).map(|(v, k)| base[*v as usize] * k).sum()).collect(),
-        hidden: skin.iter().zip(&head).map(|(c, head)| !head && gnm.on[point(c)].0.iter().all(|v| unseen[*v as usize])).collect(),
+        hidden: skin.iter().zip(&head).map(|(c, head)| !head && on[point(c)].1).collect(),
         head,
         finer: skin.len(),
     };
