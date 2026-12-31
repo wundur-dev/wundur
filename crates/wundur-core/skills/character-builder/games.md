@@ -37,7 +37,7 @@ Every file can blink, and unless you leave them out it has the sounds of speech 
 - **Speech:** `jawOpen` alone, following how loud the voice is, or the 14 visemes of a lip-sync tool. PP is `viseme_PP` here, kk `viseme_kk`, aa `viseme_aa`, and so on; only three vowels have other names: ih, oh and ou are `viseme_I`, `viseme_O` and `viseme_U`. One runs into the next over 0.06 to 0.1 s, together they are never more than 1 (in a silence all are 0), and they come a moment (0.04 s) before the sound.
 - **Speaking with a face on:** the sounds go on top of it. Laugh, Grin, Shocked, Furious and others hold the lips apart, so nobody can say p, b or m with them on; the answer to the export names them. Before exporting, give anyone who talks with such a face its version to talk with, `faces` `{ "Laugh talking": { "like": "Laugh", "talking": true } }` in `character_edit`, and have the game change to that one while they speak.
 - **Eyes** turn on two bones, `mixamorig:LeftEye` and `mixamorig:RightEye`, set after the animation has moved the head: their own rest rotation times the turn, up to 30° aside and down, 25° up. Short looks away and back, and most of the time at whoever speaks.
-- **`capture` true** adds ARKit's 52 shapes, for a performance recorded with a phone or a webcam. Not needed for anything above.
+- **`capture` true** adds ARKit's 52 shapes, for a performance recorded with a phone or a webcam. Not needed for anything above, and not for characters on Google's model.
 - **Licences:** a file with speech or faces has a `.credits.txt` beside it with the licences of the face's shapes (they come from Google's GNM). They go with the game, on its licences page or as a file. Tell the person.
 
 ## What the file doesn't have
@@ -58,6 +58,7 @@ One skeleton with Mixamo's names, in a T-pose, and 26 more bones (`Helper_...`) 
 
 - The GLB needs the glTFast package and comes in as Generic. For Humanoid, convert to FBX (Blender), and the animations at 60 frames a second.
 - Import the normals; don't let Unity calculate them, or seams show.
+- Animations converted from an older export, which had no eye bones, can't use the avatar of a newer one: Unity's error names LeftEye. Convert the animations again from the new file, or take its two eye bones out as you convert it.
 - Hair is cut out by its see-through picture: alpha clipping on, about 0.4, and drawn from both sides.
 - A shape is all the way on at weight 1 when glTFast brought the GLB in, and at 100 from an FBX. Find it by name on each SkinnedMeshRenderer (`GetBlendShapeIndex`), and turn the eyes in LateUpdate: `eye.localRotation = rest * Quaternion.Euler(down, toTheirRight, 0)`.
 

@@ -1,6 +1,8 @@
 //! What a face can do: single moves in words, whole faces made of them, and sounds.
 
-use wundur_human::moods::{Own, unfit};
+use wundur_human::moods::{Own, plain};
+
+use crate::Gnm;
 
 /// What a face can do, in words: a label, the muscles that do it, of both sides, and how much of them is all
 /// of it. GNM's brows and lids move less by themselves than people's do.
@@ -85,22 +87,39 @@ const SMALL: Made = &[("lip_corner_puller_*", 0.45), ("cheek_raiser_*", 0.25), (
 
 /// A whole face by its name.
 pub fn face(name: &str) -> Option<Made> {
-    FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).map(|f| f.1)
+    FACES.iter().find(|f| plain(f.0) == plain(name)).map(|f| f.1)
 }
 
-/// One of [`FACES`] as somebody asks for it, and how much of it where that is said: "Angry 0.7".
-pub fn asked(face: &str) -> Result<(&'static str, f32), String> {
-    let (name, much) = face.trim().rsplit_once(' ').and_then(|(n, k)| Some((n.trim(), k.parse::<f32>().ok()?))).unwrap_or((face.trim(), 1.0));
-    let name = if name.eq_ignore_ascii_case("rest") { FACES[0].0 } else { name };
-    let found = FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).filter(|_| (0.0..=1.0).contains(&much));
-    found.map(|f| (f.0, much)).ok_or_else(|| format!("no face \"{}\" on Google's model: name one, with how much of it from 0 to 1 after it if not all ({})", face.trim(), FACES.map(|f| f.0).join(", ")))
+/// One of [`MOVES`] as it is written there, however someone writes it.
+pub fn a_move(name: &str) -> Option<&'static str> {
+    MOVES.iter().map(|m| m.0).find(|m| plain(m) == plain(name))
 }
 
-/// How far a move goes in a face of one's own, at most, and the other way.
-const FAR: [f32; 2] = [-1.0, 1.5];
+/// Whether that is how they look with no face on.
+fn rests(name: &str) -> bool {
+    matches!(plain(name).as_str(), "rest" | "atrest")
+}
+
+/// Why that can't be the name of a face of one's own.
+pub fn unfit(name: &str) -> Option<String> {
+    if rests(name) { Some(format!("A face can't be called {}: that is how they look with none on.", name.trim())) } else { wundur_human::moods::unfit(name) }
+}
+
+/// Whether a face holds the lips so far apart that nobody can say p, b or m with it on.
+pub fn parts_the_lips(moves: &[(&'static str, f32)]) -> bool {
+    let gnm = Gnm::get();
+    let [upper, lower] = gnm.lips();
+    let up = |muscle: &str, point: usize| gnm.expression(muscle).into_iter().flatten().find(|r| usize::from(r.0) == point).map_or(0.0, |r| r.1.y);
+    let does = Does { moves: moves.to_vec(), says: vec![("viseme_PP", 1.0)], ..Default::default() };
+    gnm.points[upper].y - gnm.points[lower].y + does.muscles().iter().map(|(m, k)| (up(m, upper) - up(m, lower)) * k).sum::<f32>() > 0.0
+}
+
+/// How far a move goes in a face of one's own: the other way, and at most.
+pub const FAR: [f32; 2] = [-1.0, 1.5];
 
 /// The whole faces somebody has: everyone's ([`FACES`]), and those their file has, which are made of [`MOVES`] and of
 /// everyone's faces.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Faces(Vec<(String, Mixed)>);
 
 /// The moves a face of one's own is made of, and how much of each.
@@ -119,8 +138,7 @@ impl Faces {
             let mut moves = Mixed::new();
             for (part, k) in of {
                 let k = if k.is_finite() { k.clamp(FAR[0], FAR[1]) } else { 0.0 };
-                let one = MOVES.iter().find(|m| m.0.eq_ignore_ascii_case(part.trim())).map(|m| vec![(m.0, 1.0)]);
-                let Some(all) = one.or_else(|| face(part.trim()).map(<[_]>::to_vec)) else {
+                let Some(all) = a_move(part).map(|m| vec![(m, 1.0)]).or_else(|| face(part).map(<[_]>::to_vec)) else {
                     wrong.push(format!("The face {name} can't have {part}: on Google's model a face is made of its own moves and faces."));
                     continue;
                 };
@@ -131,7 +149,11 @@ impl Faces {
                     }
                 }
             }
-            let name = FACES.iter().map(|f| f.0).find(|n| n.eq_ignore_ascii_case(name)).unwrap_or(name);
+            // Made only of what there isn't, it would be one that does nothing.
+            if moves.is_empty() && !of.is_empty() {
+                continue;
+            }
+            let name = FACES.iter().map(|f| f.0).find(|n| plain(n) == plain(name)).unwrap_or(name);
             faces.push((name.into(), moves));
         }
         (Faces(faces), wrong)
@@ -145,7 +167,20 @@ impl Faces {
 
     /// The name of one of those as it is written here, however someone writes it.
     pub fn named(&self, name: &str) -> Option<&str> {
-        self.ready().into_iter().find(|n| n.eq_ignore_ascii_case(name.trim()))
+        self.ready().into_iter().find(|n| plain(n) == plain(name))
+    }
+
+    /// One of those as somebody asks for it, or none of them ("rest"), and how much of it where that is said: "Angry 0.7".
+    pub fn asked(&self, face: &str) -> Result<(&str, f32), String> {
+        let named = |n: &str| if rests(n) { Some(FACES[0].0) } else { self.named(n) };
+        let some = || {
+            let (name, much) = face.trim().rsplit_once(char::is_whitespace)?;
+            Some((named(name)?, much.parse::<f32>().ok().filter(|k| (0.0..=1.0).contains(k))?))
+        };
+        named(face).map(|n| (n, 1.0)).or_else(some).ok_or_else(|| {
+            let all: Vec<&str> = [FACES[0].0].into_iter().chain(self.ready()).collect();
+            format!("no face \"{}\" on Google's model: name one, with how much of it from 0 to 1 after it if not all ({})", face.trim(), all.join(", "))
+        })
     }
 
     /// Whether they have their own way to look so.
@@ -244,7 +279,6 @@ pub(crate) fn every() -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Gnm;
 
     #[test]
     fn every_face_and_sound_is_made_of_what_there_is() {
@@ -281,6 +315,23 @@ mod tests {
         assert!(wrong.len() == 2 && ["jawOpen", "browDown"].iter().all(|n| wrong.iter().any(|w| w.contains(n))), "{wrong:?}");
         assert_eq!(faces.ready(), ["Happy", "Glaring", "Angry", "Sad", "Shocked", "Disgusted", "Doubtful", "Winking", "Mood_Angry", "Mood_Calm", "Sly", "Uneasy"]);
         assert!(faces.named(" mood_calm") == Some("Mood_Calm") && faces.named("at rest").is_none() && faces.is_own("Sad") && !faces.is_own("Happy"));
+        // One that is made of nothing Google's model has isn't there: everyone's own is, where it was to go in its place.
+        let (faces, wrong) = of(&[("Angry", &[("browDown", 1.0)]), ("Sly", &[("mouthSmileLeft", 0.6)]), ("Blank", &[]), ("rest", &[("Smile", 1.0)])]);
+        assert!(wrong.len() == 3 && !faces.is_own("Angry") && faces.moves("Angry") == face("Angry") && faces.named("Sly").is_none() && faces.moves("Blank") == Some(&[][..]), "{wrong:?}");
+        assert!(faces.named("rest").is_none() && unfit("At rest").is_some() && unfit("jawOpen").is_some() && unfit("Smile").is_none());
+    }
+
+    #[test]
+    fn a_face_is_asked_for_by_its_name_and_how_much_of_it() {
+        let own = ["Mood_Calm", "Look 2"].map(|n| (n.to_string(), [("Smile".to_string(), 0.1)].into_iter().collect()));
+        let (faces, _) = Faces::read(&own.into_iter().collect());
+        for (asked, is) in [("angry 0.7", ("Angry", 0.7)), ("rest", ("At rest", 1.0)), (" Sad ", ("Sad", 1.0)), ("mood calm 0.5", ("Mood_Calm", 0.5)), ("look 2", ("Look 2", 1.0)), ("Look 2 0.5", ("Look 2", 0.5))] {
+            assert_eq!(faces.asked(asked), Ok(is), "{asked}");
+        }
+        for wrong in ["Bored", "Sad 3", "", "0.5"] {
+            let e = faces.asked(wrong).unwrap_err();
+            assert!(e.contains("Doubtful") && e.contains("Look 2"), "{e}");
+        }
     }
 
     #[test]
@@ -290,8 +341,6 @@ mod tests {
         assert!(of(&rests, "lip_corner_puller_l") > 0.4);
         let angry = Does { moves: face("angry").unwrap().to_vec(), ..rests.clone() };
         assert_eq!(of(&angry, "lip_corner_puller_l"), 0.0);
-        assert!(asked("angry 0.7") == Ok(("Angry", 0.7)) && asked("rest") == Ok(("At rest", 1.0)) && asked(" Sad ") == Ok(("Sad", 1.0)));
-        assert!(asked("Bored").unwrap_err().contains("Doubtful") && asked("Sad 3").is_err() && asked("").is_err());
         let blinks = Does { shut: 1.0, ..rests };
         assert!(of(&blinks, "lip_corner_puller_l") > 0.4 && of(&blinks, "eyes_closed_r") == 1.0);
     }

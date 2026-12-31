@@ -105,7 +105,7 @@ fn parts(name: &str) -> Option<&'static [Part]> {
 }
 
 /// A name as people may write it, only its letters and figures.
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 

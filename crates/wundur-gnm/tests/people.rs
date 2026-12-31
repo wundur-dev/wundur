@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use wundur_gnm::data::Part;
-use wundur_gnm::{Does, FACES, Gnm, Somebody, moves, newcomer, taken_in, under};
+use wundur_gnm::{Does, FACES, Gnm, MOVES, Somebody, moves, newcomer, taken_in, under};
 use wundur_human::mouth::SOUNDS;
 use wundur_human::{CharacterDoc, Human, Settings, Wear};
 use wundur_render::glam::{Quat, Vec2, Vec3};
@@ -774,6 +774,37 @@ fn teeth_stay_behind_the_lips_and_all_of_a_mouth_in_the_jaw_in_every_face() {
             assert_eq!(through, 0, "{name}, {face}: points of the mouth through the skin");
         }
     }
+}
+
+/// How far the lips are from each other in the middle of the mouth, below 0 where they are pressed together (metres).
+fn between_lips(s: &Somebody) -> f32 {
+    let gnm = Gnm::get();
+    let (at, _) = points(s);
+    // The lower lip goes down with the jaw.
+    let mut down = vec![0.0; gnm.points.len()];
+    gnm.expression("jaw_drop").unwrap().iter().for_each(|(p, d)| down[*p as usize] = d.y);
+    let front = gnm.points[gnm.skin..].iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    let red = (0..gnm.skin).filter(|p| (1..=4).contains(&gnm.from_inside[*p]) && gnm.points[*p].x.abs() < 0.003 && gnm.points[*p].z > front - 0.01 && gnm.points[*p].y < 1.545);
+    let (lower, upper): (Vec<usize>, Vec<usize>) = red.partition(|p| down[*p] < -0.01);
+    assert!(lower.len() > 3 && upper.len() > 3);
+    upper.iter().map(|p| at[*p].y).fold(f32::MAX, f32::min) - lower.iter().map(|p| at[*p].y).fold(f32::MIN, f32::max)
+}
+
+#[test]
+fn it_is_known_which_faces_keep_the_lips_from_closing() {
+    let mut s = of(&newcomer());
+    let all = MOVES.iter().map(|m| (m.0, vec![(m.0, 1.0)])).chain(FACES.iter().map(|f| (f.0, f.1.to_vec())));
+    let mut kept = vec![];
+    for (name, of) in all.chain([("half a gasp", vec![("Gasp", 0.4)]), ("two halves", vec![("Lips parted", 0.6), ("Upper lip raised", 0.6)])]) {
+        s.act(Does { moves: of.clone(), says: vec![("viseme_PP", 1.0)], ..Default::default() });
+        let far = between_lips(&s);
+        // Nearly closed is as good as closed, or as open.
+        assert!(moves::parts_the_lips(&of) == (far > 0.0) || far.abs() < 0.0015, "{name}: {:.1} mm", far * 1e3);
+        if moves::parts_the_lips(&of) {
+            kept.push(name);
+        }
+    }
+    assert!(["Happy", "Angry", "Shocked", "Mouth open", "two halves"].iter().all(|n| kept.contains(n)) && !["Sad", "Glaring", "Smile", "Brows down", "half a gasp"].iter().any(|n| kept.contains(n)), "{kept:?}");
 }
 
 #[test]

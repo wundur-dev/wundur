@@ -1374,6 +1374,7 @@ impl Workspace {
                     view.update(cx, |v, cx| v.ask_name(window, cx));
                 }
             }
+            CharacterEvent::Exported(path) => cx.reveal_path(path),
             CharacterEvent::Moved => ws.files.update(cx, |t, cx| t.refresh(cx)),
             CharacterEvent::Closed => {
                 ws.characters.retain(|m| m != view);

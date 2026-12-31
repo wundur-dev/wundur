@@ -105,10 +105,13 @@ In the order it pays off:
 
 There is a second maker, whose people have the body, face and teeth of Google's GNM, learned from scans of people. The person starts one with **New Character, Google's Model…**, or with **Google copy** in a character's tab; you can't make one or change which maker a character is of. The answer to a call says when a character is one.
 
-- Everything here goes for them too: the same sliders, hair, clothes, skins, tattoos and animations.
+- Everything here goes for them too: the same sliders, hair, clothes, skins, tattoos, animations and exports.
 - They have a few sliders of their own, `character_options` lists them under "Google's model": `gnm_real` from drawn (0) to real (1), `gnm_jaw` how sharp the jaw is, `gnm_smile`, and `gnm_face` and `gnm_body`, how much of their shape is the sliders' and how much a scanned person's.
-- Their expressions and teeth are their own. `face` puts one of theirs on to look at, "Angry" or "Sad 0.6"; `character_options` with `what` faces and their `character` lists them. `faces` is only for the usual maker's people, and so are the sliders of the teeth but for `teeth_size`, `teeth_upper` and `teeth_lower`: theirs are a grown person's, so a small mouth looks better with `teeth_size` -0.6 or less.
-- They can't be exported yet. For a game, make the character in the usual maker.
+- Their expressions are their own: Happy, Glaring, Angry, Sad, Shocked, Disgusted, Doubtful and Winking. `face` puts one on to look at, "Angry" or "Sad 0.6". `faces` makes more, of other parts than the usual maker's: `{ "Sly": { "like": "Doubtful", "Brows down": 0.4 } }`, each from -1 (the other way) to 1.5. `character_options` with `what` faces and their `character` lists all of it. A game that looks for a face called Smile needs one made by that name.
+- `talking` isn't for them. For somebody who speaks with a smile on, make a face of "Smile" and "Cheeks raised", which leave the lips closed; "Big smile", "Grin" and "Snarl" hold them apart.
+- Google copy leaves a character's own faces behind. Make them again on the copy.
+- Of the sliders of the teeth they have only `teeth_size`, `teeth_upper` and `teeth_lower`: theirs are a grown person's, so a small mouth looks better with `teeth_size` -0.6 or less.
+- `character_export` writes them as it does the others, with the same skeleton, sounds and Blink, so a game can have one in place of the other. Only `capture` isn't for them.
 
 ## What it can't make
 

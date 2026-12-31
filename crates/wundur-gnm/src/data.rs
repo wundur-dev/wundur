@@ -251,6 +251,13 @@ impl Gnm {
         [0..upper, upper..self.parts.len()]
     }
 
+    /// Where the lips meet in the middle: a point of the upper one, and one of the lower, which goes down with the jaw.
+    pub fn lips(&self) -> [usize; 2] {
+        let falls = |p: usize| self.expression("jaw_drop").into_iter().flatten().any(|(i, by)| usize::from(*i) == p && by.y < -0.01);
+        let from = |p: &usize| self.points[*p].distance(BETWEEN_LIPS);
+        [false, true].map(|lower| (0..self.skin).filter(|p| self.from_inside[*p] == 1 && from(p) < 0.01 && falls(*p) == lower).min_by(|a, b| from(a).total_cmp(&from(b))).expect("it has two lips"))
+    }
+
     /// Whether a point of the skin is in the mouth, or behind the eyes: in the red of the picture.
     pub fn is_inside(&self, point: usize) -> bool {
         self.inside[point]
