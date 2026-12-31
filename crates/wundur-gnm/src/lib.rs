@@ -17,9 +17,11 @@
 //! - [`light`]: the soft light on a drawn face.
 //! - [`jaw`]: where the edge of a jaw is, and how distinct; [`line`]: what is drawn along it.
 //! - [`under`]: the skin kept under what they wear, and brows over it.
+//! - [`export`]: them as a file for a game.
 
 pub mod body;
 pub mod data;
+pub mod export;
 pub mod jaw;
 pub mod lashes;
 pub mod light;

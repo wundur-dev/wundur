@@ -31,8 +31,10 @@ const IRIS: f32 = 0.0066;
 /// looks sleepy: its lids are 2.6 mm over the middle of the pupils, where 4 is usual.
 const AWAKE: f32 = 0.42;
 
-/// The colour of what is soft in a mouth.
+/// The colour of what there is in a mouth.
+const TOOTH: Vec3 = Vec3::new(0.62, 0.56, 0.47);
 const GUM: Vec3 = Vec3::new(0.32, 0.09, 0.08);
+const TONGUE: Vec3 = Vec3::new(0.40, 0.12, 0.11);
 /// How far from an eye's middle its socket goes, in metres, and what little light there is in it.
 const SOCKET: f32 = 0.035;
 const DARK: Vec3 = Vec3::new(0.26, 0.19, 0.17);
@@ -219,6 +221,17 @@ fn border(along: f32) -> Option<Vec<Vec4>> {
     }).collect())
 }
 
+/// The colour of a part of the mouth that so much light gets to (0 to 1). That has been round the mouth, and is red
+/// from it, but teeth stay the lightest there is in it.
+pub(crate) fn lit(part: Part, k: f32) -> Vec3 {
+    let red = Vec3::new(k, k.powf(1.45), k.powf(1.5));
+    match part {
+        Part::Tooth => TOOTH * Vec3::new(k, k.powf(1.22), k.powf(1.19)),
+        Part::Gum => GUM * red,
+        Part::Tongue => TONGUE * red,
+    }
+}
+
 /// How a place is held that is so much of each of these.
 pub(crate) fn together(of: impl Iterator<Item = (Hold, f32)>) -> Hold {
     let mut all: Vec<(u16, f32)> = Vec::with_capacity(12);
@@ -350,6 +363,25 @@ impl Somebody {
             self.does = does;
             self.make_face();
         }
+    }
+
+    pub(crate) fn does(&self) -> &Does {
+        &self.does
+    }
+
+    /// Which parts of the model are GNM's teeth with their gums and the tongue, and the inside of the cheeks.
+    pub(crate) fn mouth(&self) -> Option<[usize; 2]> {
+        self.googles.as_ref().map(|g| [g.mouth, g.lining.0])
+    }
+
+    /// Ask something of them as they would be with these settings, on GNM's model all the same.
+    pub(crate) fn as_if<T>(&mut self, settings: Settings, ask: impl FnOnce(&mut Somebody) -> T) -> T {
+        let was = std::mem::replace(&mut self.settings, settings);
+        self.build();
+        let answer = ask(self);
+        self.settings = was;
+        self.build();
+        answer
     }
 
     /// Show them nearly so at once, while a slider that shapes them is dragged: what they wear goes along
@@ -484,9 +516,7 @@ impl Somebody {
         let front = gnm.points[gnm.skin..gnm.skin + n].iter().map(|p| p.z).fold(f32::MIN, f32::max);
         let light = |p: Vec3| {
             let k = ((front - p.z - 0.005) / 0.024).clamp(0.0, 1.0);
-            let k = 1.0 - 0.88 * k * k * (3.0 - 2.0 * k);
-            // What gets there has been round the mouth, and is red from it.
-            Vec3::new(k, k.powf(1.45), k.powf(1.5))
+            1.0 - 0.88 * k * k * (3.0 - 2.0 * k)
         };
         // Just inside the lips' edge it is less light already, and redder. That edge lies on nothing in
         // our picture either: bits of it would be skin.
@@ -564,14 +594,8 @@ impl Somebody {
         let head = body.joint("mixamorig:Head").expect("a head") as u16;
         let color = |(i, p): (usize, &Part)| {
             // Teeth beside the front ones are under the cheeks: less gets to them.
-            let (own, back) = match p {
-                Part::Tooth => (Vec3::new(0.62, 0.56, 0.47), 0.005),
-                Part::Gum => (GUM, 0.0),
-                Part::Tongue => (Vec3::new(0.40, 0.12, 0.11), 0.0),
-            };
-            let k = light(gnm.points[gnm.skin + i] - Vec3::Z * back);
-            // Teeth stay the lightest there is in it.
-            (own * if *p == Part::Tooth { Vec3::new(k.x, k.x.powf(1.22), k.x.powf(1.19)) } else { k }).extend(1.0)
+            let back = if *p == Part::Tooth { 0.005 } else { 0.0 };
+            lit(*p, light(gnm.points[gnm.skin + i] - Vec3::Z * back)).extend(1.0)
         };
         // The line round the skin goes round GNM's: the same, a little larger and inside out.
         let line = (model.meshes[0].prims.len() > parts.len()).then_some(parts.len());
@@ -630,7 +654,7 @@ impl Somebody {
             normals: skin.normals.as_ref().map(|n| corners.iter().map(|c| n[*c as usize]).collect()),
             uv0: None,
             uv1: None,
-            colors: Some(corners.iter().map(|c| (GUM * light(gnm.points[gnm.corners[*c as usize] as usize])).extend(1.0)).collect()),
+            colors: Some(corners.iter().map(|c| lit(Part::Gum, light(gnm.points[gnm.corners[*c as usize] as usize])).extend(1.0)).collect()),
             joints: skin.joints.as_ref().map(|j| corners.iter().map(|c| j[*c as usize]).collect()),
             weights: skin.weights.as_ref().map(|w| corners.iter().map(|c| w[*c as usize]).collect()),
             indices,

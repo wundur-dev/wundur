@@ -1,0 +1,7 @@
+The body of this character, its face, teeth and tongue, and the shapes its face makes, are from GNM
+(https://github.com/google/GNM), Copyright 2026 Google LLC, under the Apache License, Version 2.0. They
+have been changed: put in another pose, made of fewer points, given this character's own measures and
+face, and joined to one another. The movements of that tongue were adapted from work by Salvador Medina,
+Copyright (c) 2022, under the MIT License. Both ask that their licence is passed on, so here they are,
+as they come with GNM:
+

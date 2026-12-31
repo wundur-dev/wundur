@@ -58,7 +58,7 @@ impl Options {
     }
 
     /// Whether what is behind the lips is ever seen.
-    fn mouth(&self) -> bool {
+    pub fn mouth(&self) -> bool {
         self.speech || self.capture || self.faces.as_ref().is_none_or(|f| !f.is_empty())
     }
 }
@@ -1045,12 +1045,24 @@ const FACE_BY: [&str; 2] = [include_str!("../data/face-licence.txt"), include_st
 /// Write `doc`'s character to `to` (a `.glb`), and beside it what must be credited, if
 /// anything must. Its settings go inside the file (`asset.extras.character`).
 pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o: &Options) -> Result<Exported, String> {
-    to.file_stem().filter(|s| !s.is_empty()).ok_or("it needs a file name")?;
+    named(to)?;
     let m = model(human, clips, o.fit.then_some(&doc.motion), o);
+    // (A blink is worked out here, from this face's own lids.)
+    save(doc, &m, to, o.mouth().then(|| FACE_BY.concat()).as_deref())
+}
+
+/// Whether a file can be written there at all: known before there is anything to write.
+pub fn named(to: &Path) -> Result<(), String> {
+    to.file_stem().filter(|s| !s.is_empty()).map(|_| ()).ok_or("it needs a file name".into())
+}
+
+/// Write this model of `doc`'s character, as [`write`] does. `by` is whose some of its shapes are, with the licences
+/// that have to be passed on.
+pub fn save(doc: &CharacterDoc, m: &Model, to: &Path, by: Option<&str>) -> Result<Exported, String> {
     let owed = credits(&doc.wear);
     let lines = credit_lines(owed.iter().copied());
     let settings = serde_json::to_value(doc).map_err(|e| e.to_string())?;
-    let bytes = glb::write(&m, lines.trim_end(), json!({ "character": settings }))?;
+    let bytes = glb::write(m, lines.trim_end(), json!({ "character": settings }))?;
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
     }
@@ -1068,13 +1080,11 @@ pub fn write(doc: &CharacterDoc, human: &mut Human, clips: &Clips, to: &Path, o:
     if !owed.is_empty() {
         said.push(format!("A game (or anything else) with this character in it must credit:\n\n{lines}"));
     }
-    // (A blink is worked out here, from this face's own lids.)
-    let face = o.speech || o.capture || o.faces.as_ref().is_none_or(|f| !f.is_empty());
-    if (face || !said.is_empty()) && !m.animations.is_empty() {
+    if (by.is_some() || !said.is_empty()) && !m.animations.is_empty() {
         said.push(format!("No credit is asked for these animations, unless you added your own: {BUILT_IN_BY}\n"));
     }
-    if face {
-        said.push(format!("Put this with its licences:\n\n{}", FACE_BY.concat()));
+    if let Some(by) = by {
+        said.push(format!("Put this with its licences:\n\n{by}"));
     }
     if !said.is_empty() {
         put(credit, said.join("\n").as_bytes())?;

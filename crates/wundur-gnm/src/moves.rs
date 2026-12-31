@@ -1,5 +1,7 @@
 //! What a face can do: single moves in words, whole faces made of them, and sounds.
 
+use wundur_human::moods::{Own, unfit};
+
 /// What a face can do, in words: a label, the muscles that do it, of both sides, and how much of them is all
 /// of it. GNM's brows and lids move less by themselves than people's do.
 pub const MOVES: [(&str, &[&str], f32); 35] = [
@@ -92,6 +94,66 @@ pub fn asked(face: &str) -> Result<(&'static str, f32), String> {
     let name = if name.eq_ignore_ascii_case("rest") { FACES[0].0 } else { name };
     let found = FACES.iter().find(|f| f.0.eq_ignore_ascii_case(name)).filter(|_| (0.0..=1.0).contains(&much));
     found.map(|f| (f.0, much)).ok_or_else(|| format!("no face \"{}\" on Google's model: name one, with how much of it from 0 to 1 after it if not all ({})", face.trim(), FACES.map(|f| f.0).join(", ")))
+}
+
+/// How far a move goes in a face of one's own, at most, and the other way.
+const FAR: [f32; 2] = [-1.0, 1.5];
+
+/// The whole faces somebody has: everyone's ([`FACES`]), and those their file has, which are made of [`MOVES`] and of
+/// everyone's faces.
+pub struct Faces(Vec<(String, Vec<(&'static str, f32)>)>);
+
+impl Faces {
+    /// Those that a character's file has, and in words what in it is none.
+    pub fn read(own: &Own) -> (Faces, Vec<String>) {
+        let (mut faces, mut wrong): (Vec<(String, Vec<(&'static str, f32)>)>, Vec<String>) = (vec![], vec![]);
+        for (name, of) in own {
+            let name = name.trim();
+            if let Some(why) = unfit(name) {
+                wrong.push(why);
+                continue;
+            }
+            let mut moves: Vec<(&'static str, f32)> = vec![];
+            for (part, k) in of {
+                let k = if k.is_finite() { k.clamp(FAR[0], FAR[1]) } else { 0.0 };
+                let one = MOVES.iter().find(|m| m.0.eq_ignore_ascii_case(part.trim())).map(|m| vec![(m.0, 1.0)]);
+                let Some(all) = one.or_else(|| face(part.trim()).map(<[_]>::to_vec)) else {
+                    wrong.push(format!("The face {name} can't have {part}: on Google's model a face is made of its own moves and faces."));
+                    continue;
+                };
+                for (m, much) in all {
+                    match moves.iter_mut().find(|x| x.0 == m) {
+                        Some(x) => x.1 += much * k,
+                        None => moves.push((m, much * k)),
+                    }
+                }
+            }
+            let name = FACES.iter().map(|f| f.0).find(|n| n.eq_ignore_ascii_case(name)).unwrap_or(name);
+            faces.push((name.into(), moves));
+        }
+        (Faces(faces), wrong)
+    }
+
+    /// Those by name: everyone's first, but for the one at rest.
+    pub fn ready(&self) -> Vec<&str> {
+        let own = self.0.iter().map(|f| f.0.as_str()).filter(|n| face(n).is_none());
+        FACES.iter().skip(1).map(|f| f.0).chain(own).collect()
+    }
+
+    /// The name of one of those as it is written here, however someone writes it.
+    pub fn named(&self, name: &str) -> Option<&str> {
+        self.ready().into_iter().find(|n| n.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// Whether they have their own way to look so.
+    pub fn is_own(&self, name: &str) -> bool {
+        self.0.iter().any(|f| f.0 == name)
+    }
+
+    /// The moves one of those is made of.
+    pub fn moves(&self, name: &str) -> Option<&[(&'static str, f32)]> {
+        self.0.iter().find(|f| f.0 == name).map(|f| f.1.as_slice()).or_else(|| face(name))
+    }
 }
 
 /// What somebody's face does, all at once. Our own model and GNM's have faces of their own.
@@ -189,6 +251,30 @@ mod tests {
             let does = Does { says: vec![(sound, 1.0)], ..Default::default() };
             assert!(!does.muscles().is_empty() && does.muscles().iter().all(|m| every().any(|e| e == m.0)), "{sound}");
         }
+    }
+
+    #[test]
+    fn a_face_of_ones_own_is_made_of_moves_and_whole_faces() {
+        let of = |all: &[(&str, &[(&str, f32)])]| Faces::read(&all.iter().map(|(n, of)| (n.to_string(), of.iter().map(|(p, k)| (p.to_string(), *k)).collect())).collect());
+        let (faces, wrong) = of(&[
+            ("Mood_Calm", &[("smile", 0.1), ("Lids tight", 0.2)]),
+            ("Mood_Angry", &[("Glaring", 1.0)]),
+            // Halfway between two, which share a move; and their own way to be sad.
+            ("Uneasy", &[("Sad", 0.5), ("Shocked", 0.5)]),
+            ("sad", &[("Mouth, glum", 5.0)]),
+            // Of our own model's making, and a name that is a shape's.
+            ("Sly", &[("browDown", 0.4), ("Smile, one side", 0.5)]),
+            ("jawOpen", &[("Smile", 1.0)]),
+        ]);
+        assert_eq!(faces.moves("Mood_Calm").unwrap(), [("Lids tight", 0.2), ("Smile", 0.1)]);
+        assert_eq!(faces.moves("Mood_Angry").unwrap(), face("Glaring").unwrap());
+        let up = |n: &str| face(n).unwrap().iter().find(|m| m.0 == "Inner brows up").unwrap().1;
+        assert!((faces.moves("Uneasy").unwrap().iter().find(|m| m.0 == "Inner brows up").unwrap().1 - (up("Sad") + up("Shocked")) / 2.0).abs() < 1e-6);
+        assert_eq!(faces.moves("Sad").unwrap(), [("Mouth, glum", FAR[1])]);
+        assert_eq!(faces.moves("Sly").unwrap(), [("Smile, one side", 0.5)]);
+        assert!(wrong.len() == 2 && ["jawOpen", "browDown"].iter().all(|n| wrong.iter().any(|w| w.contains(n))), "{wrong:?}");
+        assert_eq!(faces.ready(), ["Happy", "Glaring", "Angry", "Sad", "Shocked", "Disgusted", "Doubtful", "Winking", "Mood_Angry", "Mood_Calm", "Sly", "Uneasy"]);
+        assert!(faces.named(" mood_calm") == Some("Mood_Calm") && faces.named("at rest").is_none() && faces.is_own("Sad") && !faces.is_own("Happy"));
     }
 
     #[test]
