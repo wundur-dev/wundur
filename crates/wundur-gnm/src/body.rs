@@ -591,7 +591,7 @@ impl Somebody {
         // Nothing is drawn along a jaw through a beard or a mask. Hair on a head swings away from it.
         let mut hides = self.human.beard();
         hides.extend(parts.iter().zip(&self.human.model.meshes[0].prims).filter(|p| *p.0 == "mask").flat_map(|p| &p.1.positions));
-        let jaw = Line::on(&points, &hides);
+        let jaw = Line::on(&points, &normals, &hides);
         let model = &mut self.human.model;
         // GNM's teeth, not ours. Of the water over the eyes only what is on the iris, where it glints:
         // the edge along the lids would stay where it is as they move.

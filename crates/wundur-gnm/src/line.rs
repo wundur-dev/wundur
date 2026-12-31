@@ -51,10 +51,13 @@ const SEEN: f32 = 50.0;
 /// How far from it nothing is drawn any more (metres).
 const FAR: f32 = 0.014;
 
-/// How near the hairs of a beard or a mask are where they are over it (metres), over how many of its places it thins out
-/// before that, and of how many what is left of it is only a scratch, which is left out.
+/// How near the hairs of a beard or a mask are where they are over it, and how far they go on past it (metres): the ends
+/// of a moustache don't. Over how many of its places it thins out before that; and of how many what is over it is only
+/// a lock, and what is left of it only a scratch.
 const UNDER: f32 = 0.009;
+const PAST: f32 = 0.002;
 const THINS: usize = 8;
+const LOCK: usize = 12;
 const SCRATCH: usize = 36;
 
 /// One place of it: the triangle of the skin it lies on, by its points, how much of each, and how far off that it is.
@@ -192,26 +195,30 @@ fn joins() -> &'static [([f32; 2], usize)] {
 impl Line {
     /// Find it on somebody at rest: it goes where it does on the usual person, on their own skin and in one sweep. Where
     /// something is right `over` it, it isn't seen.
-    pub fn on(points: &[Vec3], over: &[Vec3]) -> Line {
+    pub fn on(points: &[Vec3], normals: &[Vec3], over: &[Vec3]) -> Line {
         let mut at: Vec<Vec3> = usual().iter().map(|p| of(points, p.on, p.much)).collect();
         even(&mut at, EVEN);
         for _ in 0..3 {
             at.iter_mut().for_each(|p| *p -= Place::at(*p, points).off);
             even(&mut at, 1);
         }
-        let mut under: Vec<bool> = at.iter().map(|p| over.iter().any(|o| o.distance_squared(*p) < UNDER * UNDER)).collect();
-        if under.contains(&true) {
+        let places: Vec<Place> = at.iter().map(|p| Place::at(*p, points)).collect();
+        let mut under: Vec<bool> = places.iter().zip(&at).zip(ways(&at)).map(|((on, p), way)| {
+            let up = of(normals, on.on, on.much).cross(way).normalize_or(Vec3::Y);
+            over.iter().any(|o| o.distance_squared(*p) < UNDER * UNDER && (*o - *p).dot(up) < -PAST)
+        }).collect();
+        for (covered, least) in [(true, LOCK), (false, SCRATCH)] {
             let mut from = 0;
             for part in under.clone().chunk_by(|a, b| a == b) {
-                if part.len() < SCRATCH {
-                    under[from..from + part.len()].fill(true);
+                if part[0] == covered && part.len() < least {
+                    under[from..from + part.len()].fill(!covered);
                 }
                 from += part.len();
             }
         }
         let off = |i: usize| (0..PLACES).filter(|j| under[*j]).map(|j| i.abs_diff(j)).min();
         let seen = (0..PLACES).map(|i| off(i).map_or(1.0, |n| ease(n as f32, 0.0, THINS as f32))).collect();
-        Line { places: at.into_iter().map(|p| Place::at(p, points)).collect(), seen }
+        Line { places, seen }
     }
 
     /// How the border comes to it at one of the skin's points ([`joins`]).

@@ -607,9 +607,17 @@ fn the_line_along_a_jaw_stays_under_a_beard_and_a_mask() {
         let ink = marks(&s, &picture(&plain).2).iter().filter(|m| m.left.max_element() < INK && covered(m.at)).map(|m| m.large).sum::<f32>();
         assert!(ink < 2.0, "{ink:.1} mm\u{b2} of ink under {what}");
     }
-    // Stubble is only painted, and hides none of it.
-    let [shaved, stubble] = [0.0, 0.35].map(|k| jaw_line(&lined(&CharacterDoc { settings: man.settings.with("beard", k), ..man.clone() }, 0.5, 1.0)).unwrap().1);
-    assert_eq!(shaved, stubble);
+    // Stubble is only painted, and a moustache ends over it: they hide none of it.
+    let with = |set: &[(&str, f32)]| {
+        let settings = set.iter().fold(man.settings, |s, (k, v)| s.with(k, *v));
+        let s = lined(&CharacterDoc { settings, ..man.clone() }, 0.5, 1.0);
+        (jaw_line(&s).unwrap().1, s.human.beard())
+    };
+    let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+    let shaved = with(&[("beard", 0.0)]).0;
+    assert!(same(&shaved, &with(&[("beard", 0.35)]).0));
+    let (thick, hairs) = with(&[("beard", 0.6), ("beard_length", 0.2), ("beard_chin", 0.0), ("beard_sides", 0.0), ("weight", 0.8)]);
+    assert!(!hairs.is_empty() && same(&shaved, &thick));
     assert!(shaved.iter().filter(|t| **t > 1e-4).count() > 80);
 }
 
