@@ -6,6 +6,8 @@
 # them as they change). A session still working makes Wundur ask first: quit and have it carry
 # on after the restart, quit, or cancel (then nothing restarts). Safe to run from a terminal inside Wundur: after the
 # build, quitting and starting again is done by a detached process that outlives the app.
+# The new build runs from a copy on this Mac's own disk (scripts/keep-copy), so the build cache
+# can be on an external drive that disconnects without taking the app down.
 # Test copies of the debug build are left running. WUNDUR_BIN overrides the binary, as in
 # scripts/wundur. The running app is found by its executable, from any build folder: the one it
 # was started from need not be today's CARGO_TARGET_DIR (a shell profile can set another).
@@ -74,6 +76,8 @@ if [ -z "$NO_BUILD" ]; then
     # pins 1.99.0), so building from elsewhere uses the default stable, which cannot read resolver = "3".
     (cd "$REPO" && CARGO_TARGET_DIR="$TARGET" cargo build --manifest-path "$REPO/Cargo.toml" -p wundur-app --release) || exit 1
 fi
+# Run from the copy on this Mac's disk, unless WUNDUR_BIN names a binary.
+[ -n "$WUNDUR_BIN" ] || BIN=$("$REPO/scripts/keep-copy" "$TARGET/release") || exit 1
 
 # The running app: release builds of Wundur (or of Keleuo, its name before the rename), each as
 # "pid<TAB>executable", from any build folder. Debug builds are test copies and are left alone.

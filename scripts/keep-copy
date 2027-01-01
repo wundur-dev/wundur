@@ -1,0 +1,23 @@
+#!/bin/sh
+# keep-copy <release folder>
+#
+# Copy the finished programs (the app and the tool server it starts beside itself) from a build's
+# release folder to this Mac's own disk, and print the copy's path. macOS reads a program from
+# its file while it runs, and kills it when the file's disk goes away. So with the build cache on
+# an external drive, Wundur runs from this copy: about 200 MB, and the cache stays where it is.
+
+FROM=$1
+# The folder is named release: scripts/restart knows a running release build by it.
+TO="$HOME/.local/share/wundur/release"
+
+mkdir -p "$TO" || exit 1
+trap 'rm -f "$TO/.wundur.new" "$TO/.wundur-mcp.new"' EXIT
+# All of them first, then the swap, so a failed copy leaves the old pair in place. Moved into
+# place, never written over: a running app keeps the file it was started from.
+for p in wundur wundur-mcp; do
+    cp "$FROM/$p" "$TO/.$p.new" || exit 1
+done
+for p in wundur-mcp wundur; do
+    mv -f "$TO/.$p.new" "$TO/$p" || exit 1
+done
+echo "$TO/wundur"

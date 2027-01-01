@@ -1,0 +1,52 @@
+#!/bin/sh
+# test-keep-copy: checks scripts/keep-copy and which binary scripts/wundur starts, in a made-up
+# home folder with made-up programs. Never touches the real copy or a running Wundur.
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/keep-copy.XXXXXX") || exit 1
+trap 'rm -r "$T"' EXIT
+export HOME="$T/home"
+unset WUNDUR_BIN KELEUO_BIN KELEION_BIN WORKBENCH_BIN
+export CARGO_TARGET_DIR="$T/other disk/target"
+BUILT="$CARGO_TARGET_DIR/release"
+KEPT="$HOME/.local/share/wundur/release"
+mkdir -p "$HOME" "$BUILT"
+fails=0
+check() {
+    if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: expected '$3', got '$2'"; fails=$((fails + 1)); fi
+}
+program() { printf '#!/bin/sh\necho "%s" >"%s/started"\n' "$2" "$T" >"$1" && chmod +x "$1"; }
+started() {
+    rm -f "$T/started"
+    "$REPO/scripts/wundur"
+    i=0
+    while [ ! -s "$T/started" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    cat "$T/started" 2>/dev/null
+}
+
+program "$BUILT/wundur" "built 1"
+program "$BUILT/wundur-mcp" "mcp 1"
+check "without a copy, the build is started" "$(started)" "built 1"
+
+out=$("$REPO/scripts/keep-copy" "$BUILT")
+check "prints where the copy is" "$out" "$KEPT/wundur"
+check "the app is copied" "$(cmp "$BUILT/wundur" "$KEPT/wundur" && echo same)" same
+check "its tool server is copied beside it" "$(cmp "$BUILT/wundur-mcp" "$KEPT/wundur-mcp" && echo same)" same
+
+program "$BUILT/wundur" "built 2"
+check "the copy is started, not the build" "$(started)" "built 1"
+
+# A running app keeps its own file: the new one takes the name, the old one isn't written over.
+exec 3<"$KEPT/wundur"
+"$REPO/scripts/keep-copy" "$BUILT" >/dev/null
+check "a copy in use is not written over" "$(grep -c 'built 1' <&3)" 1
+exec 3<&-
+check "the new build takes its place" "$(started)" "built 2"
+
+rm "$BUILT/wundur-mcp"
+"$REPO/scripts/keep-copy" "$BUILT" >/dev/null 2>&1
+check "a missing program is an error" "$?" 1
+check "and the copy stays as it was" "$(started)" "built 2"
+check "nothing half copied is left" "$(ls -A "$KEPT" | tr '\n' ' ')" "wundur wundur-mcp "
+
+[ $fails -eq 0 ] && echo "All passed." || { echo "$fails failed."; exit 1; }
