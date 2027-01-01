@@ -32,6 +32,7 @@ ln -s "$PWD/scripts/wundur" "$HOME/.local/bin/wundur"   # any folder on your PAT
 ```
 
 Then `wundur`, `wundur ~/code/app`, `wundur --new .` or `wundur --ssh dev:/srv/app`.
+It starts the copy `scripts/restart` keeps (below), or the build itself when there is none yet;
 `WUNDUR_BIN` points it at another binary.
 
 ### Restarting onto a new build
@@ -42,6 +43,11 @@ from a terminal inside Wundur (the quit-and-start half is detached, so it outliv
 which is what the Run button on a `! ./scripts/restart` block in the chat does. `--no-build`
 restarts without building; debug test copies are left running. Wundur is asked to quit
 (`wundur --quit`), not stopped, so the quit question below applies.
+
+The app runs from a copy of the build in `~/.local/share/wundur/release` (about 200 MB, made by
+`scripts/keep-copy` at each restart), not from the build cache. macOS kills a program when the
+disk its file is on goes away, so a build cache on an external drive would take the app down
+each time the drive disconnects. `scripts/test-keep-copy` checks it.
 
 ### Closing with work in it
 
